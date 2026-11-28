@@ -24,6 +24,7 @@ refusal is a `TaskRefused` naming the command; a Ctrl-C before the group is rc 1
 """
 from __future__ import annotations
 
+import errno
 import os
 import posixpath
 import re
@@ -214,16 +215,17 @@ class _Running:
 
 
 def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
-              grace_s: float = GRACE_S) -> Ending:
+              grace_s: float = GRACE_S, where: str = "deploy:dev-servers") -> Ending:
     """Start every server, pump their output, and end them all as soon as one ends or SIGINT/SIGTERM/SIGHUP
     arrives. Returns how the run ended; the last line is logged here.
 
     Must be called on the main thread: it installs SIGINT, SIGTERM and SIGHUP handlers for the run (Ctrl-C
     and a hangup reach only this process, because every server sits in its own session) and restores the
     previous ones on the way out, also when starting a server raises. Whatever was started is ended before
-    this returns or raises.
+    this returns or raises. A server the system cannot start (a missing `#!` interpreter, a file that is
+    neither a binary nor a script, no execute permission) is a `TaskRefused` starting with `where`.
     """
-    ending, ended, _ = _supervise(servers, root, path_prefix, grace_s)
+    ending, ended, _ = _supervise(servers, root, path_prefix, grace_s, where)
     if ending.server is None:
         log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
     else:
@@ -233,10 +235,11 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
 
 
 def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
-               grace_s: float) -> tuple[Ending, list[str], int | None]:
+               grace_s: float, where: str) -> tuple[Ending, list[str], int | None]:
     """`run_group` without its last line, so a `prepare` runs under the same supervisor as a one-member
     group: how the run ended, the other servers it ended, and the ending process's own return code (None
-    when a signal ended the run), which tells a prepare's success (0) from a server's "ended on its own"."""
+    when a signal ended the run): a prepare's success is that code being 0, never the `Ending`'s rc, which
+    is 1 for a server that exited with rc 0."""
     caught: list[int] = []
 
     def on_signal(signum: int, _frame: FrameType | None) -> None:
@@ -253,10 +256,17 @@ def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
         for server in servers:
             if caught:
                 break
-            proc = subprocess.Popen(
-                list(server.argv), cwd=root / server.cwd, env=_environment(server, path_prefix),
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                start_new_session=True)
+            env = _environment(server, path_prefix)
+            try:
+                proc = subprocess.Popen(
+                    list(server.argv), cwd=root / server.cwd, env=env,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    start_new_session=True)
+            except OSError as exc:
+                # The probe saw an executable file; exec still failed. Left alone, Python says "No such
+                # file or directory: './serve.sh'" about a file that exists. The `finally` below ends what
+                # already started.
+                raise TaskRefused(_cannot_start(server, root, env, exc, where)) from exc
             entry = _Running(server, proc)
             running.append(entry)
             assert proc.stdout is not None
@@ -284,17 +294,32 @@ def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
     return ending, ended, returncode
 
 
+def _cannot_start(server: Server, root: Path, env: Mapping[str, str], exc: OSError, where: str) -> str:
+    """The refusal for a program exec refused. ENOENT for a file that exists means the kernel could not
+    find what the file's `#!` line names, and the message says so instead of calling the file missing."""
+    program = server.argv[0]
+    found = (str(root / server.cwd / program) if "/" in program
+             else shutil.which(program, path=env.get("PATH")))
+    why = exc.strerror or str(exc)
+    if exc.errno == errno.ENOENT and found is not None and Path(found).is_file():
+        why += f"; {found} exists, so its `#!` interpreter is missing"
+    elif exc.errno == errno.ENOEXEC:
+        why += "; it is neither a binary nor a script starting with `#!`"
+    return f"{where}: {server.name}: `{program}` could not be started: {why}"
+
+
 def _names(names: Sequence[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _environment(server: Server, path_prefix: Path) -> dict[str, str]:
-    """The caller's environment (which already holds the `passed` names), `path_prefix` first on PATH, the
-    manifest's fixed `env` over it."""
+    """The caller's environment (which already holds the `passed` names), the manifest's fixed `env` over
+    it, then `path_prefix` first on PATH: applied last, so a manifest that sets PATH cannot drop the
+    provisioned tools (spec 4.3)."""
     env = dict(os.environ)
+    env.update(server.env)
     path = env.get("PATH", "")
     env["PATH"] = f"{path_prefix}{os.pathsep}{path}" if path else str(path_prefix)
-    env.update(server.env)
     return env
 
 
@@ -303,7 +328,7 @@ def _ended_by(entry: _Running) -> Ending:
     if rc < 0:
         return Ending(name, 128 - rc, f"{name} was ended by {signal.Signals(-rc).name}")
     if rc == 0:
-        return Ending(name, 1, f"{name} ended on its own (rc 0)")
+        return Ending(name, 1, f"{name} exited with rc 0")
     return Ending(name, rc, f"{name} exited with rc {rc}")
 
 
@@ -419,7 +444,7 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
         _probe_all(parsed, root, path_prefix, where)
         for server in parsed:
             if server.prepare:
-                failed = _prepare(server, root, path_prefix)
+                failed = _prepare(server, root, path_prefix, where)
                 if failed is not None:
                     return failed
         for server in parsed:
@@ -430,7 +455,7 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
         # Typer it is "Aborted." and rc 1, a refusal's rc: an interrupt must not read as a failure.
         log.info("dev servers stopped: Ctrl-C before the servers started; nothing was started (rc 130)")
         return 130
-    return run_group(parsed, root, path_prefix).rc
+    return run_group(parsed, root, path_prefix, where=where).rc
 
 
 def _refuse_unless_local(where: str) -> None:
@@ -506,13 +531,13 @@ def _hint(program: str) -> str:
     return f"; declare `{toolchain}` in `toolchains:` (if it is not) and run `support install`"
 
 
-def _prepare(server: Server, root: Path, path_prefix: Path) -> int | None:
+def _prepare(server: Server, root: Path, path_prefix: Path, where: str) -> int | None:
     """Run `server.prepare` in the foreground, in the server's cwd and environment, its output prefixed
     `[<name> prepare] `, under the group's own supervisor as a one-member group: a Ctrl-C ends it and its
     process group. None when it succeeded; otherwise the task's rc, after the last line saying so."""
     step = replace(server, name=f"{server.name} prepare", argv=server.prepare, port=None, prepare=())
     log.info(f"{server.name}: prepare: {shlex.join(server.prepare)}")
-    ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S)
+    ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S, where)
     if returncode == 0:
         return None
     if ending.server is None:

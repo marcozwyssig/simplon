@@ -191,8 +191,8 @@ def test_a_lone_server_does_not_claim_to_have_ended_others(tmp_path: Path,
 def test_a_server_that_ends_with_zero_gives_rc_1(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
     ending = run_group([_py("a", "pass"), _py("b", "import time; time.sleep(60)")],
                        tmp_path, tmp_path / "bin", grace_s=0.5)
-    assert ending == Ending("a", 1, "a ended on its own (rc 0)")
-    assert "a ended on its own (rc 0)" in capfd.readouterr().err
+    assert ending == Ending("a", 1, "a exited with rc 0")
+    assert "a exited with rc 0" in capfd.readouterr().err
 
 
 def test_a_server_killed_by_a_signal_gives_128_plus_n(tmp_path: Path) -> None:
@@ -300,7 +300,7 @@ def test_a_server_that_cannot_start_ends_the_ones_already_started(tmp_path: Path
     before = signal.getsignal(signal.SIGINT)
     with monkeypatch.context() as m:
         m.setattr(devservers.subprocess, "Popen", popen)
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(TaskRefused, match=r"^deploy:dev-servers: b: `.*no-such-program` could not be started"):
             run_group([
                 _py("a", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
                 Server(name="b", argv=(missing,), cwd=".", port=None, env={}, passed=(), prepare=()),
@@ -535,7 +535,10 @@ def test_prepare_runs_before_any_server_in_order(tmp_path: Path, monkeypatch: py
 
     _no_ports_freed(monkeypatch)
     rc = devservers.dev_servers(ctx, {
-        "back": {"argv": _code(note("back-server") + "; import time; time.sleep(0.3)"),
+        # back ends the run only once front's note is written, so no timing margin decides the order.
+        "back": {"argv": _code(note("back-server") + "\nimport time\nfor _ in range(500):\n"
+                               f"    if 'front-server' in open({str(log_file)!r}).read(): break\n"
+                               "    time.sleep(0.02)\n"),
                  "prepare": _code(note("back-prepare")), "cwd": "back", "env": {"WHO": "b"}},
         "front": {"argv": _code(note("front-server") + "; import time; time.sleep(30)"),
                   "prepare": _code(note("front-prepare") + "; import os; assert os.environ['FRONT'] == 'f'"),
@@ -545,7 +548,7 @@ def test_prepare_runs_before_any_server_in_order(tmp_path: Path, monkeypatch: py
     assert [line.split()[0] for line in lines[:2]] == ["back-prepare", "front-prepare"]
     assert sorted(line.split()[0] for line in lines[2:]) == ["back-server", "front-server"]
     assert lines[0].split()[1] == str(tmp_path / "back")  # the prepare runs in its server's cwd
-    assert rc == 1  # back ended on its own with rc 0
+    assert rc == 1  # back exited with rc 0, and the run gives 1
     out = capfd.readouterr().out
     assert "[back prepare] hi" in out and "[front prepare] hi" in out
 
@@ -734,7 +737,7 @@ def test_an_unprobed_program_only_has_to_resolve(tmp_path: Path, monkeypatch: py
 def test_the_real_sh_passes_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ctx = _product(tmp_path, monkeypatch)
     _no_ports_freed(monkeypatch)
-    assert devservers.dev_servers(ctx, {"web": {"argv": ["sh", "-c", "exit 0"]}}) == 1  # ended on its own
+    assert devservers.dev_servers(ctx, {"web": {"argv": ["sh", "-c", "exit 0"]}}) == 1  # exited with rc 0, the run gives 1
 
 
 def test_a_missing_unprobed_program_is_still_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -785,3 +788,60 @@ def test_ctrl_c_during_a_probe_is_130_and_starts_nothing(tmp_path: Path, monkeyp
     assert result.exit_code == 130, result.output
     assert "Ctrl-C before the servers started" in result.output
     assert not started.exists() and freed == []
+
+
+# --- final review: a program the kernel cannot exec is a refusal naming it, not a traceback -------------
+
+def _file(directory: Path, name: str, text: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("text, fragment", [
+    ("#!/no/such/interpreter-si921\necho hi\n", "its `#!` interpreter is missing"),
+    ("echo hi\n", "Exec format error; it is neither a binary nor a script starting with `#!`"),
+])
+def test_a_server_that_cannot_be_executed_is_refused_naming_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              text: str, fragment: str) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _file(tmp_path, "serve.sh", text)
+    _no_ports_freed(monkeypatch)
+    with pytest.raises(TaskRefused) as refused:
+        devservers.dev_servers(ctx, {"web": {"argv": ["./serve.sh"]}})
+    message = str(refused.value)
+    assert message.startswith(f"{COMMAND}: web: `./serve.sh` could not be started: ")
+    assert fragment in message
+
+
+def test_a_prepare_that_cannot_be_executed_is_refused_and_starts_nothing(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _file(tmp_path, "prep.sh", "#!/no/such/interpreter-si921\n")
+    started = tmp_path / "started"
+    _no_ports_freed(monkeypatch)
+    with pytest.raises(TaskRefused) as refused:
+        devservers.dev_servers(ctx, {"web": {"argv": _code(f"open({str(started)!r}, 'w')"),
+                                             "prepare": ["./prep.sh"]}})
+    message = str(refused.value)
+    assert message.startswith(f"{COMMAND}: web prepare: `./prep.sh` could not be started: ")
+    assert "its `#!` interpreter is missing" in message
+    assert not started.exists()
+
+
+def test_a_manifest_path_cannot_drop_the_provisioned_tools(tmp_path: Path,
+                                                            capfd: pytest.CaptureFixture[str]) -> None:
+    # Ruling (final review): the build/tools/bin prefix applies after the manifest's env, so the
+    # provisioned tools win (spec 4.3) even when the manifest sets PATH itself.
+    prefix, own = tmp_path / "prefix", tmp_path / "own"
+    for d in (prefix, own):
+        d.mkdir()
+        tool = d / "tool"
+        tool.write_text(f"#!/bin/sh\necho from-{d.name} \"$PATH\"\n")
+        tool.chmod(0o755)
+    server = Server(name="t", argv=("tool",), cwd=".", port=None, env={"PATH": f"{own}:/usr/bin:/bin"},
+                    passed=(), prepare=())
+    run_group([server], tmp_path, prefix, grace_s=0.5)
+    assert f"[t] from-prefix {prefix}:{own}:/usr/bin:/bin\n" in capfd.readouterr().out
