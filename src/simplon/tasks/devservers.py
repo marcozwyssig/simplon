@@ -75,10 +75,12 @@ def _server(name: str, body: object, where: str) -> Server:
 def _words(raw: object, name: str, key: str, where: str, *, required: bool) -> tuple[str, ...]:
     if raw is None and not required:
         return ()
-    if (not isinstance(raw, list) or not raw
-            or not all(isinstance(word, str) and word for word in raw)):
-        raise ValueError(f"{where}: {name}: `{key}` must be a non-empty list of strings "
-                         f"(one word each, no shell), got {raw!r}")
+    # `prepare: []` says "nothing to prepare". An empty word AFTER the first is a real argument
+    # (`cmd --opt ""`); only the program itself cannot be empty.
+    if (not isinstance(raw, list) or (required and not raw)
+            or not all(isinstance(word, str) for word in raw) or (raw and not raw[0])):
+        raise ValueError(f"{where}: {name}: `{key}` must be a{'' if required else ' (possibly empty)'} list "
+                         f"of strings starting with the program (one word each, no shell), got {raw!r}")
     return tuple(raw)
 
 
@@ -94,11 +96,11 @@ def _port(raw: object, name: str, where: str) -> int | None:
 def _cwd(raw: object, name: str, where: str) -> str:
     if raw is None:
         return "."
-    if (not isinstance(raw, str) or not raw.strip().strip("/") or posixpath.isabs(raw.strip())
-            or ".." in raw.strip().strip("/").split("/")):
+    path = posixpath.normpath(raw.strip()) if isinstance(raw, str) and raw.strip() else ""
+    if (not path or "\\" in path or posixpath.isabs(path) or path == ".." or path.startswith("../")):
         raise ValueError(f"{where}: {name}: `cwd` must be a plain relative path under the product root, "
                          f"got {raw!r}")
-    return raw.strip().strip("/")
+    return path
 
 
 def _env(raw: object, name: str, where: str) -> tuple[dict[str, str], tuple[str, ...]]:
@@ -125,4 +127,8 @@ def _env(raw: object, name: str, where: str) -> tuple[dict[str, str], tuple[str,
                              f"through, list the name under `env: {{ pass: [{key}] }}`")
         else:
             env[str(key)] = str(value)
+    both = sorted(set(env) & set(passed))
+    if both:
+        raise ValueError(f"{where}: {name}: `env` names {both[0]} both with a value and under `pass`; "
+                         f"say it once")
     return env, tuple(passed)

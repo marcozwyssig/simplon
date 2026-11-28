@@ -55,6 +55,10 @@ def test_env_pass_through_matches_toolchain_run() -> None:
     ({"b": {"argv": ["x"], "env": ["A"]}}, "b: `env`"),
     ({"b": {"argv": ["x"], "env": {"A": None}}}, "b: `env`"),
     ({"b": {"argv": ["x"], "env": {"pass": "TOKEN"}}}, "b: `env`"),
+    ({"b": {"argv": ["x", 1]}}, "b: `argv`"), ({"b": {"argv": [""]}}, "b: `argv`"),
+    ({"b": {"argv": ["x"], "cwd": "  "}}, "b: `cwd`"), ({"b": {"argv": ["x"], "cwd": "a\\b"}}, "b: `cwd`"),
+    ({"b": {"argv": ["x"], "cwd": "a/../.."}}, "b: `cwd`"),
+    ({"b": {"argv": ["x"], "env": {"T": "1", "pass": ["T"]}}}, "b: `env`"),
     ({"b": {"argv": ["x"], "env": {"pass": ["not a name"]}}}, "b: `env`"),
     ({"a": {"argv": ["x"], "port": 1}, "b": {"argv": ["y"], "port": 1}}, "port 1"),
 ])
@@ -63,3 +67,15 @@ def test_a_malformed_block_names_server_and_key(raw: object, fragment: str) -> N
         devservers.parse_servers(raw, WHERE)
     assert str(caught.value).startswith(WHERE)
     assert fragment in str(caught.value)
+
+
+def test_empty_words_after_argv0_are_allowed_and_prepare_may_be_empty() -> None:
+    (got,) = devservers.parse_servers({"b": {"argv": ["cmd", "--opt", ""], "prepare": []}}, WHERE)
+    assert got.argv == ("cmd", "--opt", "")
+    assert got.prepare == ()
+
+
+@pytest.mark.parametrize("cwd, want", [("a/./b", "a/b"), ("a//b", "a/b"), ("a/../b", "b"), ("./a/", "a")])
+def test_cwd_is_returned_normalised(cwd: str, want: str) -> None:
+    (got,) = devservers.parse_servers({"b": {"argv": ["x"], "cwd": cwd}}, WHERE)
+    assert got.cwd == want
