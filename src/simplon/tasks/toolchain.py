@@ -560,6 +560,14 @@ def scaffold(language: str, version: str = "") -> int:
     # FIRST, so an unknown name is refused before anything is written.
     listed = _toolchains_spliced(text, language, path.name)
     if language in profiles.HOST_TOOLCHAINS:
+        if version:
+            # A host toolchain has no image to pin, so a version here would be dropped silently (si#921).
+            # Node's version is the manifest's own key, and the message names the line to write.
+            where = (f'write `node: {{ version: "{version}" }}` into {path.name} instead' if language == "node"
+                     else "drop the version")
+            log.die(f"`support toolchain {language}` takes no version: {language} is a host toolchain, "
+                    f"not a pinned image; {where}")
+            raise SystemExit(1)
         _report_listed(language, listed != text)
         if listed != text:
             path.write_text(listed, encoding="utf-8")

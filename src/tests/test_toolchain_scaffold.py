@@ -493,3 +493,49 @@ def test_a_product_scaffolded_before_si568_keeps_its_lines_and_gains_the_format_
     assert data["ci"]["test"]["commands"]["model-format"]["task"] == "test:model-format"
     out = capsys.readouterr().out
     assert "kept your own 'test model'" in out and "test model-format" in out
+
+
+# --- si#921 final review: a version given to a host toolchain is refused, never dropped --------------
+
+def test_a_version_for_node_is_refused_pointing_at_the_manifest_key(manifest, capsys):
+    # arrange: Node's version is the manifest's `node: { version: }`; the command used to drop it silently
+    before = manifest.read_text()
+
+    # act
+    with pytest.raises(SystemExit) as stopped:
+        toolchain.scaffold("node", version="22.11.0")
+
+    # assert: red, nothing written, and the message names the line to write
+    assert stopped.value.code == 1
+    assert manifest.read_text() == before
+    assert 'node: { version: "22.11.0" }' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("language", ["claude", "gh", "brew", "uv"])
+def test_a_version_for_another_host_toolchain_is_refused(manifest, capsys, language):
+    # arrange
+    before = manifest.read_text()
+
+    # act
+    with pytest.raises(SystemExit):
+        toolchain.scaffold(language, version="1")
+
+    # assert
+    assert manifest.read_text() == before
+    err = capsys.readouterr().err
+    assert language in err and "takes no version" in err
+
+
+def test_the_command_help_names_every_toolchain_and_every_host_one_as_versionless():
+    # arrange: the help is a second source for the toolchain table, and it had drifted (uv, node missing)
+    from simplon.tasks import profiles
+    params = catalogue.load().resolve("support:toolchain")["params"]
+
+    # act
+    languages = [word.strip() for word in params["language"]["help"].split("|")]
+
+    # assert
+    assert sorted(languages) == list(profiles.known_toolchains())
+    for host in profiles.HOST_TOOLCHAINS:
+        assert host in params["version"]["help"]
+    assert "node:" in params["version"]["help"]
