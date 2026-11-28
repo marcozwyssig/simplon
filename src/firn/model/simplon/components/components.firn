@@ -339,6 +339,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_deploy typeOf simplon.architecture.Module {
     path = "tasks.deploy"
   }
+  module m_tasks_devservers typeOf simplon.architecture.Module {
+    path = "tasks.devservers"
+  }
   module m_tasks_docs typeOf simplon.architecture.Module {
     path = "tasks.docs"
   }
