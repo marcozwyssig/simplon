@@ -93,12 +93,25 @@ Per server: `argv` (required, a list of strings), `cwd` (a relative path under t
   server and the rc. Its condition (here: only when the lockfile is newer than `node_modules`) is the
   product's, written in the argv, as biz-cockpit's gates already do. Same idea as si#672's prepare-if-stale
   for `toolchain:run`; not unified here. Server names are the map keys and prefix the
-output. Malformed entries are diagnoses naming the server and the key, at load time where the census walks.
+output. Malformed entries are diagnoses naming the server and the key. They are refused when the command
+runs, not when the manifest loads, so `help` does not see them (ruling, SDD pre-flight 2026-11-28: the kernel
+has no load-time hook for one task's `with:`, building one was out of scope; the parser is pure, as
+`toolchain:run`'s `_mounts` is).
+- Migration: the product replaces its `dev` command with the block above AND deletes its old `tasks: dev:`
+  entry. Left in place, the kernel refuses a task that bears a command's name, and that refusal is decided at
+  load time, so every command, `help` included, is refused (measured in the biz-cockpit acceptance copy,
+  Task 7, 2026-11-28).
 
 ### 4.2 Running the group
 
 - Before starting: for every server, the program `argv[0]` (and `prepare[0]`) must run (presence is not
-  capability: probe it, `--version`). A missing one is refused naming the server and the program; when the
+  capability). Only the programs a kernel toolchain provides (`uv`, `node`, `npm`, `npx`) are probed with
+  `--version`; any other bare program is resolved on the servers' PATH only, and a relative path must be an
+  executable file (ruling, Task 3 review 2026-11-28: a non-zero `--version` does not mean "does not run" for
+  an arbitrary program, `sh --version` is rc 2 on dash and `go` has no such flag; cost: a broken unknown
+  program is found only when it starts). A program the system then cannot start (a missing `#!`
+  interpreter, a file that is neither a binary nor a script) is refused naming the server and the program,
+  not a traceback (final review 2026-11-28). A missing one is refused naming the server and the program; when the
   kernel knows a toolchain that provides it (`uv` from `uv`; `node`, `npm`, `npx` from `node`), the message
   says to declare that toolchain in `toolchains:` if it is not, and to run `support install` (my call: a
   run-time message, no load-time rule tying `argv[0]` to a toolchain). On the container route the task
@@ -108,11 +121,16 @@ output. Malformed entries are diagnoses naming the server and the key, at load t
   documentation says so; the kernel does not switch it off. Then
   `ports.free(port)` for every declared port.
 - Each server starts as its own process group (new session) with the manifest's `env` over the caller's
-  environment, its output line-prefixed with its name.
-- The run ends when the first server ends or on Ctrl-C/SIGTERM: every other server's group gets TERM, then
-  KILL after a grace period; the task waits for all of them. Exit code: a server that ended on its own gives
-  its rc, and 1 when it ended with rc 0 (a dev server that stops by itself is not success); Ctrl-C gives 130.
-  The last line names which server ended the run and how.
+  environment and `build/tools/bin` put first on PATH after that, so a manifest PATH cannot drop the
+  provisioned tools (ruling, final review 2026-11-28; cost: a product cannot put its own PATH first). Its
+  output is line-prefixed with its name. Its stdin is `/dev/null` (ruling, Task 2 2026-11-28: the servers run
+  unattended as a group and two servers cannot share one keyboard; cost: `next dev`'s key shortcuts are gone).
+- The run ends when the first server ends or on Ctrl-C, SIGTERM or SIGHUP: every server's group gets TERM,
+  then KILL after a grace period; the task waits for all of them. SIGHUP is handled like the other two
+  (ruling, Task 2 2026-11-28: the servers sit in their own sessions, so a closed terminal hangs up only the
+  task, and the servers would be orphaned holding their ports). Exit code: a server that exits gives its rc,
+  and 1 when it exited with rc 0 (a dev server that stops by itself is not success); a signal gives 128+n:
+  130 for Ctrl-C, 143 for SIGTERM, 129 for SIGHUP. The last line names which server ended the run and how.
 
 ### 4.3 uv and Node
 

@@ -463,12 +463,20 @@ deploy:
 - **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
   `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
   `prepare`, a command run before any server starts. A malformed entry is refused naming the server and
-  the key.
+  the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
+  the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
+  with `toolchain:run` and changes nothing there.
 - **In this order:** the container route and a non-local environment are refused; every `argv` and
   `prepare` program is probed, and one that is missing is named with its server (for `uv`, `node`, `npm`
   and `npx`, with the way out: declare the toolchain and run `support install`); every `prepare` runs in
   manifest order, and a non-zero rc stops the run before anything starts; every declared port is freed;
-  then the servers start, each in its own process group, with `build/tools/bin` first on its PATH.
+  then the servers start, each in its own process group, with `build/tools/bin` first on its PATH (put
+  there after the manifest's `env`, so a `PATH` the manifest sets cannot drop it). A program the system
+  cannot start (a missing `#!` interpreter, a file that is neither a binary nor a script) is refused
+  naming the server and the program.
+- **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
+  on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
+  the tool; the kernel does not switch it off.
 - **One group:** the first server to end, or a signal to the run, ends the others (SIGTERM to the whole
   process group, then SIGKILL), so a reloader's child does not keep the port. The rc is the ending
   server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
@@ -717,7 +725,9 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   with, put into the product's own `build/tools/bin` after gh and before the plugins. uv at the version the
   kernel pins, from its GitHub release; Node at the version the manifest's `node: { version: }` declares
   (required with the toolchain: the kernel pins no Node), from nodejs.org, with `npm` and `npx` beside it.
-  Each archive is checked against the digest its release publishes. Each says present (the pinned or
+  uv's archive is checked against a digest pinned in the kernel; Node's against the line for it in the
+  `SHASUMS256.txt` nodejs.org publishes beside the release, fetched at run time, because the version is the
+  product's and the kernel cannot pin a digest for it. Each says present (the pinned or
   declared version is already there), installed, skipped (the container route, CI) or failed. A broken
   `node:` section fails the command naming it, says Node was skipped, and every other gate still runs.
 - **`firn`: the editor** (si#900). `support install` requires VS Code and provisions the firn extension,
