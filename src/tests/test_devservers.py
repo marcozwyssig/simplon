@@ -1,11 +1,20 @@
-"""The `servers:` block of `deploy:dev-servers` (si#921): a pure parser, so a malformed entry is a diagnosis
-naming the server and the key before anything starts."""
+"""The `servers:` block of `deploy:dev-servers` (si#921): a pure parser (a malformed entry is a diagnosis
+naming the server and the key before anything starts) and the supervisor that runs them as one group."""
 from __future__ import annotations
+
+import os
+import signal
+import socket
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
 
 import pytest
 
 from simplon.tasks import devservers
-from simplon.tasks.devservers import Server
+from simplon.tasks.devservers import Ending, Server, run_group
 
 WHERE = "deploy dev"
 
@@ -79,3 +88,223 @@ def test_empty_words_after_argv0_are_allowed_and_prepare_may_be_empty() -> None:
 def test_cwd_is_returned_normalised(cwd: str, want: str) -> None:
     (got,) = devservers.parse_servers({"b": {"argv": ["x"], "cwd": cwd}}, WHERE)
     assert got.cwd == want
+
+
+# --- run_group: supervising the group (si#921 Task 2). Real processes, no subprocess stubs. ---------------
+
+def _py(name: str, code: str) -> Server:
+    """A server that is `python -c <code>`."""
+    return Server(name=name, argv=(sys.executable, "-c", textwrap.dedent(code)), cwd=".", port=None,
+                  env={}, passed=(), prepare=())
+
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def _wait_for(path: Path, timeout: float = 5.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        time.sleep(0.02)
+    raise AssertionError(f"{path} never appeared")
+
+
+def test_output_is_prefixed_per_server(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    ending = run_group([
+        _py("a", "import time; print('hello', flush=True); time.sleep(0.5)"),
+        _py("b", "import time; print('world', flush=True); print('again', flush=True); time.sleep(60)"),
+    ], tmp_path, tmp_path / "bin", grace_s=0.5)
+    out = capfd.readouterr().out
+    assert "[a] hello\n" in out
+    assert "[b] world\n[b] again\n" in out
+    assert ending.server == "a"
+
+
+def test_a_partial_last_line_is_flushed_with_its_prefix(tmp_path: Path,
+                                                        capfd: pytest.CaptureFixture[str]) -> None:
+    # Review Focus 3: no trailing newline, and a line split over two writes.
+    run_group([_py("a", """
+        import sys, time
+        sys.stdout.write('first half '); sys.stdout.flush(); time.sleep(0.2)
+        sys.stdout.write('second half\\nno newline'); sys.stdout.flush()
+        sys.exit(2)
+    """)], tmp_path, tmp_path / "bin", grace_s=0.5)
+    out = capfd.readouterr().out
+    assert "[a] first half second half\n" in out
+    assert "[a] no newline\n" in out
+
+
+def test_stderr_is_prefixed_too(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    run_group([_py("a", "import sys; print('oops', file=sys.stderr); sys.exit(4)")],
+              tmp_path, tmp_path / "bin", grace_s=0.5)
+    assert "[a] oops\n" in capfd.readouterr().out
+
+
+def test_first_server_to_end_ends_the_others(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    # Review Focus 4: a dies at once while b is still starting.
+    pid = tmp_path / "b.pid"
+    start = time.monotonic()
+    ending = run_group([
+        _py("a", "import sys; sys.exit(3)"),
+        _py("b", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
+    ], tmp_path, tmp_path / "bin", grace_s=2.0)
+    assert time.monotonic() - start < 10
+    assert ending == Ending("a", 3, "a exited with rc 3")
+    if pid.exists():
+        assert _gone(int(pid.read_text()))
+    err = capfd.readouterr().err
+    assert "a exited with rc 3" in err
+
+
+def test_a_server_that_ends_with_zero_gives_rc_1(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    ending = run_group([_py("a", "pass"), _py("b", "import time; time.sleep(60)")],
+                       tmp_path, tmp_path / "bin", grace_s=0.5)
+    assert ending == Ending("a", 1, "a ended on its own (rc 0)")
+    assert "a ended on its own (rc 0)" in capfd.readouterr().err
+
+
+def test_a_server_killed_by_a_signal_gives_128_plus_n(tmp_path: Path) -> None:
+    ending = run_group([_py("a", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)")],
+                       tmp_path, tmp_path / "bin", grace_s=0.5)
+    assert ending == Ending("a", 128 + signal.SIGKILL, "a was ended by SIGKILL")
+
+
+@pytest.mark.parametrize("ender", ["parent", "other"])
+def test_sigterm_reaches_a_grandchild(tmp_path: Path, ender: str) -> None:
+    # Review Focus 2: the server spawns a child (uvicorn --reload, next dev) that holds a listening socket.
+    # Whether the server itself ends the run (its group still holds the child) or another one does, the
+    # child is gone and the port is bindable afterwards.
+    port_file, gpid_file = tmp_path / "port", tmp_path / "gpid"
+    child = textwrap.dedent(f"""
+        import os, socket, time
+        s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen()
+        open({str(gpid_file)!r}, 'w').write(str(os.getpid()))
+        open({str(port_file)!r}, 'w').write(str(s.getsockname()[1]))
+        time.sleep(60)
+    """)
+    imports = "import os, sys, subprocess, time\n"
+    wait_port = (f"while not (os.path.exists({str(port_file)!r}) and open({str(port_file)!r}).read()):\n"
+                 f"    time.sleep(0.02)\n")
+    parent = (imports + f"subprocess.Popen([sys.executable, '-c', {child!r}])\n" + wait_port
+              + ("sys.exit(3)\n" if ender == "parent" else "time.sleep(60)\n"))
+    other = imports + wait_port + ("sys.exit(5)\n" if ender == "other" else "time.sleep(60)\n")
+    ending = run_group([_py("a", parent), _py("b", other)], tmp_path, tmp_path / "bin", grace_s=2.0)
+    assert ending.server == ("a" if ender == "parent" else "b")
+    assert _gone(int(gpid_file.read_text()))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", int(port_file.read_text())))
+
+
+def test_a_server_ignoring_sigterm_is_killed_after_grace(tmp_path: Path) -> None:
+    ready, pid = tmp_path / "ready", tmp_path / "b.pid"
+    start = time.monotonic()
+    ending = run_group([
+        _py("a", f"""
+            import os, sys, time
+            while not os.path.exists({str(ready)!r}): time.sleep(0.02)
+            sys.exit(3)
+        """),
+        _py("b", f"""
+            import os, signal, time
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            open({str(pid)!r}, 'w').write(str(os.getpid()))
+            open({str(ready)!r}, 'w').write('1')
+            time.sleep(60)
+        """),
+    ], tmp_path, tmp_path / "bin", grace_s=0.5)
+    took = time.monotonic() - start
+    assert ending.server == "a"
+    assert 0.5 <= took < 5
+    assert _gone(int(pid.read_text()))
+
+
+def test_path_prefix_comes_first_and_env_goes_over_the_callers(tmp_path: Path,
+                                                                capfd: pytest.CaptureFixture[str],
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    prefix, later = tmp_path / "prefix", tmp_path / "later"
+    for d in (prefix, later):
+        d.mkdir()
+        tool = d / "tool"
+        tool.write_text(f"#!/bin/sh\necho from-{d.name} \"$FIXED\" \"$PASSED\" \"$CALLER\"\n")
+        tool.chmod(0o755)
+    with monkeypatch.context() as m:
+        m.setenv("PATH", f"{later}{os.pathsep}{os.environ['PATH']}")
+        m.setenv("PASSED", "handed")
+        m.setenv("CALLER", "kept")
+        m.setenv("FIXED", "caller-value")
+        server = Server(name="t", argv=("tool",), cwd=".", port=None, env={"FIXED": "manifest-value"},
+                        passed=("PASSED",), prepare=())
+        run_group([server], tmp_path, prefix, grace_s=0.5)
+    assert "[t] from-prefix manifest-value handed kept\n" in capfd.readouterr().out
+
+
+def test_cwd_is_under_the_root(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "backend").mkdir()
+    server = Server(name="c", argv=(sys.executable, "-c", "import os; print(os.getcwd())"), cwd="backend",
+                    port=None, env={}, passed=(), prepare=())
+    run_group([server], tmp_path, tmp_path / "bin", grace_s=0.5)
+    assert f"[c] {tmp_path / 'backend'}\n" in capfd.readouterr().out
+
+
+def test_signal_handlers_are_restored(tmp_path: Path) -> None:
+    before = signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+    run_group([_py("a", "pass")], tmp_path, tmp_path / "bin", grace_s=0.5)
+    assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == before
+
+
+def test_a_server_that_cannot_start_ends_the_ones_already_started(tmp_path: Path) -> None:
+    pid = tmp_path / "a.pid"
+    before = signal.getsignal(signal.SIGINT)
+    with pytest.raises(FileNotFoundError):
+        run_group([
+            _py("a", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
+            Server(name="b", argv=(str(tmp_path / "no-such-program"),), cwd=".", port=None, env={},
+                   passed=(), prepare=()),
+        ], tmp_path, tmp_path / "bin", grace_s=0.5)
+    assert signal.getsignal(signal.SIGINT) == before
+    if pid.exists():
+        assert _gone(int(pid.read_text()))
+
+
+_DRIVER = """
+import sys
+from pathlib import Path
+from simplon.tasks.devservers import Server, run_group
+tmp = Path(sys.argv[1])
+code = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+servers = [Server(name=n, argv=(sys.executable, "-c", code, str(tmp / f"{n}.pid")), cwd=".", port=None,
+                  env={}, passed=(), prepare=()) for n in ("a", "b")]
+ending = run_group(servers, tmp, tmp / "bin", grace_s=1.0)
+print("ENDING", ending.server, ending.rc, ending.why, flush=True)
+sys.exit(ending.rc)
+"""
+
+
+@pytest.mark.parametrize("sig, rc, why", [(signal.SIGINT, 130, "Ctrl-C"), (signal.SIGTERM, 143, "SIGTERM")])
+def test_a_signal_ends_all_with_128_plus_n(tmp_path: Path, sig: int, rc: int, why: str) -> None:
+    # run_group installs its handlers on the main thread of the process that calls it, so the test drives
+    # it in a child Python and signals that child, never the pytest process.
+    driver = tmp_path / "driver.py"
+    driver.write_text(_DRIVER)
+    src = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": f"{src}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
+    proc = subprocess.Popen([sys.executable, str(driver), str(tmp_path)], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        pids = [int(_wait_for(tmp_path / f"{n}.pid")) for n in ("a", "b")]
+        proc.send_signal(sig)
+        out, err = proc.communicate(timeout=8)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert proc.returncode == rc, (out, err)
+    assert f"ENDING None {rc} {why}" in out
+    assert why in out  # the info line names how the run ended
+    assert all(_gone(pid) for pid in pids)

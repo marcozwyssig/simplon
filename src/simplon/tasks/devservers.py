@@ -10,13 +10,29 @@ THE FORMS, each the one `toolchain:run` already accepts, none invented:
   written. A `NAME: ~` is refused: `_env` would write the string "None" into the server's environment, and
   a value that looks passed through and is not is the "nothing to do or failed" defect.
 - `cwd:` is a plain relative path under the product root (`layout._relative`'s rule), default the root.
+
+`run_group` is the supervisor: every server in its own session (so its process group holds everything it
+spawns), its stdout and stderr merged and line-prefixed `[<name>] ` onto `sys.stdout`, and the run ends
+when the first server ends or on SIGINT/SIGTERM. Every group then gets SIGTERM, SIGKILL after the grace
+period, and the run waits until each GROUP is empty, not only its leader: a reloader's worker that outlives
+the server is still holding the port.
 """
 from __future__ import annotations
 
+import os
 import posixpath
 import re
-from collections.abc import Mapping
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from types import FrameType
+
+from simplon.kernel import log
 
 #: A POSIX variable name, the form `launcherenv` accepts for `pass:`.
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -132,3 +148,202 @@ def _env(raw: object, name: str, where: str) -> tuple[dict[str, str], tuple[str,
         raise ValueError(f"{where}: {name}: `env` names {both[0]} both with a value and under `pass`; "
                          f"say it once")
     return env, tuple(passed)
+
+
+#: Seconds a server's group has between SIGTERM and SIGKILL.
+GRACE_S = 5.0
+
+#: Seconds the run waits for a group to empty after SIGKILL before it says so instead of hanging.
+_KILL_WAIT_S = 2.0
+
+#: How long one turn of the loop waits for output before it looks at the processes and the signal flag.
+_TICK_S = 0.05
+
+#: Read size for a server's output pipe.
+_CHUNK = 65536
+
+_SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM"}
+
+
+@dataclass(frozen=True)
+class Ending:
+    """Why the run ended. `server` is the server that ended it, None when a signal did; `rc` the task's exit
+    code; `why` a short sentence for the last line."""
+    server: str | None
+    rc: int
+    why: str
+
+
+class _Running:
+    """One started server: its process (whose pid is its process group), and its output pump state."""
+
+    def __init__(self, server: Server, proc: subprocess.Popen[bytes]) -> None:
+        self.server = server
+        self.proc = proc
+        self.pending = b""
+        self.open = True
+
+    def group_alive(self) -> bool:
+        """True while anything in the server's process group exists. The leader is reaped first, because a
+        zombie leader still counts as a member."""
+        self.proc.poll()
+        try:
+            os.killpg(self.proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # A member this user may not signal still exists (Linux) or only zombies are left (macOS).
+            return self.proc.returncode is None
+        return True
+
+
+def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
+              grace_s: float = GRACE_S) -> Ending:
+    """Start every server, pump their output, and end them all as soon as one ends or SIGINT/SIGTERM
+    arrives. Returns how the run ended; the last line is logged here.
+
+    Must be called on the main thread: it installs SIGINT and SIGTERM handlers for the run (Ctrl-C reaches
+    only this process, because every server sits in its own session) and restores the previous ones on the
+    way out, also when starting a server raises. Whatever was started is ended before this returns or
+    raises.
+    """
+    caught: list[int] = []
+
+    def on_signal(signum: int, _frame: FrameType | None) -> None:
+        caught.append(signum)
+
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    for sig in previous:
+        signal.signal(sig, on_signal)
+    running: list[_Running] = []
+    selector = selectors.DefaultSelector()
+    try:
+        for server in servers:
+            if caught:
+                break
+            proc = subprocess.Popen(
+                list(server.argv), cwd=root / server.cwd, env=_environment(server, path_prefix),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                start_new_session=True)
+            entry = _Running(server, proc)
+            running.append(entry)
+            assert proc.stdout is not None
+            selector.register(proc.stdout, selectors.EVENT_READ, entry)
+        ending: Ending | None = None
+        while ending is None:
+            if caught:
+                ending = Ending(None, 128 + caught[0], _SIGNAL_WHY[signal.Signals(caught[0])])
+                break
+            _pump(selector, _TICK_S)
+            for entry in running:
+                if entry.proc.poll() is not None:
+                    ending = _ended_by(entry)
+                    break
+    finally:
+        try:
+            _end_all(running, selector, grace_s)
+        finally:
+            selector.close()
+            for sig, handler in previous.items():
+                signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+    if ending.server is None:
+        log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
+    else:
+        log.error(f"dev servers stopped: {ending.why}, so the others were ended (rc {ending.rc})")
+    return ending
+
+
+def _environment(server: Server, path_prefix: Path) -> dict[str, str]:
+    """The caller's environment (which already holds the `passed` names), `path_prefix` first on PATH, the
+    manifest's fixed `env` over it."""
+    env = dict(os.environ)
+    path = env.get("PATH", "")
+    env["PATH"] = f"{path_prefix}{os.pathsep}{path}" if path else str(path_prefix)
+    env.update(server.env)
+    return env
+
+
+def _ended_by(entry: _Running) -> Ending:
+    name, rc = entry.server.name, entry.proc.returncode
+    if rc < 0:
+        return Ending(name, 128 - rc, f"{name} was ended by {signal.Signals(-rc).name}")
+    if rc == 0:
+        return Ending(name, 1, f"{name} ended on its own (rc 0)")
+    return Ending(name, rc, f"{name} exited with rc {rc}")
+
+
+def _pump(selector: selectors.BaseSelector, timeout: float) -> None:
+    """Copy whatever output is ready, one `[<name>] ` line at a time. A signal arriving during the wait
+    only shortens it (PEP 475), so the caller's next look at the flag comes within `timeout`."""
+    if not selector.get_map():
+        time.sleep(timeout)
+        return
+    for key, _ in selector.select(timeout):
+        entry: _Running = key.data
+        chunk = os.read(key.fd, _CHUNK)
+        if chunk:
+            *lines, entry.pending = (entry.pending + chunk).split(b"\n")
+            for line in lines:
+                _emit(entry, line)
+        else:
+            _close(entry, selector)
+    sys.stdout.flush()
+
+
+def _emit(entry: _Running, line: bytes) -> None:
+    sys.stdout.write(f"[{entry.server.name}] {line.decode('utf-8', 'replace')}\n")
+
+
+def _close(entry: _Running, selector: selectors.BaseSelector) -> None:
+    """End of a server's output: the partial last line goes out with its prefix, nothing is lost."""
+    if not entry.open:
+        return
+    if entry.pending:
+        _emit(entry, entry.pending)
+        entry.pending = b""
+    entry.open = False
+    assert entry.proc.stdout is not None
+    selector.unregister(entry.proc.stdout)
+    entry.proc.stdout.close()
+
+
+def _signal_group(entry: _Running, sig: signal.Signals) -> None:
+    try:
+        os.killpg(entry.proc.pid, sig)
+    except ProcessLookupError:
+        pass  # the group is already gone: nothing left to end, not an error
+    except PermissionError:
+        if entry.proc.returncode is None:
+            log.warn(f"{entry.server.name}: cannot send {sig.name} to process group {entry.proc.pid}; "
+                     f"part of it may outlive the run")
+
+
+def _end_all(running: Sequence[_Running], selector: selectors.BaseSelector, grace_s: float) -> None:
+    """SIGTERM every group still holding a process, keep pumping output while they shut down, SIGKILL
+    what is left after `grace_s`, then close the pipes. Never waits unbounded: a group that survives
+    SIGKILL is named, not waited on."""
+    alive = [entry for entry in running if entry.group_alive()]
+    for entry in alive:
+        _signal_group(entry, signal.SIGTERM)
+    alive = _wait_empty(alive, selector, grace_s)
+    for entry in alive:
+        _signal_group(entry, signal.SIGKILL)
+    for entry in _wait_empty(alive, selector, _KILL_WAIT_S):
+        log.warn(f"{entry.server.name}: process group {entry.proc.pid} still exists after SIGKILL")
+    # Every writer in the groups is gone; read what they left in the pipes. Bounded, because a process
+    # that left its group (its own setsid) may still hold one open.
+    deadline = time.monotonic() + _TICK_S * 4
+    while selector.get_map() and time.monotonic() < deadline:
+        _pump(selector, _TICK_S)
+    for entry in running:
+        _close(entry, selector)
+
+
+def _wait_empty(alive: Sequence[_Running], selector: selectors.BaseSelector,
+                timeout: float) -> list[_Running]:
+    deadline = time.monotonic() + timeout
+    left = list(alive)
+    while left and time.monotonic() < deadline:
+        _pump(selector, _TICK_S)
+        left = [entry for entry in left if entry.group_alive()]
+    return left
