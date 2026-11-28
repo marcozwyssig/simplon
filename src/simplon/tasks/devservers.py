@@ -18,8 +18,9 @@ period, and the run waits until each GROUP is empty, not only its leader: a relo
 the server is still holding the port.
 
 `dev_servers` is the task body. Its order is the refusal order: the container route, a non-local environment,
-a program that does not run, then every `prepare` (under the same supervisor, as a one-member group), then
-`ports.free` for every declared port, then the group. Each refusal is a `TaskRefused` naming the command.
+a program that is missing (or, for a known toolchain program, does not run), then every `prepare` (under the
+same supervisor, as a one-member group), then `ports.free` for every declared port, then the group. Each
+refusal is a `TaskRefused` naming the command; a Ctrl-C before the group is rc 130, never a refusal's 1.
 """
 from __future__ import annotations
 
@@ -414,15 +415,21 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
     _refuse_unless_local(where)
     root = context.current().root
     path_prefix = tools.bin_dir()
-    _probe_all(parsed, root, path_prefix, where)
-    for server in parsed:
-        if server.prepare:
-            failed = _prepare(server, root, path_prefix)
-            if failed is not None:
-                return failed
-    for server in parsed:
-        if server.port is not None:
-            ports.free(server.port)
+    try:
+        _probe_all(parsed, root, path_prefix, where)
+        for server in parsed:
+            if server.prepare:
+                failed = _prepare(server, root, path_prefix)
+                if failed is not None:
+                    return failed
+        for server in parsed:
+            if server.port is not None:
+                ports.free(server.port)
+    except KeyboardInterrupt:
+        # Outside a supervisor (a probe, between prepares, `ports.free`) a Ctrl-C is Python's own. Left to
+        # Typer it is "Aborted." and rc 1, a refusal's rc: an interrupt must not read as a failure.
+        log.info("dev servers stopped: Ctrl-C before the servers started; nothing was started (rc 130)")
+        return 130
     return run_group(parsed, root, path_prefix).rc
 
 
@@ -465,11 +472,12 @@ def _probe_all(servers: Sequence[Server], root: Path, path_prefix: Path, where: 
 
 
 def _probe(name: str, program: str, cwd: Path, env: Mapping[str, str], where: str) -> None:
-    """A bare program is looked up on the servers' PATH (`build/tools/bin` first) and must answer
-    `--version` with that environment, the way `hostinstall.runs` asks but with the servers' PATH reaching
-    the tool too (npm is a `#!/usr/bin/env node` script). A path (`./run.sh`) is the product's own file,
-    resolved against the server's cwd: it must exist and be executable, and it is NOT run with `--version`,
-    because a product's start script has no such contract and would start the server instead."""
+    """A bare program must be on the servers' PATH (`build/tools/bin` first). Only the programs in
+    `PROVIDED_BY` are also asked `--version`, because only their contract is known: `sh --version` is rc 2
+    on dash and `go` has no such flag, so asking any program would refuse working ones. The probed ones run
+    with the servers' environment, which `hostinstall.runs` does not hand its child (npm is a
+    `#!/usr/bin/env node` script). A path (`./run.sh`) is the product's own file, resolved against the
+    server's cwd: it must be an executable file, and it is not run, since it would start the server."""
     if "/" in program:
         path = cwd / program
         if not (path.is_file() and os.access(path, os.X_OK)):
@@ -479,11 +487,13 @@ def _probe(name: str, program: str, cwd: Path, env: Mapping[str, str], where: st
     if found is None:
         raise TaskRefused(f"{where}: {name}: `{program}` is not on the servers' PATH "
                           f"({tools.BIN_DIR} first){_hint(program)}")
+    if program not in PROVIDED_BY:
+        return
     result = run([found, "--version"], timeout=PROBE_TIMEOUT_S, cwd=str(cwd), env=dict(env), inherit=False)
     if result.timed_out:
         # Not "missing": the tool is there and could not be asked, and installing over it would not help.
         raise TaskRefused(f"{where}: {name}: `{found} --version` gave no answer within {PROBE_TIMEOUT_S} s, "
-                          f"so whether `{program}` runs could not be asked")
+                          f"so whether `{program}` runs could not be asked; check `{found} --version` by hand")
     if not result.ok:
         raise TaskRefused(f"{where}: {name}: `{program}` was found at {found}, and `{program} --version` "
                           f"exited with rc {result.rc}, so it does not run{_hint(program)}")

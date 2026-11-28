@@ -484,7 +484,8 @@ def test_a_program_that_hangs_on_version_is_could_not_ask_not_missing(tmp_path: 
     with pytest.raises(TaskRefused) as refused:
         devservers.dev_servers(ctx, {"web": {"argv": ["uv", "run", "app"]}})
     message = str(refused.value)
-    assert "no answer" in message and "missing" not in message and "support install" not in message
+    assert "no answer" in message and "could not be asked" in message and "by hand" in message
+    assert "support install" not in message
 
 
 def test_the_probe_finds_build_tools_bin_first_and_runs_the_tool_with_it_on_path(
@@ -716,3 +717,71 @@ def test_the_with_block_binds_to_the_body_through_the_assembled_cli(tmp_path: Pa
     assert result.exit_code == 6, result.output
     assert "[web] up" in result.output
     assert freed == [8765]
+
+
+def test_an_unprobed_program_only_has_to_resolve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                 capfd: pytest.CaptureFixture[str]) -> None:
+    # `sh --version` is rc 2 on dash ("Illegal option"), `go --version` is not a flag either: a program
+    # outside PROVIDED_BY has no known `--version` contract, so only its presence on the PATH is checked.
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    _tool(tmp_path / "build" / "tools" / "bin", "sh", '[ "$1" = --version ] && exit 2\necho shell-ran; exit 4')
+    _no_ports_freed(monkeypatch)
+    assert devservers.dev_servers(ctx, {"web": {"argv": ["sh", "-c", "exit 0"]}}) == 4
+    assert "[web] shell-ran" in capfd.readouterr().out
+
+
+def test_the_real_sh_passes_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _no_ports_freed(monkeypatch)
+    assert devservers.dev_servers(ctx, {"web": {"argv": ["sh", "-c", "exit 0"]}}) == 1  # ended on its own
+
+
+def test_a_missing_unprobed_program_is_still_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused, match=r"web: `nosuchtool` is not on the servers' PATH"):
+        devservers.dev_servers(ctx, {"web": {"argv": ["nosuchtool"]}})
+
+
+def _assembled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, started: Path):
+    import typer
+
+    from simplon import cli
+
+    manifest = _CLI_MANIFEST.replace("PYTHON", sys.executable).replace(
+        "print('up'); raise SystemExit(6)", f"open({str(started)!r}, 'w')")
+    _product(tmp_path, monkeypatch, manifest)
+    app = typer.Typer(add_completion=False, no_args_is_help=True, help="democtl root")
+    cli.assemble(app, context.current().manifest(), product="democtl")
+    return app
+
+
+def _interrupt(*_args: object, **_kw: object) -> list[int]:
+    raise KeyboardInterrupt
+
+
+def test_ctrl_c_during_ports_free_is_130_and_starts_nothing(tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    started = tmp_path / "started"
+    app = _assembled(tmp_path, monkeypatch, started)
+    monkeypatch.setattr(devservers.ports, "free", _interrupt)
+    result = CliRunner().invoke(app, ["deploy", "dev"])
+    assert result.exit_code == 130, result.output
+    assert "Ctrl-C before the servers started; nothing was started (rc 130)" in result.output
+    assert not started.exists()
+
+
+def test_ctrl_c_during_a_probe_is_130_and_starts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    started = tmp_path / "started"
+    app = _assembled(tmp_path, monkeypatch, started)
+    freed = _no_ports_freed(monkeypatch)
+    with monkeypatch.context() as m:
+        m.setattr(devservers, "_probe", _interrupt)
+        result = CliRunner().invoke(app, ["deploy", "dev"])
+    assert result.exit_code == 130, result.output
+    assert "Ctrl-C before the servers started" in result.output
+    assert not started.exists() and freed == []
