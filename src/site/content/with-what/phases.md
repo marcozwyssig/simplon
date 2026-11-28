@@ -469,9 +469,11 @@ deploy:
   and `npx`, with the way out: declare the toolchain and run `support install`); every `prepare` runs in
   manifest order, and a non-zero rc stops the run before anything starts; every declared port is freed;
   then the servers start, each in its own process group, with `build/tools/bin` first on its PATH.
-- **One group:** the first server to end, or Ctrl-C, ends the others (SIGTERM to the whole process group,
-  then SIGKILL), so a reloader's child does not keep the port. The rc is the ending server's (1 if it
-  ended with 0), 130 on Ctrl-C, and the last line names who ended the run and how.
+- **One group:** the first server to end, or a signal to the run, ends the others (SIGTERM to the whole
+  process group, then SIGKILL), so a reloader's child does not keep the port. The rc is the ending
+  server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
+  Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, so closing the terminal ends the servers too. The last line
+  names who ended the run and how.
 
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the

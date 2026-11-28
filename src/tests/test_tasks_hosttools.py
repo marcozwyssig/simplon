@@ -841,3 +841,35 @@ def test_on_the_container_route_uv_and_node_are_skipped_and_say_so(monkeypatch, 
     route = hostinstall.CONTAINER_ROUTE_SKIP
     assert f"uv skipped: {route}" in said
     assert f"node skipped: {route}" in said
+
+
+def test_a_node_version_that_is_not_a_release_fails_install_naming_it(host_tools, tmp_path, capsys):
+    # arrange
+    order, _, versions = host_tools
+    _declare_node(tmp_path, ["uv", "node"], {"version": "26"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 1
+    assert order == ["oras", "uv"] and versions == []
+    said = capsys.readouterr()
+    assert "is not a release of the form x.y.z" in said.out + said.err
+
+
+def test_a_broken_toolchains_list_is_not_followed_by_a_node_error_it_caused(host_tools, tmp_path, capsys):
+    # arrange: `toolchains:` refused (unknown name), so `node:` would otherwise read as "not in toolchains:"
+    order, _, versions = host_tools
+    _declare_node(tmp_path, ["nod"], {"version": "26.13.0"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert: one error, the list's own
+    assert rc == 1
+    assert versions == []
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert "is not a toolchain the kernel supports" in said
+    assert "not in `toolchains:`" not in said

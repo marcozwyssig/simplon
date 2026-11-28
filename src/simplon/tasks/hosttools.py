@@ -20,8 +20,9 @@ from simplon.adapters import brew, gh, hostinstall, nodetool, oras, uvtool
 from simplon.manifest import context
 from simplon.tasks import claudeplugins, firneditor, profiles
 
-# Every gate this command drives, in the order a fresh machine wants them. One entry today; the point
-# of the list is that the next tool is a row rather than a rewrite. The gate is wrapped in a lambda
+# The gates that need no declaration and raise rather than return an Outcome: only oras. The declared host
+# toolchains (brew, gh, uv, node) run through `_host_gate` in `install`, in the order a fresh machine wants
+# them. The gate is wrapped in a lambda
 # rather than referenced directly, so the attribute is resolved when the command RUNS - a table of bound
 # functions is a table a test cannot substitute and an operator cannot see through.
 _GATES = (("oras", lambda: oras.ensure_oras(), oras.OrasError),)
@@ -129,7 +130,9 @@ def install(firn_runtime: str = "") -> int:
     if extensions is None:
         failed.append("gh extensions")
         extensions = ()
-    node_version, node_readable = _node_version(declared)
+    # With `toolchains:` unreadable, a `node:` section would be refused as "not in toolchains:", a second
+    # error that only follows from the first: the node read is skipped, and node is not asked below.
+    node_version, node_readable = _node_version(declared) if "toolchains" not in failed else (None, True)
     if not node_readable:
         failed.append("node")
     if hostinstall.rc(_host_gate("brew", declared, lambda: brew.ensure(container=container))):
@@ -148,12 +151,13 @@ def install(firn_runtime: str = "") -> int:
         failed.append("gh extensions")
     if hostinstall.rc(_host_gate("uv", declared, lambda: uvtool.ensure(container=container))):
         failed.append("uv")
-    if node_version is None and "node" in declared:
+    if node_version is not None:
+        version = node_version
+        if hostinstall.rc(_host_gate("node", declared, lambda: nodetool.ensure(version, container=container))):
+            failed.append("node")
+    elif "node" in declared:
         # The section is broken (said above and already failed): there is no version to install.
         log.info("node skipped: `node:` could not be read, so there is no version to install")
-    elif hostinstall.rc(_host_gate("node", declared,
-                                   lambda: nodetool.ensure(node_version or "", container=container))):
-        failed.append("node")
     if not _claude_plugins(container):
         failed.append("claude")
     if not firneditor.editor(container, firn_runtime, declared):
