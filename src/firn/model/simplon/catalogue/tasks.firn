@@ -1083,6 +1083,22 @@ deploy_down typeOf simplon.pipeline.CatalogueTask {
     help = "which installed version to remove (a client install; a server takes none)"
   }
 }
+// si#921: a product's dev servers, run from the source tree on this host as one group. `servers` is a
+// mapping name -> server (argv, cwd, port, env, prepare), bound with `with:`; the body parses it at run time
+// (`simplon.tasks.devservers.parse_servers`), as `toolchain:run` reads its `mounts:` and `caches:`.
+// `unattended = false`, the second one: nothing here asks a person a question, but the run never reaches a
+// verdict on its own - it serves until somebody presses Ctrl-C, and a server that stops by itself is rc 1.
+// A pipeline that ran it would hang, and a hang is neither green nor red.
+deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:dev-servers"
+  body = "simplon.tasks.devservers:dev_servers"
+  help = "Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all."
+  unattended = false
+  params p_servers typeOf simplon.pipeline.TaskParam {
+    key = "servers"
+    help = "the servers, name -> {argv, cwd, port, env, prepare}; bind them with `with:`"
+  }
+}
 release_artifact typeOf simplon.pipeline.CatalogueTask {
   key = "release:artifact"
   body = "simplon.tasks.artifact:publish"

@@ -209,6 +209,12 @@ READS_INLINE = {
     "tasks.fetchfile": "`fetch(name)` reads its `artifacts:` entry inline, the same shape as tasks.artifact, and "
                        "hands `declared` the SECTION; the version it reads is in the product tree (si#343)",
     "tasks.env": "`environments()` reads the document inline to answer a listing",
+    "tasks.devservers": "`_refuse_unless_local` fetches the document only to hand `environments.Provider` "
+                        "the matrix's own backends (si#921). Its one refusal - the active environment is "
+                        "not `local` - is decided on the manifest with nothing running, a diagnosis, but it "
+                        "is the front of the `deploy:dev-servers` body, which goes on to probe tools and "
+                        "start processes; the `servers:` block itself is parsed at run time "
+                        "(`parse_servers`, the shape of `toolchain`'s `_mounts`)",
     "tasks.carrier": "reads `environments:` and `carriers:` through `environments.parse_data` and "
                      "`carrierspec.declared`, both of which the walk already follows, then holds the "
                      "document nowhere. Its own refusals are RUN-time - a missing token, a storage the "

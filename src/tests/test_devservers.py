@@ -3,6 +3,7 @@ naming the server and the key before anything starts) and the supervisor that ru
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -10,9 +11,13 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from simplon.adapters import ports as ports_mod
+from simplon.manifest import context
+from simplon.manifest.context import TaskRefused
 from simplon.tasks import devservers
 from simplon.tasks.devservers import Ending, Server, run_group
 
@@ -341,3 +346,373 @@ def test_a_signal_ends_all_with_128_plus_n(tmp_path: Path, sig: int, rc: int, wh
     assert f"ENDING None {rc} {why}" in out
     assert f"dev servers stopped: {why} (rc {rc})" in out  # the last line, from simplon.kernel.log
     assert all(_gone(pid) for pid in pids)
+
+
+# --- the task body: deploy:dev-servers -------------------------------------------------------------------
+
+
+COMMAND = "democtl deploy dev"
+
+
+def _product(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str = "") -> SimpleNamespace:
+    """A product rooted at `tmp_path` with `manifest` as its whole manifest, registered for this test only,
+    and the stand-in context a body is handed: `command_path` is all it asks of one."""
+    (tmp_path / "democtl.yaml").write_text(manifest or "product: democtl\n")
+    monkeypatch.setattr(context, "_current",
+                        context.ProductContext("democtl", tmp_path, tmp_path / "democtl.yaml"))
+    monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
+    monkeypatch.delenv(context.ENVIRONMENT_ENV, raising=False)
+    return SimpleNamespace(command_path=COMMAND)
+
+
+def _code(code: str) -> list[str]:
+    return [sys.executable, "-c", textwrap.dedent(code)]
+
+
+def _no_ports_freed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    freed: list[int] = []
+    monkeypatch.setattr(devservers.ports, "free", lambda port: freed.append(port) or [])
+    return freed
+
+
+def test_container_route_refuses_naming_the_venv_route(tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    monkeypatch.setenv("DELIVERY_ROUTE", "inside")
+    with pytest.raises(TaskRefused, match=r"^democtl deploy dev: .*container.*DELIVERY_ROUTE=venv"):
+        devservers.dev_servers(ctx, {"web": {"argv": _code("pass")}})
+
+
+def test_no_servers_bound_is_refused_naming_the_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused, match=r"no `servers:`.*with:"):
+        devservers.dev_servers(ctx, None)
+
+
+def test_a_malformed_block_is_refused_by_the_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused, match=r"^democtl deploy dev: web: `port`"):
+        devservers.dev_servers(ctx, {"web": {"argv": ["x"], "port": "eighty"}})
+
+
+_MATRIX = """\
+product: democtl
+cd:
+  default: dev
+  environments:
+    dev: { backend: local }
+    prod: { backend: portainer }
+"""
+
+
+def test_a_non_local_environment_refuses_naming_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch, _MATRIX)
+    monkeypatch.setenv(context.ENVIRONMENT_ENV, "prod")
+    with pytest.raises(TaskRefused) as refused:
+        devservers.dev_servers(ctx, {"web": {"argv": _code("pass")}})
+    message = str(refused.value)
+    assert "'prod'" in message and "portainer" in message
+    assert "`democtl dev deploy dev`" in message  # the command for the local one
+
+
+def test_the_local_environment_of_a_matrix_passes_the_check(tmp_path: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch, _MATRIX)
+    monkeypatch.setenv(context.ENVIRONMENT_ENV, "dev")
+    _no_ports_freed(monkeypatch)
+    assert devservers.dev_servers(ctx, {"web": {"argv": _code("raise SystemExit(4)")}}) == 4
+
+
+def _empty_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+
+def test_a_missing_program_names_server_program_and_toolchain(tmp_path: Path,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused) as refused:
+        devservers.dev_servers(ctx, {"frontend": {"argv": ["npm", "run", "dev"]}})
+    message = str(refused.value)
+    assert "frontend" in message and "`npm`" in message
+    assert "declare `node` in `toolchains:`" in message and "support install" in message
+
+
+def test_a_missing_prepare_program_is_named_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused, match=r"web: .*`uv`.*declare `uv` in `toolchains:`"):
+        devservers.dev_servers(ctx, {"web": {"argv": _code("pass"), "prepare": ["uv", "sync"]}})
+
+
+def test_an_unknown_missing_program_names_no_toolchain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused) as refused:
+        devservers.dev_servers(ctx, {"web": {"argv": ["no-such-tool-si921"]}})
+    message = str(refused.value)
+    assert "web" in message and "`no-such-tool-si921`" in message
+    assert "toolchains:" not in message and "support install" not in message
+
+
+def _tool(directory: Path, name: str, script: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    tool = directory / name
+    tool.write_text(f"#!/bin/sh\n{script}\n")
+    tool.chmod(0o755)
+    return tool
+
+
+def test_a_program_that_does_not_answer_version_is_refused(tmp_path: Path,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    # Presence is not capability: found on the PATH, `--version` exits 3.
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    _tool(tmp_path / "build" / "tools" / "bin", "uv", "exit 3")
+    with pytest.raises(TaskRefused, match=r"web: `uv`.*--version"):
+        devservers.dev_servers(ctx, {"web": {"argv": ["uv", "run", "app"]}})
+
+
+def test_a_program_that_hangs_on_version_is_could_not_ask_not_missing(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    _tool(tmp_path / "build" / "tools" / "bin", "uv", f"exec {sys.executable} -c 'import time; time.sleep(30)'")
+    monkeypatch.setattr(devservers, "PROBE_TIMEOUT_S", 0.5)
+    with pytest.raises(TaskRefused) as refused:
+        devservers.dev_servers(ctx, {"web": {"argv": ["uv", "run", "app"]}})
+    message = str(refused.value)
+    assert "no answer" in message and "missing" not in message and "support install" not in message
+
+
+def test_the_probe_finds_build_tools_bin_first_and_runs_the_tool_with_it_on_path(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    # npm is a `#!/usr/bin/env node` script: its `--version` works only with node on ITS PATH as well.
+    ctx = _product(tmp_path, monkeypatch)
+    _empty_path(tmp_path, monkeypatch)
+    bin_dir = tmp_path / "build" / "tools" / "bin"
+    _tool(bin_dir, "node", "echo v26")
+    _tool(bin_dir, "npm", 'node --version >/dev/null || exit 9\n[ "$1" = --version ] && exit 0\necho served')
+    _no_ports_freed(monkeypatch)
+    assert devservers.dev_servers(ctx, {"web": {"argv": ["npm", "run", "dev"]}}) == 1
+    assert "[web] served" in capfd.readouterr().out
+
+
+def test_a_relative_program_resolves_against_the_server_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                           capfd: pytest.CaptureFixture[str]) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _tool(tmp_path / "app", "run.sh", "echo from-run; exit 5")
+    _no_ports_freed(monkeypatch)
+    assert devservers.dev_servers(ctx, {"web": {"argv": ["./run.sh"], "cwd": "app"}}) == 5
+    assert "[web] from-run" in capfd.readouterr().out
+
+
+def test_a_missing_relative_program_is_refused_naming_where_it_looked(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    (tmp_path / "app").mkdir()
+    with pytest.raises(TaskRefused, match=r"web: `\./run\.sh`.*app/run\.sh"):
+        devservers.dev_servers(ctx, {"web": {"argv": ["./run.sh"], "cwd": "app"}})
+
+
+def test_a_missing_cwd_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    with pytest.raises(TaskRefused, match=r"web: `cwd` frontend .*does not exist"):
+        devservers.dev_servers(ctx, {"web": {"argv": _code("pass"), "cwd": "frontend"}})
+
+
+def test_prepare_runs_before_any_server_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                capfd: pytest.CaptureFixture[str]) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    log_file = tmp_path / "order"
+    (tmp_path / "back").mkdir()
+
+    def note(word: str) -> str:
+        return f"import os; open({str(log_file)!r}, 'a').write({word!r} + ' ' + os.getcwd() + '\\n'); print('hi')"
+
+    _no_ports_freed(monkeypatch)
+    rc = devservers.dev_servers(ctx, {
+        "back": {"argv": _code(note("back-server") + "; import time; time.sleep(0.3)"),
+                 "prepare": _code(note("back-prepare")), "cwd": "back", "env": {"WHO": "b"}},
+        "front": {"argv": _code(note("front-server") + "; import time; time.sleep(30)"),
+                  "prepare": _code(note("front-prepare") + "; import os; assert os.environ['FRONT'] == 'f'"),
+                  "env": {"FRONT": "f"}},
+    })
+    lines = log_file.read_text().splitlines()
+    assert [line.split()[0] for line in lines[:2]] == ["back-prepare", "front-prepare"]
+    assert sorted(line.split()[0] for line in lines[2:]) == ["back-server", "front-server"]
+    assert lines[0].split()[1] == str(tmp_path / "back")  # the prepare runs in its server's cwd
+    assert rc == 1  # back ended on its own with rc 0
+    out = capfd.readouterr().out
+    assert "[back prepare] hi" in out and "[front prepare] hi" in out
+
+
+def test_a_failing_prepare_starts_nothing_and_names_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                      capfd: pytest.CaptureFixture[str]) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    started = tmp_path / "started"
+    freed = _no_ports_freed(monkeypatch)
+    rc = devservers.dev_servers(ctx, {
+        "back": {"argv": _code(f"open({str(started)!r}, 'w')"), "prepare": _code("raise SystemExit(7)"),
+                 "port": 8000},
+        "front": {"argv": _code(f"open({str(started)!r}, 'w')"), "prepare": _code(f"open({str(started)!r}, 'w')")},
+    })
+    assert rc == 7
+    assert not started.exists()  # neither server, nor the second prepare
+    assert freed == []
+    err = capfd.readouterr().err.strip().splitlines()
+    assert "back" in err[-1] and "prepare" in err[-1] and "rc 7" in err[-1] and "nothing was started" in err[-1]
+
+
+_PREPARE_DRIVER = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from simplon.manifest import context
+from simplon.tasks import devservers
+tmp = Path(sys.argv[1])
+(tmp / "democtl.yaml").write_text("product: democtl\\n")
+context.set_current(context.ProductContext("democtl", tmp, tmp / "democtl.yaml"))
+devservers.ports.free = lambda port: (open(tmp / "freed", "w"), [])[1]
+prep = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+rc = devservers.dev_servers(SimpleNamespace(command_path="democtl deploy dev"), {
+    "web": {"argv": [sys.executable, "-c", "open(sys.argv[1], 'w')", str(tmp / "started")],
+            "prepare": [sys.executable, "-c", prep, str(tmp / "prepare.pid")], "port": 8000},
+})
+print("RC", rc, flush=True)
+sys.exit(rc)
+"""
+
+
+def test_sigint_during_prepare_starts_nothing_rc_130(tmp_path: Path) -> None:
+    # Review Focus 1: Ctrl-C while `npm ci` runs. Driven in a child Python, as the signal tests above.
+    driver = tmp_path / "driver.py"
+    driver.write_text(_PREPARE_DRIVER)
+    src = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": f"{src}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
+    env.pop("DELIVERY_ROUTE", None)
+    proc = subprocess.Popen([sys.executable, str(driver), str(tmp_path)], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        pid = int(_wait_for(tmp_path / "prepare.pid"))
+        proc.send_signal(signal.SIGINT)
+        out, err = proc.communicate(timeout=8)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert proc.returncode == 130, (out, err)
+    assert "RC 130" in out
+    assert _gone(pid)
+    assert not (tmp_path / "started").exists() and not (tmp_path / "freed").exists()
+    assert "Ctrl-C" in out + err and "nothing was started" in out + err
+
+
+def test_ports_are_freed_before_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    started = tmp_path / "started"
+    order: list[str] = []
+    monkeypatch.setattr(devservers.ports, "free",
+                        lambda port: order.append(f"free {port} started={started.exists()}") or [])
+    rc = devservers.dev_servers(ctx, {
+        "backend": {"argv": _code(f"open({str(started)!r}, 'w')"), "port": 8000,
+                    "prepare": _code(f"open({str(tmp_path / 'prepared')!r}, 'w')")},
+        "worker": {"argv": _code("import time; time.sleep(30)")},
+        "frontend": {"argv": _code("import time; time.sleep(30)"), "port": 3000},
+    })
+    assert order == ["free 8000 started=False", "free 3000 started=False"]
+    assert (tmp_path / "prepared").exists() and started.exists()
+    assert rc == 1
+
+
+def test_a_held_port_ends_the_group_with_the_bind_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                       capfd: pytest.CaptureFixture[str]) -> None:
+    # Review Focus 5: a port held by a process this user may not signal. The test process holds it and
+    # stands in for that process: `ports.free` really runs (lsof sees the holder) and its signal is refused.
+    ctx = _product(tmp_path, monkeypatch)
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    held.listen()
+    port = held.getsockname()[1]
+    real_kill = os.kill
+    signalled: list[int] = []
+
+    def kill(pid: int, sig: int) -> None:
+        if pid == os.getpid():
+            signalled.append(sig)
+            raise PermissionError(1, "Operation not permitted")
+        real_kill(pid, sig)
+
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(ports_mod.os, "kill", kill)
+            rc = devservers.dev_servers(ctx, {
+                "web": {"argv": _code(f"import socket; socket.socket().bind(('127.0.0.1', {port}))"),
+                        "port": port},
+                "other": {"argv": _code("import time; time.sleep(30)")},
+            })
+    finally:
+        held.close()
+    captured = capfd.readouterr()
+    # With lsof, `ports.free` saw the holder and its SIGTERM was refused; without it, free is a no-op.
+    assert signal.SIGTERM in signalled if shutil.which("lsof") else not signalled
+    assert rc == 1
+    assert "[web] " in captured.out and "Address already in use" in captured.out
+    last = captured.err.strip().splitlines()[-1]
+    assert "web exited with rc 1" in last and "other was ended" in last
+
+
+def test_the_last_line_names_who_ended_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                              capfd: pytest.CaptureFixture[str]) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _no_ports_freed(monkeypatch)
+    rc = devservers.dev_servers(ctx, {
+        "backend": {"argv": _code("import time; time.sleep(30)")},
+        "frontend": {"argv": _code("import time; time.sleep(0.2); raise SystemExit(3)")},
+    })
+    assert rc == 3
+    last = capfd.readouterr().err.strip().splitlines()[-1]
+    assert "dev servers stopped: frontend exited with rc 3, so backend was ended (rc 3)" in last
+
+
+def test_provided_by_is_the_hint_table() -> None:
+    assert devservers.PROVIDED_BY == {"uv": "uv", "node": "node", "npm": "node", "npx": "node"}
+
+
+_CLI_MANIFEST = """\
+product: democtl
+cd:
+  default: dev
+  environments:
+    dev: { backend: local, description: "Local." }
+  deploy:
+    commands:
+      dev:
+        task: "deploy:dev-servers"
+        with:
+          servers:
+            web:
+              argv: [PYTHON, "-c", "print('up'); raise SystemExit(6)"]
+              port: 8765
+"""
+
+
+def test_the_with_block_binds_to_the_body_through_the_assembled_cli(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    # The seam a unit test over the body cannot see: `with: { servers: ... }` -> the catalogue task -> the
+    # body's `servers` parameter, through `ProductContext.manifest()` and `cli.assemble`.
+    import typer
+    from typer.testing import CliRunner
+
+    from simplon import cli
+
+    _product(tmp_path, monkeypatch, _CLI_MANIFEST.replace("PYTHON", sys.executable))
+    freed = _no_ports_freed(monkeypatch)
+    app = typer.Typer(add_completion=False, no_args_is_help=True, help="democtl root")
+    cli.assemble(app, context.current().manifest(), product="democtl")
+    result = CliRunner().invoke(app, ["deploy", "dev"])
+    assert result.exit_code == 6, result.output
+    assert "[web] up" in result.output
+    assert freed == [8765]

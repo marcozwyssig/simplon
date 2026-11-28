@@ -1,8 +1,8 @@
-"""The `servers:` block of `deploy:dev-servers` (si#921): a product's dev servers, parsed.
+"""`deploy:dev-servers` (si#921): a product's dev servers, parsed, supervised as one group, and the task body.
 
-PURE, like `toolchain`'s `_mounts` and `_caches`: it reads a value and either returns the servers or raises
-`ValueError` naming the server and the key. The caller turns the error into the refusal. Nothing here starts
-a process.
+`parse_servers` is PURE, like `toolchain`'s `_mounts` and `_caches`: it reads a value and either returns the
+servers or raises `ValueError` naming the server and the key. The body turns the error into the refusal.
+The parser starts no process.
 
 THE FORMS, each the one `toolchain:run` already accepts, none invented:
 - `env:` is a mapping NAME -> value, `str()` of the value (`toolchain._env`). The names passed through from
@@ -16,6 +16,10 @@ spawns), its stdout and stderr merged and line-prefixed `[<name>] ` onto `sys.st
 when the first server ends or on SIGINT/SIGTERM/SIGHUP. Every group then gets SIGTERM, SIGKILL after the grace
 period, and the run waits until each GROUP is empty, not only its leader: a reloader's worker that outlives
 the server is still holding the port.
+
+`dev_servers` is the task body. Its order is the refusal order: the container route, a non-local environment,
+a program that does not run, then every `prepare` (under the same supervisor, as a one-member group), then
+`ports.free` for every declared port, then the group. Each refusal is a `TaskRefused` naming the command.
 """
 from __future__ import annotations
 
@@ -23,16 +27,24 @@ import os
 import posixpath
 import re
 import selectors
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
 
+import typer
+
+from simplon.adapters import hostinstall, ports, tools
 from simplon.kernel import log
+from simplon.kernel.run import run
+from simplon.manifest import context, environments
+from simplon.manifest.context import TaskRefused
 
 #: A POSIX variable name, the form `launcherenv` accepts for `pass:`.
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -210,6 +222,20 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
     previous ones on the way out, also when starting a server raises. Whatever was started is ended before
     this returns or raises.
     """
+    ending, ended, _ = _supervise(servers, root, path_prefix, grace_s)
+    if ending.server is None:
+        log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
+    else:
+        others = f", so {_names(ended)} {'was' if len(ended) == 1 else 'were'} ended" if ended else ""
+        log.error(f"dev servers stopped: {ending.why}{others} (rc {ending.rc})")
+    return ending
+
+
+def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
+               grace_s: float) -> tuple[Ending, list[str], int | None]:
+    """`run_group` without its last line, so a `prepare` runs under the same supervisor as a one-member
+    group: how the run ended, the other servers it ended, and the ending process's own return code (None
+    when a signal ended the run), which tells a prepare's success (0) from a server's "ended on its own"."""
     caught: list[int] = []
 
     def on_signal(signum: int, _frame: FrameType | None) -> None:
@@ -220,6 +246,7 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
         signal.signal(sig, on_signal)
     running: list[_Running] = []
     ended: list[str] = []
+    returncode: int | None = None
     selector = selectors.DefaultSelector()
     try:
         for server in servers:
@@ -241,7 +268,7 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
             _pump(selector, _TICK_S)
             for entry in running:
                 if entry.proc.poll() is not None:
-                    ending = _ended_by(entry)
+                    ending, returncode = _ended_by(entry), entry.proc.returncode
                     break
         # Named now, before the groups are ended: the servers the last line can truthfully say it ended.
         ended = [entry.server.name for entry in running
@@ -253,12 +280,7 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
             selector.close()
             for sig, handler in previous.items():
                 signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
-    if ending.server is None:
-        log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
-    else:
-        others = f", so {_names(ended)} {'was' if len(ended) == 1 else 'were'} ended" if ended else ""
-        log.error(f"dev servers stopped: {ending.why}{others} (rc {ending.rc})")
-    return ending
+    return ending, ended, returncode
 
 
 def _names(names: Sequence[str]) -> str:
@@ -359,3 +381,136 @@ def _wait_empty(alive: Sequence[_Running], selector: selectors.BaseSelector,
         _pump(selector, _TICK_S)
         left = [entry for entry in left if entry.group_alive()]
     return left
+
+
+# --- the task body ---------------------------------------------------------------------------------------
+
+#: The toolchain that provides a program, for the refusal's hint. A run-time message, not a load-time rule
+#: tying `argv[0]` to a toolchain (spec 4.2): a program this table does not know is refused without a hint.
+PROVIDED_BY = {"uv": "uv", "node": "node", "npm": "node", "npx": "node"}
+
+#: The limit on a program's `--version`: `support install`'s, so the two probes cannot disagree.
+PROBE_TIMEOUT_S: float = hostinstall.VERSION_TIMEOUT_S
+
+
+def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
+    """Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all.
+
+    `ctx` is here for the command's name in every refusal, and for nothing else (`command_path`, as
+    `toolchain.run_toolchain` asks of it, so a gate's stand-in context serves too). Must run on the main
+    thread: the prepares and the group install their own signal handlers.
+    """
+    where = ctx.command_path or "deploy:dev-servers"
+    if servers is None:
+        raise TaskRefused(f"{where}: no `servers:` - bind them with `with: {{ servers: ... }}` on the command")
+    try:
+        parsed = parse_servers(servers, where)
+    except ValueError as exc:
+        raise TaskRefused(str(exc)) from exc
+    if hostinstall.container_route(os.environ):
+        raise TaskRefused(f"{where}: the dev servers run on this host, and this run is in the kernel's "
+                          f"container, which cannot start host processes; run it on the venv route "
+                          f"(DELIVERY_ROUTE=venv)")
+    _refuse_unless_local(where)
+    root = context.current().root
+    path_prefix = tools.bin_dir()
+    _probe_all(parsed, root, path_prefix, where)
+    for server in parsed:
+        if server.prepare:
+            failed = _prepare(server, root, path_prefix)
+            if failed is not None:
+                return failed
+    for server in parsed:
+        if server.port is not None:
+            ports.free(server.port)
+    return run_group(parsed, root, path_prefix).rc
+
+
+def _refuse_unless_local(where: str) -> None:
+    """The servers serve the local tree and the local data (spec 4.4): refuse unless the active environment's
+    backend is `local`, naming it and the command for a local one.
+
+    The active environment is the one `cli.main` selected, read off `context.ENVIRONMENT_ENV` (a kernel leaf
+    cannot read the product's own variable, `deploy._environment` says why), and the matrix is read through
+    `environments.Provider`, so a manifest with no `environments:` section is the single local environment
+    it is everywhere else.
+    """
+    product = context.current()
+    data = product.manifest_data()
+    provider = environments.Provider(context.ENVIRONMENT_ENV, shim=product.name,
+                                     valid_backends=environments.declared_backends(data))
+    if provider.is_local():
+        return
+    current = provider.current()
+    registry = provider.registry()
+    local = [name for name, env in registry.environments.items() if env.backend == provider.LOCAL]
+    first, _, rest = where.partition(" ")
+    instead = (f"select a local one env-first: `{first} {local[0]} {rest}`" if local and rest
+               else f"this manifest declares no environment with backend `{provider.LOCAL}`")
+    raise TaskRefused(f"{where}: the active environment '{current.name}' has backend '{current.backend}', and "
+                      f"the dev servers serve the local tree and local data only; {instead}")
+
+
+def _probe_all(servers: Sequence[Server], root: Path, path_prefix: Path, where: str) -> None:
+    """Every server's working directory exists, and every `argv[0]` and `prepare[0]` runs, before anything
+    starts: presence is not capability."""
+    for server in servers:
+        cwd = root / server.cwd
+        if not cwd.is_dir():
+            raise TaskRefused(f"{where}: {server.name}: `cwd` {server.cwd} does not exist under {root}")
+        env = _environment(server, path_prefix)
+        for words in (server.prepare, server.argv):
+            if words:
+                _probe(server.name, words[0], cwd, env, where)
+
+
+def _probe(name: str, program: str, cwd: Path, env: Mapping[str, str], where: str) -> None:
+    """A bare program is looked up on the servers' PATH (`build/tools/bin` first) and must answer
+    `--version` with that environment, the way `hostinstall.runs` asks but with the servers' PATH reaching
+    the tool too (npm is a `#!/usr/bin/env node` script). A path (`./run.sh`) is the product's own file,
+    resolved against the server's cwd: it must exist and be executable, and it is NOT run with `--version`,
+    because a product's start script has no such contract and would start the server instead."""
+    if "/" in program:
+        path = cwd / program
+        if not (path.is_file() and os.access(path, os.X_OK)):
+            raise TaskRefused(f"{where}: {name}: `{program}` is not an executable file at {path}")
+        return
+    found = shutil.which(program, path=env.get("PATH"))
+    if found is None:
+        raise TaskRefused(f"{where}: {name}: `{program}` is not on the servers' PATH "
+                          f"({tools.BIN_DIR} first){_hint(program)}")
+    result = run([found, "--version"], timeout=PROBE_TIMEOUT_S, cwd=str(cwd), env=dict(env), inherit=False)
+    if result.timed_out:
+        # Not "missing": the tool is there and could not be asked, and installing over it would not help.
+        raise TaskRefused(f"{where}: {name}: `{found} --version` gave no answer within {PROBE_TIMEOUT_S} s, "
+                          f"so whether `{program}` runs could not be asked")
+    if not result.ok:
+        raise TaskRefused(f"{where}: {name}: `{program}` was found at {found}, and `{program} --version` "
+                          f"exited with rc {result.rc}, so it does not run{_hint(program)}")
+
+
+def _hint(program: str) -> str:
+    toolchain = PROVIDED_BY.get(program)
+    if toolchain is None:
+        return ""
+    return f"; declare `{toolchain}` in `toolchains:` (if it is not) and run `support install`"
+
+
+def _prepare(server: Server, root: Path, path_prefix: Path) -> int | None:
+    """Run `server.prepare` in the foreground, in the server's cwd and environment, its output prefixed
+    `[<name> prepare] `, under the group's own supervisor as a one-member group: a Ctrl-C ends it and its
+    process group. None when it succeeded; otherwise the task's rc, after the last line saying so."""
+    step = replace(server, name=f"{server.name} prepare", argv=server.prepare, port=None, prepare=())
+    log.info(f"{server.name}: prepare: {shlex.join(server.prepare)}")
+    ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S)
+    if returncode == 0:
+        return None
+    if ending.server is None:
+        log.info(f"dev servers stopped: {ending.why} during {server.name}'s prepare; nothing was started "
+                 f"(rc {ending.rc})")
+        return ending.rc
+    # `ending.why` names the step ("web prepare exited with rc 7"); a prepare that ends with rc 0 never gets
+    # here, so `ending.rc` is its own non-zero rc (128 + n for a signal), never `_ended_by`'s rc-0 rewrite.
+    log.error(f"dev servers stopped: {ending.why} (`{shlex.join(server.prepare)}`); nothing was started "
+              f"(rc {ending.rc})")
+    return ending.rc

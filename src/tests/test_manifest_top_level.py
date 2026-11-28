@@ -121,6 +121,9 @@ MODULES: dict[str, tuple[str, ...]] = {
     # hands the document to `environments.parse_data` and `carrierspec.declared`, the same shape as
     # `tasks.deploy` - it declares no key of its own
     "tasks.carrier": (),
+    # si#921: hands the document to `environments.declared_backends` and `environments.Provider` for the
+    # local-environment check; its `servers:` arrive through `with:`, not as a top-level key
+    "tasks.devservers": (),
     # si#346: fetches the document and hands it, with the validated Manifest, to `manifestmodel.export`
     # - the same shape as tasks.deploy; it declares no key of its own
     # si#522: reads `layout`'s build root through `layout.declared` and hands the document on; no key of its own

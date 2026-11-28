@@ -147,7 +147,7 @@ the number that says whether a rib is filled:
 | `build` | phase, agnostic | 13 |
 | `test` | phase, agnostic | 14 |
 | `release` | phase, agnostic | 14 |
-| `deploy` | phase, env-first | 3 |
+| `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
 | `support` | not a phase | 18 |
 | `vcs` | family | 6 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Seventy-five coordinates: sixty-two carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Seventy-six coordinates: sixty-three carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -414,13 +414,14 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 *Put them into an environment.* Env-first: the environment is the outer token, before the group.
 
-**In the catalogue today: 3 tasks.**
+**In the catalogue today: 4 tasks.**
 
 - `deploy:carrier`
+- `deploy:dev-servers`
 - `deploy:down`
 - `deploy:up`
 
-**And one of the three makes the thing the other two deploy onto** (si#5). `deploy:carrier` reads the
+**And one of them makes the thing `up` and `down` deploy onto** (si#5). `deploy:carrier` reads the
 `carriers:` section an environment points at and builds what it names: the machine on Proxmox, then the
 Portainer on it. Two tools, each in a pinned container, each doing the half it is good at - Pulumi
 describes a goal and keeps state, Ansible describes steps and keeps none.
@@ -433,6 +434,10 @@ verbs, two verdicts. A setup that fails says so, instead of taking a deployment 
 carrier up needs the environment; `support` is environment-less by taxonomy and `deploy` is already
 environment-first. The alternatives on the table were opening `support` to environments, reaching the
 environment through a variable, and a seventh group. None was needed.
+
+**`deploy:dev-servers` deploys nothing anywhere** (si#921). It runs a product's dev servers from the source
+tree on this host as one group, and it sits under `deploy` because it serves an environment: it refuses
+unless the active one's backend is `local`, since the servers serve the local tree and the local data.
 
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the
@@ -829,5 +834,5 @@ to read: the tree, the group lock, and the product data sections each of the tas
 For what this looks like on a real product, the [command reference](../commands/) is simplon's
 own, generated from the assembled application on every build - and worth reading for what is *not* in
 it. There is no `deploy` and no `monitor` in that reference at all, because a group with no command anywhere
-under it does not render, and simplon neither deploys nor watches anything of its own - it OFFERS the two
+under it does not render, and simplon neither deploys nor watches anything of its own - it OFFERS the
 deploy tasks without placing them. The emptiness is visible from the other side there.
