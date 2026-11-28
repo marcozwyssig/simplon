@@ -271,6 +271,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_tracker typeOf simplon.architecture.Module {
     path = "adapters.tracker"
   }
+  module m_adapters_uvtool typeOf simplon.architecture.Module {
+    path = "adapters.uvtool"
+  }
 }
 tasks typeOf simplon.architecture.Component {
   key = "tasks"

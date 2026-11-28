@@ -563,6 +563,7 @@ HOST_TOOLCHAINS: dict[str, str] = {
     "brew": "Homebrew",
     "claude": "Claude Code: the plugin set and CLAUDE.md",
     "gh": "the GitHub CLI",
+    "uv": "uv, the Python package and project manager",
 }
 
 #: The top-level manifest key `support toolchain <name>` writes into, and every reader of "is this

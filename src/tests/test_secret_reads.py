@@ -564,6 +564,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
         "a scoped docker config: the caller's settings with every credential key (`_CREDENTIAL_KEYS`) removed",
     ("simplon.adapters.labhost", "_fix_docker_credstore"): _HOST,
     ("simplon.adapters.oras", "_fetch_release"): _FETCHED,
+    ("simplon.adapters.uvtool", "_install"): _FETCHED,
     ("simplon.cli.bootstrap", "apply_ignore_block"): _GENERATED,
     ("simplon.cli.bootstrap", "write"): _GENERATED,
     ("simplon.cli.bootstrap", "write_launchers"): _GENERATED,
