@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 370 | nothing - the declaration had no working meaning |
+| diagnosis | 373 | nothing - the declaration had no working meaning |
 | expression rule | 55 | something it could otherwise have said |
-| **all load-time refusals** | **425** | |
+| **all load-time refusals** | **428** | |
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -384,7 +384,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **75** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **76** coordinates and its own tree places
 **17** of them; those 17 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 17 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

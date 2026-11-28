@@ -707,3 +707,169 @@ def test_a_workspace_gate_that_refuses_is_reported_failed(firn, tmp_path, monkey
     out = "".join(capsys.readouterr())
     assert rc == 1
     assert "firn workspace: install failed: project folder src/gone" in out, out
+
+
+# --- si#921: the uv and node host toolchains ------------------------------------------------------------------
+
+from simplon.adapters import nodetool, uvtool  # noqa: E402
+
+
+def _declare_node(tmp_path, toolchains, node=None):
+    data = {"product": "sample", "toolchains": list(toolchains)}
+    if node is not None:
+        data["node"] = node
+    (tmp_path / "sample.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+@pytest.fixture
+def host_tools(gates, monkeypatch):
+    """The brew/gh recorders plus recorders for the uv and node gates; node records the version it was asked."""
+    order, answers = gates
+    versions = []
+
+    def uv_ensure(**kw):
+        order.append("uv")
+        return answers.get("uv", Outcome(State.PRESENT))
+
+    def node_ensure(version, **kw):
+        order.append("node")
+        versions.append(version)
+        return answers.get("node", Outcome(State.INSTALLED))
+    monkeypatch.setattr(uvtool, "ensure", uv_ensure)
+    monkeypatch.setattr(nodetool, "ensure", node_ensure)
+    return order, answers, versions
+
+
+def test_undeclared_uv_and_node_are_not_asked_and_say_nothing(host_tools, tmp_path, capsys):
+    # arrange
+    order, _, _ = host_tools
+    _declare(tmp_path, "gh")
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 0
+    assert "uv" not in order and "node" not in order
+    out = capsys.readouterr()
+    assert "uv" not in out.out + out.err and "node" not in out.out + out.err
+
+
+def test_declared_uv_and_node_are_one_line_each_after_gh(host_tools, tmp_path, capsys):
+    # arrange
+    order, _, versions = host_tools
+    _declare_node(tmp_path, ["gh", "uv", "node"], {"version": "26.13.0"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert: after gh, at the version the manifest declares, each reported in its own line
+    assert rc == 0
+    assert order == ["oras", "gh", "uv", "node"]
+    assert versions == ["26.13.0"]
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert said.count("uv is present") == 1
+    assert said.count("node installed") == 1
+
+
+def test_a_broken_node_section_fails_install_naming_it_and_every_other_gate_runs(host_tools, tmp_path, capsys):
+    # arrange: node declared, no version
+    order, _, versions = host_tools
+    _declare_node(tmp_path, ["brew", "gh", "uv", "node"])
+
+    # act
+    rc = hosttools.install()
+
+    # assert: the section is named, node is not asked, and every other gate still ran
+    assert rc == 1
+    assert order == ["brew", "oras", "gh", "uv"]
+    assert versions == []
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert "there is no `node: { version:" in said
+    assert "node skipped" in said
+
+
+def test_a_node_section_without_the_toolchain_fails_install_and_the_others_still_run(host_tools, tmp_path,
+                                                                                      capsys):
+    # arrange
+    order, _, _ = host_tools
+    _declare_node(tmp_path, ["uv"], {"version": "26.13.0"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 1
+    assert order == ["oras", "uv"]
+    said = capsys.readouterr()
+    assert "`node:` is set but `node` is not in `toolchains:`" in said.out + said.err
+
+
+@pytest.mark.parametrize("name", ["uv", "node"])
+def test_a_failed_uv_or_node_gate_fails_install_and_the_later_gates_run(host_tools, tmp_path, name):
+    # arrange
+    order, answers, _ = host_tools
+    answers[name] = Outcome(State.FAILED, "checksum mismatch")
+    _declare_node(tmp_path, ["gh", "uv", "node"], {"version": "26.13.0"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 1
+    assert order == ["oras", "gh", "uv", "node"]
+
+
+def test_on_the_container_route_uv_and_node_are_skipped_and_say_so(monkeypatch, tmp_path, capsys):
+    """The REAL uv and node gates: on the container route they download nothing and say where to go."""
+    # arrange
+    monkeypatch.setenv("DELIVERY_ROUTE", "inside")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(oras, "ensure_oras", lambda: None)
+    _declare_node(tmp_path, ["uv", "node"], {"version": "26.13.0"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert rc == 0, said
+    route = hostinstall.CONTAINER_ROUTE_SKIP
+    assert f"uv skipped: {route}" in said
+    assert f"node skipped: {route}" in said
+
+
+def test_a_node_version_that_is_not_a_release_fails_install_naming_it(host_tools, tmp_path, capsys):
+    # arrange
+    order, _, versions = host_tools
+    _declare_node(tmp_path, ["uv", "node"], {"version": "26"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 1
+    assert order == ["oras", "uv"] and versions == []
+    said = capsys.readouterr()
+    assert "is not a release of the form x.y.z" in said.out + said.err
+
+
+def test_a_broken_toolchains_list_is_not_followed_by_a_node_error_it_caused(host_tools, tmp_path, capsys):
+    # arrange: `toolchains:` refused (unknown name), so `node:` would otherwise read as "not in toolchains:"
+    order, _, versions = host_tools
+    _declare_node(tmp_path, ["nod"], {"version": "26.13.0"})
+
+    # act
+    rc = hosttools.install()
+
+    # assert: one error, the list's own
+    assert rc == 1
+    assert versions == []
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert "is not a toolchain the kernel supports" in said
+    assert "not in `toolchains:`" not in said

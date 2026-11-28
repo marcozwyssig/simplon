@@ -1,0 +1,551 @@
+"""`deploy:dev-servers` (si#921): a product's dev servers, parsed, supervised as one group, and the task body.
+
+`parse_servers` is PURE, like `toolchain`'s `_mounts` and `_caches`: it reads a value and either returns the
+servers or raises `ValueError` naming the server and the key. The body turns the error into the refusal.
+The parser starts no process.
+
+THE FORMS, each the one `toolchain:run` already accepts, none invented:
+- `env:` is a mapping NAME -> value, `str()` of the value (`toolchain._env`). The names passed through from
+  the caller are `env: { pass: [NAME, ...] }` (`launcherenv.of_command`, si#492), by name, in the order
+  written. A `NAME: ~` is refused: `_env` would write the string "None" into the server's environment, and
+  a value that looks passed through and is not is the "nothing to do or failed" defect.
+- `cwd:` is a plain relative path under the product root (`layout._relative`'s rule), default the root.
+
+`run_group` is the supervisor: every server in its own session (so its process group holds everything it
+spawns), its stdout and stderr merged and line-prefixed `[<name>] ` onto `sys.stdout`, and the run ends
+when the first server ends or on SIGINT/SIGTERM/SIGHUP. Every group then gets SIGTERM, SIGKILL after the grace
+period, and the run waits until each GROUP is empty, not only its leader: a reloader's worker that outlives
+the server is still holding the port.
+
+`dev_servers` is the task body. Its order is the refusal order: the container route, a non-local environment,
+a program that is missing (or, for a known toolchain program, does not run), then every `prepare` (under the
+same supervisor, as a one-member group), then `ports.free` for every declared port, then the group. Each
+refusal is a `TaskRefused` naming the command; a Ctrl-C before the group is rc 130, never a refusal's 1.
+"""
+from __future__ import annotations
+
+import errno
+import os
+import posixpath
+import re
+import selectors
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from types import FrameType
+
+import typer
+
+from simplon.adapters import hostinstall, ports, tools
+from simplon.kernel import log
+from simplon.kernel.run import run
+from simplon.manifest import context, environments
+from simplon.manifest.context import TaskRefused
+
+#: A POSIX variable name, the form `launcherenv` accepts for `pass:`.
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+_KEYS = ("argv", "cwd", "port", "env", "prepare")
+
+
+@dataclass(frozen=True)
+class Server:
+    """One dev server. `passed` is the names handed through from the caller's environment, by name."""
+    name: str
+    argv: tuple[str, ...]
+    cwd: str
+    port: int | None
+    env: Mapping[str, str]
+    passed: tuple[str, ...]
+    prepare: tuple[str, ...]
+
+
+def parse_servers(raw: object, where: str) -> tuple[Server, ...]:
+    """The servers in manifest order. `where` is the command as typed (`deploy dev`); every message starts
+    with it, then names the server and the key."""
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{where}: `servers:` must be a mapping of server name to its settings, "
+                         f"got {type(raw).__name__}")
+    if not raw:
+        raise ValueError(f"{where}: `servers:` needs at least one server")
+    out: list[Server] = []
+    ports: dict[int, str] = {}
+    for key, body in raw.items():
+        name = str(key)
+        server = _server(name, body, where)
+        if server.port is not None:
+            if server.port in ports:
+                raise ValueError(f"{where}: {name}: `port` is port {server.port}, which {ports[server.port]} "
+                                 f"already declares - two servers cannot listen on one port")
+            ports[server.port] = name
+        out.append(server)
+    return tuple(out)
+
+
+def _server(name: str, body: object, where: str) -> Server:
+    if not isinstance(body, Mapping):
+        raise ValueError(f"{where}: {name}: must be a mapping with `argv:`, got {type(body).__name__}")
+    for key in body:
+        if str(key) not in _KEYS:
+            raise ValueError(f"{where}: {name}: unknown key `{key}` - a server takes "
+                             f"{', '.join(f'`{k}`' for k in _KEYS)}")
+    argv = _words(body.get("argv"), name, "argv", where, required=True)
+    prepare = _words(body.get("prepare"), name, "prepare", where, required=False)
+    env, passed = _env(body.get("env"), name, where)
+    return Server(name=name, argv=argv, cwd=_cwd(body.get("cwd"), name, where),
+                  port=_port(body.get("port"), name, where), env=env, passed=passed, prepare=prepare)
+
+
+def _words(raw: object, name: str, key: str, where: str, *, required: bool) -> tuple[str, ...]:
+    if raw is None and not required:
+        return ()
+    # `prepare: []` says "nothing to prepare". An empty word AFTER the first is a real argument
+    # (`cmd --opt ""`); only the program itself cannot be empty.
+    if (not isinstance(raw, list) or (required and not raw)
+            or not all(isinstance(word, str) for word in raw) or (raw and not raw[0])):
+        raise ValueError(f"{where}: {name}: `{key}` must be a{'' if required else ' (possibly empty)'} list "
+                         f"of strings starting with the program (one word each, no shell), got {raw!r}")
+    return tuple(raw)
+
+
+def _port(raw: object, name: str, where: str) -> int | None:
+    if raw is None:
+        return None
+    # A bool is an int in Python and `port: true` would read as port 1.
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= 65535:
+        raise ValueError(f"{where}: {name}: `port` must be an integer from 1 to 65535, got {raw!r}")
+    return raw
+
+
+def _cwd(raw: object, name: str, where: str) -> str:
+    if raw is None:
+        return "."
+    path = posixpath.normpath(raw.strip()) if isinstance(raw, str) and raw.strip() else ""
+    if (not path or "\\" in path or posixpath.isabs(path) or path == ".." or path.startswith("../")):
+        raise ValueError(f"{where}: {name}: `cwd` must be a plain relative path under the product root, "
+                         f"got {raw!r}")
+    return path
+
+
+def _env(raw: object, name: str, where: str) -> tuple[dict[str, str], tuple[str, ...]]:
+    if raw is None:
+        return {}, ()
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{where}: {name}: `env` must be a mapping of NAME to value, "
+                         f"got {type(raw).__name__}")
+    env: dict[str, str] = {}
+    passed: list[str] = []
+    for key, value in raw.items():
+        if str(key) == "pass":
+            if not isinstance(value, list):
+                raise ValueError(f"{where}: {name}: `env` `pass` must be a list of variable names, "
+                                 f"got {type(value).__name__}")
+            for var in value:
+                if not isinstance(var, str) or not _NAME.match(var):
+                    raise ValueError(f"{where}: {name}: `env` `pass` names {var!r}, which is not an "
+                                     f"environment variable name")
+                if var not in passed:
+                    passed.append(var)
+        elif value is None:
+            raise ValueError(f"{where}: {name}: `env` {key} has no value. To pass the caller's value "
+                             f"through, list the name under `env: {{ pass: [{key}] }}`")
+        else:
+            env[str(key)] = str(value)
+    both = sorted(set(env) & set(passed))
+    if both:
+        raise ValueError(f"{where}: {name}: `env` names {both[0]} both with a value and under `pass`; "
+                         f"say it once")
+    return env, tuple(passed)
+
+
+#: Seconds a server's group has between SIGTERM and SIGKILL.
+GRACE_S = 5.0
+
+#: Seconds the run waits for a group to empty after SIGKILL before it says so instead of hanging.
+_KILL_WAIT_S = 2.0
+
+#: How long one turn of the loop waits for output before it looks at the processes and the signal flag.
+_TICK_S = 0.05
+
+#: Read size for a server's output pipe.
+_CHUNK = 65536
+
+#: The signals that end the run, and how the last line names them. SIGHUP is here because the servers sit
+#: in their own sessions: a closed terminal hangs up only this process, and the servers would be orphaned
+#: still holding their ports.
+_SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM", signal.SIGHUP: "hangup"}
+
+
+@dataclass(frozen=True)
+class Ending:
+    """Why the run ended. `server` is the server that ended it, None when a signal did; `rc` the task's exit
+    code; `why` a short sentence for the last line."""
+    server: str | None
+    rc: int
+    why: str
+
+
+class _Running:
+    """One started server: its process (whose pid is its process group), and its output pump state."""
+
+    def __init__(self, server: Server, proc: subprocess.Popen[bytes]) -> None:
+        self.server = server
+        self.proc = proc
+        self.pending = b""
+        self.open = True
+
+    def group_alive(self) -> bool:
+        """True while anything in the server's process group exists. The leader is reaped first, because a
+        zombie leader still counts as a member."""
+        self.proc.poll()
+        try:
+            os.killpg(self.proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # A member this user may not signal still exists (Linux) or only zombies are left (macOS).
+            return self.proc.returncode is None
+        return True
+
+
+def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
+              grace_s: float = GRACE_S, where: str = "deploy:dev-servers") -> Ending:
+    """Start every server, pump their output, and end them all as soon as one ends or SIGINT/SIGTERM/SIGHUP
+    arrives. Returns how the run ended; the last line is logged here.
+
+    Must be called on the main thread: it installs SIGINT, SIGTERM and SIGHUP handlers for the run (Ctrl-C
+    and a hangup reach only this process, because every server sits in its own session) and restores the
+    previous ones on the way out, also when starting a server raises. Whatever was started is ended before
+    this returns or raises. A server the system cannot start (a missing `#!` interpreter, a file that is
+    neither a binary nor a script, no execute permission) is a `TaskRefused` starting with `where`.
+    """
+    ending, ended, _ = _supervise(servers, root, path_prefix, grace_s, where)
+    if ending.server is None:
+        log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
+    else:
+        others = f", so {_names(ended)} {'was' if len(ended) == 1 else 'were'} ended" if ended else ""
+        log.error(f"dev servers stopped: {ending.why}{others} (rc {ending.rc})")
+    return ending
+
+
+def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
+               grace_s: float, where: str) -> tuple[Ending, list[str], int | None]:
+    """`run_group` without its last line, so a `prepare` runs under the same supervisor as a one-member
+    group: how the run ended, the other servers it ended, and the ending process's own return code (None
+    when a signal ended the run): a prepare's success is that code being 0, never the `Ending`'s rc, which
+    is 1 for a server that exited with rc 0."""
+    caught: list[int] = []
+
+    def on_signal(signum: int, _frame: FrameType | None) -> None:
+        caught.append(signum)
+
+    previous = {sig: signal.getsignal(sig) for sig in _SIGNAL_WHY}
+    for sig in previous:
+        signal.signal(sig, on_signal)
+    running: list[_Running] = []
+    ended: list[str] = []
+    returncode: int | None = None
+    selector = selectors.DefaultSelector()
+    try:
+        for server in servers:
+            if caught:
+                break
+            env = _environment(server, path_prefix)
+            try:
+                proc = subprocess.Popen(
+                    list(server.argv), cwd=root / server.cwd, env=env,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    start_new_session=True)
+            except OSError as exc:
+                # The probe saw an executable file; exec still failed. Left alone, Python says "No such
+                # file or directory: './serve.sh'" about a file that exists. The `finally` below ends what
+                # already started.
+                raise TaskRefused(_cannot_start(server, root, env, exc, where)) from exc
+            entry = _Running(server, proc)
+            running.append(entry)
+            assert proc.stdout is not None
+            selector.register(proc.stdout, selectors.EVENT_READ, entry)
+        ending: Ending | None = None
+        while ending is None:
+            if caught:
+                ending = Ending(None, 128 + caught[0], _SIGNAL_WHY[signal.Signals(caught[0])])
+                break
+            _pump(selector, _TICK_S)
+            for entry in running:
+                if entry.proc.poll() is not None:
+                    ending, returncode = _ended_by(entry), entry.proc.returncode
+                    break
+        # Named now, before the groups are ended: the servers the last line can truthfully say it ended.
+        ended = [entry.server.name for entry in running
+                 if entry.server.name != ending.server and entry.group_alive()]
+    finally:
+        try:
+            _end_all(running, selector, grace_s)
+        finally:
+            selector.close()
+            for sig, handler in previous.items():
+                signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
+    return ending, ended, returncode
+
+
+def _cannot_start(server: Server, root: Path, env: Mapping[str, str], exc: OSError, where: str) -> str:
+    """The refusal for a program exec refused. ENOENT for a file that exists means the kernel could not
+    find what the file's `#!` line names, and the message says so instead of calling the file missing."""
+    program = server.argv[0]
+    found = (str(root / server.cwd / program) if "/" in program
+             else shutil.which(program, path=env.get("PATH")))
+    why = exc.strerror or str(exc)
+    if exc.errno == errno.ENOENT and found is not None and Path(found).is_file():
+        why += f"; {found} exists, so its `#!` interpreter is missing"
+    elif exc.errno == errno.ENOEXEC:
+        why += "; it is neither a binary nor a script starting with `#!`"
+    return f"{where}: {server.name}: `{program}` could not be started: {why}"
+
+
+def _names(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _environment(server: Server, path_prefix: Path) -> dict[str, str]:
+    """The caller's environment (which already holds the `passed` names), the manifest's fixed `env` over
+    it, then `path_prefix` first on PATH: applied last, so a manifest that sets PATH cannot drop the
+    provisioned tools (spec 4.3)."""
+    env = dict(os.environ)
+    env.update(server.env)
+    path = env.get("PATH", "")
+    env["PATH"] = f"{path_prefix}{os.pathsep}{path}" if path else str(path_prefix)
+    return env
+
+
+def _ended_by(entry: _Running) -> Ending:
+    name, rc = entry.server.name, entry.proc.returncode
+    if rc < 0:
+        return Ending(name, 128 - rc, f"{name} was ended by {signal.Signals(-rc).name}")
+    if rc == 0:
+        return Ending(name, 1, f"{name} exited with rc 0")
+    return Ending(name, rc, f"{name} exited with rc {rc}")
+
+
+def _pump(selector: selectors.BaseSelector, timeout: float) -> None:
+    """Copy whatever output is ready, one `[<name>] ` line at a time. A signal arriving during the wait
+    only shortens it (PEP 475), so the caller's next look at the flag comes within `timeout`."""
+    if not selector.get_map():
+        time.sleep(timeout)
+        return
+    for key, _ in selector.select(timeout):
+        entry: _Running = key.data
+        chunk = os.read(key.fd, _CHUNK)
+        if chunk:
+            *lines, entry.pending = (entry.pending + chunk).split(b"\n")
+            for line in lines:
+                _emit(entry, line)
+        else:
+            _close(entry, selector)
+    sys.stdout.flush()
+
+
+def _emit(entry: _Running, line: bytes) -> None:
+    sys.stdout.write(f"[{entry.server.name}] {line.decode('utf-8', 'replace')}\n")
+
+
+def _close(entry: _Running, selector: selectors.BaseSelector) -> None:
+    """End of a server's output: the partial last line goes out with its prefix, nothing is lost."""
+    if not entry.open:
+        return
+    if entry.pending:
+        _emit(entry, entry.pending)
+        entry.pending = b""
+    entry.open = False
+    assert entry.proc.stdout is not None
+    selector.unregister(entry.proc.stdout)
+    entry.proc.stdout.close()
+
+
+def _signal_group(entry: _Running, sig: signal.Signals) -> None:
+    try:
+        os.killpg(entry.proc.pid, sig)
+    except ProcessLookupError:
+        pass  # the group is already gone: nothing left to end, not an error
+    except PermissionError:
+        if entry.proc.returncode is None:
+            log.warn(f"{entry.server.name}: cannot send {sig.name} to process group {entry.proc.pid}; "
+                     f"part of it may outlive the run")
+
+
+def _end_all(running: Sequence[_Running], selector: selectors.BaseSelector, grace_s: float) -> None:
+    """SIGTERM every group still holding a process, keep pumping output while they shut down, SIGKILL
+    what is left after `grace_s`, then close the pipes. Never waits unbounded: a group that survives
+    SIGKILL is named, not waited on."""
+    alive = [entry for entry in running if entry.group_alive()]
+    for entry in alive:
+        _signal_group(entry, signal.SIGTERM)
+    alive = _wait_empty(alive, selector, grace_s)
+    for entry in alive:
+        _signal_group(entry, signal.SIGKILL)
+    for entry in _wait_empty(alive, selector, _KILL_WAIT_S):
+        log.warn(f"{entry.server.name}: process group {entry.proc.pid} still exists after SIGKILL")
+    # Every writer in the groups is gone; read what they left in the pipes. Bounded, because a process
+    # that left its group (its own setsid) may still hold one open.
+    deadline = time.monotonic() + _TICK_S * 4
+    while selector.get_map() and time.monotonic() < deadline:
+        _pump(selector, _TICK_S)
+    for entry in running:
+        _close(entry, selector)
+
+
+def _wait_empty(alive: Sequence[_Running], selector: selectors.BaseSelector,
+                timeout: float) -> list[_Running]:
+    deadline = time.monotonic() + timeout
+    left = list(alive)
+    while left and time.monotonic() < deadline:
+        _pump(selector, _TICK_S)
+        left = [entry for entry in left if entry.group_alive()]
+    return left
+
+
+# --- the task body ---------------------------------------------------------------------------------------
+
+#: The toolchain that provides a program, for the refusal's hint. A run-time message, not a load-time rule
+#: tying `argv[0]` to a toolchain (spec 4.2): a program this table does not know is refused without a hint.
+PROVIDED_BY = {"uv": "uv", "node": "node", "npm": "node", "npx": "node"}
+
+#: The limit on a program's `--version`: `support install`'s, so the two probes cannot disagree.
+PROBE_TIMEOUT_S: float = hostinstall.VERSION_TIMEOUT_S
+
+
+def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
+    """Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all.
+
+    `ctx` is here for the command's name in every refusal, and for nothing else (`command_path`, as
+    `toolchain.run_toolchain` asks of it, so a gate's stand-in context serves too). Must run on the main
+    thread: the prepares and the group install their own signal handlers.
+    """
+    where = ctx.command_path or "deploy:dev-servers"
+    if servers is None:
+        raise TaskRefused(f"{where}: no `servers:` - bind them with `with: {{ servers: ... }}` on the command")
+    try:
+        parsed = parse_servers(servers, where)
+    except ValueError as exc:
+        raise TaskRefused(str(exc)) from exc
+    if hostinstall.container_route(os.environ):
+        raise TaskRefused(f"{where}: the dev servers run on this host, and this run is in the kernel's "
+                          f"container, which cannot start host processes; run it on the venv route "
+                          f"(DELIVERY_ROUTE=venv)")
+    _refuse_unless_local(where)
+    root = context.current().root
+    path_prefix = tools.bin_dir()
+    try:
+        _probe_all(parsed, root, path_prefix, where)
+        for server in parsed:
+            if server.prepare:
+                failed = _prepare(server, root, path_prefix, where)
+                if failed is not None:
+                    return failed
+        for server in parsed:
+            if server.port is not None:
+                ports.free(server.port)
+    except KeyboardInterrupt:
+        # Outside a supervisor (a probe, between prepares, `ports.free`) a Ctrl-C is Python's own. Left to
+        # Typer it is "Aborted." and rc 1, a refusal's rc: an interrupt must not read as a failure.
+        log.info("dev servers stopped: Ctrl-C before the servers started; nothing was started (rc 130)")
+        return 130
+    return run_group(parsed, root, path_prefix, where=where).rc
+
+
+def _refuse_unless_local(where: str) -> None:
+    """The servers serve the local tree and the local data (spec 4.4): refuse unless the active environment's
+    backend is `local`, naming it and the command for a local one.
+
+    The active environment is the one `cli.main` selected, read off `context.ENVIRONMENT_ENV` (a kernel leaf
+    cannot read the product's own variable, `deploy._environment` says why), and the matrix is read through
+    `environments.Provider`, so a manifest with no `environments:` section is the single local environment
+    it is everywhere else.
+    """
+    product = context.current()
+    data = product.manifest_data()
+    provider = environments.Provider(context.ENVIRONMENT_ENV, shim=product.name,
+                                     valid_backends=environments.declared_backends(data))
+    if provider.is_local():
+        return
+    current = provider.current()
+    registry = provider.registry()
+    local = [name for name, env in registry.environments.items() if env.backend == provider.LOCAL]
+    first, _, rest = where.partition(" ")
+    instead = (f"select a local one env-first: `{first} {local[0]} {rest}`" if local and rest
+               else f"this manifest declares no environment with backend `{provider.LOCAL}`")
+    raise TaskRefused(f"{where}: the active environment '{current.name}' has backend '{current.backend}', and "
+                      f"the dev servers serve the local tree and local data only; {instead}")
+
+
+def _probe_all(servers: Sequence[Server], root: Path, path_prefix: Path, where: str) -> None:
+    """Every server's working directory exists, and every `argv[0]` and `prepare[0]` runs, before anything
+    starts: presence is not capability."""
+    for server in servers:
+        cwd = root / server.cwd
+        if not cwd.is_dir():
+            raise TaskRefused(f"{where}: {server.name}: `cwd` {server.cwd} does not exist under {root}")
+        env = _environment(server, path_prefix)
+        for words in (server.prepare, server.argv):
+            if words:
+                _probe(server.name, words[0], cwd, env, where)
+
+
+def _probe(name: str, program: str, cwd: Path, env: Mapping[str, str], where: str) -> None:
+    """A bare program must be on the servers' PATH (`build/tools/bin` first). Only the programs in
+    `PROVIDED_BY` are also asked `--version`, because only their contract is known: `sh --version` is rc 2
+    on dash and `go` has no such flag, so asking any program would refuse working ones. The probed ones run
+    with the servers' environment, which `hostinstall.runs` does not hand its child (npm is a
+    `#!/usr/bin/env node` script). A path (`./run.sh`) is the product's own file, resolved against the
+    server's cwd: it must be an executable file, and it is not run, since it would start the server."""
+    if "/" in program:
+        path = cwd / program
+        if not (path.is_file() and os.access(path, os.X_OK)):
+            raise TaskRefused(f"{where}: {name}: `{program}` is not an executable file at {path}")
+        return
+    found = shutil.which(program, path=env.get("PATH"))
+    if found is None:
+        raise TaskRefused(f"{where}: {name}: `{program}` is not on the servers' PATH "
+                          f"({tools.BIN_DIR} first){_hint(program)}")
+    if program not in PROVIDED_BY:
+        return
+    result = run([found, "--version"], timeout=PROBE_TIMEOUT_S, cwd=str(cwd), env=dict(env), inherit=False)
+    if result.timed_out:
+        # Not "missing": the tool is there and could not be asked, and installing over it would not help.
+        raise TaskRefused(f"{where}: {name}: `{found} --version` gave no answer within {PROBE_TIMEOUT_S} s, "
+                          f"so whether `{program}` runs could not be asked; check `{found} --version` by hand")
+    if not result.ok:
+        raise TaskRefused(f"{where}: {name}: `{program}` was found at {found}, and `{program} --version` "
+                          f"exited with rc {result.rc}, so it does not run{_hint(program)}")
+
+
+def _hint(program: str) -> str:
+    toolchain = PROVIDED_BY.get(program)
+    if toolchain is None:
+        return ""
+    return f"; declare `{toolchain}` in `toolchains:` (if it is not) and run `support install`"
+
+
+def _prepare(server: Server, root: Path, path_prefix: Path, where: str) -> int | None:
+    """Run `server.prepare` in the foreground, in the server's cwd and environment, its output prefixed
+    `[<name> prepare] `, under the group's own supervisor as a one-member group: a Ctrl-C ends it and its
+    process group. None when it succeeded; otherwise the task's rc, after the last line saying so."""
+    step = replace(server, name=f"{server.name} prepare", argv=server.prepare, port=None, prepare=())
+    log.info(f"{server.name}: prepare: {shlex.join(server.prepare)}")
+    ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S, where)
+    if returncode == 0:
+        return None
+    if ending.server is None:
+        log.info(f"dev servers stopped: {ending.why} during {server.name}'s prepare; nothing was started "
+                 f"(rc {ending.rc})")
+        return ending.rc
+    # `ending.why` names the step ("web prepare exited with rc 7"); a prepare that ends with rc 0 never gets
+    # here, so `ending.rc` is its own non-zero rc (128 + n for a signal), never `_ended_by`'s rc-0 rewrite.
+    log.error(f"dev servers stopped: {ending.why} (`{shlex.join(server.prepare)}`); nothing was started "
+              f"(rc {ending.rc})")
+    return ending.rc

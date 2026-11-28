@@ -271,6 +271,12 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_tracker typeOf simplon.architecture.Module {
     path = "adapters.tracker"
   }
+  module m_adapters_nodetool typeOf simplon.architecture.Module {
+    path = "adapters.nodetool"
+  }
+  module m_adapters_uvtool typeOf simplon.architecture.Module {
+    path = "adapters.uvtool"
+  }
 }
 tasks typeOf simplon.architecture.Component {
   key = "tasks"
@@ -338,6 +344,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_deploy typeOf simplon.architecture.Module {
     path = "tasks.deploy"
+  }
+  module m_tasks_devservers typeOf simplon.architecture.Module {
+    path = "tasks.devservers"
   }
   module m_tasks_docs typeOf simplon.architecture.Module {
     path = "tasks.docs"

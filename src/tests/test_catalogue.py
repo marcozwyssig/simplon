@@ -909,19 +909,24 @@ def test_every_catalogue_task_says_whether_a_machine_may_run_it_unwatched():
                         f"runs to a verdict on its own, false if it needs a person")
 
 
-def test_exactly_one_catalogue_task_needs_a_person_and_it_is_the_acceptance_walk():
+def test_the_catalogue_tasks_that_need_a_person_are_the_walk_and_the_dev_servers():
     """The measurement behind si#267's flag, pinned rather than described.
 
     Every catalogue body was walked transitively for a construct that asks a person - input(), getpass,
-    a typer or click prompt - and exactly one reaches any. That ratio is the case for a DERIVATION: a
-    kernel that had to be told about each command individually would be a template with holes, which is
-    the shape the ticket rejected. If this number moves, the derivation's premise has moved with it.
+    a typer or click prompt - and exactly one reaches any: the acceptance walk. That ratio is the case for
+    a DERIVATION: a kernel that had to be told about each command individually would be a template with
+    holes, which is the shape the ticket rejected. If this set moves, the derivation's premise has moved
+    with it.
+
+    si#921 moved it by one, for the other half of the flag's question: `deploy:dev-servers` asks nothing,
+    but it never runs to a verdict on its own - it serves until somebody presses Ctrl-C - so a pipeline
+    that ran it would hang.
     """
     cat = catalogue.load()
 
     attended = sorted(name for name, spec in cat.tasks.items() if spec.get("unattended") is False)
 
-    assert attended == ["test:walk"]
+    assert attended == ["deploy:dev-servers", "test:walk"]
 
 
 def test_the_kernels_catalogue_offers_the_model_kinds_each_reaching_artifact():

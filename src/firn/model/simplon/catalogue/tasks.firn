@@ -1083,6 +1083,22 @@ deploy_down typeOf simplon.pipeline.CatalogueTask {
     help = "which installed version to remove (a client install; a server takes none)"
   }
 }
+// si#921: a product's dev servers, run from the source tree on this host as one group. `servers` is a
+// mapping name -> server (argv, cwd, port, env, prepare), bound with `with:`; the body parses it at run time
+// (`simplon.tasks.devservers.parse_servers`), as `toolchain:run` reads its `mounts:` and `caches:`.
+// `unattended = false`, the second one: nothing here asks a person a question, but the run never reaches a
+// verdict on its own - it serves until somebody presses Ctrl-C, and a server that stops by itself is rc 1.
+// A pipeline that ran it would hang, and a hang is neither green nor red.
+deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:dev-servers"
+  body = "simplon.tasks.devservers:dev_servers"
+  help = "Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all."
+  unattended = false
+  params p_servers typeOf simplon.pipeline.TaskParam {
+    key = "servers"
+    help = "the servers, name -> {argv, cwd, port, env, prepare}; bind them with `with:`"
+  }
+}
 release_artifact typeOf simplon.pipeline.CatalogueTask {
   key = "release:artifact"
   body = "simplon.tasks.artifact:publish"
@@ -1713,7 +1729,7 @@ support_toolchain typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   params p_language typeOf simplon.pipeline.TaskParam {
     key = "language"
-    help = "java | cpp | dotnet | python | firn | firn-binary | claude | gh | brew"
+    help = "java | cpp | dotnet | python | firn | firn-binary | claude | gh | brew | uv | node"
     argument = true
   }
   // DECLARED, because every profile's image is a template carrying `{version}` and a `**kwargs` body
@@ -1723,7 +1739,7 @@ support_toolchain typeOf simplon.pipeline.CatalogueTask {
   // because the parameter exists.
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
-    help = "the toolchain version the image is pinned to (e.g. 25, 19, 9.0, 3.12); claude, gh and brew take none"
+    help = "the toolchain version the image is pinned to (e.g. 25, 19, 9.0, 3.12); the host toolchains claude, gh, brew, uv and node take none (node's version goes in the manifest's `node:`)"
     argument = true
   }
 }
