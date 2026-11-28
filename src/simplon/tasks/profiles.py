@@ -563,6 +563,7 @@ HOST_TOOLCHAINS: dict[str, str] = {
     "brew": "Homebrew",
     "claude": "Claude Code: the plugin set and CLAUDE.md",
     "gh": "the GitHub CLI",
+    "node": "Node.js, at the version the manifest declares",
     "uv": "uv, the Python package and project manager",
 }
 
