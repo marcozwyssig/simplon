@@ -84,8 +84,8 @@ deploy:
 Per server: `argv` (required, a list of strings), `cwd` (a relative path under the root, default the root),
 `port` (optional integer), `env` (optional), `prepare` (optional, a list of strings).
 
-- `env:` works exactly as `toolchain:run`'s (Marco 2026-11-28): fixed strings, and `NAME: ~` passes the
-  caller's value through. No expansion, no per-OS values. biz-cockpit writes the whole library path,
+- `env:` works exactly as `toolchain:run`'s (Marco 2026-11-28): fixed strings, and `env: { pass: [NAME] }`
+  passes the caller's value through (launcherenv, si#492). No expansion, no per-OS values. biz-cockpit writes the whole library path,
   dyld's default included; Linux ignores `DYLD_*`. Cost accepted: an Intel Mac (`/usr/local`) needs another
   value. Reopens when somebody develops on one.
 - `prepare:` (Marco 2026-11-28) runs in the server's `cwd` with its `env`, before any server starts, one
