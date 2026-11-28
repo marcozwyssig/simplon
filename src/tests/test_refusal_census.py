@@ -1204,6 +1204,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("gh", "declared_extensions", "is not 'owner/repo' or"): DIAGNOSIS,
     ("gh", "declared_extensions", "names '{extension.repo}' twice"): DIAGNOSIS,
 
+    # --- adapters/nodetool.py: the `node:` section, the Node `support install` installs (si#921) -------
+    # The kernel pins no Node of its own, so a declared `node` toolchain without a version has nothing to
+    # install; a version that is not x.y.z names no release archive. A `node:` section without the toolchain
+    # is a declaration nothing reads, the `gh:` case again.
+    ("nodetool", "declared_version", "there is no `node: {{ version:"): DIAGNOSIS,
+    ("nodetool", "declared_version", "is not a release of the form"): DIAGNOSIS,
+    ("nodetool", "declared_version", "`node:` is set but `node` is not in `toolchains:`"): DIAGNOSIS,
+
     # --- tasks/docs.py: the docToolchain image tag ----------------------------------------------------
     ("docs", "_version", "pin the docToolchain image tag"): DIAGNOSIS,
 

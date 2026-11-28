@@ -16,7 +16,7 @@ import os
 from typing import Callable
 
 from simplon.kernel import log
-from simplon.adapters import brew, gh, hostinstall, oras
+from simplon.adapters import brew, gh, hostinstall, nodetool, oras, uvtool
 from simplon.manifest import context
 from simplon.tasks import claudeplugins, firneditor, profiles
 
@@ -58,6 +58,17 @@ def _extensions(declared: tuple[str, ...]) -> tuple[gh.Extension, ...] | None:
         return None
 
 
+def _node_version(declared: tuple[str, ...]) -> tuple[str | None, bool]:
+    """The Node version `node:` declares (si#921) and whether the section could be read. A version of None
+    with True is "node is not declared"; with False the section is broken and the reason is already said."""
+    try:
+        ctx = context.current()
+        return nodetool.declared_version(ctx.manifest_data(), declared, source=str(ctx.manifest_path)), True
+    except (ValueError, RuntimeError) as exc:  # RuntimeError: an unreadable manifest (context.py)
+        log.error(str(exc))
+        return None, False
+
+
 def _host_gate(name: str, declared: tuple[str, ...],
                ensure: Callable[[], hostinstall.Outcome]) -> hostinstall.Outcome:
     """One host toolchain's gate (si#526): asked only when `name` is declared, reported in its own words.
@@ -97,7 +108,8 @@ def _gh_extensions(extensions: tuple[gh.Extension, ...], gate: hostinstall.Outco
 
 def install(firn_runtime: str = "") -> int:
     """Provision the host tooling the delivery kernel needs: Homebrew and gh when `toolchains:` names them,
-    the gh extensions `gh:` declares, oras always, the plugins of the `claude` toolchain, and with `firn`
+    the gh extensions `gh:` declares, uv and Node (at the version `node:` declares) when `toolchains:` names
+    them (si#921), oras always, the plugins of the `claude` toolchain, and with `firn`
     declared the firn editor (si#900: VS Code extension, language server runtime, workspace); idempotent.
     `firn_runtime` is `local` or `docker`, remembered per host; empty uses the remembered or default one.
 
@@ -117,6 +129,9 @@ def install(firn_runtime: str = "") -> int:
     if extensions is None:
         failed.append("gh extensions")
         extensions = ()
+    node_version, node_readable = _node_version(declared)
+    if not node_readable:
+        failed.append("node")
     if hostinstall.rc(_host_gate("brew", declared, lambda: brew.ensure(container=container))):
         failed.append("brew")
     for name, gate, failure_type in _GATES:
@@ -131,6 +146,14 @@ def install(firn_runtime: str = "") -> int:
         failed.append("gh")
     if not _gh_extensions(extensions, gh_gate):
         failed.append("gh extensions")
+    if hostinstall.rc(_host_gate("uv", declared, lambda: uvtool.ensure(container=container))):
+        failed.append("uv")
+    if node_version is None and "node" in declared:
+        # The section is broken (said above and already failed): there is no version to install.
+        log.info("node skipped: `node:` could not be read, so there is no version to install")
+    elif hostinstall.rc(_host_gate("node", declared,
+                                   lambda: nodetool.ensure(node_version or "", container=container))):
+        failed.append("node")
     if not _claude_plugins(container):
         failed.append("claude")
     if not firneditor.editor(container, firn_runtime, declared):

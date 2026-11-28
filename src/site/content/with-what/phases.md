@@ -439,6 +439,40 @@ environment through a variable, and a seventh group. None was needed.
 tree on this host as one group, and it sits under `deploy` because it serves an environment: it refuses
 unless the active one's backend is `local`, since the servers serve the local tree and the local data.
 
+A product names its servers under the command's `with: servers:`, each by the name that prefixes its output:
+
+```yaml
+deploy:
+  commands:
+    dev:
+      task: deploy:dev-servers
+      with:
+        servers:
+          backend:
+            argv: [uv, run, --project, src/backend, uvicorn, --factory, app.main:create_app,
+                   --reload, --reload-dir, src/backend/src, --port, "8000"]
+            port: 8000
+            env: { DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib }
+          frontend:
+            prepare: [sh, -c, "[ node_modules/.package-lock.json -nt package-lock.json ] || exec npm ci"]
+            argv: [npm, run, dev]
+            cwd: src/frontend
+            port: 3000
+```
+
+- **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
+  `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
+  `prepare`, a command run before any server starts. A malformed entry is refused naming the server and
+  the key.
+- **In this order:** the container route and a non-local environment are refused; every `argv` and
+  `prepare` program is probed, and one that is missing is named with its server (for `uv`, `node`, `npm`
+  and `npx`, with the way out: declare the toolchain and run `support install`); every `prepare` runs in
+  manifest order, and a non-zero rc stops the run before anything starts; every declared port is freed;
+  then the servers start, each in its own process group, with `build/tools/bin` first on its PATH.
+- **One group:** the first server to end, or Ctrl-C, ends the others (SIGTERM to the whole process group,
+  then SIGKILL), so a reloader's child does not keep the port. The rc is the ending server's (1 if it
+  ended with 0), 130 on Ctrl-C, and the last line names who ended the run and how.
+
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the
 half no product had: *which* version is going out, whether it exists, and - for a server - handing it to
@@ -658,10 +692,10 @@ where half its callers live.
 product owns it from then on. Scaffolded rather than resolved at run time, so a kernel release can never
 change how a product builds.
 
-**Every toolchain is named in `toolchains:`** (si#525), and two of them bring no commands. `support
-toolchain <name>` adds the name to that top-level list. For `python`, `java`, `cpp`, `dotnet` and `firn`
-it also writes the commands. `claude` and `gh` are host tools: they bring a step in `support install`
-instead. `firn` brings both: its commands, and three editor gates in `support install`.
+**Every toolchain is named in `toolchains:`** (si#525), and the host tools among them bring no
+commands. `support toolchain <name>` adds the name to that top-level list. For `python`, `java`, `cpp`,
+`dotnet` and `firn` it also writes the commands. `claude`, `gh`, `brew`, `uv` and `node` are host tools: they bring a step in
+`support install` instead. `firn` brings both: its commands, and three editor gates in `support install`.
 
 - **`claude`:** `support install` installs simplon's plugin default (eight base plugins, plus one LSP
   plugin for each language in the list), and so does the launcher right after it refreshed its deps. A
@@ -677,6 +711,13 @@ instead. `firn` brings both: its commands, and three editor gates in `support in
   - **failed:** the plugin is named.
 - **Exit codes:** the launcher never fails a command over a plugin; `support install` is rc 1 on a
   failure.
+- **`uv` and `node`** (si#921): the programs `deploy:dev-servers` starts a Python and a JavaScript server
+  with, put into the product's own `build/tools/bin` after gh and before the plugins. uv at the version the
+  kernel pins, from its GitHub release; Node at the version the manifest's `node: { version: }` declares
+  (required with the toolchain: the kernel pins no Node), from nodejs.org, with `npm` and `npx` beside it.
+  Each archive is checked against the digest its release publishes. Each says present (the pinned or
+  declared version is already there), installed, skipped (the container route, CI) or failed. A broken
+  `node:` section fails the command naming it, says Node was skipped, and every other gate still runs.
 - **`firn`: the editor** (si#900). `support install` requires VS Code and provisions the firn extension,
   its language server and a workspace for the firn release the
   manifest's commands run (the one tag of `ghcr.io/marcozwyssig/firn`; none or several is a diagnosis
@@ -700,7 +741,7 @@ instead. `firn` brings both: its commands, and three editor gates in `support in
   The release is read once per run; without a token, without access, or without the asset, the gate
   says which.
 - **The container route provisions nothing** (si#710). Inside the kernel container `support install`
-  skips brew, gh, the gh extensions, the plugins and the firn editor gates, each with one line saying to
+  skips brew, gh, the gh extensions, uv, Node, the plugins and the firn editor gates, each with one line saying to
   run it on the venv route, and the skip is rc 0. Before si#710 the gates saw the image's own gh and
   installed into the throwaway container. In CI the firn editor gates are skipped the same way, and a
   `--firn-runtime` given there, or without `firn` declared, is said to be ignored and is not stored.

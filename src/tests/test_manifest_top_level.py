@@ -81,7 +81,7 @@ from simplon.manifest import sources as sourcesdecl
 from simplon.manifest import merge as mergedecl
 from simplon.model import carrierspec
 from simplon.manifest import context, deployment, environments, launcherenv, layout, outputs
-from simplon.adapters import gh, labegress, labinstance, nexusproxy, tracker
+from simplon.adapters import gh, labegress, labinstance, nexusproxy, nodetool, tracker
 from simplon.tasks import (artifact, asset, buildfiles, cipipeline, claudeplugins, docs, env, generated,
                            releasenotes,
                            site, testrun)
@@ -171,7 +171,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.claudemd": ("claude", "toolchains"),   # si#525: through claudeplugins.effective
     # si#526: which host gates (brew, gh) support install asks; si#630: the gh extensions, through
     # `gh.declared_extensions`
-    "tasks.hosttools": ("toolchains", "gh"),
+    "tasks.hosttools": ("toolchains", "gh", "node"),  # node: si#921, through nodetool.declared_version
     # si#900: hands the document to `firnrelease.pinned_tag` (through `_pinned`), which reads the firn image tag
     # off the command areas, the loader's keys like `cli.__init__`'s; `toolchains:` comes from hosttools
     "tasks.firneditor": (),
@@ -275,6 +275,10 @@ DRIVERS: dict[str, tuple[dict, object]] = {
                    lambda: claudeplugins.effective(context.current().manifest_data())),
     "gh": ({"toolchains": ["gh"], "gh": {"extensions": ["github/gh-stack"]}},
            lambda: gh.declared_extensions(context.current().manifest_data(), ("gh",))),
+    # si#921: with the toolchain declared, a mistyped `node:` is a Node with no version, which is refused
+    # naming the section - loud on absence, unlike `gh:`, because the kernel pins no Node of its own.
+    "node": ({"toolchains": ["node"], "node": {"version": "26.13.0"}},
+             lambda: nodetool.declared_version(context.current().manifest_data(), ("node",), "sample.yaml")),
     "sources": ({"sources": [{"submodule": "lib/platform"}]},
                 lambda: sourcesdecl.declared(context.current().manifest_data())),
     "merge": ({"merge": "auto"}, lambda: mergedecl.declared(context.current().manifest_data())),
