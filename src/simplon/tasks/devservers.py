@@ -13,7 +13,7 @@ THE FORMS, each the one `toolchain:run` already accepts, none invented:
 
 `run_group` is the supervisor: every server in its own session (so its process group holds everything it
 spawns), its stdout and stderr merged and line-prefixed `[<name>] ` onto `sys.stdout`, and the run ends
-when the first server ends or on SIGINT/SIGTERM. Every group then gets SIGTERM, SIGKILL after the grace
+when the first server ends or on SIGINT/SIGTERM/SIGHUP. Every group then gets SIGTERM, SIGKILL after the grace
 period, and the run waits until each GROUP is empty, not only its leader: a reloader's worker that outlives
 the server is still holding the port.
 """
@@ -162,7 +162,10 @@ _TICK_S = 0.05
 #: Read size for a server's output pipe.
 _CHUNK = 65536
 
-_SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM"}
+#: The signals that end the run, and how the last line names them. SIGHUP is here because the servers sit
+#: in their own sessions: a closed terminal hangs up only this process, and the servers would be orphaned
+#: still holding their ports.
+_SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM", signal.SIGHUP: "hangup"}
 
 
 @dataclass(frozen=True)
@@ -199,23 +202,24 @@ class _Running:
 
 def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
               grace_s: float = GRACE_S) -> Ending:
-    """Start every server, pump their output, and end them all as soon as one ends or SIGINT/SIGTERM
+    """Start every server, pump their output, and end them all as soon as one ends or SIGINT/SIGTERM/SIGHUP
     arrives. Returns how the run ended; the last line is logged here.
 
-    Must be called on the main thread: it installs SIGINT and SIGTERM handlers for the run (Ctrl-C reaches
-    only this process, because every server sits in its own session) and restores the previous ones on the
-    way out, also when starting a server raises. Whatever was started is ended before this returns or
-    raises.
+    Must be called on the main thread: it installs SIGINT, SIGTERM and SIGHUP handlers for the run (Ctrl-C
+    and a hangup reach only this process, because every server sits in its own session) and restores the
+    previous ones on the way out, also when starting a server raises. Whatever was started is ended before
+    this returns or raises.
     """
     caught: list[int] = []
 
     def on_signal(signum: int, _frame: FrameType | None) -> None:
         caught.append(signum)
 
-    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    previous = {sig: signal.getsignal(sig) for sig in _SIGNAL_WHY}
     for sig in previous:
         signal.signal(sig, on_signal)
     running: list[_Running] = []
+    ended: list[str] = []
     selector = selectors.DefaultSelector()
     try:
         for server in servers:
@@ -239,6 +243,9 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
                 if entry.proc.poll() is not None:
                     ending = _ended_by(entry)
                     break
+        # Named now, before the groups are ended: the servers the last line can truthfully say it ended.
+        ended = [entry.server.name for entry in running
+                 if entry.server.name != ending.server and entry.group_alive()]
     finally:
         try:
             _end_all(running, selector, grace_s)
@@ -249,8 +256,13 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
     if ending.server is None:
         log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
     else:
-        log.error(f"dev servers stopped: {ending.why}, so the others were ended (rc {ending.rc})")
+        others = f", so {_names(ended)} {'was' if len(ended) == 1 else 'were'} ended" if ended else ""
+        log.error(f"dev servers stopped: {ending.why}{others} (rc {ending.rc})")
     return ending
+
+
+def _names(names: Sequence[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _environment(server: Server, path_prefix: Path) -> dict[str, str]:

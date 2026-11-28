@@ -116,9 +116,20 @@ def _wait_for(path: Path, timeout: float = 5.0) -> str:
 
 
 def test_output_is_prefixed_per_server(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    # a ends only after b has printed both lines and said so, so no line can be lost to a race.
+    printed = tmp_path / "printed"
     ending = run_group([
-        _py("a", "import time; print('hello', flush=True); time.sleep(0.5)"),
-        _py("b", "import time; print('world', flush=True); print('again', flush=True); time.sleep(60)"),
+        _py("a", f"""
+            import os, time
+            print('hello', flush=True)
+            while not os.path.exists({str(printed)!r}): time.sleep(0.02)
+        """),
+        _py("b", f"""
+            import time
+            print('world', flush=True); print('again', flush=True)
+            open({str(printed)!r}, 'w').write('1')
+            time.sleep(60)
+        """),
     ], tmp_path, tmp_path / "bin", grace_s=0.5)
     out = capfd.readouterr().out
     assert "[a] hello\n" in out
@@ -147,19 +158,29 @@ def test_stderr_is_prefixed_too(tmp_path: Path, capfd: pytest.CaptureFixture[str
 
 
 def test_first_server_to_end_ends_the_others(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    # Review Focus 4: a dies at once while b is still starting.
+    # Review Focus 4: a dies as soon as b is up (b writes its pid first), b would sleep a minute.
     pid = tmp_path / "b.pid"
     start = time.monotonic()
     ending = run_group([
-        _py("a", "import sys; sys.exit(3)"),
+        _py("a", f"""
+            import os, sys, time
+            while not (os.path.exists({str(pid)!r}) and open({str(pid)!r}).read()): time.sleep(0.02)
+            sys.exit(3)
+        """),
         _py("b", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
     ], tmp_path, tmp_path / "bin", grace_s=2.0)
     assert time.monotonic() - start < 10
     assert ending == Ending("a", 3, "a exited with rc 3")
-    if pid.exists():
-        assert _gone(int(pid.read_text()))
+    assert _gone(int(pid.read_text()))
+    assert "dev servers stopped: a exited with rc 3, so b was ended (rc 3)" in capfd.readouterr().err
+
+
+def test_a_lone_server_does_not_claim_to_have_ended_others(tmp_path: Path,
+                                                           capfd: pytest.CaptureFixture[str]) -> None:
+    run_group([_py("a", "import sys; sys.exit(3)")], tmp_path, tmp_path / "bin", grace_s=0.5)
     err = capfd.readouterr().err
-    assert "a exited with rc 3" in err
+    assert "dev servers stopped: a exited with rc 3 (rc 3)" in err
+    assert "ended (rc" not in err
 
 
 def test_a_server_that_ends_with_zero_gives_rc_1(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
@@ -258,18 +279,29 @@ def test_signal_handlers_are_restored(tmp_path: Path) -> None:
     assert (signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)) == before
 
 
-def test_a_server_that_cannot_start_ends_the_ones_already_started(tmp_path: Path) -> None:
+def test_a_server_that_cannot_start_ends_the_ones_already_started(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    # b's start fails only once a is provably up (its pid file written), so the test cannot pass by a
+    # never having started.
     pid = tmp_path / "a.pid"
+    missing = str(tmp_path / "no-such-program")
+    real_popen = subprocess.Popen
+
+    def popen(argv: list[str], **kw: object) -> subprocess.Popen[bytes]:
+        if argv[0] == missing:
+            _wait_for(pid)
+        return real_popen(argv, **kw)  # type: ignore[call-overload]
+
     before = signal.getsignal(signal.SIGINT)
-    with pytest.raises(FileNotFoundError):
-        run_group([
-            _py("a", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
-            Server(name="b", argv=(str(tmp_path / "no-such-program"),), cwd=".", port=None, env={},
-                   passed=(), prepare=()),
-        ], tmp_path, tmp_path / "bin", grace_s=0.5)
+    with monkeypatch.context() as m:
+        m.setattr(devservers.subprocess, "Popen", popen)
+        with pytest.raises(FileNotFoundError):
+            run_group([
+                _py("a", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
+                Server(name="b", argv=(missing,), cwd=".", port=None, env={}, passed=(), prepare=()),
+            ], tmp_path, tmp_path / "bin", grace_s=0.5)
     assert signal.getsignal(signal.SIGINT) == before
-    if pid.exists():
-        assert _gone(int(pid.read_text()))
+    assert _gone(int(pid.read_text()))
 
 
 _DRIVER = """
@@ -286,7 +318,8 @@ sys.exit(ending.rc)
 """
 
 
-@pytest.mark.parametrize("sig, rc, why", [(signal.SIGINT, 130, "Ctrl-C"), (signal.SIGTERM, 143, "SIGTERM")])
+@pytest.mark.parametrize("sig, rc, why", [(signal.SIGINT, 130, "Ctrl-C"), (signal.SIGTERM, 143, "SIGTERM"),
+                                          (signal.SIGHUP, 129, "hangup")])
 def test_a_signal_ends_all_with_128_plus_n(tmp_path: Path, sig: int, rc: int, why: str) -> None:
     # run_group installs its handlers on the main thread of the process that calls it, so the test drives
     # it in a child Python and signals that child, never the pytest process.
@@ -306,5 +339,5 @@ def test_a_signal_ends_all_with_128_plus_n(tmp_path: Path, sig: int, rc: int, wh
             proc.wait()
     assert proc.returncode == rc, (out, err)
     assert f"ENDING None {rc} {why}" in out
-    assert why in out  # the info line names how the run ended
+    assert f"dev servers stopped: {why} (rc {rc})" in out  # the last line, from simplon.kernel.log
     assert all(_gone(pid) for pid in pids)
