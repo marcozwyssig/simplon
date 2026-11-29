@@ -866,7 +866,7 @@ build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
     param = "name"
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.vsix.f_image
-    needs = simplon.vocabulary.vsix.f_source
+    needs = simplon.vocabulary.vsix.f_extension
   }
 }
 // si#549: a VS Code extension is checked the way VS Code reads it on install, in the kernel (firn#197 moved
@@ -894,7 +894,7 @@ test_vsix typeOf simplon.pipeline.CatalogueTask {
     accepts = simplon.vocabulary.vsix
     param = "file"
     needs = simplon.vocabulary.artifact.f_path
-    needs = simplon.vocabulary.vsix.f_source
+    needs = simplon.vocabulary.vsix.f_extension
   }
   output test_result typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
@@ -935,7 +935,7 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
     param = "name"
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.vsix.f_image
-    needs = simplon.vocabulary.vsix.f_source
+    needs = simplon.vocabulary.vsix.f_extension
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result

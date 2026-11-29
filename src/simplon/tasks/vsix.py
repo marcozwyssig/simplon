@@ -89,13 +89,13 @@ def entry(name: str, coordinate: str, param: str = "file") -> artifactschema.Vsi
 
 def source_manifest(root: Path, spec: artifactschema.VsixEntry) -> dict:
     """The committed `<source>/package.json` of the extension `spec` names, with its name, publisher and version."""
-    where = validate_relative_dir(spec.source or "", "`source:` of the vsix entry",
+    where = validate_relative_dir(spec.extension or "", "`extension:` of the vsix entry",
                                   "give the extension's source directory under the product root",
                                   inside="the product root")
     package = root / where / "package.json"
     if not package.is_file():
         raise ValueError(f"{where}/package.json does not exist, so the extension's name, publisher and version "
-                         f"are unknown; `source:` names the directory that holds it")
+                         f"are unknown; `extension:` names the directory that holds it")
     try:
         loaded = json.loads(package.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, ValueError) as unreadable:
@@ -218,7 +218,7 @@ def check(file: str = "", tag: str = "", results: str = "") -> int:
 
 def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
               name: str = "") -> list[str]:
-    """The `docker run` line that runs `argv` in the entry's pinned image, in its `source:` directory.
+    """The `docker run` line that runs `argv` in the entry's pinned image, in its `extension:` directory.
 
     THE KERNEL'S LINE AND NOT A COPY OF IT, the way firn built it (`_in_toolchain`, si#1041): `toolchain.declared`
     refuses an unpinned image and a bad `cwd`, and `toolchain.docker_argv` writes the line `toolchain:run`
@@ -230,7 +230,7 @@ def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passe
     secret is in no argv and no log. `build:vsix-pack` passes none; the upload does, and it is the only
     caller that may. PURE apart from the product context.
     """
-    cfg = toolchain.declared({"image": spec.image, "argv": argv, "workdir": WORKDIR, "cwd": spec.source}, where)
+    cfg = toolchain.declared({"image": spec.image, "argv": argv, "workdir": WORKDIR, "cwd": spec.extension}, where)
     ctx = context.current()
     return toolchain.docker_argv(cfg, root=ctx.root, product=ctx.name, instance="",
                                  home=outputs.home_in_container(cfg.workdir),
@@ -306,7 +306,7 @@ def pack(name: str = "", tag: str = "") -> int:
         docker.pinned_image(spec.image or "", f"artifact '{name}'",
                             hint="a published extension names the node it was built with")
         target = _inside_the_output_root(ctx.root, reference, name)
-        source = ctx.root / validate_relative_dir(spec.source or "", "`source:` of the vsix entry", "", inside="the product root")
+        source = ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix entry", "", inside="the product root")
         _beside(ctx.root, source, spec)
         if spec.readme and not (source / spec.readme).is_file():
             # Named rather than left to vsce, which does not refuse a missing `--readme-path` file: it fails
@@ -323,7 +323,7 @@ def pack(name: str = "", tag: str = "") -> int:
     target.unlink(missing_ok=True)
     docker.ensure_docker()
     out = f"{WORKDIR}/{reference}"
-    log.info(f"packing {spec.source} as {version} into {reference}")
+    log.info(f"packing {spec.extension} as {version} into {reference}")
     try:
         for argv in (["npm", "ci"], pack_argv(version, out, spec.readme or "")):
             rc = run_node(spec, argv, PACK_COORDINATE)
@@ -466,10 +466,10 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         if rc != 0:
             log.error(f"npm ci --ignore-scripts failed with {rc}, so nothing was published (see the output above)")
             return rc
-        source = ctx.root / validate_relative_dir(spec.source or "", "`source:` of the vsix entry", "",
+        source = ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix entry", "",
                                                   inside="the product root")
         if not (source / "node_modules" / ".bin" / "ovsx").exists():
-            log.error(f"npm ci installed no ovsx in {spec.source}, so nothing was published: the publish runs the "
+            log.error(f"npm ci installed no ovsx in {spec.extension}, so nothing was published: the publish runs the "
                       f"extension's own pinned ovsx; add `ovsx` to its devDependencies and commit the lock")
             return 1
         if (now := "sha256:" + checksum.sha256_of(vsix) if vsix.is_file() else "gone") != digest:

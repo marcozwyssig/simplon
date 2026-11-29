@@ -112,8 +112,8 @@ vsix typeOf simplon.pipeline.ArtifactKind {
     key = "image"
     shape = "text"
   }
-  field f_source typeOf simplon.pipeline.ArtifactField {
-    key = "source"
+  field f_extension typeOf simplon.pipeline.ArtifactField {
+    key = "extension"
     shape = "text"
   }
   field f_readme typeOf simplon.pipeline.ArtifactField {

@@ -28,7 +28,7 @@ artifacts:
     kind: vsix
     path: build/ext.vsix
     image: node:22.12.0@sha256:{_DIGEST}
-    source: src/ext
+    extension: src/ext
   checked:
     kind: test-result
     path: build/ext-check.json

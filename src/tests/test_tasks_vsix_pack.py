@@ -23,36 +23,36 @@ artifacts:
     kind: vsix
     path: build/ext.vsix
     image: node:22.12.0@sha256:{_DIGEST}
-    source: src/ext
+    extension: src/ext
   full:
     kind: vsix
     path: build/full.vsix
     image: node:22.12.0@sha256:{_DIGEST}
-    source: src/ext
+    extension: src/ext
     readme: LISTING.md
     beside: [LICENSE]
   nolicence:
     kind: vsix
     path: build/nolicence.vsix
     image: node:22.12.0@sha256:{_DIGEST}
-    source: src/ext
+    extension: src/ext
     beside: [NOTICE]
   nolisting:
     kind: vsix
     path: build/nolisting.vsix
     image: node:22.12.0@sha256:{_DIGEST}
-    source: src/ext
+    extension: src/ext
     readme: LISTING.md
   floating:
     kind: vsix
     path: build/floating.vsix
     image: node:latest
-    source: src/ext
+    extension: src/ext
   elsewhere:
     kind: vsix
     path: out/elsewhere.vsix
     image: node:22.12.0@sha256:{_DIGEST}
-    source: src/ext
+    extension: src/ext
 """
 
 _PACKAGE = {"name": "firn", "publisher": "zwyssig", "version": "0.0.0-dev"}
