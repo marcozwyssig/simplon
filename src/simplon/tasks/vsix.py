@@ -392,9 +392,21 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     evidence naming these bytes (si#553). Then Open VSX is ASKED before the token is: a version already there
     with these bytes is "present, nothing to do", with other bytes a refusal naming both, and a lookup with no
     answer is a refusal too, never "absent" (a network blip must not publish). So a dry run needs no token and
-    still says what the registry holds. Then the token, `npm ci` with no secret, the extension's own `ovsx`
-    required, and `ovsx publish` with OVSX_PAT passed by name. Last the read-back: `ovsx` exiting 0 is not the
+    still says what the registry holds. Then the token, `npm ci --ignore-scripts` with no secret, the extension's
+    own `ovsx` required, the .vsix hashed again, and `ovsx publish` with OVSX_PAT passed by name. Last the read-back: `ovsx` exiting 0 is not the
     registry holding these bytes, so the version must show with this sha256 within `READBACK_LIMIT` seconds.
+
+    NO INSTALL SCRIPTS ON THE TOKEN'S PATH (security review of si#549): `npm ci` runs every dependency's
+    lifecycle scripts in the tree whose `node_modules/.bin/ovsx` then runs with OVSX_PAT, so a compromised
+    dependency could replace the tool that is handed the token. `--ignore-scripts` means the token's line runs
+    only what npm unpacked from the lock, never code an install script wrote. `build:vsix-pack` keeps plain
+    `npm ci`: it holds no secret, and an extension's build may need its scripts. OPEN MEASUREMENT: that `ovsx`
+    publishes without its own install scripts is not measured here (no docker e2e on this machine); the first
+    acceptance run against Open VSX measures it.
+
+    THE BYTES ARE HASHED AGAIN right before `ovsx publish`: they were compared with the evidence before
+    `npm ci`, and anything that writes to the tree in between could swap them. A changed file is refused,
+    naming both digests.
     """
     ctx = context.current()
     try:
@@ -450,15 +462,19 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 
     docker.ensure_docker()
     try:
-        rc = run_node(spec, ["npm", "ci"], PUBLISH_COORDINATE)
+        rc = run_node(spec, ["npm", "ci", "--ignore-scripts"], PUBLISH_COORDINATE)
         if rc != 0:
-            log.error(f"npm ci failed with {rc}, so nothing was published (see the output above)")
+            log.error(f"npm ci --ignore-scripts failed with {rc}, so nothing was published (see the output above)")
             return rc
         source = ctx.root / validate_relative_dir(spec.source or "", "`source:` of the vsix entry", "",
                                                   inside="the product root")
         if not (source / "node_modules" / ".bin" / "ovsx").exists():
             log.error(f"npm ci installed no ovsx in {spec.source}, so nothing was published: the publish runs the "
                       f"extension's own pinned ovsx; add `ovsx` to its devDependencies and commit the lock")
+            return 1
+        if (now := "sha256:" + checksum.sha256_of(vsix) if vsix.is_file() else "gone") != digest:
+            log.error(f"{reference} changed while the publish was being prepared: it was checked as {digest} and is "
+                      f"{now} now, so nothing was published; rebuild and check it again")
             return 1
         if dry_run:
             log.ok(f"dry run: would publish {label} ({digest}) from {reference}; Open VSX does not hold it yet")

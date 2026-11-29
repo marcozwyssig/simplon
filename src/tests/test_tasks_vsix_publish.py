@@ -90,7 +90,7 @@ def _recorder(monkeypatch, root, *, installs_ovsx=True, rc_of=lambda line: 0):
 
     def _run(line, name, **kw):
         seen.append(list(line))
-        if line[-2:] == ["npm", "ci"] and installs_ovsx:
+        if "npm" in line and "ci" in line and installs_ovsx:
             ovsx = root / "src/ext/node_modules/.bin/ovsx"
             ovsx.parent.mkdir(parents=True, exist_ok=True)
             ovsx.write_text("", encoding="utf-8")
@@ -190,7 +190,7 @@ def test_a_dry_run_needs_no_token_and_publishes_nothing(product, lines, capsys, 
 def test_the_token_reaches_only_the_publish_line_by_name(product, lines):
     assert _publish() == 0
     ci, publish = lines
-    assert ci[-2:] == ["npm", "ci"] and "OVSX_PAT" not in ci
+    assert ci[-3:] == ["npm", "ci", "--ignore-scripts"] and "OVSX_PAT" not in ci
     assert publish[publish.index("OVSX_PAT") - 1] == "-e"
     assert publish[-6:] == ["npx", "--no-install", "ovsx", "publish", "--packagePath", "/work/build/ext.vsix"]
     assert not any("OVSX_PAT=" in arg or "RECOGNISABLE" in arg for line in lines for arg in line)
@@ -229,3 +229,28 @@ def test_a_failed_ovsx_publish_is_red_and_skips_the_read_back(product, monkeypat
     assert _publish() == 4
     assert "ovsx publish failed with 4" in _said(capsys)
     assert product.polled == []
+
+
+def test_the_publish_path_installs_without_running_install_scripts(product, lines):
+    assert _publish() == 0
+    assert lines[0][-3:] == ["npm", "ci", "--ignore-scripts"]
+
+
+def test_bytes_swapped_while_installing_are_not_published(product, monkeypatch, capsys):
+    checked = "sha256:" + _sha(product.root)
+    seen: list[list[str]] = []
+
+    def _run(line, name, **kw):
+        seen.append(list(line))
+        if "ci" in line and "npm" in line:
+            ovsx = product.root / "src/ext/node_modules/.bin/ovsx"
+            ovsx.parent.mkdir(parents=True, exist_ok=True)
+            ovsx.write_text("", encoding="utf-8")
+            _vsix(product.root / "build/ext.vsix", "0.21.0", extra="// swapped during npm ci")
+        return SimpleNamespace(rc=0)
+
+    monkeypatch.setattr(vsix.docker, "run_container", _run)
+    assert _publish() == 1
+    said = _said(capsys)
+    assert checked in said and "sha256:" + _sha(product.root) in said and "nothing was published" in said
+    assert _published(seen) == [] and product.polled == []
