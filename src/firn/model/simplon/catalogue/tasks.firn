@@ -902,6 +902,45 @@ test_vsix typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
   }
 }
+// si#549: the checked .vsix published to Open VSX with the extension's own pinned `ovsx`. It consumes the
+// file and its `test:vsix` record (rule 6) and publishes only the bytes that record names (si#553). A
+// publish member that runs before the GitHub release's publish (rule 8 order, as for nuget and maven).
+// IT READS THE VERSION BACK, because `ovsx` exiting 0 is not the registry holding these bytes: the
+// published file's sha256 is compared with the record's, and a version not visible within the limit is
+// red rather than green (no verdict is not a verdict). A version already there with the same bytes is
+// "present, nothing to do"; with other bytes it is refused, naming both digests. The bytes stay the same
+// across a rerun because of si#789, not because packaging is reproducible: the .vsix is a producer on the
+// tag, built once, and the promotion job downloads it (spec 4.3). NO `token` here: OVSX_PAT is no GitHub
+// token, so it reaches the body through the command's `env: { pass: [OVSX_PAT] }` (si#492, si#836).
+release_open_vsx typeOf simplon.pipeline.CatalogueTask {
+  key = "release:open-vsx"
+  body = "simplon.tasks.vsix:publish"
+  help = "Publish the checked .vsix to Open VSX and read it back. Needs OVSX_PAT."
+  unattended = true
+  publishes = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    help = "the vsix artifact to publish (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z the package carries"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "check everything a publish needs, ask Open VSX what it holds, and publish nothing"
+  }
+  input vsix typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.vsix
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.vsix.f_image
+    needs = simplon.vocabulary.vsix.f_source
+  }
+  input evidence typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+  }
+}
 
 // The product's OWN build files, written from its source tree (si#102). The second half of si#95:
 // `toolchain:run` runs a pinned compiler over a product tree, and these two produce the files that

@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 |---|---|---|
 | `build` | phase, agnostic | 14 |
 | `test` | phase, agnostic | 15 |
-| `release` | phase, agnostic | 14 |
+| `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
 | `support` | not a phase | 18 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Seventy-eight coordinates: sixty-five carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Seventy-nine coordinates: sixty-six carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -328,7 +328,7 @@ runs pytest from there, and that is the directory to declare. Without that, the 
 *Publish them.* The point where a mistake stops being local: a tag can be deleted but not un-seen, and a
 pushed image is somebody else's dependency by the time you notice.
 
-**In the catalogue today: 14 tasks.**
+**In the catalogue today: 15 tasks.**
 
 - `release:artifact`
 - `release:asset`
@@ -343,6 +343,7 @@ pushed image is somebody else's dependency by the time you notice.
 - `release:maven`
 - `release:notes`
 - `release:nuget`
+- `release:open-vsx`
 - `release:tag`
 
 **What a product brings itself.** An `artifacts:` entry of the kind the task reads, or an `assets:` section, and - for

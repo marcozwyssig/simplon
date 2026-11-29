@@ -24,8 +24,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from simplon.adapters import checksum, docker
-from simplon.kernel import log
+from simplon.adapters import checksum, docker, openvsx
+from simplon.kernel import log, secrets
 from simplon.manifest import artifactsection, context, layout, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
@@ -39,6 +39,7 @@ ENTRY = artifactschema.VsixEntry
 
 CHECK_COORDINATE = "test:vsix"
 PACK_COORDINATE = "build:vsix-pack"
+PUBLISH_COORDINATE = "release:open-vsx"
 
 #: Where the product root is mounted in the toolchain container: `toolchain.declared`'s own default, so the
 #: line `build:vsix-pack` runs is the line `toolchain:run` runs and `--out` is a path under the same mount.
@@ -344,3 +345,144 @@ def pack(name: str = "", tag: str = "") -> int:
         return 1
     log.ok(f"packed {reference} {version}, {target.stat().st_size} bytes: {target}")
     return 0
+
+
+#: The token `ovsx publish` reads from its environment. It reaches the container by NAME only (`-e OVSX_PAT`),
+#: and only on the publish line: `npm ci` runs the extension's own install scripts and gets no secret.
+TOKEN_VAR = "OVSX_PAT"
+
+#: Seconds the read-back waits for the published version to show. Open VSX may scan an upload before it
+#: lists it, and firn measured the Marketplace's index lagging a minute or two; past this the verdict is red.
+READBACK_LIMIT = 300
+
+
+def publish_argv(vsix_in_container: str) -> list[str]:
+    """`ovsx publish` of the file at `vsix_in_container`, with the `ovsx` the extension's lock installed."""
+    return ["npx", "--no-install", "ovsx", "publish", "--packagePath", vsix_in_container]
+
+
+def _checked(reference: str, digest: str) -> bool:
+    """True when the bound evidence names `reference` with `digest` and with no other digest, else False after
+    saying why (the rule `release:github-attach` applies to every file it attaches, here for one)."""
+    subjects = results_mod.tested()
+    if subjects is None:
+        log.error(f"refused: {PUBLISH_COORDINATE} has no evidence bound, so nothing says the .vsix was checked. "
+                  f"Bind the test:vsix result to `evidence` with `consumes:`")
+        return False
+    named = [s for s in subjects if s.reference == reference]
+    if not named:
+        ran = ", ".join(s.reference for s in subjects) or "nothing"
+        log.error(f"refused, so nothing was published: no test names {reference} (the evidence tested {ran}); "
+                  f"run test:vsix on it with its result bound to `evidence`")
+        return False
+    if stale := [s for s in named if s.id != digest]:
+        # ANY record naming the file with another digest refuses: a current record does not excuse a stale one
+        log.error(f"refused, so nothing was published: {reference} is {digest}, and the evidence tested "
+                  f"{', '.join(sorted({s.id for s in stale}))}: the file changed after that test; re-run "
+                  f"test:vsix on it, then publish")
+        return False
+    return True
+
+
+def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
+    """Publish the checked .vsix the `kind: vsix` entry `name` declares to Open VSX, and read it back.
+
+    THE ORDER IS THE REFUSALS' ORDER, and every refusal comes before a container starts: the entry, a release
+    tag (no development build reaches a registry), the file, its inspection at the tag's version, and the
+    evidence naming these bytes (si#553). Then Open VSX is ASKED before the token is: a version already there
+    with these bytes is "present, nothing to do", with other bytes a refusal naming both, and a lookup with no
+    answer is a refusal too, never "absent" (a network blip must not publish). So a dry run needs no token and
+    still says what the registry holds. Then the token, `npm ci` with no secret, the extension's own `ovsx`
+    required, and `ovsx publish` with OVSX_PAT passed by name. Last the read-back: `ovsx` exiting 0 is not the
+    registry holding these bytes, so the version must show with this sha256 within `READBACK_LIMIT` seconds.
+    """
+    ctx = context.current()
+    try:
+        spec = entry(name, PUBLISH_COORDINATE, param="name")
+        if not tag:
+            raise ValueError("no tag given, and no development build reaches a registry: pass the release tag "
+                             "vX.Y.Z the package was stamped with")
+        reference = validate_relative_dir(spec.path or "", f"{ctx.manifest_path.name}: '{SECTION}.{name}': 'path'",
+                                          "give the file's path under the product root, e.g. 'build/ext.vsix'",
+                                          inside="the product root")
+        committed = source_manifest(ctx.root, spec)
+        version = version_for(tag, committed["version"])
+        docker.pinned_image(spec.image or "", f"artifact '{name}'",
+                            hint="a published extension names the node it was built with")
+    except ValueError as refused:
+        log.error(f"{refused}; nothing was published")
+        return 1
+    except SystemExit as refused:  # `docker.pinned_image` said why, with log.die
+        return int(refused.code) if isinstance(refused.code, int) and refused.code else 1
+    vsix = ctx.root / reference
+    if not vsix.is_file():
+        log.error(f"'{name}' has nothing at {reference}, so there is nothing to publish; write it first "
+                  f"(`build:vsix-pack` with `produces: {{ name: {name} }}`) and check it (`test:vsix`)")
+        return 1
+    namespace, extension = committed["publisher"], committed["name"]
+    label = f"{namespace}.{extension} {version}"
+    problems = inspect(vsix, version, extension, namespace)
+    if problems:
+        log.error(f"{reference} is not the extension {label}, so nothing was published:\n  " + "\n  ".join(problems))
+        return 1
+    sha = checksum.sha256_of(vsix)
+    digest = "sha256:" + sha
+    if not _checked(reference, digest):
+        return 1
+
+    held = openvsx.lookup(namespace, extension, version)
+    if held.state is openvsx.State.UNKNOWN:
+        log.error(f"Open VSX did not say whether it holds {label}, so nothing was published: {held.reason}. "
+                  f"Rerun when the registry answers")
+        return 1
+    if held.state is openvsx.State.PRESENT:
+        if held.sha256 == sha:
+            log.ok(f"{label} is on Open VSX with these bytes ({digest}): present, nothing to do")
+            return 0
+        log.error(f"{label} is on Open VSX as sha256:{held.sha256}, and {reference} is {digest}: a published "
+                  f"version cannot be replaced, so nothing was published. Release a new version")
+        return 1
+
+    if not dry_run and not secrets.read(TOKEN_VAR):
+        log.error(f"{TOKEN_VAR} is not set, so {label} cannot be published and nothing was started: pass it with "
+                  f"`env: {{ pass: [{TOKEN_VAR}] }}` on the publish command, from the repository's secrets")
+        return 1
+
+    docker.ensure_docker()
+    try:
+        rc = run_node(spec, ["npm", "ci"], PUBLISH_COORDINATE)
+        if rc != 0:
+            log.error(f"npm ci failed with {rc}, so nothing was published (see the output above)")
+            return rc
+        source = ctx.root / validate_relative_dir(spec.source or "", "`source:` of the vsix entry", "",
+                                                  inside="the product root")
+        if not (source / "node_modules" / ".bin" / "ovsx").exists():
+            log.error(f"npm ci installed no ovsx in {spec.source}, so nothing was published: the publish runs the "
+                      f"extension's own pinned ovsx; add `ovsx` to its devDependencies and commit the lock")
+            return 1
+        if dry_run:
+            log.ok(f"dry run: would publish {label} ({digest}) from {reference}; Open VSX does not hold it yet")
+            return 0
+        log.info(f"publishing {label} ({digest}) from {reference}")
+        rc = run_node(spec, publish_argv(f"{WORKDIR}/{reference}"), PUBLISH_COORDINATE, passes=(TOKEN_VAR,))
+    except ValueError as refused:
+        log.error(f"{refused}; nothing was published")
+        return 1
+    except SystemExit as refused:
+        return int(refused.code) if isinstance(refused.code, int) and refused.code else 1
+    if rc != 0:
+        log.error(f"ovsx publish failed with {rc}, so {label} was not published (the container's stdin is closed, "
+                  f"so a tool that asks a question fails here; see the output above)")
+        return rc
+
+    seen = openvsx.visible(namespace, extension, version, limit=READBACK_LIMIT)
+    if seen.state is openvsx.State.PRESENT and seen.sha256 == sha:
+        log.ok(f"published {label} to Open VSX and read it back: {digest}")
+        return 0
+    if seen.state is openvsx.State.PRESENT:
+        log.error(f"published {label}, and Open VSX serves sha256:{seen.sha256} where {reference} is {digest}: "
+                  f"the registry does not hold the checked bytes")
+        return 1
+    detail = f" (last answer: {seen.reason})" if seen.reason else ""
+    log.error(f"published (ovsx rc 0) but not visible after {READBACK_LIMIT} s; rerun this job to confirm{detail}")
+    return 1

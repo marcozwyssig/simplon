@@ -90,7 +90,7 @@ def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind
              for c, needs in artifactschema.NEEDS.items()}
 
     # assert
-    assert len(artifactschema.READERS) == 17
+    assert len(artifactschema.READERS) == 18
     assert unknown == []
     assert set(artifactschema.READERS.values()) <= set(artifactschema.REFINES)
     assert set(artifactschema.NEEDS) == set(artifactschema.READERS)
@@ -114,6 +114,7 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
         "build:nuget-pack": ("image", "project", "path"),
         "build:vsix-pack": ("path", "image", "source"),
         "release:nuget": ("registry", "image", "path"),
+        "release:open-vsx": ("path", "image", "source"),
         "release:notes": ("path",),
         "release:github-draft": ("path",),
         "build:maven-pack": ("image", "group", "modules", "path"),
