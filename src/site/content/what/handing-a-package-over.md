@@ -15,6 +15,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 |---|---|---|
 | a .NET library | `build:nuget-pack`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
+| a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
 
 Both read the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
 no new top-level key, and that is a decision: a section is cheap to add and expensive to remove, and a
@@ -158,6 +159,58 @@ toolchain, which is the thing it refuses to do everywhere else.
 The .NET consumer needs the credential *inside* the container, because `dotnet restore` is what talks to
 the feed. The Conan consumer does not: the whole registry conversation happens on the host, and what
 reaches the container is a path. That asymmetry is the design, not an omission in one of the two.
+
+## A VS Code extension
+
+A VS Code extension is a `.vsix` file, and it goes to Open VSX with three coordinates: `build:vsix-pack` packs it,
+`test:vsix` checks the bytes, `release:open-vsx` publishes exactly the bytes that were checked and then reads the
+version back from Open VSX. The Visual Studio Marketplace is a later task and is not covered here.
+
+```yaml
+artifacts:
+  ext:
+    kind: vsix
+    path: build/ext.vsix
+    image: node:22.12.0@sha256:<digest>
+    extension: src/typescript/vscode
+  ext-check: { kind: test-result, path: build/test/ext.json }
+ci:
+  build:
+    commands:
+      extension: { task: "build:vsix-pack", produces: { vsix: ext } }
+  test:
+    commands:
+      vsix: { task: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
+  release:
+    commands:
+      open-vsx: { task: "release:open-vsx", consumes: { vsix: ext, evidence: [ext-check] },
+                  env: { pass: [OVSX_PAT] } }
+```
+
+The `vsix` entry takes `path` (the `.vsix`), `image` (the node image, which must be pinned), `extension` (the
+extension's source directory), `readme` (a listing page packed in place of the extension's own) and `beside`
+(files copied next to its `package.json`, a licence for instance). The version is the release tag without its `v`;
+with no tag the committed `package.json` version is used, for packing and checking only, and `release:open-vsx`
+refuses an empty tag. The committed `package.json` is never edited.
+
+The tools are the extension's own: `@vscode/vsce` and `ovsx` are `devDependencies` of the extension, run as
+`npx --no-install`, so the kernel pins no npm tool version. The publish runs `npm ci --ignore-scripts` first, and
+the token is not in the container for that line: `OVSX_PAT` reaches only the `ovsx publish` line, by name.
+
+`OVSX_PAT` is an Actions secret. The command passes it with `env: { pass: [OVSX_PAT] }`, and the derived release
+hands that step the secret of the same name. A publish member of the release aggregate must come before
+`release:github-publish`, as every publish does.
+
+After the publish the task asks Open VSX for the version and compares the sha256 it serves with the file's. A
+read-back that does not see the version within its limit is red with `published (ovsx rc 0) but not visible after
+<N> s; rerun this job to confirm`: the upload went through, the registry may still be scanning it, and rerunning the
+job confirms rather than publishes twice.
+
+{{< callout type="info" >}}
+Until the promotion job is derived (si#916), a product writes the job that downloads what `artifacts` built and runs
+`release:open-vsx` itself. A publish placed in the derived `release` job while the build runs in `artifacts` is
+refused as a job loop.
+{{< /callout >}}
 
 ## When a publish is refused
 
