@@ -844,6 +844,31 @@ test_file typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
+// checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
+// runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
+build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
+  key = "build:vsix-pack"
+  body = "simplon.tasks.vsix:pack"
+  help = "Package the extension's sources into the artifact's path, stamped with the version the tag names."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the vsix artifact to write (normally bound with `produces:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z to stamp; without it, the committed package.json's version"
+  }
+  output vsix typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.vsix
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.vsix.f_image
+    needs = simplon.vocabulary.vsix.f_source
+  }
+}
 // si#549: a VS Code extension is checked the way VS Code reads it on install, in the kernel (firn#197 moved
 // the check here from firn, which had written it for itself). The record has `test:file`'s shape because a
 // release that uploads the .vsix compares the sha256 it names with the file's own (si#553).
