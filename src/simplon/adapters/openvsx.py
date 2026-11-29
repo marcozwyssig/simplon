@@ -14,11 +14,13 @@ registry would publish on a network blip. So only a 404 on the metadata URL is A
 a timeout, any other status, malformed JSON, a missing `files.sha256` and a digest file that is no
 digest are all UNKNOWN, with a reason naming the URL and what came back. `lookup` never raises.
 
-REDIRECTS. They are followed by urllib's stock handler (http and https only), not by the https-only
-opener in `simplon.adapters.fetch`. That opener guards a download written to disk; this module only
-reads 64 hex characters and compares them, and a digest read over a hop in the clear is still checked
-against the digest of the bytes about to be published. Keeping the stock handler also lets the tests
-run against a real local http server instead of a stub of the redirect.
+SCHEMES. Every URL fetched (the registry, the `files.sha256` URL the registry's JSON names, and every
+redirect hop) must be https, or http to a loopback host (127.0.0.1, ::1, localhost) so the tests can run
+against a real local server. This is the rule of `simplon.adapters.fetch`, which records an
+https -> http -> https chain slipping through urllib's stock handler. Here the stakes are the verdict
+itself: the digest is public, so an on-path attacker could serve the right one and make `visible` report
+PRESENT for a publish that never landed, or a forged PRESENT could suppress a needed publish. The JSON is
+untrusted input too: a `file://` URL in `files.sha256` is refused before urllib is asked to open it.
 """
 from __future__ import annotations
 
@@ -26,7 +28,9 @@ import json
 import re
 import time
 import urllib.error
+import http.client
 import urllib.request
+from urllib.parse import urljoin, urlsplit
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -55,11 +59,31 @@ def _unknown(reason: str) -> Lookup:
     return Lookup(State.UNKNOWN, reason=reason)
 
 
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _check_scheme(url: str) -> None:
+    parts = urlsplit(url)
+    if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK):
+        return
+    raise urllib.error.URLError(f"{url} needs https (http only to a loopback host)")
+
+
+class _SchemeRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        _check_scheme(urljoin(req.full_url, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SchemeRedirects)
+
+
 def _get(url: str, timeout: float) -> tuple[int, bytes]:
     """Return (status, body); a 404 is an answer, every other failure raises."""
+    _check_scheme(url)
     req = urllib.request.Request(url, headers={"User-Agent": "simplon"})  # noqa: S310
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with _OPENER.open(req, timeout=timeout) as resp:
             return resp.status, resp.read(_MAX_BODY)
     except urllib.error.HTTPError as err:
         if err.code == 404:
@@ -87,11 +111,11 @@ def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY,
             return _unknown(f"{digest_url} (files.sha256 of {url}) answered HTTP {status}, expected 200")
         text = body.decode("ascii", errors="replace").strip()
         if not _HEX64.fullmatch(text):
-            return _unknown(f"{digest_url} (files.sha256 of {url}) is no sha256 digest: {text[:80]!r}")
+            return _unknown(f"{digest_url} (files.sha256 of {url}) is no sha256 digest ({len(text)} characters, not 64 hex)")
         return Lookup(State.PRESENT, sha256=text.lower())
     except urllib.error.HTTPError as err:
         return _unknown(f"{digest_url} answered HTTP {err.code}, expected 200 or 404")
-    except (urllib.error.URLError, OSError, ValueError, AttributeError) as err:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError) as err:
         # URLError and timeouts are OSError; json errors and bad bytes are ValueError.
         return _unknown(f"{digest_url} could not be read: {type(err).__name__}: {err}")
 

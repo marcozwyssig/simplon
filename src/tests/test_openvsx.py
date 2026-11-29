@@ -157,3 +157,49 @@ def test_the_real_registry_answers_a_known_version() -> None:
         pytest.skip(found.reason)
     assert found.state is openvsx.State.PRESENT
     assert found.sha256 == DIGEST
+
+
+@pytest.mark.parametrize("target", ["file:///etc/hostname", "ftp://example.invalid/x", "http://example.com/digest"])
+def test_a_digest_url_off_the_scheme_rule_is_unknown_and_not_fetched(server: tuple[_Registry, str], target: str) -> None:
+    srv, base = server
+    srv.routes["/api/zwyssig/firn/0.21.0"] = (200, ('{"files": {"sha256": "%s"}}' % target).encode(), {})
+    found = openvsx.lookup("zwyssig", "firn", "0.21.0", registry=base)
+    assert found.state is openvsx.State.UNKNOWN and target in found.reason and "needs https" in found.reason
+
+
+@pytest.mark.parametrize("target", ["file:///etc/hostname", "http://example.com/digest"])
+def test_a_redirect_off_the_scheme_rule_is_unknown(server: tuple[_Registry, str], target: str) -> None:
+    srv, base = server
+    srv.routes["/redirect"] = (302, b"", {"Location": target})
+    found = openvsx.lookup("zwyssig", "firn", "0.21.0", registry=base)
+    assert found.state is openvsx.State.UNKNOWN and ("needs https" in found.reason or target.startswith("file:"))
+
+
+def test_a_registry_that_is_plain_http_off_loopback_is_unknown() -> None:
+    found = openvsx.lookup("zwyssig", "firn", "0.21.0", registry="http://example.com")
+    assert found.state is openvsx.State.UNKNOWN and "example.com" in found.reason and "needs https" in found.reason
+
+
+def test_a_truncated_body_is_unknown_not_a_traceback(server: tuple[_Registry, str]) -> None:
+    srv, base = server
+    srv.routes["/digest"] = (200, b"abc", {"X-Lie": "1"})
+    orig = _Handler.end_headers
+
+    def lying(self: _Handler) -> None:
+        if self.path == "/digest":
+            self.send_header("Content-Length", "500")
+        orig(self)
+
+    _Handler.end_headers = lying  # type: ignore[method-assign]
+    try:
+        found = openvsx.lookup("zwyssig", "firn", "0.21.0", registry=base)
+    finally:
+        _Handler.end_headers = orig  # type: ignore[method-assign]
+    assert found.state is openvsx.State.UNKNOWN
+
+
+def test_the_reason_does_not_echo_the_fetched_body(server: tuple[_Registry, str]) -> None:
+    srv, base = server
+    srv.routes["/digest"] = (200, b"SECRET-MARKER-body", {})
+    found = openvsx.lookup("zwyssig", "firn", "0.21.0", registry=base)
+    assert found.state is openvsx.State.UNKNOWN and "SECRET-MARKER" not in found.reason
