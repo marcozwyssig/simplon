@@ -399,6 +399,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_nuget typeOf simplon.architecture.Module {
     path = "tasks.nuget"
   }
+  module m_tasks_vsix typeOf simplon.architecture.Module {
+    path = "tasks.vsix"
+  }
   module m_tasks_profiles typeOf simplon.architecture.Module {
     path = "tasks.profiles"
   }

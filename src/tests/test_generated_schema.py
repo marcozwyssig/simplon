@@ -205,6 +205,8 @@ def test_every_reader_in_the_model_is_a_coordinate_whose_body_reads_that_kind():
             continue  # shares tasks.githubrelease (ENTRY: the notes `draft` binds by `name`) and binds no `name`: its files port has no param
         if coordinate == "test:file":
             continue  # shares tasks.imagefile (ENTRY: the image `build:image-file` binds by `name`) and binds no `name` itself: its file port binds `file`
+        if coordinate == "test:vsix":
+            continue  # tasks.vsix has ENTRY (the vsix `build:vsix-pack` binds by `name`) and `test:vsix` binds `file`, not `name`
         if section == "artifacts" and hasattr(module, "ENTRY"):
             readers[coordinate] = module.ENTRY.KIND
 

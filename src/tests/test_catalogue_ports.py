@@ -31,6 +31,9 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#552: the file port binds `file`, and nothing binds `name`
         "test:file": (P("file", "input", "file", "file", ("path",)),
                       P("test-result", "output", "test-result", "results", ("path",))),
+        # si#549: the vsix port binds `file`, and nothing binds `name`
+        "test:vsix": (P("vsix", "input", "vsix", "file", ("path", "source")),
+                      P("test-result", "output", "test-result", "results", ("path",))),
         "release:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
                           P("archive", "input", "directory", "archive", ("path",)), EVIDENCE),
         "release:artifact": (P("directory", "input", "directory", "name", OCI_NEEDS), EVIDENCE),

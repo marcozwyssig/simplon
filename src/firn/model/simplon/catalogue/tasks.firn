@@ -844,6 +844,40 @@ test_file typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#549: a VS Code extension is checked the way VS Code reads it on install, in the kernel (firn#197 moved
+// the check here from firn, which had written it for itself). The record has `test:file`'s shape because a
+// release that uploads the .vsix compares the sha256 it names with the file's own (si#553).
+test_vsix typeOf simplon.pipeline.CatalogueTask {
+  key = "test:vsix"
+  body = "simplon.tasks.vsix:check"
+  help = "Check a .vsix the way VS Code reads it on install, at the version the tag names, and write the verdict record."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the vsix artifact to check (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version the package must carry; without it, the committed package.json's version"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input vsix typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.vsix
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.vsix.f_source
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 // The product's OWN build files, written from its source tree (si#102). The second half of si#95:
 // `toolchain:run` runs a pinned compiler over a product tree, and these two produce the files that
 // compiler reads. They meet in the tree and nowhere else.
