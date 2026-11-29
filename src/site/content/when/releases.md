@@ -23,6 +23,70 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.52.0
+
+**What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
+generated` reports drift: a derived job now downloads its artifacts when it starts, and a derived release
+gains an `artifacts` job and `actions: read` (si#789). Beyond that, check these where a product relies on
+the old behaviour:
+
+- **A release tags first and promotes what it built on the tag** (si#789). `release:check` refuses a
+  commit without a successful `ci.yml` run triggered by `push` on `main`, naming the commit and the run
+  (or that there is none); when it cannot ask GitHub it refuses with that reason. The workflow file name
+  `ci.yml` is fixed. A product with a release command gets a derived `artifacts` job that builds and tests
+  the release's artifacts on the tag, on every platform the release publishes; the promotion jobs download
+  them instead of building again. A red tag run leaves the tag: rerun the failed job, never cut a second
+  tag. `release all` is now check, notes and tag only.
+- **The 90-day artifact upload of `ci.yml` (si#862) is gone** (si#789): nothing read it once the release
+  builds on the tag.
+- **A bool parameter is rendered as a flag** in a derived step, and `false` for a parameter that defaults
+  to `true` (or is required) is refused at generation (si#789).
+- **A product task's parameter without a default** is refused when the derived CI binds no value for it
+  (si#903), naming the task and the parameter.
+- **`support install` with the `firn` toolchain provisions the editor** (si#900): firn's VS Code extension
+  at the pinned firn version, the language server (`--firn-runtime local|docker`, remembered per host),
+  and `<product>.code-workspace`, which must be git-ignored. It needs VS Code's `code` on PATH (no `code`
+  is red, rc 1, see #924) and a GitHub token that can read firn's releases, which carry the editor assets
+  from firn v0.19.0 on: a product pinned below that sees the editor gates red until it bumps its pin.
+- **`deploy:dev-servers` runs a product's dev servers on the host** (si#921), and the new host toolchains
+  `uv` and `node` (with `node: { version: }`) are provisioned by `support install`. A version given to a
+  host toolchain in `support toolchain` is refused. biz-cockpit's move is written up in PR #929.
+- **`toolchain:run` caches gain a `dir:` form** (si#865): a host directory made as the caller, beside the
+  named-volume form.
+
+### Release: tag first, then promote (si#789)
+
+`release.yml` runs one button: the `release` job checks (now including the green-`main` gate), writes
+the notes and pushes the tag; a derived `artifacts` job checks out the tag (or cuts it locally on a dry
+run), builds the wheel and the multi-arch image stamped with the release version and tests the image;
+`publish` and `image` download and promote. The image crosses as an OCI archive with a digest record and
+is pushed with `oras`, then read back from the registry and compared. Measured on a dry run of this
+release (run 46044408100, on main before si#900 and si#921 merged): the promotion jobs only download, and `publish` rerun alone still finds `dist`.
+
+### The firn editor (si#900)
+
+`support install` gains three gates for a product that declares `firn`: the extension (checked `.vsix`,
+`code --install-extension`), the runtime (a checked binary in `build/tools/bin`, or a script that starts
+the pinned firn image over stdio with the tree at its host path) and the workspace. Release reads go
+through the token package operations use; no token, an unreadable release, a missing asset and a
+checksum mismatch are four separate outcomes. Projects with Java functions are named in this release;
+firn v0.21.0 brings the product binary that serves them (#930).
+
+### Dev servers on the host (si#921)
+
+`deploy:dev-servers` takes a `servers:` block (`argv`, `cwd`, `port`, `env`, `prepare`) and runs the
+servers as one group: it refuses the container route and a non-local environment, checks the programs,
+runs the prepares, frees the ports, and ends every server when one ends or on Ctrl-C, SIGTERM or SIGHUP
+(rc 128 plus the signal). `uv` is provisioned at the kernel's pin with pinned digests, Node at the
+product's version with the release's `SHASUMS256.txt`.
+
+### Also in this release
+
+- The homebrew tasks refuse with `TaskRefused`, so a refusal is a message and a bug still crashes
+  (si#891).
+- The refusal census follows a name imported bare from a walked module (si#888).
+- The kernel image is pinned to v0.51.0 (#906).
+
 ## 0.51.0
 
 **What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`, the
