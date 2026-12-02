@@ -15,8 +15,9 @@ which turns out to be a different act entirely, for a reason that has nothing to
 |---|---|---|
 | a .NET library | `build:nuget-pack`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
+| a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
 
-Both read the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
+Each reads the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
 no new top-level key, and that is a decision: a section is cheap to add and expensive to remove, and a
 registry, a package name and a scope are the same three facts whatever the ecosystem.
 
@@ -159,11 +160,89 @@ The .NET consumer needs the credential *inside* the container, because `dotnet r
 the feed. The Conan consumer does not: the whole registry conversation happens on the host, and what
 reaches the container is a path. That asymmetry is the design, not an omission in one of the two.
 
+## A VS Code extension
+
+A VS Code extension is a `.vsix` file, and it goes to Open VSX with three coordinates: `build:vsix-pack` packs it,
+`test:vsix` checks the bytes, `release:open-vsx` publishes exactly the bytes that were checked and then reads the
+version back from Open VSX. The Visual Studio Marketplace is a later task and is not covered here.
+
+```yaml
+artifacts:
+  ext:
+    kind: vsix
+    path: build/ext.vsix
+    image: node:22.12.0@sha256:<digest>
+    extension: src/typescript/vscode
+  ext-check: { kind: test-result, path: build/test/ext.json }
+ci:
+  build:
+    commands:
+      extension: { task: "build:vsix-pack", produces: { vsix: ext } }
+  test:
+    commands:
+      vsix: { task: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
+  release:
+    commands:
+      open-vsx: { task: "release:open-vsx", consumes: { vsix: ext, evidence: [ext-check] },
+                  env: { pass: [OVSX_PAT] } }
+```
+
+The `vsix` entry takes `path` (the `.vsix`), `image` (the node image, which must be pinned), `extension` (the
+extension's source directory), `readme` (a listing page packed in place of the extension's own) and `beside`
+(files copied next to its `package.json`, a licence for instance). The version is the release tag without its `v`;
+with no tag the committed `package.json` version is used, for packing and checking only, and `release:open-vsx`
+refuses an empty tag. The committed `package.json` is never edited.
+
+The tools are the extension's own: `@vscode/vsce` and `ovsx` are `devDependencies` of the extension, run as
+`npx --no-install`, so the kernel pins no npm tool version. The publish runs `npm ci --ignore-scripts` first, and
+the token is not in the container for that line: `OVSX_PAT` reaches only the `ovsx publish` line, by name.
+
+The pack runs the extension's install scripts, and the publish keeps some of what they could leave behind away
+from the token. Both publish lines get a new, empty `HOME` of their own, never the `build/home` the pack used,
+and both run with `--workspaces=false`, so a `package.json` above the extension cannot move npm out of it. Before
+anything runs, the extension's `.npmrc`, `package.json`, `package-lock.json` and `npm-shrinkwrap.json` must be
+exactly what `HEAD` holds: a changed or missing committed file refuses, and so does one git does not track,
+ignored or not. A checkout whose eol or filter attributes rewrite those files is refused too.
+
+That check catches drift and a planted npm file; it is not a boundary. A pack in the same checkout can also write
+the product's `.git`, or create a repository of its own at a product root below the top level, and nothing the
+publish reads can tell a forged commit from a real one. The boundary is a
+checkout no pack ran in: the promotion job below, which downloads the `.vsix` and its record. Publishing from
+the tree a pack just ran in hands `OVSX_PAT` to a container that tree's build scripts could have prepared.
+
+`build:vsix-pack` compiles nothing itself: vsce runs the extension's `vscode:prepublish` script, so an extension
+that is built (TypeScript, a bundler) declares it, e.g. `"vscode:prepublish": "npm run compile"`. Without it the
+pack fails with vsce's own message that the extension's entrypoint is missing.
+
+`OVSX_PAT` is an Actions secret. The command passes it with `env: { pass: [OVSX_PAT] }`, and the derived release
+hands that step the secret of the same name. A publish member of the release aggregate must come before
+`release:github-publish`, as every publish does.
+
+After the publish the task asks Open VSX for the version and compares the sha256 it serves with the file's. A
+read-back that does not see the version within its limit is red with `published (ovsx rc 0) but not visible after
+<N> s; rerun this job to confirm`: the upload went through, the registry may still be scanning it, and rerunning the
+job confirms rather than publishes twice.
+
+{{< callout type="info" >}}
+Until the promotion job is derived (si#916), a product writes the job that downloads what `artifacts` built and runs
+`release:open-vsx` itself. A publish placed in the derived `release` job while the build runs in `artifacts` is
+refused as a job loop.
+
+Putting `build:vsix-pack` and `test:vsix` into the release aggregate instead does derive, and it is unsafe twice.
+The `release` job then packs and publishes in one checkout, so the extension's install scripts run in the tree
+the token's container reads. And a rerun packs again, and a `.vsix` is not byte-for-byte reproducible, so the
+rerun gets a new digest. If the first attempt uploaded and its read-back timed out, the rerun's bytes differ from
+what Open VSX holds, and the publish is refused for that tag for good. Publish from a job that `needs: artifacts`, downloads the
+`.vsix` and its `test:vsix` record, and runs the product's `release:open-vsx` command with the release tag and
+`OVSX_PAT` passed.
+{{< /callout >}}
+
 ## When a publish is refused
 
 Both halves send a GitHub token only to GitHub's own hosts - `ghcr.io` and `nuget.pkg.github.com`.
 Point either at another registry and the answer is a refusal that names the host, not a token quietly
-handed to whoever the manifest named.
+handed to whoever the manifest named. The VS Code extension sends no GitHub token at all: `OVSX_PAT` reaches
+only the extension's own `ovsx`, on its publish line.
 
 And the failure everyone hits once: `gh auth login` does not request the package scopes. The fix is in
 every message that could be caused by it -

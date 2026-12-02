@@ -185,6 +185,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.env": ("cd", "env_var"),
     "tasks.image": ("artifacts",),  # its `kind: image` entries (si#344 B2)
     "tasks.nuget": ("artifacts",),   # likewise
+    "tasks.vsix": ("artifacts",),    # likewise (si#549)
     "tasks.maven": ("artifacts",),   # likewise, a fourth time (si#329)
     "tasks.releasenotes": ("releases",),
     "tasks.site": ("website",),

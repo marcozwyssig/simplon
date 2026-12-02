@@ -90,7 +90,7 @@ def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind
              for c, needs in artifactschema.NEEDS.items()}
 
     # assert
-    assert len(artifactschema.READERS) == 16
+    assert len(artifactschema.READERS) == 18
     assert unknown == []
     assert set(artifactschema.READERS.values()) <= set(artifactschema.REFINES)
     assert set(artifactschema.NEEDS) == set(artifactschema.READERS)
@@ -112,7 +112,9 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
         "build:nuget-config": ("registry",),
         "build:nuget-restore": ("registry", "image", "project"),
         "build:nuget-pack": ("image", "project", "path"),
+        "build:vsix-pack": ("path", "image", "extension"),
         "release:nuget": ("registry", "image", "path"),
+        "release:open-vsx": ("path", "image", "extension"),
         "release:notes": ("path",),
         "release:github-draft": ("path",),
         "build:maven-pack": ("image", "group", "modules", "path"),
@@ -205,6 +207,8 @@ def test_every_reader_in_the_model_is_a_coordinate_whose_body_reads_that_kind():
             continue  # shares tasks.githubrelease (ENTRY: the notes `draft` binds by `name`) and binds no `name`: its files port has no param
         if coordinate == "test:file":
             continue  # shares tasks.imagefile (ENTRY: the image `build:image-file` binds by `name`) and binds no `name` itself: its file port binds `file`
+        if coordinate == "test:vsix":
+            continue  # tasks.vsix has ENTRY (the vsix `build:vsix-pack` binds by `name`) and `test:vsix` binds `file`, not `name`
         if section == "artifacts" and hasattr(module, "ENTRY"):
             readers[coordinate] = module.ENTRY.KIND
 

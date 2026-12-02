@@ -106,6 +106,25 @@ file typeOf simplon.pipeline.ArtifactKind {
 homebrew_formula typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
 }
+vsix typeOf simplon.pipeline.ArtifactKind {
+  refines = simplon.vocabulary.file
+  field f_image typeOf simplon.pipeline.ArtifactField {
+    key = "image"
+    shape = "text"
+  }
+  field f_extension typeOf simplon.pipeline.ArtifactField {
+    key = "extension"
+    shape = "text"
+  }
+  field f_readme typeOf simplon.pipeline.ArtifactField {
+    key = "readme"
+    shape = "text"
+  }
+  field f_beside typeOf simplon.pipeline.ArtifactField {
+    key = "beside"
+    shape = "texts"
+  }
+}
 site typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.directory
 }

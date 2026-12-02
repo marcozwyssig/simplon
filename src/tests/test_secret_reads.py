@@ -603,6 +603,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.firneditor", "_replace"): f"{_RECORD}, or {_GENERATED}",
     ("simplon.tasks.image", "write_bake"): _GENERATED,
     ("simplon.tasks.imagefile", "check"): _RECORD,
+    ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
     ("simplon.tasks.manifestmodel", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,

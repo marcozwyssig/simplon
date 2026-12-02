@@ -247,6 +247,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_oras typeOf simplon.architecture.Module {
     path = "adapters.oras"
   }
+  module m_adapters_openvsx typeOf simplon.architecture.Module {
+    path = "adapters.openvsx"
+  }
   module m_adapters_portainer typeOf simplon.architecture.Module {
     path = "adapters.portainer"
   }
@@ -401,6 +404,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_nuget typeOf simplon.architecture.Module {
     path = "tasks.nuget"
+  }
+  module m_tasks_vsix typeOf simplon.architecture.Module {
+    path = "tasks.vsix"
   }
   module m_tasks_profiles typeOf simplon.architecture.Module {
     path = "tasks.profiles"

@@ -850,6 +850,104 @@ test_file typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
+// checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
+// runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
+build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
+  key = "build:vsix-pack"
+  body = "simplon.tasks.vsix:pack"
+  help = "Package the extension's sources into the artifact's path, stamped with the version the tag names."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the vsix artifact to write (normally bound with `produces:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z to stamp; without it, the committed package.json's version"
+  }
+  output vsix typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.vsix
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.vsix.f_image
+    needs = simplon.vocabulary.vsix.f_extension
+  }
+}
+// si#549: a VS Code extension is checked the way VS Code reads it on install, in the kernel (firn#197 moved
+// the check here from firn, which had written it for itself). The record has `test:file`'s shape because a
+// release that uploads the .vsix compares the sha256 it names with the file's own (si#553).
+test_vsix typeOf simplon.pipeline.CatalogueTask {
+  key = "test:vsix"
+  body = "simplon.tasks.vsix:check"
+  help = "Check a .vsix the way VS Code reads it on install, at the version the tag names, and write the verdict record."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the vsix artifact to check (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version the package must carry; without it, the committed package.json's version"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input vsix typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.vsix
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.vsix.f_extension
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+// si#549: the checked .vsix published to Open VSX with the extension's own pinned `ovsx`. It consumes the
+// file and its `test:vsix` record (rule 6) and publishes only the bytes that record names (si#553). A
+// publish member that runs before the GitHub release's publish (rule 8 order, as for nuget and maven).
+// IT READS THE VERSION BACK, because `ovsx` exiting 0 is not the registry holding these bytes: the
+// published file's sha256 is compared with the record's, and a version not visible within the limit is
+// red rather than green (no verdict is not a verdict). A version already there with the same bytes is
+// "present, nothing to do"; with other bytes it is refused, naming both digests. The bytes stay the same
+// across a rerun because of si#789, not because packaging is reproducible: the .vsix is a producer on the
+// tag, built once, and the promotion job downloads it (spec 4.3). NO `token` here: OVSX_PAT is no GitHub
+// token, so it reaches the body through the command's `env: { pass: [OVSX_PAT] }` (si#492, si#836).
+release_open_vsx typeOf simplon.pipeline.CatalogueTask {
+  key = "release:open-vsx"
+  body = "simplon.tasks.vsix:publish"
+  help = "Publish the checked .vsix to Open VSX and read it back. Needs OVSX_PAT."
+  unattended = true
+  publishes = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    help = "the vsix artifact to publish (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z the package carries"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "check everything a publish needs, ask Open VSX what it holds, and publish nothing"
+  }
+  input vsix typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.vsix
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.vsix.f_image
+    needs = simplon.vocabulary.vsix.f_extension
+  }
+  input evidence typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+  }
+}
+
 // The product's OWN build files, written from its source tree (si#102). The second half of si#95:
 // `toolchain:run` runs a pinned compiler over a product tree, and these two produce the files that
 // compiler reads. They meet in the tree and nowhere else.
