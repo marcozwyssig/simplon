@@ -483,8 +483,7 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     since si#537 simplon places `build:homebrew-formula`, `test:homebrew-formula` and `release:homebrew-tap`
     on itself; since si#550 the catalogue places `support:toolchain`; since si#487 simplon places
     `release:check` on itself; since si#568 simplon's own `test model` runs `test:model`; since si#623 simplon places
-    `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`
-    `support:layout` (si#936) (17 + 16 = 33)."""
+    `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, and since si#936 `support:layout` (17 + 16 = 33)."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement

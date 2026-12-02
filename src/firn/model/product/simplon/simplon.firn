@@ -182,10 +182,6 @@ simplon typeOf simplon.manifest.Product {
       key = "doctor"
       task = product.simplon.simplon.t_doctor
     }
-    command layout typeOf simplon.pipeline.TaskCommand {
-      key = "layout"
-      task = simplon.catalogue.support_layout
-    }
     command ci_privileges typeOf simplon.pipeline.TaskCommand {
       key = "ci-privileges"
       task = simplon.catalogue.support_ci_privileges

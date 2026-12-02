@@ -757,3 +757,16 @@ def test_a_fresh_init_places_the_orchestrator_under_src_python(tmp_path):
     assert bootstrap.TEMPLATE_ORCH_DIR == "src/python/orchestrator"
     assert (target / "src/python/orchestrator/requirements.txt").is_file(), "no block under src/python"
     assert not (target / bootstrap.DEFAULT_ORCH_DIR).exists(), "the old default block was written as well"
+
+
+def test_a_freshly_rendered_manifest_places_support_layout():
+    # arrange: the scaffold's README and the manifest comment both tell the product to run
+    # `./<product>.sh support layout` (si#936)
+    from simplon.manifest import catalogue as catalogue_mod
+    from simplon.manifest import load as manifest_mod
+
+    # act
+    loaded = manifest_mod.load(bootstrap.render("demo")["demo.yaml"], catalogue=catalogue_mod.load())
+
+    # assert
+    assert loaded.commands["support"]["layout"].task == "support:layout"
