@@ -1976,12 +1976,13 @@ layout:
 On its own the marker changes nothing `layout` answers. With `template: 1` three defaults move, and nothing else:
 
 - the reports sit in `<output>/reports` (unless `suites.reports` is set);
-- each test-gate suite's venv sits in `<output>/venvs/suites/<suite path joined with ->` (the orchestrator
+- each test-gate suite's venv sits in `<output>/venvs/suites/<suite>`, the suite path's parts joined with `--` (the orchestrator
   venv does not move);
 - the docs render into `<output>/docs`, which requires `outputPath = '<output>/docs'` in the product's
   `docToolchainConfig.groovy`.
 
 The output root itself does not move.
+
 Nothing here refuses a tree, only a value that cannot be read.
 
 **`build_root:` is the question `workdir:` looks like it answers and does not.** `workdir:` is the path

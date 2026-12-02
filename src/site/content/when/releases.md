@@ -31,12 +31,15 @@ tree: a manifest without `template: 1` gets byte-identical paths everywhere. Wit
 move:
 
 - the reports sit in `<output>/reports` (unless `suites.reports` is set);
-- each test-gate suite's venv sits in `<output>/venvs/suites/<suite path joined with ->` (the orchestrator
+- each test-gate suite's venv sits in `<output>/venvs/suites/<suite>`, the suite path's parts joined with `--` (the orchestrator
   venv does not move);
 - the docs render into `<output>/docs`, which REQUIRES `outputPath = '<output>/docs'` in the product's
   `docToolchainConfig.groovy`.
 
 The output root itself does not move.
+
+Every product now gains `support layout` in its `support` group (si#936); a product with its own `layout`
+command named by a `depends_on` has it renamed.
 
 - **`layout:` takes four new keys** (si#936): `template` (the integer `1` and nothing else), and the maps
   `projects`, `project_tests` and `outputs`, keyed `<technology>/<project>` with the technology one of `cpp`,
