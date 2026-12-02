@@ -12,6 +12,16 @@ toolchains:
   - gh
 
 # The gh extensions `support install` installs after gh itself (si#630): stacked PRs need gh-stack.
+# si#936: simplon's own tree, declared rather than moved. No `template: 1`: its reports and venvs stay where
+# its CI uploads them.
+layout:
+  projects:
+    python/simplon: src/simplon
+    firn/simplon: src/firn
+    site/simplon: src/site
+  project_tests:
+    python/simplon: src/tests
+
 gh:
   extensions:
     - github/gh-stack@v0.3.0

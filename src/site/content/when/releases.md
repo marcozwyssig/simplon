@@ -23,6 +23,31 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.53.0
+
+**What a product has to do:** nothing. A product that wants the template sets `layout: { template: 1 }` and
+declares its deviations; `support layout` shows them (si#936). Nothing refuses a tree: a manifest without
+`template: 1` gets byte-identical paths everywhere.
+
+- **`layout:` takes four new keys** (si#936): `template` (the integer `1` and nothing else), and the maps
+  `projects`, `project_tests` and `outputs`, keyed `<technology>/<project>` with the technology one of `cpp`,
+  `dotnet`, `java`, `python`, `site` or `firn`, each value a plain relative directory. A malformed value is
+  refused at load time.
+- **`template: 1` moves three defaults** (si#936) to the `src/<technology>/<project>` shape: where the
+  reports, the host venvs and the outputs sit. Without the marker they stay where they were.
+- **`outputs.for_kind(kind, project)`** (si#936) returns one project's output directory under a technology
+  kind, the `outputs:` entry the manifest declares or `<output>/<kind>/<project>`. `firn` is a technology a
+  project can be declared under but not an output kind, so `for_kind("firn", ...)` is still refused.
+- **`support layout`** (si#936) reports every directory under `src/` and `tests/` as conformant, declared
+  or undeclared, and changes nothing.
+- **`simplon init` scaffolds the template** (si#936): `src/python/orchestrator` is the python project, with the
+  package at its root, `tests/unit/.gitkeep`, `tests/README.md` and `src/README.md`, and the launchers put the
+  block itself on `PYTHONPATH`. `init --launchers-only` follows the orchestrator block it finds on disk
+  (`src/python/orchestrator/` or `orchestrator/`) before it asks the manifest, so a product that sets
+  `template: 1` ahead of moving its orchestrator keeps a working launcher (R10).
+- **simplon pins its own kernel image to v0.52.0** (#932), the pull request that moved the pin after 0.52.0.
+- **simplon declares its own tree** (si#936) in `simplon.yaml` without `template: 1`.
+
 ## 0.52.0
 
 **What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
