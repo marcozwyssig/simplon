@@ -197,12 +197,17 @@ The tools are the extension's own: `@vscode/vsce` and `ovsx` are `devDependencie
 `npx --no-install`, so the kernel pins no npm tool version. The publish runs `npm ci --ignore-scripts` first, and
 the token is not in the container for that line: `OVSX_PAT` reaches only the `ovsx publish` line, by name.
 
-The pack runs the extension's install scripts, and the publish keeps what they could leave behind away from the
-token. Both publish lines get a new, empty `HOME` of their own, never the `build/home` the pack used, so a
-`~/.npmrc` written there is not read. And before anything runs, the extension's `.npmrc`, `package.json`,
-`package-lock.json` and `npm-shrinkwrap.json` must be exactly what `HEAD` holds: a changed or missing committed
-file refuses, and so does one git does not track, ignored or not. Publish from a fresh checkout, as the promotion
-job is, or commit the change.
+The pack runs the extension's install scripts, and the publish keeps some of what they could leave behind away
+from the token. Both publish lines get a new, empty `HOME` of their own, never the `build/home` the pack used,
+and both run with `--workspaces=false`, so a `package.json` above the extension cannot move npm out of it. Before
+anything runs, the extension's `.npmrc`, `package.json`, `package-lock.json` and `npm-shrinkwrap.json` must be
+exactly what `HEAD` holds: a changed or missing committed file refuses, and so does one git does not track,
+ignored or not. A checkout whose eol or filter attributes rewrite those files is refused too.
+
+That check catches drift and a planted npm file; it is not a boundary. A pack in the same checkout can also write
+the product's `.git`, and nothing the publish reads can tell a forged commit from a real one. The boundary is a
+checkout no pack ran in: the promotion job below, which downloads the `.vsix` and its record. Publishing from
+the tree a pack just ran in hands `OVSX_PAT` to a container that tree's build scripts could have prepared.
 
 `build:vsix-pack` compiles nothing itself: vsce runs the extension's `vscode:prepublish` script, so an extension
 that is built (TypeScript, a bundler) declares it, e.g. `"vscode:prepublish": "npm run compile"`. Without it the
@@ -222,10 +227,11 @@ Until the promotion job is derived (si#916), a product writes the job that downl
 `release:open-vsx` itself. A publish placed in the derived `release` job while the build runs in `artifacts` is
 refused as a job loop.
 
-Putting `build:vsix-pack` and `test:vsix` into the release aggregate instead does derive, and it is unsafe: the
-`release` job then packs, a rerun packs again, and a `.vsix` is not byte-for-byte reproducible, so the rerun gets a
-new digest. If the first attempt uploaded and its read-back timed out, the rerun's bytes differ from what Open VSX
-holds, and the publish is refused for that tag for good. Publish from a job that `needs: artifacts`, downloads the
+Putting `build:vsix-pack` and `test:vsix` into the release aggregate instead does derive, and it is unsafe twice.
+The `release` job then packs and publishes in one checkout, so the extension's install scripts run in the tree
+the token's container reads. And a rerun packs again, and a `.vsix` is not byte-for-byte reproducible, so the
+rerun gets a new digest. If the first attempt uploaded and its read-back timed out, the rerun's bytes differ from
+what Open VSX holds, and the publish is refused for that tag for good. Publish from a job that `needs: artifacts`, downloads the
 `.vsix` and its `test:vsix` record, and runs the product's `release:open-vsx` command with the release tag and
 `OVSX_PAT` passed.
 {{< /callout >}}

@@ -10,7 +10,10 @@ would need `artifacts` and the derivation refuses the loop. The producer selecti
 job relies on, so it is pinned too. The product writes that job (it `needs: artifacts`, downloads the .vsix
 and its test record, and runs the publish) until si#916 derives it; this file does not cover it.
 
-THE SHAPE THAT DERIVES IS UNSAFE TO RERUN: with build and test as members of the aggregate, the `release` job
+THE SHAPE THAT DERIVES IS UNSAFE FOR THE TOKEN AND TO RERUN. The `release` job packs and publishes in one
+checkout, so the extension's install scripts run in the tree the token's container reads (security review of
+si#549: they can write the product's `.git`, which no check can tell from a real commit). And with build and
+test as members of the aggregate, the `release` job
 packs, a rerun packs again, and a .vsix is not reproducible (si#549 Task 6 F3: three packs of one tree, three
 digests). After an upload whose read-back timed out, the rerun's bytes differ and `release:open-vsx` refuses
 the tag for good. It is used below only to show how the secret reaches the publish (si#836) and that a

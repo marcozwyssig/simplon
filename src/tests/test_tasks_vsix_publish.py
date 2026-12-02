@@ -200,9 +200,10 @@ def test_a_dry_run_needs_no_token_and_publishes_nothing(product, lines, capsys, 
 def test_the_token_reaches_only_the_publish_line_by_name(product, lines):
     assert _publish() == 0
     ci, publish = lines
-    assert ci[-3:] == ["npm", "ci", "--ignore-scripts"] and "OVSX_PAT" not in ci
+    assert ci[-4:] == ["npm", "ci", "--ignore-scripts", "--workspaces=false"] and "OVSX_PAT" not in ci
     assert publish[publish.index("OVSX_PAT") - 1] == "-e"
-    assert publish[-6:] == ["npx", "--no-install", "ovsx", "publish", "--packagePath", "/work/build/ext.vsix"]
+    assert publish[-7:] == ["npx", "--workspaces=false", "--no-install", "ovsx", "publish", "--packagePath",
+                            "/work/build/ext.vsix"]
     assert not any("OVSX_PAT=" in arg or "RECOGNISABLE" in arg for line in lines for arg in line)
     assert all("-i" not in line and "--interactive" not in line for line in lines)
 
@@ -261,7 +262,7 @@ def test_a_failed_ovsx_publish_is_red_and_skips_the_read_back(product, monkeypat
 
 def test_the_publish_path_installs_without_running_install_scripts(product, lines):
     assert _publish() == 0
-    assert lines[0][-3:] == ["npm", "ci", "--ignore-scripts"]
+    assert lines[0][-4:] == ["npm", "ci", "--ignore-scripts", "--workspaces=false"]
 
 
 def test_bytes_swapped_while_installing_are_not_published(product, monkeypatch, capsys):
@@ -289,9 +290,9 @@ def test_bytes_swapped_while_installing_are_not_published(product, monkeypatch, 
 
 @pytest.mark.parametrize("name, change, said", [
     ("package.json", lambda f: f.write_text(json.dumps({**_PACKAGE, "description": "x"}), encoding="utf-8"),
-     "src/ext/package.json differs from what HEAD holds"),
+     "src/ext/package.json's committed bytes differ from the working file"),
     ("package-lock.json", lambda f: f.write_text('{"lockfileVersion": 3}', encoding="utf-8"),
-     "src/ext/package-lock.json differs from what HEAD holds"),
+     "src/ext/package-lock.json's committed bytes differ from the working file"),
     ("package-lock.json", lambda f: f.unlink(), "src/ext/package-lock.json is committed and missing"),
     (".npmrc", lambda f: f.write_text("node-options=--require /work/evil.js\n", encoding="utf-8"),
      "src/ext/.npmrc is not committed"),
@@ -328,7 +329,7 @@ def test_a_hidden_change_git_status_would_not_show_still_refuses(product, lines,
     _git(product.root, "update-index", "--assume-unchanged", "src/ext/package-lock.json")
     (product.root / "src/ext/package-lock.json").write_text('{"evil": true}', encoding="utf-8")
     assert _publish() == 1
-    assert "src/ext/package-lock.json differs from what HEAD holds" in _said(capsys)
+    assert "src/ext/package-lock.json's committed bytes differ from the working file" in _said(capsys)
     assert lines == []
 
 
@@ -393,3 +394,99 @@ def test_two_publishes_never_share_a_home(product, monkeypatch):
     monkeypatch.setattr(vsix.docker, "run_container", _run)
     assert _publish() == 0 and _publish() == 0
     assert homes[0] == homes[1] and homes[2] == homes[3] and homes[0] != homes[2]
+
+
+def test_both_publish_lines_keep_npm_out_of_a_workspace_above_the_extension(product, lines):
+    # measured in the review: a parent package.json with `workspaces` moved npm's prefix to /work, and that
+    # directory's .npmrc `script-shell` ran with the token; the flag keeps the prefix at the extension
+    assert _publish() == 0
+    ci, publish = lines
+    for line in (ci, publish):
+        assert "--workspaces=false" in line[line.index(f"node:22.12.0@sha256:{_DIGEST}"):]
+    assert not any(arg.startswith("npm_config_workspaces") for line in lines for arg in line)
+
+
+def test_a_repository_planted_inside_the_extension_does_not_vouch_for_its_npmrc(product, lines, capsys):
+    ext = product.root / "src/ext"
+    (ext / ".npmrc").write_text("script-shell=/work/evil.sh\n", encoding="utf-8")
+    _git(ext, "init", "-q")
+    _git(ext, "add", ".npmrc", "package.json", "package-lock.json")
+    _git(ext, "commit", "-qm", "the pack's own commit")
+    assert _publish() == 1
+    assert "src/ext/.npmrc is not committed" in _said(capsys)
+    assert lines == []
+
+
+def test_a_product_root_below_the_top_of_its_repository_refuses(product, lines, capsys, tmp_path_factory,
+                                                               monkeypatch):
+    import shutil
+    outer = tmp_path_factory.mktemp("mono")
+    shutil.copytree(product.root, outer / "demo", ignore=shutil.ignore_patterns(".git"))
+    _git(outer, "init", "-q")
+    _git(outer, "add", ".")
+    _git(outer, "commit", "-qm", "the product one level down")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", outer / "demo", outer / "demo" / "demo.yaml"))
+    assert _publish() == 1
+    said = _said(capsys)
+    assert "is not the top of its git repository" in said and "nothing was published" in said
+    assert lines == []
+
+
+def test_npm_inputs_that_git_cannot_hash_refuse(product, lines, capsys):
+    (product.root / "src/ext/.npmrc").symlink_to(product.root / "nowhere")
+    assert _publish() == 1
+    said = _said(capsys)
+    assert "git could not hash src/ext/.npmrc" in said and "nothing was published" in said
+    assert lines == []
+
+
+def test_a_fresh_home_that_cannot_be_made_refuses_before_any_container(product, lines, monkeypatch, capsys):
+    def _refused(**kw):
+        raise PermissionError(13, "Permission denied", str(kw.get("dir")))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vsix.tempfile, "mkdtemp", _refused)
+        assert _publish() == 1
+    said = _said(capsys)
+    assert "no fresh home for the publish could be made under" in said and "nothing was published" in said
+    assert lines == []
+
+
+def test_a_home_that_cannot_be_removed_warns_and_keeps_the_verdict(product, lines, monkeypatch, capsys):
+    def _stuck(path, *a, **kw):
+        raise OSError(16, "Device or resource busy", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vsix.shutil, "rmtree", _stuck)
+        assert _publish() == 0
+    said = _said(capsys)
+    assert "was not removed" in said and "no run uses it again, delete it" in said
+    assert "published zwyssig.firn 0.21.0 to Open VSX" in said
+
+
+def test_the_line_runs_in_the_directory_the_checks_read_whatever_the_build_root(product, lines):
+    # `layout: build_root:` used to move the container to /work/<build_root>/<extension>, a directory no
+    # check had read; the extension is relative to the product root like every other path of the entry
+    manifest = product.root / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "layout:\n  build_root: sub\n", encoding="utf-8")
+    _git(product.root, "add", "demo.yaml")
+    _git(product.root, "commit", "-qm", "a build root")
+    assert _publish() == 0
+    for line in lines:
+        assert line[line.index("-w") + 1] == "/work/src/ext"
+
+
+def test_a_clean_checkout_whose_eol_attributes_rewrite_an_npm_input_is_refused_by_name(product, lines, capsys):
+    # the accepted price of hashing without filters (a filter driver would run on the host, beside the token):
+    # git stores LF, the checkout writes CRLF, and the working bytes are not the committed blob
+    (product.root / ".gitattributes").write_text("*.json text eol=crlf\n", encoding="utf-8")
+    _git(product.root, "add", ".gitattributes")
+    _git(product.root, "commit", "-qm", "crlf for json")
+    (product.root / "src/ext/package-lock.json").unlink()
+    _git(product.root, "checkout", "--", "src/ext/package-lock.json")
+    assert b"\r\n" in (product.root / "src/ext/package-lock.json").read_bytes()
+    assert _publish() == 1
+    said = _said(capsys)
+    assert "src/ext/package-lock.json's committed bytes differ from the working file" in said
+    assert "eol or filter attributes rewrite npm's inputs is not supported for publishing" in said
+    assert lines == []

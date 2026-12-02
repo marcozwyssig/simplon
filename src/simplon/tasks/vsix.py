@@ -27,7 +27,7 @@ from xml.etree import ElementTree
 
 from simplon.adapters import checksum, docker, openvsx
 from simplon.kernel import log, secrets
-from simplon.manifest import artifactsection, context, layout, outputs
+from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
@@ -227,6 +227,11 @@ def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passe
     mounted at `WORKDIR` through `hostpath.translate`, and `HOME` under the output directory. No `-i`: the
     container's stdin is closed, so a tool that asks a question fails instead of waiting for one.
 
+    IT RUNS IN `/work/<extension>`, NOT UNDER `layout: build_root:`. Every path a vsix entry names (`path`,
+    `extension`, `readme`, `beside`) is relative to the product root, and every check here reads
+    `<root>/<extension>`; a line that descended into the build root ran npm in a directory no check had read
+    (security review of si#549). One base for all of them, so the directory checked is the directory run.
+
     `passes` are environment NAMES, each written as `-e NAME` so docker hands over its own value and the
     secret is in no argv and no log. `build:vsix-pack` passes none; the upload does, and it is the only
     caller that may. `home` is a HOME in container coordinates for the line instead of the shared one under
@@ -237,8 +242,7 @@ def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passe
     ctx = context.current()
     return toolchain.docker_argv(cfg, root=ctx.root, product=ctx.name, instance="",
                                  home=home or outputs.home_in_container(cfg.workdir),
-                                 build_root=layout.declared(ctx.manifest_data()).build_root,
-                                 extra=[], name=name, passes=passes)
+                                 build_root="", extra=[], name=name, passes=passes)
 
 
 def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
@@ -386,15 +390,41 @@ READBACK_LIMIT = 300
 NPM_INPUTS = (".npmrc", "package.json", "package-lock.json", "npm-shrinkwrap.json")
 
 
-def npm_inputs_as_committed(source: Path, shown: str) -> None:
-    """Refuse, naming each file, unless every one of `NPM_INPUTS` in `source` is exactly what HEAD holds.
+def npm_inputs_as_committed(root: Path, extension: str) -> None:
+    """Refuse, naming each file, unless every one of `NPM_INPUTS` in `root/extension` is exactly what HEAD holds.
 
     A file HEAD holds must be there with the same blob id; a file HEAD does not hold must not be there, ignored
-    or not: an `.npmrc` git does not know is one a build step may have written. The blob ids come from
-    `git ls-tree HEAD` and `git hash-object --no-filters`, so no filter driver and no index flag (an
-    `assume-unchanged` a script could set) has a say. A git that cannot answer is a refusal, never "unchanged".
+    or not: an `.npmrc` git does not know is one a build step may have written. A git that cannot answer is a
+    refusal, never "unchanged".
+
+    GIT RUNS AT THE PRODUCT ROOT, never in the extension directory, and the root must be the repository's top
+    level: `git -C <extension>` would find a `.git` planted inside the extension first and compare against
+    that repository's own commit (measured in the security review of si#549).
+
+    BLOB IDS, NOT `git status`: `git ls-tree HEAD` against `git hash-object --no-filters`, so no index flag (an
+    `assume-unchanged` a script could set) has a say, and no filter driver runs. Running filters is not an
+    option: a filter driver comes from `.git/config`, which a build step in the same tree can write, and it
+    would run on the host, in the kernel's environment, which holds the token. The price, accepted: a checkout
+    whose eol or filter attributes (`text eol=crlf`, LFS) rewrite one of these files on checkout is refused,
+    because its working bytes are not the committed blob.
+
+    WHAT IT CATCHES AND WHAT IT CANNOT: drift (a file edited, deleted or added after the commit) and an npm input
+    planted in the extension directory. It is no boundary against a hostile build step in the same checkout: a
+    pack's install scripts can also write the product's `.git` (HEAD, refs, objects). That boundary is a
+    separate checkout no pack ran in (see `publish`).
     """
-    listed = gitops.git(source, "ls-tree", "-z", "HEAD", "--", *NPM_INPUTS)
+    shown = extension
+    top = gitops.git(root, "rev-parse", "--show-toplevel")
+    if not top.ok:
+        said = (top.err or top.out).strip() or f"exit {top.rc}"
+        raise ValueError(f"git could not say what HEAD holds in {shown} ({said}), and the publish reads npm's "
+                         f"inputs there only as committed; publish from a git checkout")
+    if Path(top.out.strip()).resolve() != root.resolve():
+        raise ValueError(f"the product root {root} is not the top of its git repository ({top.out.strip()} is), so "
+                         f"which commit npm's inputs in {shown} belong to is not this product's to say; publish "
+                         f"from a checkout whose top level is the product root")
+    paths = [f"{extension}/{name}" for name in NPM_INPUTS]
+    listed = gitops.git(root, "ls-tree", "-z", "HEAD", "--", *paths)
     if not listed.ok:
         said = (listed.err or listed.out).strip() or f"exit {listed.rc}"
         raise ValueError(f"git could not say what HEAD holds in {shown} ({said}), and the publish reads npm's "
@@ -403,21 +433,22 @@ def npm_inputs_as_committed(source: Path, shown: str) -> None:
     for record in filter(None, listed.out.split("\0")):
         meta, _, path = record.partition("\t")
         committed[path] = meta.split()[-1]
-    present = [name for name in NPM_INPUTS if (source / name).exists() or (source / name).is_symlink()]
-    hashed = gitops.git(source, "hash-object", "--no-filters", "--", *present) if present else None
+    present = [path for path in paths if (root / path).exists() or (root / path).is_symlink()]
+    hashed = gitops.git(root, "hash-object", "--no-filters", "--", *present) if present else None
     if hashed is not None and not hashed.ok:
         said = (hashed.err or hashed.out).strip() or f"exit {hashed.rc}"
-        raise ValueError(f"git could not hash {', '.join(present)} in {shown} ({said}), so nothing says they are "
-                         f"what was committed")
+        raise ValueError(f"git could not hash {', '.join(present)} ({said}), so nothing says they are what was "
+                         f"committed; each must be a regular file as committed")
     found = dict(zip(present, hashed.out.split())) if hashed is not None else {}
     differ = []
-    for name in NPM_INPUTS:
-        if name in committed and name not in found:
-            differ.append(f"{shown}/{name} is committed and missing")
-        elif name in found and name not in committed:
-            differ.append(f"{shown}/{name} is not committed")
-        elif name in found and found[name] != committed[name]:
-            differ.append(f"{shown}/{name} differs from what HEAD holds")
+    for path in paths:
+        if path in committed and path not in found:
+            differ.append(f"{path} is committed and missing")
+        elif path in found and path not in committed:
+            differ.append(f"{path} is not committed")
+        elif path in found and found[path] != committed[path]:
+            differ.append(f"{path}'s committed bytes differ from the working file (a checkout whose eol or "
+                          f"filter attributes rewrite npm's inputs is not supported for publishing)")
     if differ:
         raise ValueError(f"{'; '.join(differ)}. npm reads these on the token's path, and a build step that ran "
                          f"before (a pack's install scripts) may have written them; publish from a fresh checkout, "
@@ -443,8 +474,14 @@ def fresh_home() -> Path:
 
 
 def publish_argv(vsix_in_container: str) -> list[str]:
-    """`ovsx publish` of the file at `vsix_in_container`, with the `ovsx` the extension's lock installed."""
-    return ["npx", "--no-install", "ovsx", "publish", "--packagePath", vsix_in_container]
+    """`ovsx publish` of the file at `vsix_in_container`, with the `ovsx` the extension's lock installed.
+
+    `--workspaces=false` keeps npm's prefix at the extension: without it a `package.json` with `workspaces` above
+    the extension moves the prefix there, and that directory's `.npmrc` and `node_modules/.bin`, which no check
+    reads, drive the line (measured in the security review of si#549: a parent `script-shell` ran with the
+    token). As a FLAG: the environment form `npm_config_workspaces=false` makes npm refuse the line.
+    """
+    return ["npx", "--workspaces=false", "--no-install", "ovsx", "publish", "--packagePath", vsix_in_container]
 
 
 def _checked(reference: str, digest: str) -> bool:
@@ -494,14 +531,23 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 
     NOR CONFIG A PACK COULD HAVE WRITTEN (second round of that review): `--ignore-scripts` does not stop npm
     configuration from injecting code (`node-options=--require ...`, a registry, `script-shell`), and the pack's
-    install scripts ran in the same tree with the shared `<output>/home` as HOME. So the two publish lines get a
-    HOME of their own, new and empty (`fresh_home`), removed afterwards: no `~/.npmrc`, npm cache or
-    `~/.node_modules` from an earlier run reaches them. Nothing else carries npm config in: the container's
-    environment is HOME, the token by name and the image's own (pinned by digest), and npm's global config is
-    the image's, inside a `--rm` container. What npm reads from the extension directory, `NPM_INPUTS`, must be
-    byte for byte what HEAD holds (`npm_inputs_as_committed`), checked before the token is asked for, so a dry
-    run says what a real run would refuse. The release's promotion job is a fresh checkout and passes; a
-    developer tree after a pack passes as long as nothing changed those files.
+    install scripts run in the same tree with the shared `<output>/home` as HOME. Three things narrow that:
+    the two publish lines get a HOME of their own, new and empty (`fresh_home`) and removed afterwards, so no
+    `~/.npmrc`, npm cache or `~/.node_modules` from an earlier run reaches them; both carry `--workspaces=false`,
+    so a `package.json` with `workspaces` above the extension cannot move npm's prefix (and its `.npmrc` and
+    `node_modules/.bin`) out of the extension; and `NPM_INPUTS` in the extension must be byte for byte what HEAD
+    holds (`npm_inputs_as_committed`), checked before the token is asked for, so a dry run says what a real run
+    would refuse. The container's environment is HOME, the token by name and the image's own (pinned by
+    digest), and npm's global config is the image's, inside a `--rm` container.
+
+    THAT IS NO BOUNDARY AGAINST A HOSTILE PACK IN THE SAME CHECKOUT, and it does not claim to be one. The check
+    catches drift and an npm input planted in the extension; a pack's install scripts can also write the
+    product's `.git` (a forged HEAD), a `node_modules` above the extension that node falls back to for a module
+    the extension's install lacks, and `.git/config` that a later host `git status` executes. The boundary is a
+    separate checkout no pack ran in: the promotion job that downloads the .vsix and its `test:vsix` record. So
+    the derivable shape with pack, test and publish in one `release` job is unsafe for the token, not only for
+    reproducibility. Unmeasured: a self-hosted runner that reuses `.git` across jobs keeps what an earlier job
+    wrote there.
 
     THE BYTES ARE HASHED AGAIN right before `ovsx publish`: they were compared with the evidence before
     `npm ci`, and anything that writes to the tree in between could swap them. A changed file is refused,
@@ -555,9 +601,8 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         return 1
 
     try:
-        npm_inputs_as_committed(ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix "
-                                                                 "entry", "", inside="the product root"),
-                                spec.extension or "")
+        npm_inputs_as_committed(ctx.root, validate_relative_dir(spec.extension or "", "`extension:` of the vsix "
+                                                                "entry", "", inside="the product root"))
     except ValueError as refused:
         log.error(f"{refused}; nothing was published")
         return 1
@@ -571,9 +616,9 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     home: Path | None = None
     try:
         home = fresh_home()
-        rc = run_node(spec, ["npm", "ci", "--ignore-scripts"], PUBLISH_COORDINATE, home=home)
+        rc = run_node(spec, ["npm", "ci", "--ignore-scripts", "--workspaces=false"], PUBLISH_COORDINATE, home=home)
         if rc != 0:
-            log.error(f"npm ci --ignore-scripts failed with {rc}, so nothing was published (see the output above)")
+            log.error(f"npm ci --ignore-scripts --workspaces=false failed with {rc}, so nothing was published (see the output above)")
             return rc
         source = ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix entry", "",
                                                   inside="the product root")
