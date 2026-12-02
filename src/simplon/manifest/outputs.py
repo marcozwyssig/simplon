@@ -35,7 +35,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from simplon.manifest import context
+from simplon.manifest import context, layout
 from simplon.kernel import log
 from simplon.manifest.layout import validate_relative_dir
 
@@ -93,10 +93,15 @@ def root() -> Path:
     return ctx.root / declared(ctx.manifest_data(), str(ctx.manifest_path))
 
 
-def for_kind(kind: str) -> Path:
-    """`<output>/<kind>/` for one of `KINDS`. The directory is NOT created here - a caller that writes
-    creates it, and a caller that only reports a path should not leave an empty directory behind as a
-    side effect of being asked a question.
+def for_kind(kind: str, project: str | None = None) -> Path:
+    """`<output>/<kind>/` for one of `KINDS`, or one PROJECT's output under a language kind (si#936).
+    The directory is NOT created here - a caller that writes creates it, and a caller that only reports a
+    path should not leave an empty directory behind as a side effect of being asked a question.
+
+    With `project`, `kind` must be a technology of the directory template (`layout.TECHNOLOGIES`): a
+    project is a `src/<technology>/<project>` thing, and `docs/x` or `logs/x` names nothing. The result is
+    the `outputs: {"<kind>/<project>": ...}` entry the manifest declares (relative to the product root, so
+    a tool that writes into its own tree keeps doing so), else `<output>/<kind>/<project>`.
 
     An unknown kind is refused rather than taken: the argument comes from a kernel task body, so a typo
     would otherwise write into `<output>/dokcer/` and report success - a build whose output nobody finds,
@@ -105,7 +110,16 @@ def for_kind(kind: str) -> Path:
     if kind not in KINDS:
         raise ValueError(f"simplon: '{kind}' is not a kind of build output; the kinds are "
                          f"{', '.join(KINDS)}")
-    return root() / kind
+    if project is None:
+        return root() / kind
+    if kind not in layout.TECHNOLOGIES:
+        raise ValueError(f"simplon: '{kind}' has no projects; a project sits under one of "
+                         f"{', '.join(layout.TECHNOLOGIES)}")
+    ctx = context.current()
+    declared_dir = layout.declared(ctx.manifest_data(), str(ctx.manifest_path)).outputs.get(f"{kind}/{project}")
+    if declared_dir is not None:
+        return ctx.root / declared_dir
+    return root() / kind / project
 
 
 #: The HOME a containerised run gets, under the output root (si#319). NOT one of `KINDS`: it is tool
