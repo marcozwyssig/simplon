@@ -1273,8 +1273,15 @@ def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ..
     return reader(data, str(path), derive=lambda task: deploy.variables_read(data, task), product=name)
 
 
-def launcher_templated(name: str, target: Path) -> bool:
-    """Whether `<product>.yaml` at `target` declares `layout: template: 1`, for `--launchers-only` (si#936 R9):
+def launcher_templated(name: str, target: Path, orch_dir: str | None = None) -> bool:
+    """Whether the launchers `--launchers-only` renders take the templated python root (si#936 R9, R10).
+
+    THE BLOCK ON DISK WINS when `orch_dir` is given and it holds one shape: `<orch>/src/python/orchestrator`
+    is the untemplated shape, `<orch>/orchestrator` the templated one. A product sets `template: 1` before it
+    moves its orchestrator (netctl does), and a re-render in between must not break the launcher. With neither
+    on disk the manifest decides.
+
+    The manifest: whether `<product>.yaml` at `target` declares `layout: template: 1` (si#936 R9):
     the python import root the launchers name follows that shape, so a re-render has to learn it from the
     manifest rather than assume. READ, never written; no manifest, or one that does not declare it, is the
     pre-template shape, so such a product's launchers re-render byte for byte as before."""
@@ -1282,6 +1289,11 @@ def launcher_templated(name: str, target: Path) -> bool:
 
     from simplon.manifest import yamlkeys
 
+    if orch_dir is not None:
+        if (target / orch_dir / "src" / "python" / "orchestrator").is_dir():
+            return False
+        if (target / orch_dir / "orchestrator").is_dir():
+            return True
     path = target / f"{name}.yaml"
     if not path.is_file():
         return False
@@ -1300,7 +1312,7 @@ def write_launchers(name: str, target: Path, orch_dir: str) -> dict[str, str]:
     The union of the commands' `env: pass:` lists is read and rendered into both (si#467, si#492)."""
     product = validate_product_name(name)
     files = render(product, orch_dir=orch_dir, env_pass=launcher_env_pass(product, target),
-                  templated=launcher_templated(product, target))
+                  templated=launcher_templated(product, target, orch_dir))
     shim = shim_relpath(product)
     outcome: dict[str, str] = {}
     for rel in (shim, f"{product}.cmd"):
@@ -1434,7 +1446,7 @@ def main(argv: list[str] | None = None) -> int:
                               "product name was read from the repository); use '.' to scaffold in place"))
     parser.add_argument("--orch-dir", dest="orch_dir", default=None,
                         help=("where the orchestrator block goes, relative to the target: it holds .venv, "
-                              "requirements.txt and src/python/ (a fresh init without it uses "
+                              "requirements.txt and the python project (a fresh init without it uses "
                               f"{TEMPLATE_ORCH_DIR}, the directory template). A product that owns its repository root passes "
                               "'orchestrator'. Pass it again on a later --force re-run; --launchers-only "
                               "reads it from the existing launcher."))

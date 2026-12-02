@@ -7,6 +7,8 @@ whether it was `unchanged`, `replaced` or `written`.
 
 AAA; the name states the behaviour under test.
 """
+import shutil
+
 from simplon.cli import bootstrap
 
 
@@ -162,6 +164,7 @@ def test_the_untemplated_launchers_keep_src_python_on_pythonpath(tmp_path):
     target = _scaffold(tmp_path)
     manifest = (target / "fooctl.yaml")
     manifest.write_text(manifest.read_text().replace("  template: 1", "  # template: 1"), encoding="utf-8")
+    shutil.rmtree(target / bootstrap.TEMPLATE_ORCH_DIR / "orchestrator")   # R10: with a shape on disk, it wins
 
     # act
     rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
@@ -189,3 +192,52 @@ def test_launchers_only_on_a_templated_product_keeps_the_templated_pythonpath(tm
     assert rc == 0
     assert (target / "fooctl.sh").read_bytes() == before, "the templated launcher changed on re-render"
     assert "ORCH_IN_SRC%/src/python" not in (target / "fooctl.cmd").read_text()
+
+
+# --- si#936 R10: the launcher follows the orchestrator block it finds on disk ---------------------------
+
+
+def test_a_templated_manifest_over_the_old_on_disk_shape_keeps_src_python(tmp_path):
+    """netctl sets `template: 1` before it moves its orchestrator: the launcher must not break meanwhile."""
+    # arrange: manifest says templated, the block still holds `src/python/orchestrator`
+    target = tmp_path / "fooctl"
+    (target / bootstrap.TEMPLATE_ORCH_DIR / "src/python/orchestrator").mkdir(parents=True)
+    (target / "fooctl.yaml").write_text("layout:\n  template: 1\n", encoding="utf-8")
+    (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
+
+    # assert
+    assert rc == 0
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH' not in (target / "fooctl.sh").read_text()
+
+
+def test_an_untemplated_manifest_over_the_new_on_disk_shape_gets_the_templated_root(tmp_path):
+    # arrange: no `template: 1`, but the block already holds `orchestrator/` at its root
+    target = tmp_path / "fooctl"
+    (target / bootstrap.TEMPLATE_ORCH_DIR / "orchestrator").mkdir(parents=True)
+    (target / "fooctl.yaml").write_text("name: fooctl\n", encoding="utf-8")
+    (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
+
+    # assert
+    assert rc == 0
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH' in (target / "fooctl.sh").read_text()
+
+
+def test_with_neither_shape_on_disk_the_manifest_decides(tmp_path):
+    # arrange: a templated manifest, an empty block
+    target = tmp_path / "fooctl"
+    (target / bootstrap.TEMPLATE_ORCH_DIR).mkdir(parents=True)
+    (target / "fooctl.yaml").write_text("layout:\n  template: 1\n", encoding="utf-8")
+    (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
+
+    # assert
+    assert rc == 0
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH' in (target / "fooctl.sh").read_text()
