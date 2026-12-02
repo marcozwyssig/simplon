@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import posixpath
 import shutil
 import signal
 import threading
@@ -99,7 +100,7 @@ from typing import Any, Callable
 
 import typer
 
-from simplon.manifest import context, launcherenv, layout, signatures
+from simplon.manifest import context, launcherenv, layout, outputs, signatures
 from simplon.model import task
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
@@ -443,7 +444,13 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
     # product's directory shape made in passing by a default - and a product whose tests live elsewhere
     # got a report written into a directory it does not use, silently. `layout.declared` answers with the
     # same `tests/` for every manifest that says nothing, so nobody's report moved.
-    reports = _str(section, "reports", f"{source}: '{SECTION}'") or layout.declared(data, source).reports
+    reports = _str(section, "reports", f"{source}: '{SECTION}'")
+    if not reports:
+        # si#936: behind the marker the default is the output root's, not the tests tree's. Decided HERE
+        # because `layout` cannot import `outputs` (cycle), so `Layout.reports` stays the legacy answer.
+        declared_layout = layout.declared(data, source)
+        reports = (posixpath.join(outputs.declared(data, source), "reports") if declared_layout.templated
+                   else declared_layout.reports)
     filtered = _str(section, "filtered_results", f"{source}: '{SECTION}'") or f"{RESULTS}-filtered"
 
     raw_gates = section.get("gates")

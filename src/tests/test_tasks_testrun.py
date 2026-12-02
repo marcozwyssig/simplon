@@ -203,6 +203,34 @@ def test_declared_letsADeclaredReportsDirWinOverTheDefault():
     assert cfg.reports == "build/reports"
 
 
+def test_a_templated_product_reports_under_its_output_root():
+    """si#936: behind `layout: template: 1` the default report dir follows the product's output root."""
+    # arrange
+    data = _data()
+    del data["suites"]["reports"]
+    data["layout"] = {"template": 1}
+    data["output"] = "out"
+
+    # act
+    cfg = testrun.declared(data, source="sample.yaml")
+
+    # assert
+    assert cfg.reports == "out/reports", "a templated product's reports default belongs under its output root"
+
+
+def test_an_explicit_reports_key_wins_over_the_template():
+    """si#936: the marker moves a DEFAULT only; a declared `reports:` is a statement and stays."""
+    # arrange
+    data = _data(reports="x")
+    data["layout"] = {"template": 1}
+
+    # act
+    cfg = testrun.declared(data, source="sample.yaml")
+
+    # assert
+    assert cfg.reports == "x", "an explicit reports key must beat the template default"
+
+
 def test_declared_stillRejectsAnEmptyReportsDir_ratherThanFallingBackToTheDefault():
     # arrange: `reports: ""` is a statement, not an absence. Reading it as "use the default" would turn a
     # typo into a silently different output directory, which is what the default must NOT buy.
