@@ -96,6 +96,22 @@ def test_a_declared_path_that_is_missing_is_reported(tmp_path):
     assert ("src/gone", "declared", "src/java/netctl") in found, f"got {found}"
 
 
+def test_a_declared_output_that_is_not_built_yet_is_not_undeclared(tmp_path):
+    """Build output legitimately does not exist in a fresh checkout; a missing source dir does not get that excuse."""
+    # arrange
+    _tree(tmp_path, "src/java/netctl")
+    lay = layout.declared({"layout": {"outputs": {"java/netctl": "build/java/netctl"},
+                                      "projects": {"python/x": "src/x"}}})
+
+    # act
+    found = layoutreport.survey(tmp_path, lay, "build")
+
+    # assert
+    assert ("build/java/netctl", "declared", "not built yet") in found, f"got {found}"
+    assert ("build/java/netctl", "undeclared", "declared but missing") not in found
+    assert ("src/x", "undeclared", "declared but missing") in found, f"got {found}"
+
+
 def test_report_exits_zero_even_with_undeclared(monkeypatch, tmp_path, capsys):
     """It is a report: undeclared findings are printed and counted, never a failure."""
     # arrange

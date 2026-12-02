@@ -58,7 +58,10 @@ def survey(root: Path, lay: layout.Layout, output: str) -> list[Finding]:
             path = posixpath.normpath(value)
             found.append(Finding(path, "declared", template.format(key)))
             if not (root / path).is_dir():
-                found.append(Finding(path, "undeclared", "declared but missing"))
+                # build output legitimately does not exist in a fresh checkout; a source dir does not
+                # get that excuse (si#936 ruling R7)
+                found.append(Finding(path, "declared", "not built yet") if mapping is lay.outputs
+                             else Finding(path, "undeclared", "declared but missing"))
     declared_projects = [posixpath.normpath(v) for v in lay.projects.values()]
     out_root = posixpath.normpath(output)
 
