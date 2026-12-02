@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("python3
 
 def _product(root: Path) -> Path:
     """A product checkout holding the rendered launcher and an orchestrator that names its interpreter."""
-    package = root / "deploy" / "orchestrator" / "src" / "python" / "orchestrator"
+    package = root / "deploy" / "orchestrator" / "orchestrator"
     package.mkdir(parents=True)
     # A REGULAR package, as every product's orchestrator is. Without `__init__.py` it is a namespace
     # portion, and a regular `orchestrator` anywhere later on sys.path wins over it: under

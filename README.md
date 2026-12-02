@@ -56,9 +56,10 @@ lands at the repository ROOT, since reading the name from the repository is
 already the statement that the repository is the product.
 
 The orchestrator block -- the directory holding `.venv`, `requirements.txt` and
-`src/python/` -- lands in `deploy/provision/orchestrator` by default, which is
-where every product that adopted Simplon put it by hand. A product that owns
-its repo root moves it back up with `--orch-dir`:
+the `orchestrator` package and `tests/unit/` -- lands in `src/python/orchestrator`
+by default, the directory template's python project (si#936). A product
+that predates it keeps `deploy/provision/orchestrator`; one that owns its repo
+root can put it anywhere with `--orch-dir`:
 
     simplon init myctl --dir . --orch-dir orchestrator
 
@@ -75,8 +76,9 @@ It writes ten files:
     myctl.cmd                                              the same entry point for cmd.exe
     myctl.yaml                                             the starter manifest
     .gitignore                                             what the kernel writes into your tree
-    deploy/provision/orchestrator/requirements.txt         the host-venv deps, kernel pinned by version
-    deploy/provision/orchestrator/src/python/orchestrator/
+    src/python/orchestrator/requirements.txt               the host-venv deps, kernel pinned by version
+    src/python/orchestrator/tests/unit/.gitkeep            the project's unit-test level
+    src/python/orchestrator/orchestrator/
         __init__.py                                        the product package
         __main__.py                                        `python -m orchestrator` entry
         cli.py                                             the composition root
@@ -89,7 +91,8 @@ It writes ten files:
 
 The Python package stays `orchestrator` wherever the block sits: it is an
 identifier resolved on `PYTHONPATH`, which the launcher points at
-`$LAUNCH_ORCH_DIR/src/python`.
+`$LAUNCH_ORCH_DIR` for a templated product (`layout: template: 1`), or
+`$LAUNCH_ORCH_DIR/src/python` for one that predates the template.
 
 ## Layout
 

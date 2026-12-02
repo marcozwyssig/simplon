@@ -59,12 +59,12 @@ PIP="$VENV/bin/pip"
 # sources gone, python answers "No module named orchestrator" and names no path at all. Both are
 # failures that decline to say what they already know, and this file knows exactly where it looked.
 # So it says so, names every path it needed, and touches nothing on the way out.
-for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR/src/python/$LAUNCH_MODULE"; do
+for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR{{ python_root }}/$LAUNCH_MODULE"; do
     [ -e "$_needed" ] || {
         printf '%s: no orchestrator here.\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   LAUNCH_ORCH_DIR = %s\n' "$LAUNCH_PRODUCT" "$LAUNCH_ORCH_DIR" >&2
         printf '%s:   missing         = %s\n' "$LAUNCH_PRODUCT" "$_needed" >&2
-        printf '%s: the block holds requirements.txt and src/python/%s. If it moved, point\n' \
+        printf '%s: the block holds requirements.txt and {{ python_root_hint }}%s. If it moved, point\n' \
             "$LAUNCH_PRODUCT" "$LAUNCH_MODULE" >&2
         printf '%s: LAUNCH_ORCH_DIR (above, in this file) at it, or write it again with\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   simplon init %s --dir . --orch-dir <dir> --force\n' "$LAUNCH_PRODUCT" "$LAUNCH_PRODUCT" >&2
@@ -233,7 +233,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_RUN+=(-e "LAUNCH_PRODUCT=$LAUNCH_PRODUCT" -e LAUNCH_ROOT=/src \
                  -e "LAUNCH_ORCH_DIR=$ORCH_IN_SRC" -e "LAUNCH_MODULE=$LAUNCH_MODULE" \
                  -e "LAUNCH_IMAGE_PIN=$PIN_IN_SRC")
-    DOCKER_RUN+=(-e "PYTHONPATH=$ORCH_IN_SRC/src/python")
+    DOCKER_RUN+=(-e "PYTHONPATH=$ORCH_IN_SRC{{ python_root }}")
     DOCKER_RUN+=(-e PYTHONUSERBASE=/src/build/container/python -e HOME=/tmp)
     # The caller's git identity, read-only, because `release tag` and every commit the kernel makes want
     # a name and a mail and the image has neither. Only this one file: copying a whole home directory
@@ -523,7 +523,7 @@ if [ ! -f "$STAMP" ] || [ "$REQ" -nt "$STAMP" ]; then
     export SIMPLON_PLUGIN_STEP=1
 fi
 
-export PYTHONPATH="$LAUNCH_ORCH_DIR/src/python${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$LAUNCH_ORCH_DIR{{ python_root }}${PYTHONPATH:+:$PYTHONPATH}"
 export LAUNCH_PRODUCT LAUNCH_ROOT LAUNCH_ORCH_DIR LAUNCH_MODULE
 # -u: unbuffered, so streamed output stays live and correctly ordered when piped
 # (CI, nohup, tee).

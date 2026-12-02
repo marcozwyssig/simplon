@@ -19,7 +19,7 @@ def _scaffold(tmp_path, *extra):
 def test_only_the_launchers_are_rewritten_and_the_product_files_keep_their_edits(tmp_path, capsys):
     # arrange: the product has made the scaffold its own, and a launcher is stale
     target = _scaffold(tmp_path)
-    (target / "fooctl.yaml").write_text("# mine\n", encoding="utf-8")
+    (target / "fooctl.yaml").write_text("layout:\n  template: 1\n# mine\n", encoding="utf-8")
     requirements = target / bootstrap.TEMPLATE_ORCH_DIR / "requirements.txt"
     requirements.write_text("mine==1\n", encoding="utf-8")
     (target / "fooctl.sh").write_text((target / "fooctl.sh").read_text() + "# stale\n", encoding="utf-8")
@@ -30,7 +30,7 @@ def test_only_the_launchers_are_rewritten_and_the_product_files_keep_their_edits
 
     # assert
     assert rc == 0
-    assert (target / "fooctl.yaml").read_text() == "# mine\n"
+    assert (target / "fooctl.yaml").read_text() == "layout:\n  template: 1\n# mine\n"
     assert requirements.read_text() == "mine==1\n"
     assert "# stale" not in (target / "fooctl.sh").read_text()
     out = capsys.readouterr().out
@@ -126,3 +126,66 @@ def test_launchers_only_keeps_the_old_orchestrator_default(tmp_path):
     assert rc == 0
     assert f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.DEFAULT_ORCH_DIR}"' in (target / "fooctl.sh").read_text()
     assert not (target / bootstrap.TEMPLATE_ORCH_DIR).exists(), "the template block dir appeared"
+
+
+# --- si#936 R9: the orchestrator dir IS the python project dir under the template ----------------------
+
+def test_a_fresh_templated_init_puts_the_package_at_the_project_root(tmp_path):
+    """Templated: `<orch>/orchestrator/cli.py`, a unit-test placeholder, and no `src/` below the block."""
+    # arrange / act
+    target = _scaffold(tmp_path)
+
+    # assert
+    block = target / bootstrap.TEMPLATE_ORCH_DIR
+    assert (block / "orchestrator" / "cli.py").is_file(), "the package is not at the project root"
+    assert (block / "tests" / "unit" / ".gitkeep").is_file(), "no unit-test placeholder dir"
+    assert not (block / "src").exists(), "a src/ dir was written below the templated block"
+
+
+def test_the_templated_launchers_put_the_block_itself_on_pythonpath(tmp_path):
+    """Templated: PYTHONPATH is the block dir with no `/src/python`, in both launchers."""
+    # arrange / act
+    target = _scaffold(tmp_path)
+
+    # assert
+    sh = (target / "fooctl.sh").read_text()
+    cmd = (target / "fooctl.cmd").read_text()
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH' in sh
+    assert "ORCH_DIR/src/python" not in sh and "ORCH_IN_SRC/src/python" not in sh, "the templated .sh still names src/python"
+    assert 'set "PYTHONPATH=%LAUNCH_ORCH_DIR%;%PYTHONPATH%"' in cmd
+    assert "ORCH_DIR%\\src\\python" not in cmd and "ORCH_IN_SRC%/src/python" not in cmd, "the templated .cmd still names src/python"
+
+
+def test_the_untemplated_launchers_keep_src_python_on_pythonpath(tmp_path):
+    """Untemplated (no `template: 1`): the old `$LAUNCH_ORCH_DIR/src/python` shape, byte for byte."""
+    # arrange: a pre-template product, as `init` wrote it before si#936
+    target = _scaffold(tmp_path)
+    manifest = (target / "fooctl.yaml")
+    manifest.write_text(manifest.read_text().replace("  template: 1", "  # template: 1"), encoding="utf-8")
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
+
+    # assert
+    assert rc == 0
+    sh = (target / "fooctl.sh").read_text()
+    cmd = (target / "fooctl.cmd").read_text()
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR/src/python${PYTHONPATH' in sh
+    assert "-e \"PYTHONPATH=$ORCH_IN_SRC/src/python\"" in sh
+    assert 'set "PYTHONPATH=%LAUNCH_ORCH_DIR%\\src\\python;%PYTHONPATH%"' in cmd
+    assert "%ORCH_IN_SRC%/src/python" in cmd
+
+
+def test_launchers_only_on_a_templated_product_keeps_the_templated_pythonpath(tmp_path):
+    """Re-rendering a templated product's launchers must not bring `/src/python` back."""
+    # arrange
+    target = _scaffold(tmp_path)
+    before = (target / "fooctl.sh").read_bytes()
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
+
+    # assert
+    assert rc == 0
+    assert (target / "fooctl.sh").read_bytes() == before, "the templated launcher changed on re-render"
+    assert "ORCH_IN_SRC%/src/python" not in (target / "fooctl.cmd").read_text()

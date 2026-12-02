@@ -51,8 +51,8 @@ SWEPT = [*PAGES, sitepages.chapter("what-init-wrote.md")]
 #: front of it.
 TAILS = ("orchestrator/src/python", "orchestrator/requirements.txt")
 
-#: What the default puts in front of them: `deploy/provision/` for `deploy/provision/orchestrator`.
-PREFIX = bootstrap.DEFAULT_ORCH_DIR[:-len("orchestrator")]
+#: What a fresh `init` puts in front of them: `src/python/` for `src/python/orchestrator` (si#936).
+PREFIX = bootstrap.TEMPLATE_ORCH_DIR[:-len("orchestrator")]
 
 
 def _text(page):
@@ -62,7 +62,9 @@ def _text(page):
 
 
 def _scaffold() -> dict[str, str]:
-    return bootstrap.render(PRODUCT)
+    # what `simplon init` writes with no flag (main resolves a missing --orch-dir to TEMPLATE_ORCH_DIR), not
+    # what render() defaults to: the pages teach the path users actually get
+    return bootstrap.render(PRODUCT, orch_dir=bootstrap.TEMPLATE_ORCH_DIR)
 
 
 def test_the_pages_list_exactly_the_files_a_scaffold_writes():
@@ -73,7 +75,7 @@ def test_the_pages_list_exactly_the_files_a_scaffold_writes():
     """
     # arrange
     rendered = _scaffold()
-    package = f"{bootstrap.pkg_dir_for(bootstrap.DEFAULT_ORCH_DIR)}/"
+    package = f"{bootstrap.pkg_dir_for(bootstrap.TEMPLATE_ORCH_DIR)}/"
     flat = sorted(rel for rel in rendered if not rel.startswith(package))
     inside = sorted(rel[len(package):] for rel in rendered if rel.startswith(package))
 

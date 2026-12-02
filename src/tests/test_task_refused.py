@@ -43,7 +43,7 @@ def product(tmp_path):
 def _run(root: Path, *argv: str) -> subprocess.CompletedProcess:
     env = dict(os.environ, PYTHONSAFEPATH="1", COLUMNS="100",
                PYTHONPATH=os.pathsep.join([str(Path(simplon.__file__).resolve().parents[1]),
-                                           str(root / bootstrap.DEFAULT_ORCH_DIR / "src" / "python")]))
+                                           str(root / bootstrap.DEFAULT_ORCH_DIR)]))
     ran = subprocess.run([sys.executable, "-m", "orchestrator", *argv], env=env, capture_output=True,
                          text=True, cwd=root, timeout=120)
     # A runner that sets FORCE_COLOR (GitHub-hosted does) makes rich colour the traceback, splitting

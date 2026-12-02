@@ -54,7 +54,7 @@ def _run_generated(pkg_src: Path, argv: list[str], *, code: str | None = None) -
 #: retyped, because every path below hangs off it and the value is stated once, in `bootstrap`.
 BLOCK = bootstrap.DEFAULT_ORCH_DIR
 
-#: The generated package's directory under that block - `<block>/src/python/orchestrator`.
+#: The generated package's directory under that block - `<block>/orchestrator`.
 PKG = bootstrap.pkg_dir_for(BLOCK)
 
 _EXPECTED_FILES = {
@@ -79,6 +79,8 @@ _EXPECTED_FILES = {
     "tests/acceptance/.gitkeep",
     "tests/system/.gitkeep",
     "src/README.md",
+    # si#936 R9: the block dir is the python project dir, so its unit-test level is a sibling of the package.
+    f"{BLOCK}/tests/unit/.gitkeep",
 }
 
 
@@ -489,7 +491,7 @@ def test_scaffolded_aggregate_actually_runs_through_the_shared_runner(tmp_path):
     )
 
     # act
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", [], code=probe)
+    res = _run_generated(tmp_path / BLOCK, [], code=probe)
 
     # assert: the `all` command ran its dependency plan through run_command (leaves build -> up)
     assert res.returncode == 0, res.stderr
@@ -525,7 +527,7 @@ def test_scaffolded_aggregate_keeps_the_plan_tree_and_with_it_every_stop_scope(t
     )
 
     # act
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", [], code=probe)
+    res = _run_generated(tmp_path / BLOCK, [], code=probe)
 
     # assert: each step names its planned leaf's dotted path, so the kernel keeps the tree it was given
     assert res.returncode == 0, res.stderr
@@ -545,7 +547,7 @@ def test_root_detection_survives_relocating_the_orchestrator_dir(tmp_path):
     (tmp_path / "orchestrator").rename(relocated)
 
     # act: import paths from the relocated tree and read the derived ROOT
-    res = _run_generated(relocated / "src" / "python", [],
+    res = _run_generated(relocated, [],
                          code="import orchestrator.paths as p; print(p.ROOT)")
 
     # assert: the walk-up-to-manifest-marker still finds the true repo root - no hand-edited parent depth
@@ -561,7 +563,7 @@ def test_generated_cli_help_runs_end_to_end(tmp_path):
 
     # act: boot the assembled CLI headless - this resolves every manifest impl and binds the `all`
     # aggregate at assembly
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", ["help"])
+    res = _run_generated(tmp_path / BLOCK, ["help"])
 
     # assert: help renders and exits clean, so a freshly-scaffolded product's `./<name>.sh help` works
     assert res.returncode == 0, res.stderr
@@ -581,7 +583,7 @@ def test_a_scaffolded_placeholder_body_exits_non_zero_naming_the_file_to_fill_in
     bootstrap.write("fooctl", tmp_path)
 
     # act
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", argv)
+    res = _run_generated(tmp_path / BLOCK, argv)
 
     # assert: not green, and the way out is the file that holds the body
     assert res.returncode != 0, res.stdout + res.stderr
