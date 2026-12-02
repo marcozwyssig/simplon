@@ -1,8 +1,8 @@
 # si#935: system packages as a declared requirement
 
-Status: DRAFT, not approved. Written 2026-12-02 from a read-only measurement of ten repositories (appendix A)
-and from the code on main at 0c6348b. Marco decides the open choices in section 9; everything else here is a
-proposal that stands until he says otherwise. Demand: biz-cockpit (biz-cockpit#395), the cause behind si#934.
+Status: DRAFT, for approval. Written 2026-12-02 from a read-only measurement of ten repositories (appendix A)
+and from the code on main at 0c6348b. The three choices in section 9 are decided (Marco, 2026-12-02); the rest
+is a proposal for approval as a whole. Demand: biz-cockpit (biz-cockpit#395), the cause behind si#934.
 
 ## 1. Intent
 
@@ -107,7 +107,7 @@ Only biz-cockpit has a host-side run-time library need that a manifest or script
 ### 4.1 The manifest section
 
 A new top-level kernel section, product-wide, one list per package manager, run-time packages only. Name
-proposed: `system_packages:` (decision 1).
+`system_packages:` (decided, Marco 2026-12-02, section 9.1).
 
 ```yaml
 # biz-cockpit.yaml
@@ -178,7 +178,7 @@ Per gate run, on a host the gate may provision:
 
 ### 4.3 `build:image`: handing the list to the Dockerfile
 
-Recommended form (decision 2, option A): the kernel derives one build argument per declared manager,
+Decided form (Marco 2026-12-02, section 9.2): the kernel derives one build argument per declared manager,
 `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, each the list joined by single spaces,
 passed exactly as VERSION and REVISION are: on every image build, with a declared `build_args:` entry of the
 same name winning. A manager the section does not declare gets no argument at all (absent, not empty).
@@ -210,12 +210,14 @@ dev host does not care.
   "Der lokale dev-Stapel baut ueber compose selbst", biz-cockpit.yaml:29).
 
 With option A and the guard, both turn red until they pass the argument; without the guard both build an image
-without pango, silently. Decision 2 is about this reach.
+without pango, silently. Decided (9.2): the kernel's reach ends at `build:image`. The CI image keeps its
+copy until si#672 moves it into the kernel; the compose build passes the argument or uses the kernel-built
+image, which is biz-cockpit's call.
 
 ### 4.5 `deploy:dev-servers`
 
-Whether the dev servers run the same probe before they start is decision 3. Either way the probe and its
-vocabulary are fixed here, so si#934 can reuse them.
+No probe before start in this ticket (decided, Marco 2026-12-02, section 9.3): that stays si#934. The probe
+and its vocabulary are fixed here, so si#934 can reuse them.
 
 ### 4.6 Model, sections, documentation
 
@@ -243,7 +245,7 @@ walks them without a `READS_INLINE` entry; each needs a census entry before the 
 ten reachable manifests: none has the section, so none is refused; the name collides with none.
 
 Run-time outcomes (they consult the machine, so they are not load-time census entries, si#396's precedent):
-NO_ROUTE and FAILED of the gate, and, if decision 3 picks it, the dev-servers refusal.
+NO_ROUTE and FAILED of the gate. No dev-servers refusal here (9.3).
 
 ## 6. Nothing to do, cannot, failed: each its own outcome
 
@@ -296,7 +298,24 @@ uses, and a product that needs nothing there needs no extra statement.
 - **The kernel derives macOS's `DYLD_FALLBACK_LIBRARY_PATH` from the brew prefix.** biz-cockpit's `env:` line
   works on Apple silicon; its own comment names Intel Macs as the open case. Reopens when somebody develops
   biz-cockpit on an Intel Mac, or a second product needs a Homebrew library from a uv Python.
-- **`build_args:` taking a list value** (option C of decision 2).
+- **The kernel also exports `SYSTEM_PACKAGES_<MANAGER>` into the environment of the product's commands**
+  (option A+ of 9.2), so a builder the kernel does not own names the variable: `docker build --build-arg
+  SYSTEM_PACKAGES_APT` and compose `build: args: [SYSTEM_PACKAGES_APT]`. A new kernel-to-product environment
+  seam every product command sees, for one product's two builders. Reopens when biz-cockpit confirms that its
+  compose or CI build still needs the variables after its migration (si#672 included).
+- **A generated file in each image's build context** (option B of 9.2), read by `COPY` and `xargs`. The kernel
+  would have to know every build context, the CI image's included, which is no `artifacts:` entry. Reopens
+  with per-image lists (above), or when a builder that can take neither argument nor environment needs the
+  list.
+- **`build_args:` taking a list value** (option C of 9.2): a shape change in `kinds.firn` for every image
+  entry, a join rule for one key, and the list still typed per image. Reopens when a second list-valued build
+  argument is asked for.
+- **A section named `requirements:`, `packages:` or `os_packages:`** (9.1). `requirements` already names the
+  pip requirements file of `test:unit` (`catalogue.yaml:169`) and si#682's `requirements.txt`; `packages`
+  also means OCI, npm and PyPI packages here; `os` reads oddly for Homebrew. Reopens if a section of the
+  same meaning is ever renamed for the firn model (si#456).
+- **`deploy:dev-servers` probes before it starts** (9.3, option B). One more run-time refusal, and a host whose
+  library came from elsewhere would be refused although it would serve. Reopens in si#934, which owns it.
 
 ## 8. Left to the builder
 
@@ -310,48 +329,28 @@ uses, and a product that needs nothing there needs no extra statement.
 - si#923's closing line names "system packages" among the failed gates once that ticket lands.
 - Census entries, `with-what/rules.md`, docs.
 
-## 9. Open decisions for Marco
+## 9. Decisions (Marco, 2026-12-02)
 
-### Decision 1: the section's name
+Asked as choice lists with the evidence below; the options not taken are in section 7 with their triggers.
 
-- **A. `system_packages:`** (recommended). Free in all ten manifests and simplon.yaml; says what is installed
-  and where it comes from. Cost: a long key, typed once per product.
-- **B. `requirements:`**, Marco's own word. Cost: the kernel already uses "requirements" for the pip
-  requirements file of `test:unit` (`catalogue.yaml:169`) and si#682 for `requirements.txt`; a reader would
-  ask which kind.
-- **C. `packages:`**. Cost: the kernel also speaks of OCI packages (oras, `release:artifact`), npm and PyPI
-  packages; the word alone does not say "of the operating system".
-- **D. `os_packages:`**. Equivalent to A, shorter, but "os" reads oddly for Homebrew on macOS.
+### 9.1 The section's name: `system_packages:`
 
-### Decision 2: how the list reaches a Dockerfile, and how far
+Free in all ten manifests and simplon.yaml; says what is installed and where it comes from. Not taken:
+`requirements:`, `packages:`, `os_packages:`.
 
-- **A. Derived build arguments, `build:image` only** (recommended). `SYSTEM_PACKAGES_<MANAGER>` joined by
-  spaces, like VERSION/REVISION; no shape change, no firn kinds change. Cost (4.4): biz-cockpit's CI image keeps
-  its copy until si#672's local image moves it into `build:image` (biz-cockpit's own blocker order already puts
-  si#672 after this ticket), and its compose stack's backend build must either pass the argument or stop
-  building (use the kernel-built image). With the guard, both fail loudly rather than silently.
-- **A+. As A, and the kernel also exports `SYSTEM_PACKAGES_<MANAGER>` into the environment of the product's
-  commands**, so a builder the kernel does not own names the variable, not the list: `docker build --build-arg
-  SYSTEM_PACKAGES_APT` (docker takes the value from the environment) and compose `build: args:
-  [SYSTEM_PACKAGES_APT]`. Cost: a new kernel-to-product environment seam that every product command sees, for
-  one product's two builders; not measured how the variable reaches compose run by product code.
-- **B. A generated file in each image's build context** (written through firn, committed, drift-checked),
-  read by `COPY` and `xargs`. Reaches every builder without arguments. Cost: the kernel must know every build
-  context, including the CI image's, which is no `artifacts:` entry; that is per-image configuration again.
-- **C. `build_args:` accepts a list and joins it.** Cost: a shape change in `kinds.firn` for every image entry,
-  a join rule for one key, and the list is still typed per image, not once.
+### 9.2 How the list reaches a Dockerfile: kernel-derived build arguments (option A)
 
-My recommendation is A, and A+ only if biz-cockpit's session confirms the compose build stays after its
-migration (ask it; its own sessions are the measurement).
+`SYSTEM_PACKAGES_<MANAGER>`, space-joined, passed by `build:image` like VERSION/REVISION, a declared
+`build_args:` entry of the same name winning; the Dockerfile reads `${SYSTEM_PACKAGES_<MANAGER>:?...}`. No
+shape change, no firn kinds change. The accepted cost (4.4): biz-cockpit's CI image keeps its copy until
+si#672's local image moves it into `build:image`, and its compose build passes the argument or uses the
+kernel-built image. With the guard both fail loudly, never silently. Not taken: A+ (the kernel also exports
+the variables to product commands), B (a generated file per build context), C (`build_args:` takes lists).
 
-### Decision 3: does `deploy:dev-servers` probe before it starts?
+### 9.3 `deploy:dev-servers` does not probe before it starts
 
-- **A. Not in this ticket; si#934 takes it** (recommended). This ticket fixes the declaration, the probe and
-  the vocabulary; si#934 adds the readiness check, which is needed regardless (a package present is not a
-  library that loads: the macOS search path is exactly that case). No new run-time refusal here.
-- **B. In this ticket**: before starting, `deploy dev` runs the probe for the host's manager and refuses naming
-  `support install` when a declared package is missing. Cost: one run-time refusal, and a host where the
-  library came from elsewhere (built from source) would be refused although it would have served.
+That stays si#934, together with the readiness check it needs regardless (a package present is not a library
+that loads: the macOS search path is exactly that case). No new run-time refusal in this ticket.
 
 ## 10. Acceptance
 
@@ -363,8 +362,8 @@ against real hosts and runs against staged failures are reported apart.
   4.3); `build:image` builds the backend image, and the import of `app.main` inside it succeeds (biz-cockpit's
   smoke test). The frontend image builds unchanged. The backend Dockerfile built without the argument fails at
   the guard with its sentence.
-- `deploy/provision/ci/Dockerfile`: per decision 2. Under A it keeps its copy until si#672; this item is then
-  checked when si#672 lands and is listed as open, not as done.
+- `deploy/provision/ci/Dockerfile`: keeps its copy until si#672 (9.2); this item is checked when si#672
+  lands and is listed as open, not as done.
 - On a Debian 13 host (or a Debian 13 container as root, without `DELIVERY_ROUTE` and `CI`) without pango:
   `support install` reports the gate INSTALLED, naming the four packages; a second run reports PRESENT and runs
   no apt command. As a non-root user without sudo: NO_ROUTE, rc 1, with the exact `apt-get update && apt-get
