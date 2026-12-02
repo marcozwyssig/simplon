@@ -412,7 +412,9 @@ def npm_inputs_as_committed(root: Path, extension: str) -> None:
     because its working bytes are not the committed blob.
 
     WHAT IT CATCHES AND WHAT IT CANNOT: drift (a file edited, deleted or added after the commit) and an npm input
-    planted in the extension directory. It is no boundary against a hostile build step in the same checkout: a
+    planted in the extension directory by something that did not also forge a commit. A product below its
+    repository's top level makes the forgery cheap: a pack can `git init` and commit at the product root, and the
+    check then compares against that repository. It is no boundary against a hostile build step in the same checkout: a
     pack's install scripts can also write the product's `.git` (HEAD, refs, objects). That boundary is a
     separate checkout no pack ran in (see `publish`).
     """
@@ -547,8 +549,9 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     digest), and npm's global config is the image's, inside a `--rm` container.
 
     THAT IS NO BOUNDARY AGAINST A HOSTILE PACK IN THE SAME CHECKOUT, and it does not claim to be one. The check
-    catches drift and an npm input planted in the extension; a pack's install scripts can also write the
-    product's `.git` (a forged HEAD), a `node_modules` above the extension that node falls back to for a module
+    catches drift and an npm input planted in the extension by something that forged no commit; a pack's install
+    scripts can also write the product's `.git` (a forged HEAD, or a repository of their own at a product root
+    below the top level), a `node_modules` above the extension that node falls back to for a module
     the extension's install lacks, and `.git/config` that a later host `git status` executes. The boundary is a
     separate checkout no pack ran in: the promotion job that downloads the .vsix and its `test:vsix` record. So
     the derivable shape with pack, test and publish in one `release` job is unsafe for the token, not only for

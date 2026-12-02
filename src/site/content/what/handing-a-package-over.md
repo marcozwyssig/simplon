@@ -205,7 +205,8 @@ exactly what `HEAD` holds: a changed or missing committed file refuses, and so d
 ignored or not. A checkout whose eol or filter attributes rewrite those files is refused too.
 
 That check catches drift and a planted npm file; it is not a boundary. A pack in the same checkout can also write
-the product's `.git`, and nothing the publish reads can tell a forged commit from a real one. The boundary is a
+the product's `.git`, or create a repository of its own at a product root below the top level, and nothing the
+publish reads can tell a forged commit from a real one. The boundary is a
 checkout no pack ran in: the promotion job below, which downloads the `.vsix` and its record. Publishing from
 the tree a pack just ran in hands `OVSX_PAT` to a container that tree's build scripts could have prepared.
 
