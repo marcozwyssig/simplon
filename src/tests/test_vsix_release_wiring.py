@@ -1,15 +1,25 @@
-"""si#549 task 5 (the first test to load a `kind: vsix` entry through the real `manifest.load`; the task tests
-read entries through artifactsection and never reached the loader, which is how `source:` hid): the three vsix coordinates wire into a product's derived release with no kernel change.
+"""si#549 task 5: how the three vsix coordinates meet the derived release, as it is today.
 
-firn's shape: `build extension` packs the .vsix, `test vsix` checks it, and the release aggregate's member
-`release open-vsx` consumes both and passes the `OVSX_PAT` secret by name. The derivation behind these three
-tests is generic (si#789 chooses what is built on the tag, si#836 hands a leaf's `env: pass:` names the secret
-of that name, rule 8 orders a publish member before `release:github-publish`); this file pins that the new
-coordinates take part in it as any other publish does. NOT covered: the promotion job that downloads what
-`artifacts` built and runs the publish, which a product writes by hand until si#916.
+The first test to load a `kind: vsix` entry through the real `manifest.load`; the task tests read entries
+through artifactsection and never reached the loader, which is how `source:` hid.
+
+THE SPEC'S SHAPE IS NOT DERIVABLE YET, and that is pinned rather than hidden. `build extension` packs the .vsix,
+`test vsix` checks it, and the release aggregate's member `release open-vsx` consumes both: si#789 builds the
+two producers once, on the tag, in the `artifacts` job, which waits for `release`, so the publish in `release`
+would need `artifacts` and the derivation refuses the loop. The producer selection is still what a promotion
+job relies on, so it is pinned too. The product writes that job (it `needs: artifacts`, downloads the .vsix
+and its test record, and runs the publish) until si#916 derives it; this file does not cover it.
+
+THE SHAPE THAT DERIVES IS UNSAFE TO RERUN: with build and test as members of the aggregate, the `release` job
+packs, a rerun packs again, and a .vsix is not reproducible (si#549 Task 6 F3: three packs of one tree, three
+digests). After an upload whose read-back timed out, the rerun's bytes differ and `release:open-vsx` refuses
+the tag for good. It is used below only to show how the secret reaches the publish (si#836) and that a
+publish member comes before `release:github-publish` (rule 8), which hold for either shape.
 
 AAA throughout.
 """
+import re
+
 import pytest
 import yaml
 
@@ -19,6 +29,10 @@ from simplon.manifest import load as manifest_mod
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
 
 _DIGEST = "a" * 64
+
+#: The derivation's refusal for the spec's shape, copied from the real message (handoff.py's job-loop check).
+_LOOP = ("workflow 'release': jobs need each other: release -> artifacts -> release - an artifact one of them "
+         "consumes is produced by a job that waits for it; move a producer or a consumer so the jobs form a chain")
 
 _HEAD = f"""
 product: app
@@ -61,6 +75,8 @@ def _load(text: str):
 
 
 def test_the_extension_is_built_and_checked_on_the_tag():
+    # The producer selection a promotion job relies on, over the spec's shape (whose `release` job itself is
+    # refused, see the next test).
     # arrange
     text = _product()
 
@@ -71,10 +87,22 @@ def test_the_extension_is_built_and_checked_on_the_tag():
     assert words == ["build extension", "test vsix"]
 
 
+def test_the_spec_shape_is_refused_as_a_job_loop_until_si916():
+    # arrange: open-vsx a member, build and test producers on the tag
+    text = _product()
+    loaded = _load(text)
+    data = yaml.safe_load(text)
+
+    # act / assert: the derivation's own sentence, as it is today; si#916 turns this red on purpose
+    with pytest.raises(ValueError, match=re.escape(_LOOP)):
+        entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="app")}["release"]
+        workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",
+                           artifacts=artifactsection.declared(data))
+
+
 def test_the_publish_gets_ovsx_pat_from_the_secret_of_that_name():
-    # arrange: the build and the check are members, as in firn's own aggregate: a publish in the `release` job
-    # whose bytes the `artifacts` job (which waits for `release`) built would be a loop, so the derivation
-    # refuses it and the product writes that publish into its promotion job (si#916)
+    # arrange: the build and the check are members, the one shape that derives today. It packs in the
+    # `release` job, so a rerun repacks and is NOT rerun-safe (module docstring); used here for the secret only
     text = _product("check, notes, extension, vsix, open-vsx, tag, gh-publish")
     loaded = _load(text)
     data = yaml.safe_load(text)

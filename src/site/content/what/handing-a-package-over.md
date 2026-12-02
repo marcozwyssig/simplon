@@ -17,7 +17,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
 | a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
 
-Both read the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
+Each reads the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
 no new top-level key, and that is a decision: a section is cheap to add and expensive to remove, and a
 registry, a package name and a scope are the same three facts whatever the ecosystem.
 
@@ -197,6 +197,10 @@ The tools are the extension's own: `@vscode/vsce` and `ovsx` are `devDependencie
 `npx --no-install`, so the kernel pins no npm tool version. The publish runs `npm ci --ignore-scripts` first, and
 the token is not in the container for that line: `OVSX_PAT` reaches only the `ovsx publish` line, by name.
 
+`build:vsix-pack` compiles nothing itself: vsce runs the extension's `vscode:prepublish` script, so an extension
+that is built (TypeScript, a bundler) declares it, e.g. `"vscode:prepublish": "npm run compile"`. Without it the
+pack fails with vsce's own message that the extension's entrypoint is missing.
+
 `OVSX_PAT` is an Actions secret. The command passes it with `env: { pass: [OVSX_PAT] }`, and the derived release
 hands that step the secret of the same name. A publish member of the release aggregate must come before
 `release:github-publish`, as every publish does.
@@ -210,13 +214,21 @@ job confirms rather than publishes twice.
 Until the promotion job is derived (si#916), a product writes the job that downloads what `artifacts` built and runs
 `release:open-vsx` itself. A publish placed in the derived `release` job while the build runs in `artifacts` is
 refused as a job loop.
+
+Putting `build:vsix-pack` and `test:vsix` into the release aggregate instead does derive, and it is unsafe: the
+`release` job then packs, a rerun packs again, and a `.vsix` is not byte-for-byte reproducible, so the rerun gets a
+new digest. If the first attempt uploaded and its read-back timed out, the rerun's bytes differ from what Open VSX
+holds, and the publish is refused for that tag for good. Publish from a job that `needs: artifacts`, downloads the
+`.vsix` and its `test:vsix` record, and runs the product's `release:open-vsx` command with the release tag and
+`OVSX_PAT` passed.
 {{< /callout >}}
 
 ## When a publish is refused
 
 Both halves send a GitHub token only to GitHub's own hosts - `ghcr.io` and `nuget.pkg.github.com`.
 Point either at another registry and the answer is a refusal that names the host, not a token quietly
-handed to whoever the manifest named.
+handed to whoever the manifest named. The VS Code extension sends no GitHub token at all: `OVSX_PAT` reaches
+only the extension's own `ovsx`, on its publish line.
 
 And the failure everyone hits once: `gh auth login` does not request the package scopes. The fix is in
 every message that could be caused by it -
