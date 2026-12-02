@@ -113,6 +113,16 @@ def test_a_missing_digest_file_is_unknown_not_absent(server: tuple[_Registry, st
     assert openvsx.lookup("zwyssig", "firn", "0.21.0", registry=base).state is openvsx.State.UNKNOWN
 
 
+@pytest.mark.parametrize("status", [500, 404])
+def test_a_failing_digest_hop_names_that_hop_and_what_it_expected(server: tuple[_Registry, str], status: int) -> None:
+    srv, base = server
+    srv.routes["/digest"] = (status, b"", {})
+    found = openvsx.lookup("zwyssig", "firn", "0.21.0", registry=base)
+    assert found.state is openvsx.State.UNKNOWN
+    assert f"files.sha256 of {base}/api/zwyssig/firn/0.21.0" in found.reason
+    assert f"HTTP {status}, expected 200" in found.reason and "or 404" not in found.reason
+
+
 class _Clock:
     def __init__(self) -> None:
         self.now = 0.0

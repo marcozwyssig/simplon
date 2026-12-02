@@ -53,6 +53,18 @@ artifacts:
     path: out/elsewhere.vsix
     image: node:22.12.0@sha256:{_DIGEST}
     extension: src/ext
+  inplace:
+    kind: vsix
+    path: build/inplace.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    beside: [src/ext/LICENSE]
+  climbing:
+    kind: vsix
+    path: build/climbing.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    readme: ../../LISTING.md
 """
 
 _PACKAGE = {"name": "firn", "publisher": "zwyssig", "version": "0.0.0-dev"}
@@ -70,11 +82,15 @@ def product(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _recorder(monkeypatch, product, *, writes=True, rc_of=lambda line: 0):
+def _recorder(monkeypatch, product, *, writes=True, installs_vsce=True, rc_of=lambda line: 0):
     seen: list[list[str]] = []
 
     def _run(line, name, **kw):
         seen.append(list(line))
+        if line[-2:] == ["npm", "ci"] and installs_vsce and rc_of(line) == 0:
+            vsce = product / "src/ext/node_modules/.bin/vsce"
+            vsce.parent.mkdir(parents=True, exist_ok=True)
+            vsce.write_text("", encoding="utf-8")
         if "--out" in line and writes and rc_of(line) == 0:
             target = product / line[line.index("--out") + 1].removeprefix("/work/")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -231,3 +247,41 @@ def test_a_failed_npm_ci_stops_before_vsce(monkeypatch, product, capsys):
     seen = _recorder(monkeypatch, product, rc_of=lambda line: 4 if "ci" in line else 0)
     assert vsix.pack("ext", tag="v0.21.0") == 4
     assert len(seen) == 1
+
+
+def test_a_failed_npm_ci_does_not_blame_the_closed_stdin(monkeypatch, product, capsys):
+    _recorder(monkeypatch, product, rc_of=lambda line: 4 if "ci" in line else 0)
+    assert vsix.pack("ext", tag="v0.21.0") == 4
+    said = _said(capsys)
+    assert "npm ci failed with 4" in said and "stdin" not in said
+
+
+def test_a_tree_another_uid_owns_is_refused_once_before_any_container(monkeypatch, product, lines, capsys):
+    monkeypatch.setattr(vsix.docker, "ownership_fault", lambda paths, root: "build/ is owned by uid 1234")
+    assert vsix.pack("ext", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "build/ is owned by uid 1234; nothing was packaged" in said
+    assert "failed with" not in said and "stdin" not in said
+    assert lines == []
+
+
+def test_a_missing_vsce_names_the_devdependency(monkeypatch, product, capsys):
+    seen = _recorder(monkeypatch, product, installs_vsce=False)
+    assert vsix.pack("ext", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "@vscode/vsce" in said and "devDependencies" in said
+    assert len(seen) == 1
+
+
+def test_a_beside_file_already_beside_package_json_is_left_in_place(lines, product):
+    (product / "src" / "ext" / "LICENSE").write_text("MIT", encoding="utf-8")
+    assert vsix.pack("inplace", tag="v0.21.0") == 0
+    assert (product / "src" / "ext" / "LICENSE").read_text(encoding="utf-8") == "MIT"
+
+
+def test_a_readme_that_climbs_out_of_the_extension_is_refused(lines, product, capsys):
+    (product / "LISTING.md").write_text("# listing", encoding="utf-8")
+    assert vsix.pack("climbing", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "`readme:` of the vsix entry" in said and "the extension directory" in said
+    assert lines == []

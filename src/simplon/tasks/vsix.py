@@ -242,8 +242,10 @@ def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes
     """Run `argv` in the entry's node container and return its exit code.
 
     The home is created and the tree's ownership checked first, as `toolchain:run` does, so a tree another
-    uid left behind is refused in a sentence rather than as the tool's "permission denied". The container
-    is run by `docker.run_container`, which stops it by name on an interrupt (si#409).
+    uid left behind is refused in a sentence rather than as the tool's "permission denied". The refusal is
+    RAISED as a ValueError, not returned as 1: both callers log a refusal once, with what was not done, and
+    a returned 1 read as the tool's own exit code and was reported a second time as the tool failing. The
+    container is run by `docker.run_container`, which stops it by name on an interrupt (si#409).
     """
     ctx = context.current()
     name = docker.container_name(ctx.name)
@@ -251,8 +253,7 @@ def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes
     outputs.ensure_home()
     fault = docker.ownership_fault([outputs.root()], ctx.root)
     if fault:
-        log.error(fault)
-        return 1
+        raise ValueError(fault)
     return docker.run_container(line, name).rc
 
 
@@ -281,15 +282,20 @@ def _beside(root: Path, source: Path, spec: artifactschema.VsixEntry) -> None:
             raise ValueError(f"{where} is not in this checkout, and the extension's package.json may declare it. "
                              f"vsce asks about a missing licence on stdin, which a build step cannot answer "
                              f"(firn#315); `beside:` names files that must exist")
-        shutil.copyfile(found, source / found.name)
+        if found.resolve() != (source / found.name).resolve():  # a file already beside package.json stays put
+            shutil.copyfile(found, source / found.name)
 
 
 def pack(name: str = "", tag: str = "") -> int:
     """Write the .vsix the `kind: vsix` entry `name` declares, stamped with the version the tag names.
 
     The order is the refusals' order: entry, version and pinned image, the path inside the output root, the
-    `beside:` files and the listing page, all before docker; then the old file removed, `npm ci`, `vsce package`,
-    and the file required. A refusal is logged and returns 1, a failed step returns its own code.
+    `beside:` files and the listing page, all before docker; then the old file removed, `npm ci`, the
+    extension's own vsce required, `vsce package`, and the file required. A refusal is logged and returns 1, a
+    failed step returns its own code.
+
+    IT COMPILES NOTHING ITSELF (si#549 F1): vsce runs the extension's `vscode:prepublish` script, so an
+    extension that is built (TypeScript, a bundler) declares one, e.g. `"vscode:prepublish": "npm run compile"`.
 
     NO FINGERPRINT SKIP, by ruling: it rebuilds every time. Producers on the tag run once (si#789), so a
     skip buys nothing there, and a cache is one more "nothing to do" that could pass for "packed". The file is
@@ -306,17 +312,21 @@ def pack(name: str = "", tag: str = "") -> int:
         docker.pinned_image(spec.image or "", f"artifact '{name}'",
                             hint="a published extension names the node it was built with")
         target = _inside_the_output_root(ctx.root, reference, name)
-        source = ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix entry", "", inside="the product root")
+        source = ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix entry", "",
+                                                  inside="the product root")
         _beside(ctx.root, source, spec)
-        if spec.readme and not (source / spec.readme).is_file():
+        readme = validate_relative_dir(spec.readme, "`readme:` of the vsix entry",
+                                       "name the listing page under the extension directory",
+                                       inside="the extension directory") if spec.readme else ""
+        if readme and not (source / readme).is_file():
             # Named rather than left to vsce, which does not refuse a missing `--readme-path` file: it fails
             # with a bare ENOENT, and the path alone does not say that the page a marketplace shows went missing.
-            raise ValueError(f"{(source / spec.readme).relative_to(ctx.root).as_posix()} is not in this checkout, "
+            raise ValueError(f"{(source / readme).relative_to(ctx.root).as_posix()} is not in this checkout, "
                              f"and it is the page the listing shows")
     except ValueError as refused:
         log.error(f"{refused}; nothing was packaged")
         return 1
-    except SystemExit as refused:  # `toolchain.declared` said why, with log.die
+    except SystemExit as refused:  # `docker.pinned_image` said why, with log.die
         return int(refused.code) if isinstance(refused.code, int) and refused.code else 1
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -325,15 +335,22 @@ def pack(name: str = "", tag: str = "") -> int:
     out = f"{WORKDIR}/{reference}"
     log.info(f"packing {spec.extension} as {version} into {reference}")
     try:
-        for argv in (["npm", "ci"], pack_argv(version, out, spec.readme or "")):
-            rc = run_node(spec, argv, PACK_COORDINATE)
-            if rc != 0:
-                # The container's stdin is closed, so a tool that asks a question fails instead of waiting for
-                # one (firn#315): `vsce` asks `[y/N]` when it finds no LICENSE, and a prompt in a build hangs it.
-                log.error(f"{' '.join(argv[:3] if argv[0] == 'npx' else argv)} failed with {rc}, so {reference} "
-                          f"was not packaged (the container's stdin is closed, so a tool that asks a question "
-                          f"fails here instead of waiting for an answer; see the output above)")
-                return rc
+        rc = run_node(spec, ["npm", "ci"], PACK_COORDINATE)
+        if rc != 0:
+            log.error(f"npm ci failed with {rc}, so {reference} was not packaged; see the output above")
+            return rc
+        if not (source / "node_modules" / ".bin" / "vsce").exists():
+            log.error(f"npm ci installed no vsce in {spec.extension}, so {reference} was not packaged: the pack runs "
+                      f"the extension's own pinned vsce; add `@vscode/vsce` to its devDependencies and commit the lock")
+            return 1
+        rc = run_node(spec, pack_argv(version, out, readme), PACK_COORDINATE)
+        if rc != 0:
+            # The container's stdin is closed, so a tool that asks a question fails instead of waiting for
+            # one (firn#315): `vsce` asks `[y/N]` when it finds no LICENSE, and a prompt in a build hangs it.
+            # Said as a possibility only: most failures (a missing `main`, a compile error) are something else.
+            log.error(f"npx --no-install vsce failed with {rc}, so {reference} was not packaged; see the output "
+                      f"above (if vsce asked a question, it failed because the container's stdin is closed)")
+            return rc
     except ValueError as refused:
         log.error(f"{refused}; nothing was packaged")
         return 1
@@ -393,8 +410,9 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     with these bytes is "present, nothing to do", with other bytes a refusal naming both, and a lookup with no
     answer is a refusal too, never "absent" (a network blip must not publish). So a dry run needs no token and
     still says what the registry holds. Then the token, `npm ci --ignore-scripts` with no secret, the extension's
-    own `ovsx` required, the .vsix hashed again, and `ovsx publish` with OVSX_PAT passed by name. Last the read-back: `ovsx` exiting 0 is not the
-    registry holding these bytes, so the version must show with this sha256 within `READBACK_LIMIT` seconds.
+    own `ovsx` required, the .vsix hashed again, and `ovsx publish` with OVSX_PAT passed by name. Last the
+    read-back: `ovsx` exiting 0 is not the registry holding these bytes, so the version must show with this
+    sha256 within `READBACK_LIMIT` seconds.
 
     NO INSTALL SCRIPTS ON THE TOKEN'S PATH (security review of si#549): `npm ci` runs every dependency's
     lifecycle scripts in the tree whose `node_modules/.bin/ovsx` then runs with OVSX_PAT, so a compromised
@@ -487,8 +505,10 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     except SystemExit as refused:
         return int(refused.code) if isinstance(refused.code, int) and refused.code else 1
     if rc != 0:
-        log.error(f"ovsx publish failed with {rc}, so {label} was not published (the container's stdin is closed, "
-                  f"so a tool that asks a question fails here; see the output above)")
+        # NOT "was not published": ovsx can fail after the upload landed, or on a previous attempt's upload
+        # that is not indexed yet, and the rerun's lookup is what tells the two apart.
+        log.error(f"ovsx publish failed with {rc}; see the output above. If Open VSX shows {label} later, "
+                  f"rerunning this job confirms it rather than publishing again")
         return rc
 
     seen = openvsx.visible(namespace, extension, version, limit=READBACK_LIMIT)

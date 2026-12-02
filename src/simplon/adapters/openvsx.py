@@ -24,17 +24,17 @@ untrusted input too: a `file://` URL in `files.sha256` is refused before urllib 
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
 import urllib.error
-import http.client
 import urllib.request
-from urllib.parse import urljoin, urlsplit
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 REGISTRY = "https://open-vsx.org"
 
@@ -111,9 +111,12 @@ def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY,
             return _unknown(f"{digest_url} (files.sha256 of {url}) answered HTTP {status}, expected 200")
         text = body.decode("ascii", errors="replace").strip()
         if not _HEX64.fullmatch(text):
-            return _unknown(f"{digest_url} (files.sha256 of {url}) is no sha256 digest ({len(text)} characters, not 64 hex)")
+            return _unknown(f"{digest_url} (files.sha256 of {url}) is no sha256 digest "
+                            f"({len(text)} characters, not 64 hex)")
         return Lookup(State.PRESENT, sha256=text.lower())
     except urllib.error.HTTPError as err:
+        if digest_url != url:  # the digest hop: a 404 there is no "absent", only the metadata URL's is
+            return _unknown(f"{digest_url} (files.sha256 of {url}) answered HTTP {err.code}, expected 200")
         return _unknown(f"{digest_url} answered HTTP {err.code}, expected 200 or 404")
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError) as err:
         # URLError and timeouts are OSError; json errors and bad bytes are ValueError.

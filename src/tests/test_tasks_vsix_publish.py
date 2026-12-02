@@ -217,6 +217,22 @@ def test_a_publish_not_visible_in_time_is_red_with_its_sentence(product, lines, 
     assert "published (ovsx rc 0) but not visible after 300 s; rerun this job to confirm" in _said(capsys)
 
 
+def test_a_registry_with_no_answer_at_the_limit_is_red_with_its_reason(product, lines, capsys):
+    product.visible = Lookup(State.UNKNOWN, reason="https://open-vsx.org/api/zwyssig/firn/0.21.0 answered HTTP 503")
+    assert _publish() == 1
+    said = _said(capsys)
+    assert "published (ovsx rc 0) but not visible after 300 s; rerun this job to confirm" in said
+    assert "(last answer: https://open-vsx.org/api/zwyssig/firn/0.21.0 answered HTTP 503)" in said
+
+
+def test_a_tree_another_uid_owns_is_refused_once_and_publishes_nothing(product, lines, monkeypatch, capsys):
+    monkeypatch.setattr(vsix.docker, "ownership_fault", lambda paths, root: "build/ is owned by uid 1234")
+    assert _publish() == 1
+    said = _said(capsys)
+    assert "build/ is owned by uid 1234; nothing was published" in said and "failed with" not in said
+    assert lines == [] and product.polled == []
+
+
 def test_a_publish_visible_with_other_bytes_is_red(product, lines, capsys):
     product.visible = Lookup(State.PRESENT, sha256="c" * 64)
     assert _publish() == 1
@@ -227,7 +243,9 @@ def test_a_publish_visible_with_other_bytes_is_red(product, lines, capsys):
 def test_a_failed_ovsx_publish_is_red_and_skips_the_read_back(product, monkeypatch, capsys):
     _recorder(monkeypatch, product.root, rc_of=lambda line: 4 if "ovsx" in line and "publish" in line else 0)
     assert _publish() == 4
-    assert "ovsx publish failed with 4" in _said(capsys)
+    said = _said(capsys)
+    assert "ovsx publish failed with 4" in said and "was not published" not in said
+    assert "rerunning this job confirms it rather than publishing again" in said
     assert product.polled == []
 
 
