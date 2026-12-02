@@ -20,7 +20,7 @@ def test_a_conformant_tree_reports_only_conformant(tmp_path):
     _tree(tmp_path, "src/java/netctl", "src/python/sidecar", "tests/acceptance", "tests/system")
 
     # act
-    found = layoutreport.survey(tmp_path, layout.Layout(template=1), "build")
+    found = layoutreport.survey(tmp_path, layout.Layout(template=1), "build", "tests/reports")
 
     # assert
     assert {f.state for f in found} == {"conformant"}, f"unexpected findings: {found}"
@@ -38,7 +38,7 @@ def test_netctl_today_declared_has_no_undeclared(tmp_path):
         "project_tests": {"java/netctl": "src/netctl/test", "python/sidecar": "src/sidecar/test"}}})
 
     # act
-    found = layoutreport.survey(tmp_path, lay, "build")
+    found = layoutreport.survey(tmp_path, lay, "build", "tests/reports")
 
     # assert
     assert _undeclared(found) == [], f"netctl's declared shape must be clean: {_undeclared(found)}"
@@ -51,7 +51,7 @@ def test_an_undeclared_component_dir_is_reported(tmp_path):
     _tree(tmp_path, "src/netctl/src", "src/java/ok")
 
     # act
-    found = layoutreport.survey(tmp_path, layout.Layout(), "build")
+    found = layoutreport.survey(tmp_path, layout.Layout(), "build", "tests/reports")
 
     # assert
     assert [(f.path, f.state) for f in _undeclared(found)] == [("src/netctl", "undeclared")]
@@ -64,7 +64,7 @@ def test_a_parent_projects_value_covers_all_children(tmp_path):
     lay = layout.declared({"layout": {"projects": {"java/all": "src"}}})
 
     # act
-    found = layoutreport.survey(tmp_path, lay, "build")
+    found = layoutreport.survey(tmp_path, lay, "build", "tests/reports")
 
     # assert
     assert _undeclared(found) == [], f"children of a declared parent are covered: {found}"
@@ -77,7 +77,7 @@ def test_a_tree_without_src_or_tests_reports_nothing(tmp_path):
     (tmp_path / "README.md").write_text("x", encoding="utf-8")
 
     # act
-    found = layoutreport.survey(tmp_path, layout.Layout(), "build")
+    found = layoutreport.survey(tmp_path, layout.Layout(), "build", "tests/reports")
 
     # assert
     assert found == [], f"nothing is inspected outside src/ and the tests directory: {found}"
@@ -89,7 +89,7 @@ def test_a_declared_path_that_is_missing_is_reported(tmp_path):
     lay = layout.declared({"layout": {"projects": {"java/netctl": "src/gone"}}})
 
     # act
-    found = layoutreport.survey(tmp_path, lay, "build")
+    found = layoutreport.survey(tmp_path, lay, "build", "tests/reports")
 
     # assert
     assert ("src/gone", "undeclared", "declared but missing") in found, f"got {found}"
@@ -104,12 +104,52 @@ def test_a_declared_output_that_is_not_built_yet_is_not_undeclared(tmp_path):
                                       "projects": {"python/x": "src/x"}}})
 
     # act
-    found = layoutreport.survey(tmp_path, lay, "build")
+    found = layoutreport.survey(tmp_path, lay, "build", "tests/reports")
 
     # assert
     assert ("build/java/netctl", "declared", "not built yet") in found, f"got {found}"
     assert ("build/java/netctl", "undeclared", "declared but missing") not in found
     assert ("src/x", "undeclared", "declared but missing") in found, f"got {found}"
+
+
+def test_a_project_tests_dir_at_src_is_accounted_for_once(tmp_path):
+    """simplon's own shape: `src/simplon` and `src/tests` are declared, so neither is also undeclared."""
+    # arrange
+    _tree(tmp_path, "src/simplon", "src/tests")
+    lay = layout.declared({"layout": {"projects": {"python/simplon": "src/simplon"},
+                                      "project_tests": {"python/simplon": "src/tests"}}})
+
+    # act
+    found = layoutreport.survey(tmp_path, lay, "build", "tests/reports")
+
+    # assert
+    assert _undeclared(found) == [], f"declared paths must not also be undeclared: {_undeclared(found)}"
+
+
+def test_a_declared_reports_dir_in_the_tests_dir_is_declared(tmp_path):
+    """netctl: `suites.reports: test/reports` under `tests: test` with the marker on."""
+    # arrange
+    _tree(tmp_path, "test/system", "test/reports")
+    lay = layout.declared({"layout": {"template": 1, "tests": "test"}})
+
+    # act
+    found = layoutreport.survey(tmp_path, lay, "build", "test/reports")
+
+    # assert
+    assert _undeclared(found) == [], f"a declared reports dir is not a stray: {_undeclared(found)}"
+    assert ("test/reports", "declared", "reports") in found, f"got {found}"
+
+
+def test_a_stray_reports_dir_in_a_templated_product_is_undeclared(tmp_path):
+    """The template writes reports to build/reports, so `tests/reports` there is leftover."""
+    # arrange
+    _tree(tmp_path, "tests/reports")
+
+    # act
+    found = layoutreport.survey(tmp_path, layout.Layout(template=1), "build", "build/reports")
+
+    # assert
+    assert [f.path for f in _undeclared(found)] == ["tests/reports"], f"got {found}"
 
 
 def test_report_exits_zero_even_with_undeclared(monkeypatch, tmp_path, capsys):

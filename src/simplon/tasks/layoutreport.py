@@ -16,13 +16,13 @@ from typing import Literal, NamedTuple
 
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs
+from simplon.tasks import testrun
 
 State = Literal["conformant", "declared", "undeclared"]
 
-#: The only things the template lets live directly under the top-level tests directory. `reports` is on
-#: the list only for a product that has NOT opted in: the template writes reports under `build/`.
+#: The only things the template lets live directly under the top-level tests directory, besides a
+#: reports directory the product has declared (the template itself writes reports under `build/`).
 _SUITES = ("acceptance", "system")
-_LEGACY_REPORTS = "reports"
 
 
 class Finding(NamedTuple):
@@ -46,9 +46,11 @@ def _within(path: str, ancestor: str) -> bool:
     return path == ancestor or path.startswith(ancestor + "/")
 
 
-def survey(root: Path, lay: layout.Layout, output: str) -> list[Finding]:
+def survey(root: Path, lay: layout.Layout, output: str, reports: str) -> list[Finding]:
     """Every finding for the tree under `root`, sorted by path. `output` is the product's build output
-    root, so a build directory that happens to sit under `src/` is not mistaken for a component."""
+    root, so a build directory that happens to sit under `src/` is not mistaken for a component;
+    `reports` is the EFFECTIVE reports directory (an explicit `suites.reports` or the layout's), so a
+    reports directory the product has said where it is, is not mistaken for a stray suite."""
     found: list[Finding] = []
 
     # 1. everything the manifest declares, with the template path it stands for
@@ -62,13 +64,15 @@ def survey(root: Path, lay: layout.Layout, output: str) -> list[Finding]:
                 # get that excuse (si#936 ruling R7)
                 found.append(Finding(path, "declared", "not built yet") if mapping is lay.outputs
                              else Finding(path, "undeclared", "declared but missing"))
-    declared_projects = [posixpath.normpath(v) for v in lay.projects.values()]
+    # every declared path, whatever map it came from, is accounted for and needs no second finding
+    declared_paths = [posixpath.normpath(v) for m in (lay.projects, lay.project_tests, lay.outputs)
+                      for v in m.values()]
     out_root = posixpath.normpath(output)
 
     # 2. the children of src/
     for child in _dirs(root / "src"):
         rel = f"src/{child.name}"
-        if (any(_within(rel, d) or _within(d, rel) for d in declared_projects)
+        if (any(_within(rel, d) or _within(d, rel) for d in declared_paths)
                 or _within(rel, out_root)):
             continue
         if child.name in layout.TECHNOLOGIES:
@@ -81,9 +85,13 @@ def survey(root: Path, lay: layout.Layout, output: str) -> list[Finding]:
     tests = posixpath.normpath(lay.tests)
     if tests != layout.DEFAULT_TESTS:
         found.append(Finding(tests, "declared", f"tests directory is not {layout.DEFAULT_TESTS}"))
-    allowed = set(_SUITES) | (set() if lay.templated else {_LEGACY_REPORTS})
-    found.extend(Finding(f"{tests}/{c.name}", "undeclared", f"not one of {', '.join(sorted(allowed))}")
-                 for c in _dirs(root / tests) if c.name not in allowed)
+    declared_reports = posixpath.normpath(reports)
+    for c in _dirs(root / tests):
+        path = f"{tests}/{c.name}"
+        if path == declared_reports:
+            found.append(Finding(path, "declared", "reports"))
+        elif c.name not in _SUITES:
+            found.append(Finding(path, "undeclared", f"not one of {', '.join(_SUITES)}"))
 
     return sorted(set(found))
 
@@ -93,7 +101,11 @@ def report() -> int:
     ctx = context.current()
     data = ctx.manifest_data()
     lay = layout.declared(data, str(ctx.manifest_path))
-    findings = survey(ctx.root, lay, outputs.declared(data, str(ctx.manifest_path)))
+    try:
+        reports = testrun.declared(data, str(ctx.manifest_path)).reports
+    except ValueError:
+        reports = lay.reports  # no usable `suites:` section: the layout's own answer
+    findings = survey(ctx.root, lay, outputs.declared(data, str(ctx.manifest_path)), reports)
     log.info(f"layout of {ctx.name} (template {'on' if lay.templated else 'off'})")
     for f in findings:
         print(f"  {f.state:<11} {f.path}  ({f.detail})")
