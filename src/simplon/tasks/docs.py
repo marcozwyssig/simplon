@@ -123,7 +123,7 @@ def _version(data: dict) -> str:
     return version
 
 
-def _unusable(root: Path) -> list[Path]:
+def _unusable(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[Path]:
     """Every existing entry under `WRITTEN_PATHS` the calling user cannot write OR does not OWN, first
     one first.
 
@@ -145,7 +145,7 @@ def _unusable(root: Path) -> list[Path]:
     process write here - rather than the one an owner comparison answers.
     """
     blocked: list[Path] = []
-    for rel in WRITTEN_PATHS:
+    for rel in written:
         top = root / rel
         if not top.exists():
             continue
@@ -155,13 +155,13 @@ def _unusable(root: Path) -> list[Path]:
     # The ownership half, from `simplon.adapters.docker` rather than restated: one question asked in two task
     # bodies is one that drifts in one of them. Order is preserved and duplicates dropped - a path can
     # fail both halves and is one finding either way.
-    for path in docker.not_owned(root / rel for rel in WRITTEN_PATHS):
+    for path in docker.not_owned(root / rel for rel in written):
         if path not in blocked:
             blocked.append(path)
     return blocked
 
 
-def _user_args(root: Path) -> list[str]:
+def _user_args(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[str]:
     """``--user`` for the render container: the caller's uid on a tree the caller can write, root on one it
     cannot - and a sentence naming the path that forced the second, because that render leaves a tree the
     product's own build will fail in.
@@ -171,12 +171,12 @@ def _user_args(root: Path) -> list[str]:
     too. On a host with no uid concept `docker.user_args` returns nothing at all and the image's own
     `dtcuser` runs - documented there, and the mount carries no ownership to get wrong.
     """
-    blocked = _unusable(root)
+    blocked = _unusable(root, written)
     if not blocked:
         return docker.user_args()
     who = f"uid {os.getuid()}" if hasattr(os, "getuid") else "this user"
     log.warn(f"{len(blocked)} entr{'y' if len(blocked) == 1 else 'ies'} under "
-             f"{'/, '.join(str(p) for p in WRITTEN_PATHS)}/ are not the caller's to use ({who}) - first: "
+             f"{'/, '.join(str(p) for p in written)}/ are not the caller's to use ({who}) - first: "
              f"{blocked[0].relative_to(root)}. An earlier container that ran without --user left them, so "
              f"this render runs as root (netctl#1133) and everything it writes will be root-owned too. A "
              f"later step running as {who} dies there with \"Cannot create directory\"; removing those two "
@@ -193,6 +193,13 @@ def output_dir(data: Mapping[str, object]) -> Path:
     return OUTPUT_DIR
 
 
+def written_paths(data: Mapping[str, object]) -> tuple[Path, ...]:
+    """The two paths this render writes inside the product root, for THIS manifest: gradle's own state and
+    the top of `output_dir(data)`. A templated product with `output: dist` writes `dist/docs`, so `dist` is
+    the tree whose owner decides the uid - not the `build` of the untemplated default."""
+    return (GRADLE_STATE, Path(output_dir(data).parts[0]))
+
+
 def render() -> int:
     """Render the product docs via docToolchain (generateHTML + generatePDF) in Docker."""
     ctx = context.current()
@@ -201,7 +208,7 @@ def render() -> int:
 
     shown = output_dir(ctx.manifest_data())
     out = ctx.root / shown
-    user = _user_args(ctx.root)
+    user = _user_args(ctx.root, written_paths(ctx.manifest_data()))
     log.info(f"rendering docs via docToolchain ({' + '.join(GENERATORS)}) in Docker -> {shown}/")
     # si#412: named, labelled, and removed if the render is interrupted - `docker.stopped_on_interrupt`.
     container, lifecycle = docker.lifecycle()

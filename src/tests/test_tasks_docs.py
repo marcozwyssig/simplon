@@ -302,6 +302,52 @@ def test_render_falls_back_to_root_for_an_unwritable_directory_below_the_tree(mo
     assert argv[argv.index("--user") + 1] == "0:0"
 
 
+def _ownership_follows_the_tops(monkeypatch, blocked):
+    """`_as` answers `not_owned` for ANY tops; these two tests are about WHICH tops are asked, so the
+    answer is restricted to the blocked paths that sit under a top actually handed over."""
+    def not_owned(tops):
+        tops = list(tops)
+        return [b for b in blocked if any(b == t or t in b.parents for t in tops)]
+    monkeypatch.setattr(docs_cmd.docker, "not_owned", not_owned)
+
+
+def test_a_templated_render_inspects_the_output_tree_it_writes(monkeypatch, tmp_path):
+    # arrange: a templated product with `output: dist` writes `dist/docs`; an unwritable `dist/` must decide
+    # the uid even though `build/` is fine
+    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0", "output": "dist",
+                                      "layout": {"template": 1}})
+    _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / "dist")])
+    _ownership_follows_the_tops(monkeypatch, [tmp_path / "dist"])
+    seen = []
+    _stub_run(monkeypatch, rc=0, seen=seen)
+    out = tmp_path / "dist" / "docs" / "html5"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    # act
+    docs_cmd.render()
+
+    # assert
+    argv = seen[0]
+    assert argv[argv.index("--user") + 1] == "0:0", "a blocked dist/ must force root for a templated product"
+
+
+def test_an_untemplated_render_ignores_a_blocked_output_dir_it_does_not_write(monkeypatch, tmp_path):
+    # arrange: the twin - without the marker the render writes build/docToolchain whatever `output:` says
+    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0", "output": "dist"})
+    _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / "dist")])
+    _ownership_follows_the_tops(monkeypatch, [tmp_path / "dist"])
+    seen = []
+    _stub_run(monkeypatch, rc=0, seen=seen)
+    _html(tmp_path)
+
+    # act
+    docs_cmd.render()
+
+    # assert
+    assert "0:0" not in seen[0], "an untemplated render must keep inspecting build/ only"
+
+
 def test_render_says_which_path_forced_it_to_run_as_root(monkeypatch, tmp_path, capsys):
     # arrange: the half si#78 asked for independently of the uid decision - a render that leaves a tree the
     # product's own build cannot write should say so, instead of letting gradle say it two commands later
