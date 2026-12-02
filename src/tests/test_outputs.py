@@ -107,6 +107,17 @@ def test_a_project_under_a_non_language_kind_is_refused(monkeypatch, tmp_path):
     assert "no projects" in str(excinfo.value), f"the refusal must say why: {excinfo.value}"
 
 
+@pytest.mark.parametrize("project", ["..", "/etc", ".", "a/b"])
+def test_a_project_name_that_is_not_one_directory_name_is_refused(monkeypatch, tmp_path, project):
+    """`for_kind` never joins a project that could leave its kind directory."""
+    # arrange
+    _register(monkeypatch, tmp_path, {})
+
+    # act / assert
+    with pytest.raises(ValueError):
+        outputs.for_kind("java", project)
+
+
 def test_the_kinds_are_the_ones_the_ticket_decided():
     # arrange / act / assert: `site` is its own kind beside `docs` - a built website is not a document -
     # and `logs` is its own beside both, because a run protocol is not an artefact (si#314)

@@ -695,6 +695,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #   - what would the fix cost? One value corrected, before anything has run.
     ("layout", "_project_map", "must be a mapping of <technology>/<project>"): DIAGNOSIS,
     ("layout", "_project_map", "has to be <technology>/<project>"): EXPRESSION,
+    # si#936: a project NAME that is empty, `.`, `..` or a path (the shared helper behind the map key check
+    # and `outputs.for_kind`): joined onto a directory it would leave it, so no working product wrote it
+    ("layout", "validate_project_name", "is not a project name"): DIAGNOSIS,
     ("layout", "declared", "is not a version this kernel knows"): EXPRESSION,
     # si#888: `validate_relative_dir`, reached from `outputs.declared` through a bare imported name, which the
     # walk did not follow until si#888 - so the comment at `outputs.declared` saying these were "counted where

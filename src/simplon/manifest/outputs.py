@@ -115,6 +115,7 @@ def for_kind(kind: str, project: str | None = None) -> Path:
     if kind not in layout.TECHNOLOGIES:
         raise ValueError(f"simplon: '{kind}' has no projects; a project sits under one of "
                          f"{', '.join(layout.TECHNOLOGIES)}")
+    layout.validate_project_name(project)
     ctx = context.current()
     declared_dir = layout.declared(ctx.manifest_data(), str(ctx.manifest_path)).outputs.get(f"{kind}/{project}")
     if declared_dir is not None:

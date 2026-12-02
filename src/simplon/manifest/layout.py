@@ -139,6 +139,15 @@ def _relative(value: object, key: str, where: str) -> str:
     return path
 
 
+def validate_project_name(project: str) -> str:
+    """One project name: a single directory name, never empty, `.`, `..`, or a path (si#936). The one
+    check both the `<technology>/<project>` key of a map and `outputs.for_kind` apply, because a project
+    is joined onto a directory and a `..` or an absolute name would leave it."""
+    if not project or project in (".", "..") or "/" in project or "\\" in project:
+        raise ValueError(f"{project!r} is not a project name: it has to be one directory name")
+    return project
+
+
 def _project_map(value: object, key: str, where: str) -> Mapping[str, str]:
     """One `<technology>/<project>: path` map, each path a plain relative one (si#936)."""
     if not isinstance(value, Mapping):
@@ -147,11 +156,17 @@ def _project_map(value: object, key: str, where: str) -> Mapping[str, str]:
     out: dict[str, str] = {}
     for name, path in value.items():
         technology, _, project = str(name).partition("/")
-        if technology not in TECHNOLOGIES or not project or "/" in project:
+        try:
+            validate_project_name(project)
+        except ValueError:
+            project = ""
+        if technology not in TECHNOLOGIES or not project:
             raise ValueError(
                 f"{where}: `{key}:` key {str(name)!r} has to be <technology>/<project> with the technology "
                 f"one of {', '.join(TECHNOLOGIES)}")
-        out[str(name)] = _relative(path, f"{key}.{name}", where)
+        out[str(name)] = validate_relative_dir(
+            str(path) if path is not None else "", f"{where}: `{key}.{name}`",
+            "give a plain relative path under the product root", inside="the product root")
     return types.MappingProxyType(out)
 
 

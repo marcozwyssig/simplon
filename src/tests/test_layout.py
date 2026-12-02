@@ -164,6 +164,34 @@ def test_a_project_path_that_leaves_the_root_is_refused() -> None:
     assert "plain relative path" in str(refused.value)
 
 
+@pytest.mark.parametrize("key", ["projects", "project_tests", "outputs"])
+@pytest.mark.parametrize("value", [".", "./", "src/./x", "C:/x", "C:x", "..\\b", "a\\b"])
+def test_a_map_value_that_is_not_a_plain_directory_is_refused(key, value) -> None:
+    """`.` would name the product root, a drive prefix or a backslash an escape: map values go through
+    `validate_relative_dir` semantics, not the looser `_relative`."""
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        layout.declared({"layout": {key: {"java/x": value}}})
+    assert "plain relative path" in str(refused.value), f"{value!r}: {refused.value}"
+
+
+@pytest.mark.parametrize("key", ["java/..", "java/.", "java/a\\b"])
+def test_a_project_name_that_climbs_or_doubles_back_is_refused(key) -> None:
+    """The project half of a key is one directory name: never empty, `.`, `..` or a path."""
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        layout.declared({"layout": {"outputs": {key: "build/x"}}})
+    assert "<technology>/<project>" in str(refused.value)
+
+
+@pytest.mark.parametrize("project", ["", ".", "..", "/etc", "a/b", "a\\b"])
+def test_a_project_name_helper_refuses_what_is_not_one_directory_name(project) -> None:
+    """The one helper both the key check and `outputs.for_kind` use."""
+    # act / assert
+    with pytest.raises(ValueError):
+        layout.validate_project_name(project)
+
+
 def test_the_marker_alone_changes_nothing_layout_answers() -> None:
     """The defaults move in later tasks, where the whole document is read; here the marker is only read."""
     # act
