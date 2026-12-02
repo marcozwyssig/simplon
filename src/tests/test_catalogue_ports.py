@@ -31,6 +31,10 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#552: the file port binds `file`, and nothing binds `name`
         "test:file": (P("file", "input", "file", "file", ("path",)),
                       P("test-result", "output", "test-result", "results", ("path",))),
+        "build:vsix-pack": (P("vsix", "output", "vsix", "name", ("path", "image", "extension")),),
+        # si#549: the vsix port binds `file`, and nothing binds `name`
+        "test:vsix": (P("vsix", "input", "vsix", "file", ("path", "extension")),
+                      P("test-result", "output", "test-result", "results", ("path",))),
         "release:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
                           P("archive", "input", "directory", "archive", ("path",)), EVIDENCE),
         "release:artifact": (P("directory", "input", "directory", "name", OCI_NEEDS), EVIDENCE),
@@ -46,6 +50,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                                   P("release-assets", "output", "release-assets", "assets", ("path",))),
         "release:github-publish": (P("github-release", "output", "github-release", "", ()),),
         "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "image", "path")), EVIDENCE),
+        "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),
         # si#536: two artifact ports on one body, so each binds a parameter of its own name, not `name`
         "build:homebrew-formula": (P("wheel", "input", "directory", "wheel", ("path",)),

@@ -227,6 +227,8 @@ READS_INLINE = {
     "tasks.nuget": "`_declared(name)` reads its `artifacts:` entry inline, the same shape as "
                    "tasks.artifact - which is deliberate: si#127 extends that section rather than "
                    "inventing one, so it reads it the way its neighbour does",
+    "tasks.vsix": "`entry(name, coordinate)` reads its `artifacts:` entry inline, the same shape as "
+                  "tasks.nuget - si#549 extends that section a fifth time rather than inventing one",
     "tasks.conan": "`_declared(name)`, same shape as tasks.nuget and tasks.artifact",
     "tasks.maven": "`_declared(name)`, same shape as tasks.nuget and tasks.conan - si#329 extends the "
                    "same `artifacts:` section a fourth time rather than inventing one. IT WAS FOUND BY "
