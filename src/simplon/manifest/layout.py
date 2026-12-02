@@ -59,9 +59,11 @@ SECTION = "layout"
 LAYOUT_KEYS = ("build_root", "tests", "template", "projects", "project_tests", "outputs")
 
 #: The languages a project can be written in, and the technologies a map key may name: a hugo site is a
-#: project owned by hugo, and `site` is already an `outputs` kind.
+#: project owned by hugo, and `site` is already an `outputs` kind. A technology is the build tool that owns
+#: the project, and `firn` (a kernel toolchain name) owns a model. It is NOT an `outputs` kind: nothing reads
+#: a firn build output yet, so `outputs.for_kind("firn", ...)` stays refused.
 LANGUAGES = ("cpp", "dotnet", "java", "python")
-TECHNOLOGIES = LANGUAGES + ("site",)
+TECHNOLOGIES = LANGUAGES + ("site", "firn")
 
 #: The one template version the kernel knows.
 TEMPLATE_VERSION = 1

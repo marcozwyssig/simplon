@@ -1963,7 +1963,7 @@ layout:
 
 **The directory template (si#936)** is four more keys, all optional. `template: 1` is the marker (the int
 `1`, nothing else: `"1"`, `true` and `2` are refused). The three maps are keyed `<technology>/<project>`,
-the technology one of `cpp`, `dotnet`, `java`, `python`, `site`, and each value is a plain relative path:
+the technology one of `cpp`, `dotnet`, `java`, `python`, `site`, `firn` (a project can be declared under `firn`, but `firn` is not an output kind), and each value is a plain relative path:
 
 ```yaml
 layout:

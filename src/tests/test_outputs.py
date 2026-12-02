@@ -107,6 +107,17 @@ def test_a_project_under_a_non_language_kind_is_refused(monkeypatch, tmp_path):
     assert "no projects" in str(excinfo.value), f"the refusal must say why: {excinfo.value}"
 
 
+def test_firn_is_a_technology_but_not_yet_an_output_kind(monkeypatch, tmp_path):
+    """No build-output reader for firn exists, so `for_kind("firn", ...)` stays refused as an unknown kind."""
+    # arrange
+    _register(monkeypatch, tmp_path, {})
+
+    # act / assert
+    with pytest.raises(ValueError) as excinfo:
+        outputs.for_kind("firn", "x")
+    assert "not a kind of build output" in str(excinfo.value)
+
+
 @pytest.mark.parametrize("project", ["..", "/etc", ".", "a/b"])
 def test_a_project_name_that_is_not_one_directory_name_is_refused(monkeypatch, tmp_path, project):
     """`for_kind` never joins a project that could leave its kind directory."""

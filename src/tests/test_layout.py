@@ -165,6 +165,15 @@ def test_a_project_key_with_a_bad_project_name_also_says_why() -> None:
     assert "is not a project name" in str(refused.value)
 
 
+def test_a_firn_project_can_be_declared() -> None:
+    """`firn` is a technology: it owns a model project (si#936 R11)."""
+    # act
+    declared = layout.declared({"layout": {"projects": {"firn/simplon": "src/firn"}}})
+
+    # assert
+    assert declared.projects["firn/simplon"] == "src/firn"
+
+
 def test_a_project_path_that_leaves_the_root_is_refused() -> None:
     """The same escape `_relative` refuses for `build_root:`, for the same reason."""
     # act / assert
