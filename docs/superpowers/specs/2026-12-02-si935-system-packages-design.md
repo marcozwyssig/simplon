@@ -1,8 +1,8 @@
 # si#935: system packages as a declared requirement
 
-Status: DRAFT, for approval. Written 2026-12-02 from a read-only measurement of ten repositories (appendix A)
+Status: approved by Marco 2026-12-02. Written 2026-12-02 from a read-only measurement of ten repositories (appendix A)
 and from the code on main at 0c6348b. The three choices in section 9 are decided (Marco, 2026-12-02); the rest
-is a proposal for approval as a whole. Demand: biz-cockpit (biz-cockpit#395), the cause behind si#934.
+was approved as a whole the same day. Demand: biz-cockpit (biz-cockpit#395), the cause behind si#934.
 
 ## 1. Intent
 
