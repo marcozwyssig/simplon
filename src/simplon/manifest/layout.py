@@ -142,10 +142,10 @@ def _relative(value: object, key: str, where: str) -> str:
 
 
 def validate_project_name(project: str) -> str:
-    """One project name: a single directory name, never empty, `.`, `..`, or a path (si#936). The one
+    """One project name: a single directory name, never empty or blank, `.`, `..`, or a path (si#936). The one
     check both the `<technology>/<project>` key of a map and `outputs.for_kind` apply, because a project
     is joined onto a directory and a `..` or an absolute name would leave it."""
-    if not project or project in (".", "..") or "/" in project or "\\" in project:
+    if not project.strip() or project in (".", "..") or "/" in project or "\\" in project:
         raise ValueError(f"{project!r} is not a project name: it has to be one directory name")
     return project
 

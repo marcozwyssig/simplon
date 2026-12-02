@@ -164,7 +164,9 @@ def test_the_untemplated_launchers_keep_src_python_on_pythonpath(tmp_path):
     target = _scaffold(tmp_path)
     manifest = (target / "fooctl.yaml")
     manifest.write_text(manifest.read_text().replace("  template: 1", "  # template: 1"), encoding="utf-8")
-    shutil.rmtree(target / bootstrap.TEMPLATE_ORCH_DIR / "orchestrator")   # R10: with a shape on disk, it wins
+    # the OLD shape on disk, for real: the launcher follows the block it finds, so this is what makes it `/src/python`
+    shutil.rmtree(target / bootstrap.TEMPLATE_ORCH_DIR / "orchestrator")
+    (target / bootstrap.TEMPLATE_ORCH_DIR / "src/python/orchestrator").mkdir(parents=True)
 
     # act
     rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
@@ -210,7 +212,11 @@ def test_a_templated_manifest_over_the_old_on_disk_shape_keeps_src_python(tmp_pa
 
     # assert
     assert rc == 0
-    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH' not in (target / "fooctl.sh").read_text()
+    sh = (target / "fooctl.sh").read_text()
+    cmd = (target / "fooctl.cmd").read_text()
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH' not in sh
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR/src/python${PYTHONPATH' in sh
+    assert 'set "PYTHONPATH=%LAUNCH_ORCH_DIR%\\src\\python;%PYTHONPATH%"' in cmd
 
 
 def test_an_untemplated_manifest_over_the_new_on_disk_shape_gets_the_templated_root(tmp_path):

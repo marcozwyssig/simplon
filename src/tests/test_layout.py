@@ -193,7 +193,7 @@ def test_a_map_value_that_is_not_a_plain_directory_is_refused(key, value) -> Non
     assert "plain relative path" in str(refused.value), f"{value!r}: {refused.value}"
 
 
-@pytest.mark.parametrize("key", ["java/..", "java/.", "java/a\\b"])
+@pytest.mark.parametrize("key", ["java/..", "java/.", "java/a\\b", "java/  "])
 def test_a_project_name_that_climbs_or_doubles_back_is_refused(key) -> None:
     """The project half of a key is one directory name: never empty, `.`, `..` or a path."""
     # act / assert
@@ -202,7 +202,7 @@ def test_a_project_name_that_climbs_or_doubles_back_is_refused(key) -> None:
     assert "<technology>/<project>" in str(refused.value)
 
 
-@pytest.mark.parametrize("project", ["", ".", "..", "/etc", "a/b", "a\\b"])
+@pytest.mark.parametrize("project", ["", "  ", "\t", ".", "..", "/etc", "a/b", "a\\b"])
 def test_a_project_name_helper_refuses_what_is_not_one_directory_name(project) -> None:
     """The one helper both the key check and `outputs.for_kind` use."""
     # act / assert

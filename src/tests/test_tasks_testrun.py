@@ -219,6 +219,20 @@ def test_a_templated_product_reports_under_its_output_root():
     assert cfg.reports == "out/reports", "a templated product's reports default belongs under its output root"
 
 
+def test_an_untemplated_product_with_an_output_dir_still_reports_under_tests_reports():
+    """si#936 compatibility control: without the marker `output:` does not move the default report dir."""
+    # arrange
+    data = _data()
+    del data["suites"]["reports"]
+    data["output"] = "dist"
+
+    # act
+    cfg = testrun.declared(data, source="sample.yaml")
+
+    # assert
+    assert cfg.reports == "tests/reports"
+
+
 def test_an_explicit_reports_key_wins_over_the_template():
     """si#936: the marker moves a DEFAULT only; a declared `reports:` is a statement and stays."""
     # arrange
