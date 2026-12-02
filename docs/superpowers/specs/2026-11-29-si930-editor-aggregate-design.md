@@ -1,7 +1,7 @@
 # si#930: the firn editor runs the product binary of an aggregate project
 
-Status: design. D1 to D4 and the six residuals decided by Marco on 2026-12-02; the open decisions in
-section 9 still need his answer before building. First draft 2026-11-29 (parked behind si#549). Milestone
+Status: draft, for approval. D1 to D4, the six residuals and O1 to O5 decided by Marco on 2026-12-02;
+the spec as a whole awaits his approval before building. First draft 2026-11-29 (parked behind si#549). Milestone
 M1, lane L4. Follow-up to si#900 (PR #925, in v0.52.0); implements firn#1460's consumer side (firn v0.21.0,
 firn `docs/05-project-config.md` section 7 "The editor's binary: an aggregate project", `docs/adr/0138`).
 
@@ -23,7 +23,7 @@ affected projects.
 
 Goals:
 
-- The kernel generates the aggregate's three files through firn; the product commits them; drift is
+- The kernel generates the aggregate's four files through firn; the product commits them; drift is
   reported (D1).
 - A build task builds the product binary with `firn projects run binary` (D2).
 - `support install`'s workspace gate points `firn.binary` and `firn.argumentFile` at the aggregate's outputs
@@ -46,7 +46,7 @@ Anti-goals:
   is a diagnosis, never "has no registry".
 - Settings that point at a binary while the gate reports green over a binary that is not there, or a gate
   green while the aggregate drifts from the projects without anyone being told where drift is checked.
-- Hand-built output: the three files are rendered from a firn model instance through `.firnt` templates
+- Hand-built output: the four files are rendered from a firn model instance through `.firnt` templates
   (house rule "generated always through firn", Marco 2026-11-24), not assembled as strings in Python.
 
 ## 3. Constraints (normative, from firn v0.21.0)
@@ -70,15 +70,15 @@ Anti-goals:
   itself is read first, so no project folder sets them.
 - Before the first build a `firn.binary` naming a missing file starts no server; the extension says so and
   starts the server when the build writes the file. firn's text says the settings are written after the
-  first build (review S4): see open decision O3.
+  first build (review S4); this design writes them at once (O3, decided 2026-12-02) and firn is told.
 - Stale binary: `W104` on the changed project's `firn.toml`, cleared by building again.
 
 ## 4. Decisions (Marco, 2026-12-02)
 
 ### D1. The kernel generates the aggregate through firn; the product commits it (decided 2026-12-02)
 
-The kernel generates `editor/firn.toml`, `editor/build.gradle.kts` and `editor/settings.gradle.kts` through
-firn, rendered in the product's pinned firn image; the product commits them; drift rides the manifest's
+The kernel generates `editor/firn.toml`, `editor/build.gradle.kts`, `editor/settings.gradle.kts` and (O2,
+decided 2026-12-02) `editor/.gitignore` through firn, rendered in the product's pinned firn image; the product commits them; drift rides the manifest's
 existing `generated:` gate (`test generated`, `src/simplon/tasks/generated.py`) and the generator's
 `--check`. The folder is fixed as `editor/` at the product root, beside `firn-workspace.toml`.
 
@@ -146,7 +146,10 @@ files. Measured on cleon-firn: 19 projects have a registry; si#900's `java_proje
 When function-bearing projects exist and the pinned firn tag (`firnrelease.pinned_tag`) is older than
 v0.21.0, the workspace gate fails with a diagnosis naming the pin, the commands at that tag, and v0.21.0.
 Kept separate from si#926 (simplon's own `firn:v0.11.0` pin: simplon has no function-bearing projects, so
-the aggregate path is a no-op for it). See open decision O5 for which tag the check reads.
+the aggregate path is a no-op for it). Both tags are checked (O5, decided 2026-12-02): the firn tag and
+the firn-builder tag of the command placing `build:editor-binary`, each against v0.21.0, because the
+window's language server is the builder's version and `firnrelease._firn_tag` matches only
+`ghcr.io/marcozwyssig/firn`.
 
 Kind: **diagnosis**. On v0.19.0 and v0.20.0 the aggregate builds but the editor lacks F1 (each project with
 its own `lsp.args`) and the `E181`/`W104` labels, so the window shows the false `E181`s this ticket exists to
@@ -166,11 +169,11 @@ GitHub Release is inferred, not measured.
 
 ## 5. The residuals (decided 2026-12-02, the measurement's recommendation for each)
 
-None was contradicted by the code or by firn's docs at v0.21.0. Two neighbouring facts the residuals do not
-cover became open decisions (O1, O3).
+None was contradicted by the code or by firn's docs at v0.21.0. Neighbouring facts the residuals do not
+cover are decided in section 9 (O1 to O5).
 
 1. **Which firn renders**: the product's pinned firn image (D1). `support install` does not render: it
-   checks that the three files are present and points at `support firn editor --check` (and `test
+   checks that the four files are present and points at `support firn editor --check` (and `test
    generated`) for drift. Install's gates are skipped on the container route and in CI
    (`hostinstall.machine_skip_reason`, `firneditor.py:408`), so install was never where drift is caught.
 2. **Build image**: the command's `with: image:` (D2); no command placing the task is a diagnosis naming
@@ -188,7 +191,7 @@ cover became open decisions (O1, O3).
 5. **Retiring**: with no function-bearing project left, the generator deletes only the files in `editor/`
    that carry its generated header, leaves any other file, and says which it left. Refusing a hand-made
    `editor/` would be an expression rule with no measured cause, so it is not one. The `editor` line in
-   `firn-workspace.toml` follows O1.
+   `firn-workspace.toml` is the product's (O1): the generator says to remove it, and edits nothing.
 6. **`editor` in the `.code-workspace`**: a visible folder. Folders are `projects()`
    (`firneditor.py:269`), so it appears as soon as `firn-workspace.toml` lists it; no filter is written.
 
@@ -208,6 +211,7 @@ Generator (`support firn editor`, `--check`):
 | a listed `firn.toml` missing or unparsable | 1 | the file and the parser's reason; never "no registry" |
 | registry project without `build.gradle.kts` | 1, nothing written | the project and both ways out |
 | function-bearing projects, no `firn-workspace.toml` | 1 | residual 3 |
+| `firn-workspace.toml` does not list `editor` | 1 | the exact line to add (O1) |
 | no firn pin, or several (`pinned_tag`) | 1 | `pinned_tag`'s existing sentences |
 | firn or docker fails | firn's rc, named by `FIRN_CODES`/`DOCKER_CODES` | never 0 |
 | firn keeps a hand-written file (`W303`) | 4 (`KEPT_RC`) | the file |
@@ -229,17 +233,20 @@ Workspace gate (`support install`, firn workspace):
 | a listed `firn.toml` unreadable | FAILED "could not tell which projects carry Java functions" (not "none") |
 | no registry project | si#900's outcomes, unchanged |
 | registry project, no `firn-workspace.toml` | FAILED (residual 3) |
-| pinned tag below v0.21.0, or unparsable | FAILED (D4) |
+| firn tag or firn-builder tag below v0.21.0, or unparsable | FAILED (D4, O5) |
+| `firn-workspace.toml` does not list `editor` | FAILED, naming the exact line to add (O1) |
 | registry project without `build.gradle.kts` | FAILED (D3) |
 | `.vscode/settings.json` in a project sets either key | FAILED, file and line |
-| any of the three aggregate files missing | FAILED "run support firn editor" |
-| binary missing | FAILED, naming the build command, or (none placed) how to add one (D2). Binary missing is not green |
+| any of the four aggregate files missing | FAILED "run support firn editor" |
+| binary missing | FAILED, naming the build command, or (none placed) how to add one (D2). The settings are written anyway (O3). Binary missing is not green |
 | binary there, `lsp.args` missing | FAILED (a build that wrote a binary and no argument file is broken) |
 | non-Linux host | NO_ROUTE (non-goal; names firn#1133/#1136) |
 | written and git-ignored, binary and `lsp.args` there | PRESENT or INSTALLED, detail notes residual 4 when it applies |
 | written but not git-ignored / tracked | FAILED, as si#900 (`firneditor.py:350-359`) |
 
-The runtime gate in the aggregate case: open decision O4.
+Runtime gate in the aggregate case (O4, decided 2026-12-02): SKIPPED with "the editor runs
+editor/build/firn/firn"; `--firn-runtime` is then ignored with a line saying so, and the workspace gate does
+not wait for a runtime binary. SKIPPED is its own state and words, not PRESENT.
 
 ## 7. Refusals and the census
 
@@ -252,7 +259,8 @@ window fails), the message names where and the way out. No expression rule is ad
 | registry project without `build.gradle.kts` | diagnosis | no jar, E184 (inferred, acceptance measures) | outside: disk |
 | `.vscode/settings.json` sets a key | diagnosis | a folder setting is read first and breaks the window (docs/05 s7) | outside: disk |
 | registry projects, no `firn-workspace.toml` | diagnosis | `firn projects run binary` cannot build an unlisted aggregate | outside: disk |
-| pin below v0.21.0 or unparsable (D4) | diagnosis | v0.19/v0.20 give the false `E181` under a green kernel | outside if placed after the registry read (it needs one); see below |
+| `firn-workspace.toml` does not list `editor` (O1) | diagnosis | an unlisted aggregate is not built (E533) | outside: disk |
+| firn or firn-builder pin below v0.21.0, or unparsable (D4, O5) | diagnosis | v0.19/v0.20 give the false `E181` under a green kernel | outside if placed after the registry read (it needs one); see below |
 | no command places `build:editor-binary` | diagnosis | the gate cannot name a build that does not exist | outside: only reached after a disk read (binary missing) |
 | aggregate files missing / binary missing / `lsp.args` missing | diagnosis (gate state) | | outside: disk |
 | build: no `editor/firn.toml`; green build with no binary | diagnosis (run time) | | outside: run time |
@@ -284,9 +292,9 @@ Product-side prerequisites, to tell cleon-firn (measured on its `main`, 2026-12-
   is committed. si#900's workspace gate therefore fails on cleon-firn with "written but not git-ignored; add
   the line /cleon-firn.code-workspace to .gitignore" until the product adds it. This predates si#930 and
   blocks its acceptance.
-- Its `.gitignore` ignores `/build/` (root only) and `/src/firn/*/*/build/`, so `editor/build/` is NOT
-  ignored: open decision O2.
-- `editor` in `firn-workspace.toml`: open decision O1.
+- Its `.gitignore` ignores `/build/` (root only) and `/src/firn/*/*/build/`, so `editor/build/` is not
+  ignored by it; the generated `editor/.gitignore` covers it (O2), so no product line is needed.
+- **It adds `editor` to its `firn-workspace.toml`** (O1): the kernel only names the line.
 - `applications/actifsource` has a registry and no `build.gradle.kts`: D3's diagnosis fires there unless
   step 1 shows firn builds it anyway.
 - `generated:` entries for `editor/` (residual 4), a command placing `build:editor-binary` with
@@ -311,58 +319,43 @@ Steps, on a simplon release carrying si#930 (cleon-firn runs simplon 0.49.0 and 
 6. A real VS Code window over all projects shows no false `E181`: on a host with `code` (not this one);
    then firn is told and closes firn#1460.
 
-## 9. Open decisions for Marco
+## 9. Decisions O1 to O5 (Marco, 2026-12-02)
 
-**O1. Who adds `editor` to `firn-workspace.toml`.** The file is hand-written by the product (cleon-firn's
-says "A project the import adds or removes is added or removed here"); `test generated` cannot see an edit
-to it, since the entries name `editor/`.
-- A. The generator inserts the line and reports it (the 2026-11-29 draft's call). Cost: an in-place edit of
-  a hand-written TOML, in Python, not through firn; retiring then needs a marker to know it added the line.
-- B. Diagnosis from generator and gate: "firn-workspace.toml does not list editor; add it". Cost: one line,
-  once, per product; retiring says "remove the line".
-- C. The kernel generates `firn-workspace.toml` whole. Cost: takes over a file firn's import writes to.
-- Recommendation: B. One line once, no hand-file editing, nothing to track for retiring.
+Raised by this spec as open decisions; each decided as recommended. The options not taken are in
+section 10 with their reopen triggers.
 
-**O2. Ignoring `editor/build/`.** Without it, `test generated` after a local build sees untracked files
-under `editor/` and reports them stale (`generated._untracked`, `generated.py:106`).
-- A. Product adds `/editor/build/` to `.gitignore`; the workspace gate checks it with `git check-ignore` as
-  it already does for the workspace file. Cost: a line per product and one more check.
-- B. The generator renders a fourth file, `editor/.gitignore` (`/build/`, `/.gradle/`), as cleon-firn's own
-  projects carry one. Cost: amends D1's "three files".
-- Recommendation: B. The product writes nothing, and no check is needed for something that cannot be
-  missing.
+**O1. The product adds `editor` to `firn-workspace.toml` (decided 2026-12-02).** The file is hand-written
+(cleon-firn's says "A project the import adds or removes is added or removed here"), and `test generated`
+cannot see an edit to it, since its entries name `editor/`. When the line is missing, the generator and the
+workspace gate fail with a diagnosis naming the exact line to add (`"editor",` in `projects`). The kernel
+does not edit the file. Retiring says to remove the line.
 
-**O3. When the aggregate settings are written.** firn docs/05 section 7 (S4) says after the first
-successful `firn projects run binary`.
-- A. Always, as soon as registry projects exist; the gate is FAILED until the binary exists; the extension
-  starts the server when the build writes the binary, no second install. Cost: before the build the window
-  has no server (the extension says why); departs from firn's wording, so firn is told.
-- B. Only once the binary exists; until then the si#900 workspace (stock binary, false `E181`) and a failed
-  gate. Cost: a second `support install` after the build; the false `E181`s stay visible meanwhile.
-- Recommendation: A. The red gate says what to do, and no rerun is needed.
+**O2. The generator writes a fourth file, `editor/.gitignore` (decided 2026-12-02).** It holds `/build/`
+and `/.gradle/`, as cleon-firn's own projects each carry one. Without it, `test generated` after a local
+build sees untracked files under `editor/` and reports them stale (`generated._untracked`,
+`generated.py:106`). D1 is four generated files; nothing is asked of the product's `.gitignore`.
 
-**O4. The runtime gate when the aggregate is in use.** Its binary or docker script is then used by no
-window (`firneditor.py:203`, `:441-449`).
-- A. Unchanged: still downloads the release binary or checks docker. Cost: work and a green line for
-  something unused; a docker or release failure fails install over nothing the window needs.
-- B. SKIPPED with "the editor runs editor/build/firn/firn"; `--firn-runtime` is then ignored with a line
-  saying so. Cost: one branch; the workspace gate no longer waits for the runtime gate's binary in that case.
-- Recommendation: B. A green gate for an unused binary is presence reported as capability.
+**O3. The workspace settings are written at once (decided 2026-12-02).** As soon as registry projects
+exist, `firn.binary` and `firn.argumentFile` point at the aggregate's outputs. The gate stays FAILED until
+the binary exists and names the build command; the extension starts the server when the build writes the
+binary, so no second `support install` is needed. This departs from firn docs/05 section 7 (S4, "written
+after the first build"); firn is told.
 
-**O5. Which tag D4 reads.** The binary the window runs is built by firn-builder, and its language server is
-firn-builder's version. `firnrelease._firn_tag` matches only `ghcr.io/marcozwyssig/firn`, so the firn tag
-and the builder tag can differ without any check noticing.
-- A. The firn tag only (D4 as worded). Cost: firn `v0.21.0` with `firn-builder:v0.20.0` passes and shows
-  the false `E181`.
-- B. The firn tag and the builder tag of the command placing `build:editor-binary`, both against v0.21.0.
-  Cost: one more read of a `with: image:` (census: decided on the manifest if placed in a walked function).
-- C. Require the builder tag to equal the firn tag. Cost: an expression rule; a product could legitimately
-  run a newer builder.
-- Recommendation: B. Measured: cleon-firn pins both at v0.21.0, so neither A nor B refuses it today.
+**O4. The runtime gate reports SKIPPED when the aggregate is in use (decided 2026-12-02).** Its binary or
+docker script is then used by no window (`firneditor.py:203`, `:441-449`). The reason is stated ("the editor
+runs editor/build/firn/firn"); `--firn-runtime` is ignored with a line saying so. A green gate for an unused
+binary would be presence reported as capability.
+
+**O5. D4 checks both tags (decided 2026-12-02).** The firn tag (`firnrelease.pinned_tag`) and the
+firn-builder tag of the command placing `build:editor-binary`, each against v0.21.0, as a diagnosis. The
+window's language server is the builder's version, and `firnrelease._firn_tag` matches only
+`ghcr.io/marcozwyssig/firn`, so a mismatch would otherwise pass unnoticed. Measured: cleon-firn pins both at
+v0.21.0. Census: the builder tag is read from the manifest; if the comparison sits in a function the walk
+enters, it needs a `DIAGNOSIS` entry (section 7).
 
 ## 10. Rejected alternatives, each with the trigger that reopens it
 
-- **Python string templates for the three files.** Rejected: house rule 2026-11-24. Reopens if the
+- **Python string templates for the four files.** Rejected: house rule 2026-11-24. Reopens if the
   builder measures that firn can neither write the target nor render into a stage that is copied.
 - **Product writes `editor/` by hand, kernel only checks.** Rejected: hand work for every new
   function-bearing project. Reopens when a product needs an aggregate the kernel cannot derive (a jar
@@ -396,6 +389,23 @@ and the builder tag can differ without any check noticing.
   Reopens if a hand-made `editor/` is measured breaking the generator.
 - **Hide `editor` from the `.code-workspace` (residual 6).** Rejected: visible shows why a build is
   needed. Reopens on a consumer's complaint.
+- **The generator inserts `editor` into `firn-workspace.toml` (O1 A).** Rejected: an in-place Python edit
+  of a hand-written file, invisible to `test generated`, and retiring would need a marker. Reopens if
+  products are measured forgetting the line after the diagnosis named it.
+- **The kernel generates `firn-workspace.toml` whole (O1 C).** Rejected: takes over a file firn's import
+  writes to. Reopens if firn stops writing it.
+- **The product ignores `editor/build/` in its own `.gitignore` (O2 A).** Rejected: a line per product and
+  one more gate check for something a generated file makes impossible to miss. Reopens if firn refuses or
+  overwrites a `.gitignore` inside a project folder.
+- **Write the settings only after the first build (O3 B, firn's S4 wording).** Rejected: a second
+  `support install` after the build, and the false `E181`s stay visible meanwhile. Reopens if the extension
+  is measured not starting the server when the binary appears.
+- **Runtime gate unchanged in the aggregate case (O4 A).** Rejected: work and a green line for an unused
+  binary. Reopens if a non-editor use of the runtime binary appears.
+- **D4 checks the firn tag only (O5 A).** Rejected: firn `v0.21.0` with `firn-builder:v0.20.0` would pass
+  and show the false `E181`. Reopens never while the builder decides the server's version.
+- **Require the builder tag to equal the firn tag (O5 C).** Rejected: an expression rule; a newer builder is
+  legitimate. Reopens if a builder/firn version skew is measured breaking a build.
 - **Fold D4 into si#926.** Rejected: si#926 pins simplon's own project, which has no function-bearing
   projects, and constrains no product. Reopens never: the two pins answer different questions.
 
@@ -408,5 +418,7 @@ and the builder tag can differ without any check noticing.
   orders firn versions already.
 - cleon-firn has 53 `firn.toml` files, all listed in its `firn-workspace.toml`; the measurement said 54.
 - Not in the measurement: cleon-firn has no `generated:` section; its `.gitignore` does not ignore
-  `editor/build/` (O2); `firnrelease._firn_tag` does not match `firn-builder` (O5); cleon-firn has no
+  `editor/build/` (O2, now covered by the generated `editor/.gitignore`); `firnrelease._firn_tag` does not
+  match `firn-builder` (O5, so D4 reads the builder tag separately); `generated.entries_of` raises on a
+  missing `generated:` section (`generated.py:69-75`, so the gate reads it tolerantly, residual 4); cleon-firn has no
   `.vscode` folder (the measurement left this unchecked).
