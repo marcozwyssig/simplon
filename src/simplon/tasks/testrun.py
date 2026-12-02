@@ -95,6 +95,7 @@ import threading
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import FrameType
 from typing import Any, Callable
 
@@ -1012,7 +1013,12 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
 
     log.info(gate.announce or f"{gate.name} gate: {gate.suite} against the running lab")
     suite_dir = str(context.current().root / gate.suite)
-    py, _ = pyvenv.venv_python_pip(suite_dir)
+    if layout.declared(context.current().manifest_data()).templated:
+        # si#936: the venv leaves the source tree; one per suite, the path flattened so two suites never share.
+        venv = outputs.root() / "venvs" / "suites" / "--".join(Path(gate.suite).parts)
+        py, _ = pyvenv.venv_python_pip(suite_dir, venv=venv)
+    else:
+        py, _ = pyvenv.venv_python_pip(suite_dir)
     if gate.clears:
         # The FIRST gate clears the run's results + the transient render dir exactly once; every later gate
         # appends into it, so the report step sees every suite of the run and only this run.

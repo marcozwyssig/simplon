@@ -148,12 +148,12 @@ def ensure_venv(venv: Path) -> Path:
     return venv
 
 
-def venv_python_pip(directory: str | Path) -> tuple[str, str]:
-    """Ensure a self-healing venv under ``<directory>/.venv``, install its ``requirements.txt`` into it,
-    and return the ``(python, pip)`` executable paths. The one-call convenience a product's test runner
+def venv_python_pip(directory: str | Path, venv: Path | None = None) -> tuple[str, str]:
+    """Ensure a self-healing venv under ``<directory>/.venv`` (or at ``venv``, si#936), install the
+    ``requirements.txt`` read from ``directory`` into it, and return the ``(python, pip)`` executable paths. The one-call convenience a product's test runner
     uses to prepare a suite's venv (netctl#730, extracted from netctl's orchestrator testrun)."""
     directory = Path(directory)
-    venv = ensure_venv(directory / ".venv")
+    venv = ensure_venv(venv if venv is not None else directory / ".venv")
     py = str(venv / "bin" / "python")
     pip = str(venv / "bin" / "pip")
     requirements = directory / "requirements.txt"

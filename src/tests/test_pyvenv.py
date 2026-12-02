@@ -120,6 +120,25 @@ def test_venv_python_pip_returns_the_venv_bin_paths_and_installs_requirements(mo
                          "-r", str(tmp_path / "requirements.txt")]]
 
 
+def test_the_venv_can_live_apart_from_its_requirements(monkeypatch, tmp_path):
+    """si#936: `venv=` moves the venv, while `requirements.txt` is still read from the suite directory."""
+    # arrange
+    installs = []
+    elsewhere = tmp_path / "out" / "venv"
+    suite = tmp_path / "suite"
+    monkeypatch.setattr(pyvenv, "ensure_venv", lambda v: installs.append(("venv", v)) or v)
+    monkeypatch.setattr(pyvenv, "run",
+                        lambda argv, **kw: installs.append(argv) or Result(rc=0, out="", err=""))
+
+    # act
+    py, pip = pyvenv.venv_python_pip(suite, venv=elsewhere)
+
+    # assert
+    assert py == str(elsewhere / "bin" / "python"), "the python must come from the venv that was asked for"
+    assert installs[0] == ("venv", elsewhere), "the venv must be built where it was asked for"
+    assert installs[1][-1] == str(suite / "requirements.txt"), "requirements.txt is read from the suite dir"
+
+
 # --- si#202: the host dependency has to be a diagnosis, and a failed install is not a red suite --------
 
 def test_a_host_without_python3_is_refused_by_name_before_anything_is_wiped(monkeypatch, tmp_path):
