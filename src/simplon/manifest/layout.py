@@ -156,14 +156,15 @@ def _project_map(value: object, key: str, where: str) -> Mapping[str, str]:
     out: dict[str, str] = {}
     for name, path in value.items():
         technology, _, project = str(name).partition("/")
+        reason = ""
         try:
             validate_project_name(project)
-        except ValueError:
-            project = ""
-        if technology not in TECHNOLOGIES or not project:
+        except ValueError as exc:
+            reason = f" ({exc})"
+        if technology not in TECHNOLOGIES or reason:
             raise ValueError(
                 f"{where}: `{key}:` key {str(name)!r} has to be <technology>/<project> with the technology "
-                f"one of {', '.join(TECHNOLOGIES)}")
+                f"one of {', '.join(TECHNOLOGIES)}{reason}")
         out[str(name)] = validate_relative_dir(
             str(path) if path is not None else "", f"{where}: `{key}.{name}`",
             "give a plain relative path under the product root", inside="the product root")

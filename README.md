@@ -70,7 +70,7 @@ path derived from it -- so nothing needs a hand-edit afterwards. Pass the same
 flag on a later refresh: `--force` overwrites the launchers, so an edit made by
 hand does not survive one.
 
-It writes ten files:
+It writes fifteen files:
 
     myctl.sh                                               the entry point (bash)
     myctl.cmd                                              the same entry point for cmd.exe

@@ -156,6 +156,15 @@ def test_a_project_key_must_name_a_language_and_a_project(key) -> None:
     assert "<technology>/<project>" in str(refused.value)
 
 
+def test_a_project_key_with_a_bad_project_name_also_says_why() -> None:
+    """The generic key message stays, and the specific reason of `validate_project_name` follows it."""
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        layout.declared({"layout": {"projects": {"java/a/b": "src/x"}}})
+    assert "<technology>/<project>" in str(refused.value)
+    assert "is not a project name" in str(refused.value)
+
+
 def test_a_project_path_that_leaves_the_root_is_refused() -> None:
     """The same escape `_relative` refuses for `build_root:`, for the same reason."""
     # act / assert
