@@ -15,7 +15,7 @@
 - Nothing refuses a TREE. A refusal is allowed only for a malformed `layout:` VALUE (same class as today's "does not take").
 - A manifest WITHOUT `template: 1` must produce byte-identical paths everywhere (reports, venvs, docs, outputs, init with `--launchers-only`).
 - `template` accepts only the integer `1`.
-- Map keys of `projects` / `project_tests` / `outputs` have the form `<technology>/<project>`, `<technology>` in `("cpp", "dotnet", "java", "python")` (the language kinds of `outputs.KINDS`); values go through `validate_relative_dir` semantics (relative, no `..`, not empty).
+- Map keys of `projects` / `project_tests` / `outputs` have the form `<technology>/<project>`, `<technology>` in `("cpp", "dotnet", "java", "python", "site")` (the language kinds of `outputs.KINDS` plus `site`); values go through `validate_relative_dir` semantics (relative, no `..`, not empty).
 - Every new load-time `raise ValueError` is classified in `src/tests/test_refusal_census.py` with a justifying comment.
 - `catalogue.yaml` is generated: edit `tasks.firn`, run `./simplon.sh build model`; regenerate `deploy/completions/simplon.bash` with `./simplon.sh support completion`.
 - Release notes: add `## 0.53.0` (prepared, untagged) to `src/site/content/when/releases.md`, starting with "**What a product has to do:**" and naming si#936.
@@ -43,7 +43,7 @@
 **Interfaces:**
 - Produces:
   - `LAYOUT_KEYS = ("build_root", "tests", "template", "projects", "project_tests", "outputs")`
-  - `LANGUAGES = ("cpp", "dotnet", "java", "python")`
+  - `LANGUAGES = ("cpp", "dotnet", "java", "python")`; `TECHNOLOGIES = LANGUAGES + ("site",)` (a hugo site is a project owned by hugo; `site` is already an outputs kind). Map keys use `TECHNOLOGIES`.
   - `Layout` gains fields `template: int = 0`, `projects: Mapping[str, str] = {}` (use `types.MappingProxyType({})` default), `project_tests`, `outputs` (same type). Property `templated: bool` (`template == 1`).
   - `Layout.reports` is NOT changed here: it cannot see `output:` (outputs.py imports layout, so the reverse import would cycle). Task 2 decides the templated reports path in `testrun.declared`, the one place that holds the whole document.
 
@@ -110,7 +110,7 @@
 
 **Interfaces:**
 - Consumes: `layout.declared(...).outputs`.
-- Produces: `for_kind(kind: str, project: str | None = None) -> Path`. With `project`, `kind` must be in `layout.LANGUAGES`; result is the declared `outputs["<kind>/<project>"]` (relative to product root) if present, else `root() / kind / project`. Without `project`, unchanged.
+- Produces: `for_kind(kind: str, project: str | None = None) -> Path`. With `project`, `kind` must be in `layout.TECHNOLOGIES`; result is the declared `outputs["<kind>/<project>"]` (relative to product root) if present, else `root() / kind / project`. Without `project`, unchanged.
 
 - [ ] **Step 1: Failing tests**: `test_a_project_output_sits_under_its_kind` (`for_kind("java", "netctl") == tmp_path/"build"/"java"/"netctl"`); `test_a_declared_project_output_wins` (`outputs: {"java/netctl": "src/netctl/build"}` -> `tmp_path/"src/netctl/build"`); `test_a_project_under_a_non_language_kind_is_refused` (`for_kind("docs", "x")` -> `ValueError`).
 - [ ] **Step 2: FAIL. Step 3: Implement. Step 4: PASS**, full gate, commit `feat(si#936): outputs resolve a project under its kind`.
@@ -122,16 +122,18 @@
 - Modify: `src/firn/model/simplon/catalogue/tasks.firn` (new `CatalogueTask` next to `support_environments` ~:484), regenerated `src/simplon/catalogue.yaml`, `deploy/completions/simplon.bash`; `simplon.yaml` `support: commands:` (:526) gets `layout: { task: "support:layout" }`; tests that count/list catalogue tasks (`test_refusal_census.py:3122`, `test_coordinate_placement.py`, `test_catalogue*.py`, `test_typer_contract.py`) as they fail.
 
 **Interfaces:**
-- Consumes: `layout.declared`, `layout.LANGUAGES`, `outputs.declared`.
+- Consumes: `layout.declared`, `layout.TECHNOLOGIES`, `outputs.declared`.
 - Produces:
   - `class Finding(NamedTuple): path: str; state: Literal["conformant", "declared", "undeclared"]; detail: str`
   - `survey(root: Path, lay: layout.Layout, output: str) -> list[Finding]` (pure apart from listing dirs; sorted by path)
   - `report() -> int` (catalogue body `simplon.tasks.layoutreport:report`, `unattended = true`, help "Show where this product's tree follows the directory template and where it declares otherwise."). Prints one line per finding plus a summary `N conformant, N declared, N undeclared`; exit 0 always on a readable manifest (it is a REPORT).
 - Rules `survey` applies, in this order:
   1. Every `projects` / `project_tests` / `outputs` entry -> `declared` (path = the declared value; detail = the template path it stands for). A declared path that does not exist -> `undeclared` with detail `declared but missing`.
-  2. Each child `src/<x>`: if `src/<x>` is inside (or equal to) a declared `projects` value -> skip; if `x` in `LANGUAGES`, each `src/<x>/<p>` -> `conformant`; else `undeclared` (detail `not src/<technology>/<project>`).
+  2. Each child `src/<x>`: if `src/<x>` is inside (or equal to) a declared `projects` value -> skip; if `x` in `TECHNOLOGIES`, each `src/<x>/<p>` -> `conformant`; else `undeclared` (detail `not src/<technology>/<project>`).
   3. Top-level `<lay.tests>/`: children other than `acceptance`, `system`, `reports` (only when not templated) -> `undeclared`. `lay.tests != "tests"` -> `declared`.
   4. `docs/`, `deploy/`, `lib/`, root files: never inspected.
+  5. Only directories are inspected; hidden names, `__pycache__` and `*.egg-info` are skipped everywhere.
+  6. Rule 2's conformant check uses `layout.TECHNOLOGIES` (so `src/site/<p>` is conformant).
 
 - [ ] **Step 1: Failing tests** (tmp_path trees): `test_a_conformant_tree_reports_only_conformant`; `test_netctl_today_declared_has_no_undeclared` (tree `src/netctl/src/java/domain`, `src/sidecar/src/python`, `test/system`; layout declaring `tests: test`, both projects -> 0 undeclared); `test_an_undeclared_component_dir_is_reported`; `test_a_parent_projects_value_covers_all_children` (Review Focus 2); `test_a_tree_without_src_or_tests_reports_nothing` (Review Focus 4); `test_a_declared_path_that_is_missing_is_reported`; `test_report_exits_zero_even_with_undeclared` (through `report()` with a context fixture as other task tests do).
 - [ ] **Step 2: FAIL. Step 3: Implement `survey` and `report`.** **Step 4: PASS.**
@@ -160,7 +162,7 @@
 **Files:**
 - Modify: `simplon.yaml` (new `layout:` section), `src/site/content/when/releases.md`, `src/site/content/how/what-init-wrote.md` (:150), `src/site/content/with-what/test-levels.md` (:25, :169)
 
-- [ ] **Step 1**: From the Task 6 output, declare simplon's own shape: `projects: { python/simplon: src/simplon, python/firn: src/firn }` (adjust to what the report lists; `src/site` is hugo content: declare it under `projects` only if the report flags it, with a comment that it is a site, not a project), `project_tests: { python/simplon: src/tests }`. No `template: 1` for simplon in this ticket (its reports/venvs stay where its CI uploads them).
+- [ ] **Step 1**: From the Task 6 output, declare simplon's own shape: `projects: { python/simplon: src/simplon, python/firn: src/firn }` and `site/simplon: src/site` (hugo-owned; adjust to what the report lists), `project_tests: { python/simplon: src/tests }`. No `template: 1` for simplon in this ticket (its reports/venvs stay where its CI uploads them).
 - [ ] **Step 2**: `./simplon.sh support layout` -> 0 undeclared.
 - [ ] **Step 3**: Release notes `## 0.53.0`: "**What a product has to do:** nothing. A product that wants the template sets `layout: { template: 1 }` and declares its deviations; `support layout` shows them." plus one paragraph per change, naming si#936. Docs pages updated for the init output.
 - [ ] **Step 4**: `./simplon.sh test all` green. Commit `docs(si#936): simplon declares its tree, release notes for 0.53.0`.
