@@ -526,6 +526,7 @@ ci:
 support:
   commands:
     doctor: { task: doctor }
+    layout: { task: "support:layout" }
 
     # PLACED DELIBERATELY, which is what the catalogue asks of this one (si#92). It is declared there
     # and placed nowhere, because it grants `NOPASSWD: ALL` and a docker group - "a change nobody wants

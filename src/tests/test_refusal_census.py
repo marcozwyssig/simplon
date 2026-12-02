@@ -209,6 +209,9 @@ READS_INLINE = {
     "tasks.fetchfile": "`fetch(name)` reads its `artifacts:` entry inline, the same shape as tasks.artifact, and "
                        "hands `declared` the SECTION; the version it reads is in the product tree (si#343)",
     "tasks.env": "`environments()` reads the document inline to answer a listing",
+    "tasks.layoutreport": "`report()` fetches the document only to hand `layout.declared` and "
+                          "`outputs.declared` the document, which the walk already follows, and then prints "
+                          "a survey; the report itself refuses nothing and exits 0 (si#936)",
     "tasks.devservers": "`_refuse_unless_local` fetches the document only to hand `environments.Provider` "
                         "the matrix's own backends (si#921). Its one refusal - the active environment is "
                         "not `local` - is decided on the manifest with nothing running, a diagnosis, but it "
