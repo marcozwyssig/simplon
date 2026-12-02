@@ -678,6 +678,21 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("layout", "declared", "does not take"): EXPRESSION,
     ("layout", "_relative", "is empty, which says nothing"): DIAGNOSIS,
     ("layout", "_relative", "has to be a plain relative path"): DIAGNOSIS,
+    # si#936: the template keys. Three new refusals, and the sorting question is the same close call as
+    # the unknown-key one above. A `projects:` that is not a mapping declares nothing, so it is diagnosis.
+    # A map key that is not `<technology>/<project>` and a `template:` that is not the int 1 are
+    # EXPRESSION rules: the refused manifest would have loaded and built, only without the answer the
+    # writer meant (a key no reader can look up is silently never read; `template: "1"` or `true` would
+    # be taken for the marker or for nothing). These are values that cannot be read, not a tree that is
+    # refused - nothing here ever looks at the directory layout. The three questions:
+    #   - does it forbid something a product might legitimately want? No: the keys are new, no manifest
+    #     declares them (measured 2026-12-02), and only an unreadable value is refused.
+    #   - would deleting be cheaper than guarding? No: without it a typo (`java/netctl` as `jva/netctl`)
+    #     is a mapping entry that nothing ever consults.
+    #   - what would the fix cost? One value corrected, before anything has run.
+    ("layout", "_project_map", "must be a mapping of <technology>/<project>"): DIAGNOSIS,
+    ("layout", "_project_map", "has to be <technology>/<project>"): EXPRESSION,
+    ("layout", "declared", "is not a version this kernel knows"): EXPRESSION,
     # si#888: `validate_relative_dir`, reached from `outputs.declared` through a bare imported name, which the
     # walk did not follow until si#888 - so the comment at `outputs.declared` saying these were "counted where
     # they live" was not true. All four diagnosis, for `_relative`'s reason above and one more: the value is
@@ -1550,6 +1565,9 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#809, the same claim about the same parser.
     ("environments", "directory_path", "name a value only as"): REACH_MERGED,
     ("layout", "declared", "does not take"): REACH_MERGED,
+    # si#936, the same claim about the same parser.
+    ("layout", "_project_map", "has to be <technology>/<project>"): REACH_MERGED,
+    ("layout", "declared", "is not a version this kernel knows"): REACH_MERGED,
     ("load", "_single_dashed_letter", "must be a single dash plus one letter"): REACH_MERGED,
     ("load", "_validate_taxonomy", "impl and depends_on are mutually exclusive"): REACH_MERGED,
     ("load", "_validate_taxonomy", "missing help"): REACH_MERGED,

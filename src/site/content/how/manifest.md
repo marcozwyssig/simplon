@@ -542,7 +542,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
 | `instance:` | the multi-tenant lab | the env var naming the lab instance, and the product's id-length budget |
 | `lab_egress:` | the lab egress helper | the host interface a lab reaches the outside through |
-| `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line |
+| `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
 | `merge:` | the derived auto-merge workflow (si#874) | `auto`, the only value: the kernel derives `auto-merge.yml`, which merges a labelled pull request once every run for its commit is green |
 | `nexus:` | the `nexus` commands | the proxy repositories, the compose file and the container this product runs |
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
@@ -571,7 +571,8 @@ refuses the same way, naming the key it looked for. The ones that say nothing sa
 - **`layout:`** - an absent section is what every product in this family has. It arrived with si#250 and
   its defaults are exactly what the kernel assumed before it existed, so a manifest that says nothing
   runs the line it ran yesterday. The cost is stated rather than left to be found: `layotu:` is silent
-  too, and only a key mistyped *inside* a correctly spelled `layout:` is refused.
+  too, and only a key mistyped *inside* a correctly spelled `layout:` is refused. The si#936 keys (`template:`, `projects:`, `project_tests:`,
+  `outputs:`) are absent in every manifest too, and an absent `template:` leaves every default where it was.
 - **`output:`** - an absent key is the normal case and is what every manifest in this family has today.
   si#314 wrote down a convention rather than inventing one, so a manifest that says nothing writes where
   it wrote yesterday. Same cost as `layout:`, stated for the same reason: `otuput: build-out` is silent
@@ -1959,6 +1960,21 @@ layout:
   build_root: kernel      # default: "" - the product root
   tests: tests            # default: tests
 ```
+
+**The directory template (si#936)** is four more keys, all optional. `template: 1` is the marker (the int
+`1`, nothing else: `"1"`, `true` and `2` are refused). The three maps are keyed `<technology>/<project>`,
+the technology one of `cpp`, `dotnet`, `java`, `python`, `site`, and each value is a plain relative path:
+
+```yaml
+layout:
+  template: 1
+  projects:      {java/netctl: src/netctl/src/java}       # where a project's sources sit
+  project_tests: {java/netctl: src/netctl/test}           # where its tests sit
+  outputs:       {java/netctl: build/netctl}              # where its build output lands
+```
+
+On its own the marker changes nothing `layout` answers; the tasks that read these keys say what they move.
+Nothing here refuses a tree, only a value that cannot be read.
 
 **`build_root:` is the question `workdir:` looks like it answers and does not.** `workdir:` is the path
 your tree is *mounted* at inside the container - `toolchain:run` writes

@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 373 | nothing - the declaration had no working meaning |
-| expression rule | 55 | something it could otherwise have said |
-| **all load-time refusals** | **428** | |
+| diagnosis | 374 | nothing - the declaration had no working meaning |
+| expression rule | 57 | something it could otherwise have said |
+| **all load-time refusals** | **431** | |
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -268,6 +268,11 @@ builds what it consumes in its own run (the `artifacts` job), so no run is read 
 is kept for it: the two names cannot collide, and a refusal for a collision that cannot happen would be a rule
 with no cause. Two diagnoses went and no expression rule moved; the table above is the census.
 
+si#936 added three to `layout:`. A `projects:`, `project_tests:` or `outputs:` that is not a mapping is a
+diagnosis, it declares nothing. **Expression rules:** a map key that is not `<technology>/<project>` and a
+`template:` that is not the int 1. Both would load, and the value would simply never be read as meant. Nothing
+there refuses a tree, only a value that cannot be read (no manifest declares the keys, measured 2026-12-02).
+
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an
 unknown key under either, would forward nothing, so the command that needed the variable would fail on the
@@ -360,7 +365,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 47 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 49 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
