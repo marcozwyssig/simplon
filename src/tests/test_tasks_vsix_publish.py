@@ -413,11 +413,26 @@ def test_a_repository_planted_inside_the_extension_does_not_vouch_for_its_npmrc(
     _git(ext, "add", ".npmrc", "package.json", "package-lock.json")
     _git(ext, "commit", "-qm", "the pack's own commit")
     assert _publish() == 1
-    assert "src/ext/.npmrc is not committed" in _said(capsys)
+    said = _said(capsys)
+    assert "src/ext is a git repository of its own" in said and "nothing was published" in said
     assert lines == []
 
 
-def test_a_product_root_below_the_top_of_its_repository_refuses(product, lines, capsys, tmp_path_factory,
+def test_a_product_root_below_the_top_of_its_repository_publishes(product, lines, tmp_path_factory, monkeypatch):
+    # a product in a subdirectory of its repository is legitimate; the check compares the same files from there
+    import shutil
+    outer = tmp_path_factory.mktemp("mono")
+    shutil.copytree(product.root, outer / "demo", ignore=shutil.ignore_patterns(".git"))
+    _git(outer, "init", "-q")
+    _git(outer, "add", ".")
+    _git(outer, "commit", "-qm", "the product one level down")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", outer / "demo", outer / "demo" / "demo.yaml"))
+    seen = _recorder(monkeypatch, outer / "demo")
+    assert _publish() == 0
+    assert len(_published(seen)) == 1
+
+
+def test_a_product_below_the_top_still_refuses_a_changed_input(product, lines, capsys, tmp_path_factory,
                                                                monkeypatch):
     import shutil
     outer = tmp_path_factory.mktemp("mono")
@@ -426,9 +441,9 @@ def test_a_product_root_below_the_top_of_its_repository_refuses(product, lines, 
     _git(outer, "add", ".")
     _git(outer, "commit", "-qm", "the product one level down")
     monkeypatch.setattr(context, "_current", ProductContext("demo", outer / "demo", outer / "demo" / "demo.yaml"))
+    (outer / "demo/src/ext/.npmrc").write_text("x=1\n", encoding="utf-8")
     assert _publish() == 1
-    said = _said(capsys)
-    assert "is not the top of its git repository" in said and "nothing was published" in said
+    assert "src/ext/.npmrc is not committed" in _said(capsys)
     assert lines == []
 
 

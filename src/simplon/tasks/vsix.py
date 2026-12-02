@@ -397,9 +397,12 @@ def npm_inputs_as_committed(root: Path, extension: str) -> None:
     or not: an `.npmrc` git does not know is one a build step may have written. A git that cannot answer is a
     refusal, never "unchanged".
 
-    GIT RUNS AT THE PRODUCT ROOT, never in the extension directory, and the root must be the repository's top
-    level: `git -C <extension>` would find a `.git` planted inside the extension first and compare against
-    that repository's own commit (measured in the security review of si#549).
+    GIT RUNS AT THE PRODUCT ROOT, never in the extension directory, and the extension must belong to the
+    product's repository: the top level git finds from the extension must be the one it finds from the root.
+    `git -C <extension>` would otherwise find a `.git` planted inside the extension first and compare against
+    that repository's own commit (measured in the security review of si#549). The product root itself may sit
+    below its repository's top level; `ls-tree` and `hash-object` take paths relative to the directory git runs
+    in, so `<extension>/<name>` from the root names the same files from that top level.
 
     BLOB IDS, NOT `git status`: `git ls-tree HEAD` against `git hash-object --no-filters`, so no index flag (an
     `assume-unchanged` a script could set) has a say, and no filter driver runs. Running filters is not an
@@ -414,15 +417,18 @@ def npm_inputs_as_committed(root: Path, extension: str) -> None:
     separate checkout no pack ran in (see `publish`).
     """
     shown = extension
-    top = gitops.git(root, "rev-parse", "--show-toplevel")
-    if not top.ok:
-        said = (top.err or top.out).strip() or f"exit {top.rc}"
-        raise ValueError(f"git could not say what HEAD holds in {shown} ({said}), and the publish reads npm's "
-                         f"inputs there only as committed; publish from a git checkout")
-    if Path(top.out.strip()).resolve() != root.resolve():
-        raise ValueError(f"the product root {root} is not the top of its git repository ({top.out.strip()} is), so "
-                         f"which commit npm's inputs in {shown} belong to is not this product's to say; publish "
-                         f"from a checkout whose top level is the product root")
+    tops = []
+    for where in (root, root / extension):
+        top = gitops.git(where, "rev-parse", "--show-toplevel")
+        if not top.ok:
+            said = (top.err or top.out).strip() or f"exit {top.rc}"
+            raise ValueError(f"git could not say what HEAD holds in {shown} ({said}), and the publish reads npm's "
+                             f"inputs there only as committed; publish from a git checkout")
+        tops.append(Path(top.out.strip()).resolve())
+    if tops[0] != tops[1]:
+        raise ValueError(f"{shown} is a git repository of its own ({tops[1]}), not part of the product's ({tops[0]}), "
+                         f"so its HEAD says nothing about what the product committed; remove {shown}/.git, which a "
+                         f"build step may have made, or publish from a fresh checkout")
     paths = [f"{extension}/{name}" for name in NPM_INPUTS]
     listed = gitops.git(root, "ls-tree", "-z", "HEAD", "--", *paths)
     if not listed.ok:
