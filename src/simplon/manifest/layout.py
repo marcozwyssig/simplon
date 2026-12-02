@@ -26,8 +26,11 @@ refuses a tree. What the section does is let a product SAY what the kernel was o
 WHY THESE SIX KEYS. Every key here has a reader, and a key with no reader is decoration that the next
 release has to keep working. `build_root` and `tests` are read by the toolchain runner and the test
 report today. `template`, `projects`, `project_tests` and `outputs` (si#936, the `src/<technology>/<project>`
-directory template) are read by the layout report, `outputs.for_kind`, `testrun`, the docs task and `init`
-in the tasks that follow this one; until each of them lands the key is only parsed. `sources:`,
+directory template) have these readers today: `template` is read by `testrun` (the reports default and the
+suite venvs), the docs task (its output directory) and `init`; `outputs` by `outputs.for_kind(kind, project)`
+(no kernel caller yet) and the layout report; `projects` and `project_tests` only by the layout report
+(`support layout`) for now. The generators (e.g. the build-file generator's `src/<name>/` assumption) do not
+read them yet. `sources:`,
 `unit_tests:` and a `components:` flag stay struck: no reader, and si#48 is what happens when that rule is
 not kept.
 

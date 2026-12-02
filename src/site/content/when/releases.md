@@ -25,16 +25,25 @@ it is the one section held only to existing.
 
 ## 0.53.0
 
-**What a product has to do:** nothing. A product that wants the template sets `layout: { template: 1 }` and
-declares its deviations; `support layout` shows them (si#936). Nothing refuses a tree: a manifest without
-`template: 1` gets byte-identical paths everywhere.
+**What a product has to do:** nothing, unless it sets `template: 1`. A product that wants the template sets
+`layout: { template: 1 }` and declares its deviations; `support layout` shows them (si#936). Nothing refuses a
+tree: a manifest without `template: 1` gets byte-identical paths everywhere. With the marker, three defaults
+move:
+
+- the reports sit in `<output>/reports` (unless `suites.reports` is set);
+- each test-gate suite's venv sits in `<output>/venvs/suites/<suite path joined with ->` (the orchestrator
+  venv does not move);
+- the docs render into `<output>/docs`, which REQUIRES `outputPath = '<output>/docs'` in the product's
+  `docToolchainConfig.groovy`.
+
+The output root itself does not move.
 
 - **`layout:` takes four new keys** (si#936): `template` (the integer `1` and nothing else), and the maps
   `projects`, `project_tests` and `outputs`, keyed `<technology>/<project>` with the technology one of `cpp`,
   `dotnet`, `java`, `python`, `site` or `firn`, each value a plain relative directory. A malformed value is
   refused at load time.
-- **`template: 1` moves three defaults** (si#936) to the `src/<technology>/<project>` shape: where the
-  reports, the host venvs and the outputs sit. Without the marker they stay where they were.
+- **`template: 1` moves three defaults** (si#936) to the `src/<technology>/<project>` shape: the reports,
+  the suite venvs and the docs render directory, listed above. Without the marker they stay where they were.
 - **`outputs.for_kind(kind, project)`** (si#936) returns one project's output directory under a technology
   kind, the `outputs:` entry the manifest declares or `<output>/<kind>/<project>`. `firn` is a technology a
   project can be declared under but not an output kind, so `for_kind("firn", ...)` is still refused.
@@ -44,7 +53,8 @@ declares its deviations; `support layout` shows them (si#936). Nothing refuses a
   package at its root, `tests/unit/.gitkeep`, `tests/README.md` and `src/README.md`, and the launchers put the
   block itself on `PYTHONPATH`. `init --launchers-only` follows the orchestrator block it finds on disk
   (`src/python/orchestrator/` or `orchestrator/`) before it asks the manifest, so a product that sets
-  `template: 1` ahead of moving its orchestrator keeps a working launcher (R10).
+  `template: 1` ahead of moving its orchestrator keeps a working launcher: the launchers follow the
+  orchestrator block they find on disk.
 - **simplon pins its own kernel image to v0.52.0** (#932), the pull request that moved the pin after 0.52.0.
 - **simplon declares its own tree** (si#936) in `simplon.yaml` without `template: 1`.
 

@@ -681,15 +681,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("layout", "declared", "does not take"): EXPRESSION,
     ("layout", "_relative", "is empty, which says nothing"): DIAGNOSIS,
     ("layout", "_relative", "has to be a plain relative path"): DIAGNOSIS,
-    # si#936: the template keys. Three new refusals, and the sorting question is the same close call as
+    # si#936: the template keys. Four new refusals (three here, the project name below), and the sorting question is the same close call as
     # the unknown-key one above. A `projects:` that is not a mapping declares nothing, so it is diagnosis.
     # A map key that is not `<technology>/<project>` and a `template:` that is not the int 1 are
     # EXPRESSION rules: the refused manifest would have loaded and built, only without the answer the
     # writer meant (a key no reader can look up is silently never read; `template: "1"` or `true` would
     # be taken for the marker or for nothing). These are values that cannot be read, not a tree that is
     # refused - nothing here ever looks at the directory layout. The three questions:
-    #   - does it forbid something a product might legitimately want? No: the keys are new, no manifest
-    #     declares them (measured 2026-12-02), and only an unreadable value is refused.
+    #   - does it forbid something a product might legitimately want? No: the keys are new, no product manifest
+    #     declared them when they were added (measured 2026-12-02), and only an unreadable value is refused.
     #   - would deleting be cheaper than guarding? No: without it a typo (`java/netctl` as `jva/netctl`)
     #     is a mapping entry that nothing ever consults.
     #   - what would the fix cost? One value corrected, before anything has run.

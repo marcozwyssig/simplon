@@ -268,10 +268,11 @@ builds what it consumes in its own run (the `artifacts` job), so no run is read 
 is kept for it: the two names cannot collide, and a refusal for a collision that cannot happen would be a rule
 with no cause. Two diagnoses went and no expression rule moved; the table above is the census.
 
-si#936 added three to `layout:`. A `projects:`, `project_tests:` or `outputs:` that is not a mapping is a
+si#936 added four to `layout:` (428 to 432). A `projects:`, `project_tests:` or `outputs:` that is not a mapping is a
 diagnosis, it declares nothing. **Expression rules:** a map key that is not `<technology>/<project>` and a
-`template:` that is not the int 1. Both would load, and the value would simply never be read as meant. Nothing
-there refuses a tree, only a value that cannot be read (no manifest declares the keys, measured 2026-12-02).
+`template:` that is not the int 1, plus a project name that is empty, blank, `.`, `..` or a path (diagnosis, the
+shared helper). The two expression rules would load, and the value would simply never be read as meant. Nothing
+there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon.yaml declares them now).
 
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an

@@ -142,9 +142,11 @@ src/<technology>/<project>/
 
 Each slice: move, adjust every path reader, delete one `layout:` entry, gates green.
 
-1. **Declare today's shape** in `netctl.yaml` `layout:` once the kernel reads it, and set
-   `template: 1`, declaring every path whose old default netctl still uses. The check reports zero
-   undeclared deviations. Baseline.
+1. **Declare today's shape** in `netctl.yaml` `layout:` once the kernel reads it: a MARKER-FREE
+   declaration (`projects`, `project_tests` and `tests` only; no `template: 1`), so no default moves. The
+   check reports zero undeclared deviations. Baseline. `template: 1` is set in the later slice that changes
+   `docToolchainConfig.groovy`'s `outputPath` to `build/docs` and accepts the suite-venv move to
+   `build/venvs/suites/`, because the marker moves the docs output and the suite venvs together.
 2. **Top-level `tests/`**: `test/` -> `tests/`, reports to `build/reports`.
 3. **Sidecar** -> `src/python/sidecar`.
 4. **Orchestrator + labgen** -> `src/python/*`. Touches `netctl.sh`, the venv bootstrap and CI.
@@ -158,7 +160,9 @@ Java last because it touches the most readers).
 ## simplon change (si request)
 
 - `layout:` gains the path-mapping keys (`projects`, `project_tests`, `outputs`; `projects` and not `sources`, because the top-level `sources:` section (si#873) already means git submodules),
-  each with a reader in the same release.
+  each with a reader in the same release. Only the layout report (`support layout`) reads `projects` and
+  `project_tests` in this release; generators (e.g. the build-file generator's `src/<name>/` assumption) follow
+  in a later ticket.
 - `simplon init` scaffolds the template.
 - A layout check (command name and whether it is a gate or a report: builder's call) that lists, per
   template path, conformant / declared / undeclared.

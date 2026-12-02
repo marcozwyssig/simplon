@@ -939,7 +939,9 @@ _GITIGNORE = f"""\
 /.gradle/
 
 # Where a test gate puts its allure run, its junit xml and its verdict stamp. This is the kernel's
-# DEFAULT for `suites: reports:`; a product that moves that key owns the line for the new place.
+# DEFAULT for `suites: reports:` WITHOUT the template marker. A templated scaffold (`layout: template: 1`,
+# which `init` writes) reports to `build/reports`, which `/build/` above already ignores; a product that
+# moves that key owns the line for the new place.
 /tests/reports/
 
 # The two of those whose names are fixed wherever `reports:` points, so a moved report directory still
