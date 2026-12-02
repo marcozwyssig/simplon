@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -30,7 +31,7 @@ from simplon.manifest import artifactsection, context, layout, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import toolchain
+from simplon.tasks import gitops, toolchain
 from simplon.tasks.nuget import _inside_the_output_root
 from simplon.tasks.release import VERSION as _TAG
 
@@ -217,7 +218,7 @@ def check(file: str = "", tag: str = "", results: str = "") -> int:
 
 
 def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
-              name: str = "") -> list[str]:
+              name: str = "", home: str = "") -> list[str]:
     """The `docker run` line that runs `argv` in the entry's pinned image, in its `extension:` directory.
 
     THE KERNEL'S LINE AND NOT A COPY OF IT, the way firn built it (`_in_toolchain`, si#1041): `toolchain.declared`
@@ -228,20 +229,25 @@ def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passe
 
     `passes` are environment NAMES, each written as `-e NAME` so docker hands over its own value and the
     secret is in no argv and no log. `build:vsix-pack` passes none; the upload does, and it is the only
-    caller that may. PURE apart from the product context.
+    caller that may. `home` is a HOME in container coordinates for the line instead of the shared one under
+    the output directory: the publish passes a fresh one of its own (see `publish`). PURE apart from the
+    product context.
     """
     cfg = toolchain.declared({"image": spec.image, "argv": argv, "workdir": WORKDIR, "cwd": spec.extension}, where)
     ctx = context.current()
     return toolchain.docker_argv(cfg, root=ctx.root, product=ctx.name, instance="",
-                                 home=outputs.home_in_container(cfg.workdir),
+                                 home=home or outputs.home_in_container(cfg.workdir),
                                  build_root=layout.declared(ctx.manifest_data()).build_root,
                                  extra=[], name=name, passes=passes)
 
 
-def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = ()) -> int:
+def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
+             home: Path | None = None) -> int:
     """Run `argv` in the entry's node container and return its exit code.
 
-    The home is created and the tree's ownership checked first, as `toolchain:run` does, so a tree another
+    `home` is a directory under the product root the caller made for this line (the publish's fresh one);
+    without it the line gets the shared `<output>/home`. The home is created and the tree's ownership checked
+    first, as `toolchain:run` does, so a tree another
     uid left behind is refused in a sentence rather than as the tool's "permission denied". The refusal is
     RAISED as a ValueError, not returned as 1: both callers log a refusal once, with what was not done, and
     a returned 1 read as the tool's own exit code and was reported a second time as the tool failing. The
@@ -249,8 +255,10 @@ def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes
     """
     ctx = context.current()
     name = docker.container_name(ctx.name)
-    line = node_line(spec, argv, where, passes, name)
-    outputs.ensure_home()
+    inside = f"{WORKDIR}/{home.relative_to(ctx.root).as_posix()}" if home is not None else ""
+    line = node_line(spec, argv, where, passes, name, home=inside)
+    if home is None:
+        outputs.ensure_home()
     fault = docker.ownership_fault([outputs.root()], ctx.root)
     if fault:
         raise ValueError(fault)
@@ -365,12 +373,73 @@ def pack(name: str = "", tag: str = "") -> int:
 
 
 #: The token `ovsx publish` reads from its environment. It reaches the container by NAME only (`-e OVSX_PAT`),
-#: and only on the publish line: `npm ci` runs the extension's own install scripts and gets no secret.
+#: and only on the publish line: the publish's `npm ci --ignore-scripts` gets no secret.
 TOKEN_VAR = "OVSX_PAT"
 
 #: Seconds the read-back waits for the published version to show. Open VSX may scan an upload before it
 #: lists it, and firn measured the Marketplace's index lagging a minute or two; past this the verdict is red.
 READBACK_LIMIT = 300
+
+
+#: What npm reads from the extension directory on the publish's path: its project config, the manifest and the
+#: lock `npm ci` installs from (a shrinkwrap wins over the lock). Each must be byte for byte what HEAD holds.
+NPM_INPUTS = (".npmrc", "package.json", "package-lock.json", "npm-shrinkwrap.json")
+
+
+def npm_inputs_as_committed(source: Path, shown: str) -> None:
+    """Refuse, naming each file, unless every one of `NPM_INPUTS` in `source` is exactly what HEAD holds.
+
+    A file HEAD holds must be there with the same blob id; a file HEAD does not hold must not be there, ignored
+    or not: an `.npmrc` git does not know is one a build step may have written. The blob ids come from
+    `git ls-tree HEAD` and `git hash-object --no-filters`, so no filter driver and no index flag (an
+    `assume-unchanged` a script could set) has a say. A git that cannot answer is a refusal, never "unchanged".
+    """
+    listed = gitops.git(source, "ls-tree", "-z", "HEAD", "--", *NPM_INPUTS)
+    if not listed.ok:
+        said = (listed.err or listed.out).strip() or f"exit {listed.rc}"
+        raise ValueError(f"git could not say what HEAD holds in {shown} ({said}), and the publish reads npm's "
+                         f"inputs there only as committed; publish from a git checkout")
+    committed: dict[str, str] = {}
+    for record in filter(None, listed.out.split("\0")):
+        meta, _, path = record.partition("\t")
+        committed[path] = meta.split()[-1]
+    present = [name for name in NPM_INPUTS if (source / name).exists() or (source / name).is_symlink()]
+    hashed = gitops.git(source, "hash-object", "--no-filters", "--", *present) if present else None
+    if hashed is not None and not hashed.ok:
+        said = (hashed.err or hashed.out).strip() or f"exit {hashed.rc}"
+        raise ValueError(f"git could not hash {', '.join(present)} in {shown} ({said}), so nothing says they are "
+                         f"what was committed")
+    found = dict(zip(present, hashed.out.split())) if hashed is not None else {}
+    differ = []
+    for name in NPM_INPUTS:
+        if name in committed and name not in found:
+            differ.append(f"{shown}/{name} is committed and missing")
+        elif name in found and name not in committed:
+            differ.append(f"{shown}/{name} is not committed")
+        elif name in found and found[name] != committed[name]:
+            differ.append(f"{shown}/{name} differs from what HEAD holds")
+    if differ:
+        raise ValueError(f"{'; '.join(differ)}. npm reads these on the token's path, and a build step that ran "
+                         f"before (a pack's install scripts) may have written them; publish from a fresh checkout, "
+                         f"which the release job is, or commit the change")
+
+
+def fresh_home() -> Path:
+    """A new, empty directory under the output root for the publish's lines to use as HOME, or a refusal.
+
+    Unique per call (`mkdtemp`), so no earlier run and no `build:vsix-pack` has written to it. The output root's
+    ownership is checked first, as `run_node` does, so a tree another uid left is refused in a sentence rather
+    than as a PermissionError.
+    """
+    ctx = context.current()
+    fault = docker.ownership_fault([outputs.root()], ctx.root)
+    if fault:
+        raise ValueError(fault)
+    try:
+        outputs.root().mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="publish-home-", dir=outputs.root()))
+    except OSError as failed:
+        raise ValueError(f"no fresh home for the publish could be made under {outputs.root()}: {failed}") from failed
 
 
 def publish_argv(vsix_in_container: str) -> list[str]:
@@ -409,7 +478,8 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     evidence naming these bytes (si#553). Then Open VSX is ASKED before the token is: a version already there
     with these bytes is "present, nothing to do", with other bytes a refusal naming both, and a lookup with no
     answer is a refusal too, never "absent" (a network blip must not publish). So a dry run needs no token and
-    still says what the registry holds. Then the token, `npm ci --ignore-scripts` with no secret, the extension's
+    still says what the registry holds. Then npm's inputs as committed, the token, a fresh HOME,
+    `npm ci --ignore-scripts` with no secret, the extension's
     own `ovsx` required, the .vsix hashed again, and `ovsx publish` with OVSX_PAT passed by name. Last the
     read-back: `ovsx` exiting 0 is not the registry holding these bytes, so the version must show with this
     sha256 within `READBACK_LIMIT` seconds.
@@ -421,6 +491,17 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     `npm ci`: it holds no secret, and an extension's build may need its scripts. OPEN MEASUREMENT: that `ovsx`
     publishes without its own install scripts is not measured here (no docker e2e on this machine); the first
     acceptance run against Open VSX measures it.
+
+    NOR CONFIG A PACK COULD HAVE WRITTEN (second round of that review): `--ignore-scripts` does not stop npm
+    configuration from injecting code (`node-options=--require ...`, a registry, `script-shell`), and the pack's
+    install scripts ran in the same tree with the shared `<output>/home` as HOME. So the two publish lines get a
+    HOME of their own, new and empty (`fresh_home`), removed afterwards: no `~/.npmrc`, npm cache or
+    `~/.node_modules` from an earlier run reaches them. Nothing else carries npm config in: the container's
+    environment is HOME, the token by name and the image's own (pinned by digest), and npm's global config is
+    the image's, inside a `--rm` container. What npm reads from the extension directory, `NPM_INPUTS`, must be
+    byte for byte what HEAD holds (`npm_inputs_as_committed`), checked before the token is asked for, so a dry
+    run says what a real run would refuse. The release's promotion job is a fresh checkout and passes; a
+    developer tree after a pack passes as long as nothing changed those files.
 
     THE BYTES ARE HASHED AGAIN right before `ovsx publish`: they were compared with the evidence before
     `npm ci`, and anything that writes to the tree in between could swap them. A changed file is refused,
@@ -473,14 +554,24 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
                   f"version cannot be replaced, so nothing was published. Release a new version")
         return 1
 
+    try:
+        npm_inputs_as_committed(ctx.root / validate_relative_dir(spec.extension or "", "`extension:` of the vsix "
+                                                                 "entry", "", inside="the product root"),
+                                spec.extension or "")
+    except ValueError as refused:
+        log.error(f"{refused}; nothing was published")
+        return 1
+
     if not dry_run and not secrets.read(TOKEN_VAR):
         log.error(f"{TOKEN_VAR} is not set, so {label} cannot be published and nothing was started: pass it with "
                   f"`env: {{ pass: [{TOKEN_VAR}] }}` on the publish command, from the repository's secrets")
         return 1
 
     docker.ensure_docker()
+    home: Path | None = None
     try:
-        rc = run_node(spec, ["npm", "ci", "--ignore-scripts"], PUBLISH_COORDINATE)
+        home = fresh_home()
+        rc = run_node(spec, ["npm", "ci", "--ignore-scripts"], PUBLISH_COORDINATE, home=home)
         if rc != 0:
             log.error(f"npm ci --ignore-scripts failed with {rc}, so nothing was published (see the output above)")
             return rc
@@ -498,12 +589,19 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
             log.ok(f"dry run: would publish {label} ({digest}) from {reference}; Open VSX does not hold it yet")
             return 0
         log.info(f"publishing {label} ({digest}) from {reference}")
-        rc = run_node(spec, publish_argv(f"{WORKDIR}/{reference}"), PUBLISH_COORDINATE, passes=(TOKEN_VAR,))
+        rc = run_node(spec, publish_argv(f"{WORKDIR}/{reference}"), PUBLISH_COORDINATE, passes=(TOKEN_VAR,),
+                      home=home)
     except ValueError as refused:
         log.error(f"{refused}; nothing was published")
         return 1
     except SystemExit as refused:
         return int(refused.code) if isinstance(refused.code, int) and refused.code else 1
+    finally:
+        if home is not None:
+            try:
+                shutil.rmtree(home)
+            except OSError as left:
+                log.warn(f"the publish's home {home} was not removed ({left}); no run uses it again, delete it")
     if rc != 0:
         # NOT "was not published": ovsx can fail after the upload landed, or on a previous attempt's upload
         # that is not indexed yet, and the rerun's lookup is what tells the two apart.

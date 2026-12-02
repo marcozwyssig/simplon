@@ -197,6 +197,13 @@ The tools are the extension's own: `@vscode/vsce` and `ovsx` are `devDependencie
 `npx --no-install`, so the kernel pins no npm tool version. The publish runs `npm ci --ignore-scripts` first, and
 the token is not in the container for that line: `OVSX_PAT` reaches only the `ovsx publish` line, by name.
 
+The pack runs the extension's install scripts, and the publish keeps what they could leave behind away from the
+token. Both publish lines get a new, empty `HOME` of their own, never the `build/home` the pack used, so a
+`~/.npmrc` written there is not read. And before anything runs, the extension's `.npmrc`, `package.json`,
+`package-lock.json` and `npm-shrinkwrap.json` must be exactly what `HEAD` holds: a changed or missing committed
+file refuses, and so does one git does not track, ignored or not. Publish from a fresh checkout, as the promotion
+job is, or commit the change.
+
 `build:vsix-pack` compiles nothing itself: vsce runs the extension's `vscode:prepublish` script, so an extension
 that is built (TypeScript, a bundler) declares it, e.g. `"vscode:prepublish": "npm run compile"`. Without it the
 pack fails with vsce's own message that the extension's entrypoint is missing.

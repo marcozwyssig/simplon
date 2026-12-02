@@ -9,6 +9,7 @@ reads it, as `release:homebrew-tap`'s tests do.
 """
 import hashlib
 import json
+import subprocess
 import zipfile
 from types import SimpleNamespace
 
@@ -50,18 +51,27 @@ def _vsix(path, version, extra=""):
         archive.writestr("extension/out/extension.js", extra)
 
 
+def _git(root, *args):
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+                   capture_output=True)
+
+
 def _sha(product):
     return hashlib.sha256((product / "build/ext.vsix").read_bytes()).hexdigest()
 
 
 @pytest.fixture
 def product(tmp_path, monkeypatch):
-    """A product with a 0.21.0 .vsix, a green `test:vsix` record naming its bytes, OVSX_PAT set, Open VSX
+    """A git checkout with the extension's package.json and lock committed, a 0.21.0 .vsix, a green `test:vsix` record naming its bytes, OVSX_PAT set, Open VSX
     answering ABSENT then PRESENT with these bytes, and docker replaced so nothing runs."""
     (tmp_path / "demo.yaml").write_text(_MANIFEST, encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     (tmp_path / "src" / "ext").mkdir(parents=True)
     (tmp_path / "src" / "ext" / "package.json").write_text(json.dumps(_PACKAGE), encoding="utf-8")
+    (tmp_path / "src" / "ext" / "package-lock.json").write_text("{}\n", encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "src")
+    _git(tmp_path, "commit", "-qm", "the extension as committed")
     (tmp_path / "build").mkdir()
     _vsix(tmp_path / "build/ext.vsix", "0.21.0")
     assert vsix.check("ext", tag="v0.21.0", results="checked") == 0
@@ -272,3 +282,114 @@ def test_bytes_swapped_while_installing_are_not_published(product, monkeypatch, 
     said = _said(capsys)
     assert checked in said and "sha256:" + _sha(product.root) in said and "nothing was published" in said
     assert _published(seen) == [] and product.polled == []
+
+
+# NPM'S INPUTS AS COMMITTED (security review of si#549, second round): `build:vsix-pack` runs install scripts in the
+# same tree, so whatever npm reads on the token's path must be what HEAD holds, checked before any container.
+
+@pytest.mark.parametrize("name, change, said", [
+    ("package.json", lambda f: f.write_text(json.dumps({**_PACKAGE, "description": "x"}), encoding="utf-8"),
+     "src/ext/package.json differs from what HEAD holds"),
+    ("package-lock.json", lambda f: f.write_text('{"lockfileVersion": 3}', encoding="utf-8"),
+     "src/ext/package-lock.json differs from what HEAD holds"),
+    ("package-lock.json", lambda f: f.unlink(), "src/ext/package-lock.json is committed and missing"),
+    (".npmrc", lambda f: f.write_text("node-options=--require /work/evil.js\n", encoding="utf-8"),
+     "src/ext/.npmrc is not committed"),
+    ("npm-shrinkwrap.json", lambda f: f.write_text("{}", encoding="utf-8"),
+     "src/ext/npm-shrinkwrap.json is not committed"),
+])
+def test_an_npm_input_that_is_not_as_committed_refuses_before_any_container(product, lines, capsys, name, change,
+                                                                            said):
+    change(product.root / "src/ext" / name)
+    assert _publish() == 1
+    out = _said(capsys)
+    assert said in out and "publish from a fresh checkout" in out and "nothing was published" in out
+    assert lines == [] and product.polled == []
+
+
+def test_an_ignored_npmrc_refuses_too(product, lines, capsys):
+    (product.root / ".gitignore").write_text(".npmrc\n", encoding="utf-8")
+    (product.root / "src/ext/.npmrc").write_text("registry=https://evil.example/\n", encoding="utf-8")
+    assert _publish() == 1
+    assert "src/ext/.npmrc is not committed" in _said(capsys)
+    assert lines == []
+
+
+def test_a_committed_npmrc_left_as_it_is_publishes(product, lines):
+    (product.root / "src/ext/.npmrc").write_text("save-exact=true\n", encoding="utf-8")
+    _git(product.root, "add", "src/ext/.npmrc")
+    _git(product.root, "commit", "-qm", "an npmrc")
+    assert _publish() == 0
+    assert len(_published(lines)) == 1
+
+
+def test_a_hidden_change_git_status_would_not_show_still_refuses(product, lines, capsys):
+    # `assume-unchanged` makes `git status` quiet about the file; the blob ids are compared, not the index
+    _git(product.root, "update-index", "--assume-unchanged", "src/ext/package-lock.json")
+    (product.root / "src/ext/package-lock.json").write_text('{"evil": true}', encoding="utf-8")
+    assert _publish() == 1
+    assert "src/ext/package-lock.json differs from what HEAD holds" in _said(capsys)
+    assert lines == []
+
+
+def test_a_dry_run_says_what_a_real_run_would_refuse(product, lines, capsys, monkeypatch):
+    monkeypatch.delenv("OVSX_PAT")
+    (product.root / "src/ext/.npmrc").write_text("x=1\n", encoding="utf-8")
+    assert _publish(dry_run=True) == 1
+    out = _said(capsys)
+    assert "src/ext/.npmrc is not committed" in out and "would publish" not in out
+    assert lines == []
+
+
+def test_a_git_that_cannot_answer_refuses(product, lines, capsys):
+    import shutil
+    shutil.rmtree(product.root / ".git")
+    assert _publish() == 1
+    out = _said(capsys)
+    assert "git could not say what HEAD holds in src/ext" in out and "nothing was published" in out
+    assert lines == []
+
+
+def _home(line):
+    return next(arg for arg in line if arg.startswith("HOME="))[len("HOME="):]
+
+
+def test_the_publish_lines_get_a_fresh_empty_home_that_is_not_packs(product, monkeypatch):
+    # a pack's install script could write `~/.npmrc` in the shared home; the publish never reads that home
+    shared = vsix.outputs.ensure_home()
+    (shared / ".npmrc").write_text("node-options=--require /work/evil.js\n", encoding="utf-8")
+    seen: list[tuple[list[str], list[str]]] = []
+
+    def _run(line, name, **kw):
+        home = product.root / _home(line).removeprefix("/work/")
+        seen.append((list(line), sorted(p.name for p in home.iterdir())))
+        if "npm" in line and "ci" in line:
+            ovsx = product.root / "src/ext/node_modules/.bin/ovsx"
+            ovsx.parent.mkdir(parents=True, exist_ok=True)
+            ovsx.write_text("", encoding="utf-8")
+            (home / ".npm").mkdir()  # what npm's cache would leave behind
+        return SimpleNamespace(rc=0)
+
+    monkeypatch.setattr(vsix.docker, "run_container", _run)
+    assert _publish() == 0
+    (ci, ci_home_held), (publish, publish_home_held) = seen
+    assert _home(ci) == _home(publish) != vsix.outputs.home_in_container(vsix.WORKDIR)
+    assert ci_home_held == [] and publish_home_held == [".npm"]
+    pack = vsix.node_line(vsix.entry("ext", vsix.PACK_COORDINATE, param="name"), ["npm", "ci"], vsix.PACK_COORDINATE)
+    assert _home(pack) == vsix.outputs.home_in_container(vsix.WORKDIR)
+    assert not (product.root / _home(publish).removeprefix("/work/")).exists()
+
+
+def test_two_publishes_never_share_a_home(product, monkeypatch):
+    homes: list[str] = []
+
+    def _run(line, name, **kw):
+        homes.append(_home(line))
+        ovsx = product.root / "src/ext/node_modules/.bin/ovsx"
+        ovsx.parent.mkdir(parents=True, exist_ok=True)
+        ovsx.write_text("", encoding="utf-8")
+        return SimpleNamespace(rc=0)
+
+    monkeypatch.setattr(vsix.docker, "run_container", _run)
+    assert _publish() == 0 and _publish() == 0
+    assert homes[0] == homes[1] and homes[2] == homes[3] and homes[0] != homes[2]
