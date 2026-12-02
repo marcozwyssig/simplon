@@ -166,3 +166,58 @@ def test_report_exits_zero_even_with_undeclared(monkeypatch, tmp_path, capsys):
     # assert
     assert rc == 0
     assert "0 conformant, 0 declared, 1 undeclared" in capsys.readouterr().out
+
+
+def _run_report(monkeypatch, tmp_path, data):
+    ctx = ProductContext("sample", tmp_path, tmp_path / "sample.yaml")
+    monkeypatch.setattr(context, "_current", ctx)
+    monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)
+    return layoutreport.report()
+
+
+def test_report_without_suites_uses_the_templated_reports_default(monkeypatch, tmp_path, capsys):
+    """No `suites:` section: a templated product's reports are `<output>/reports`, so `tests/reports` is a stray."""
+    # arrange
+    _tree(tmp_path, "tests/reports")
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, {"layout": {"template": 1}})
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "undeclared  tests/reports" in out, f"the stray must be reported: {out}"
+
+
+def test_report_honours_an_explicit_suites_reports(monkeypatch, tmp_path, capsys):
+    """A valid `suites.reports` is the reports dir the survey accepts."""
+    # arrange
+    _tree(tmp_path, "qa/out")
+    data = {"layout": {"template": 1, "tests": "qa"},
+            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x", "junit": "u.xml"}]}}
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, data)
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "declared    qa/out  (reports)" in out, f"qa/out must be declared: {out}"
+    assert "undeclared" not in out.replace("0 undeclared", ""), out
+
+
+def test_report_warns_on_malformed_suites_and_still_honours_the_explicit_reports(monkeypatch, tmp_path, capsys):
+    """A malformed `suites:` is said out loud, not swallowed, and an explicit `reports` string still counts."""
+    # arrange
+    _tree(tmp_path, "qa/out")
+    data = {"layout": {"template": 1, "tests": "qa"},
+            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x"}]}}
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, data)
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0, "a report exits 0 on a readable manifest"
+    assert "junit" in out, f"the refusal text must be surfaced as a warning: {out}"
+    assert "declared    qa/out  (reports)" in out, f"qa/out must still be honoured: {out}"

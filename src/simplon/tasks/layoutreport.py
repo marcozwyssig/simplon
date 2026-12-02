@@ -11,6 +11,7 @@ The survey is pure apart from listing directories, so the tests drive it with a 
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal, NamedTuple
 
@@ -96,15 +97,30 @@ def survey(root: Path, lay: layout.Layout, output: str, reports: str) -> list[Fi
     return sorted(set(found))
 
 
+def _reports_dir(data: Mapping[str, object], lay: layout.Layout, source: str) -> str:
+    """The effective reports directory, the answer `testrun` itself gives: with no `suites:` section, the
+    layout's (`<output>/reports` for a templated product, `<tests>/reports` otherwise); with one, whatever
+    `testrun.declared` reads. A `suites:` section it refuses is SAID, not swallowed - this is a report,
+    so it still goes on, using an explicit `suites.reports` string when there is one."""
+    fallback = (posixpath.join(outputs.declared(data, source), "reports") if lay.templated else lay.reports)
+    section, blame, _ = context.section(data, "suites")
+    if blame:
+        return fallback
+    try:
+        return testrun.declared(data, source).reports
+    except ValueError as refused:
+        log.warn(f"{source}: the 'suites' section is refused ({refused}); the survey reads its "
+                 f"reports directory without it")
+        explicit = section.get("reports")
+        return explicit if isinstance(explicit, str) and explicit.strip() else fallback
+
+
 def report() -> int:
     """Print where this product's tree follows the directory template and where it declares otherwise."""
     ctx = context.current()
     data = ctx.manifest_data()
     lay = layout.declared(data, str(ctx.manifest_path))
-    try:
-        reports = testrun.declared(data, str(ctx.manifest_path)).reports
-    except ValueError:
-        reports = lay.reports  # no usable `suites:` section: the layout's own answer
+    reports = _reports_dir(data, lay, str(ctx.manifest_path))
     findings = survey(ctx.root, lay, outputs.declared(data, str(ctx.manifest_path)), reports)
     log.info(f"layout of {ctx.name} (template {'on' if lay.templated else 'off'})")
     for f in findings:
