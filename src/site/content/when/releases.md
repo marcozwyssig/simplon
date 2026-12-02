@@ -23,6 +23,44 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.53.0
+
+**What a product has to do:** nothing, unless it ships a VS Code extension. A product that does can hand
+packing, checking and publishing to Open VSX over to the kernel (si#549); the [handover
+page](../../what/handing-a-package-over/) has the VS Code section.
+
+### A VS Code extension, packed, checked and published to Open VSX (si#549)
+
+A new artifact kind `vsix` names the extension's directory (`extension:`, not `source:`, which si#344
+refuses on every artifact) and three tasks act on it:
+
+- **`build:vsix-pack`** runs `npm ci` and the extension's own `vsce package` in a digest-pinned node image
+  with stdin closed, so a tool that asks a question fails instead of waiting. The version is the release
+  tag without its `v`; any other non-empty tag is refused, and no tag means the committed `package.json`
+  version. The committed `package.json` is never edited. The kernel compiles nothing: vsce runs the
+  extension's `vscode:prepublish`.
+- **`test:vsix`** reads the `.vsix` as a zip (identity, version, `main` present, engines) and writes a test
+  record naming its path and `sha256`.
+- **`release:open-vsx`** publishes only the bytes a passing record names, hashed again right before
+  `ovsx publish`. It asks Open VSX before it asks for the token: the same bytes already there are "present,
+  nothing to do", other bytes a refusal naming both digests, and no answer a refusal, never "absent". After
+  the upload it reads the version back, and a version not visible in time is red with `published (ovsx rc 0)
+  but not visible after <N> s; rerun this job to confirm`.
+
+`OVSX_PAT` reaches only the `ovsx publish` line, by name. The token's lines run `npm ci --ignore-scripts`
+and npm with `--workspaces=false` in a fresh, empty home, and refuse unless the extension's `package.json`,
+`package-lock.json`, `.npmrc` and `npm-shrinkwrap.json` are byte-identical to HEAD. That check is no
+boundary against a pack in the same checkout, and the page says so: publish from a job that `needs:
+artifacts` and downloads the `.vsix` and its record. The derived `release` aggregate refuses the publish
+as a job loop until si#916, and putting the pack in the aggregate would make a rerun repack to new bytes.
+
+Measured against firn v0.21.0 with nothing published: pack, check and its three reds, a dry run, and the
+read-back against a version already on Open VSX.
+
+### Also in this release
+
+- The kernel image is pinned to v0.52.0 (#932).
+
 ## 0.52.0
 
 **What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
