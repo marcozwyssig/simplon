@@ -5,6 +5,7 @@ The docker invocation is stubbed, so these assert the DECISIONS (which tag is pi
 rather than that docker works. AAA throughout.
 """
 import os
+from pathlib import Path
 
 import pytest
 
@@ -39,6 +40,43 @@ def _html(root):
     out = root / docs_cmd.OUTPUT_DIR / "html5"
     out.mkdir(parents=True)
     (out / "index.html").write_text("<html></html>", encoding="utf-8")
+
+
+# --- where the render lands (si#936) ----------------------------------------------------------------------
+
+
+def test_a_templated_product_renders_docs_under_output_docs():
+    """The template marker moves the docs tree to `<output>/docs`."""
+    # arrange / act
+    out = docs_cmd.output_dir({"layout": {"template": 1}})
+
+    # assert
+    assert out == Path("build/docs"), f"expected build/docs, got {out}"
+
+
+def test_an_untemplated_product_renders_docs_under_the_toolchain_default():
+    """Without the marker the path is byte-identical to before."""
+    # arrange / act
+    out = docs_cmd.output_dir({})
+
+    # assert
+    assert out == Path("build/docToolchain"), f"expected build/docToolchain, got {out}"
+
+
+def test_an_empty_templated_render_names_the_config_key(monkeypatch, tmp_path):
+    """A templated render that finds no HTML tells the product which docToolchain key to set."""
+    # arrange
+    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v9.9.9", "layout": {"template": 1}})
+    _stub_run(monkeypatch, rc=0)
+    messages = []
+    monkeypatch.setattr(log, "die", lambda msg, *a, **k: (_ for _ in ()).throw(SystemExit(messages.append(msg) or 1)))
+
+    # act
+    with pytest.raises(SystemExit):
+        docs_cmd.render()
+
+    # assert
+    assert "outputPath = 'build/docs'" in messages[0], f"the message must name the config key: {messages[0]}"
 
 
 # --- the pinned version ---------------------------------------------------------------------------------

@@ -47,9 +47,10 @@ Silicon it runs under emulation or not at all.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
-from simplon.manifest import context
+from simplon.manifest import context, layout, outputs
 from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.kernel.run import run
@@ -183,15 +184,25 @@ def _user_args(root: Path) -> list[str]:
     return ["--user", "0:0"]
 
 
+def output_dir(data: Mapping[str, object]) -> Path:
+    """Where the render writes (si#936): `<output>/docs` once the product carries the directory-template
+    marker, docToolchain's own `build/docToolchain` otherwise. The path itself is the PRODUCT's
+    `outputPath` in `docToolchainConfig.groovy`; the kernel only knows where to look for the result."""
+    if layout.declared(data).templated:
+        return Path(outputs.declared(data)) / "docs"
+    return OUTPUT_DIR
+
+
 def render() -> int:
     """Render the product docs via docToolchain (generateHTML + generatePDF) in Docker."""
     ctx = context.current()
     version = _version(ctx.manifest_data())
     docker.ensure_docker()
 
-    out = ctx.root / OUTPUT_DIR
+    shown = output_dir(ctx.manifest_data())
+    out = ctx.root / shown
     user = _user_args(ctx.root)
-    log.info(f"rendering docs via docToolchain ({' + '.join(GENERATORS)}) in Docker -> {OUTPUT_DIR}/")
+    log.info(f"rendering docs via docToolchain ({' + '.join(GENERATORS)}) in Docker -> {shown}/")
     # si#412: named, labelled, and removed if the render is interrupted - `docker.stopped_on_interrupt`.
     container, lifecycle = docker.lifecycle()
     with docker.stopped_on_interrupt(container):
@@ -213,6 +224,8 @@ def render() -> int:
     # names a file which is not there as a warning, not an error, so a stale path after a directory move
     # produces a GREEN run and an empty tree (netctl#548).
     if not any(out.rglob("*.html")):
-        log.die(f"docToolchain exited 0 but produced no HTML under {OUTPUT_DIR} (check {CONFIG_FILE} inputFiles)")
-    log.ok(f"docs rendered -> {OUTPUT_DIR}/ (html5/ + pdf/)")
+        hint = (f"; set outputPath = '{shown}' in {CONFIG_FILE}"
+                if layout.declared(ctx.manifest_data()).templated else "")
+        log.die(f"docToolchain exited 0 but produced no HTML under {shown} (check {CONFIG_FILE} inputFiles){hint}")
+    log.ok(f"docs rendered -> {shown}/ (html5/ + pdf/)")
     return 0
