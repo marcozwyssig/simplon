@@ -170,6 +170,10 @@ simplon typeOf simplon.manifest.Product {
       key = "sources"
       task = simplon.catalogue.support_sources
     }
+    command layout typeOf simplon.pipeline.TaskCommand {
+      key = "layout"
+      task = simplon.catalogue.support_layout
+    }
     command toolchain typeOf simplon.pipeline.TaskCommand {
       key = "toolchain"
       task = simplon.catalogue.support_toolchain
