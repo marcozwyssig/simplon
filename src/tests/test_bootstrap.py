@@ -11,11 +11,13 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 import simplon
 from simplon.cli import bootstrap
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import environments as env_mod
+from simplon.manifest import layout
 from simplon.manifest import load as manifest
 from simplon.manifest import yamlkeys
 
@@ -73,6 +75,10 @@ _EXPECTED_FILES = {
     # that is NOT part of the orchestrator block - it belongs to the product's own tree, which is why
     # `--orch-dir` does not move it.
     "tests/README.md",
+    # si#936: the template's two test levels exist from the first commit, and src/ says what it is for.
+    "tests/acceptance/.gitkeep",
+    "tests/system/.gitkeep",
+    "src/README.md",
 }
 
 
@@ -723,3 +729,29 @@ def test_every_support_command_the_scaffold_names_exists_in_the_scaffolded_produ
     missing = {word for word in named
                if word not in mf.commands["support"] and f"support.{word}" not in mf.commands}
     assert not missing, f"the scaffold names `support {sorted(missing)}`, which a scaffolded product does not have"
+
+
+def test_a_fresh_init_declares_the_template():
+    """The scaffolded manifest opts into the directory template, so a new product starts on it."""
+    # arrange / act
+    text = bootstrap.manifest_yaml("p")
+    declared = layout.declared(yaml.safe_load(text))
+
+    # assert
+    assert "template: 1" in text, "the scaffolded manifest does not carry `template: 1`"
+    assert declared.templated, "the scaffolded layout block does not read back as templated"
+
+
+def test_a_fresh_init_places_the_orchestrator_under_src_python(tmp_path):
+    """`init` without --orch-dir puts the orchestrator block at the template's src/python/orchestrator."""
+    # arrange
+    target = tmp_path / "demo"
+
+    # act
+    rc = bootstrap.main(["init", "demo", "--dir", str(target)])
+
+    # assert
+    assert rc == 0
+    assert bootstrap.TEMPLATE_ORCH_DIR == "src/python/orchestrator"
+    assert (target / "src/python/orchestrator/requirements.txt").is_file(), "no block under src/python"
+    assert not (target / bootstrap.DEFAULT_ORCH_DIR).exists(), "the old default block was written as well"

@@ -107,6 +107,9 @@ def test_orch_dir_moves_the_whole_block_in_the_file_set():
         f"{SHORT}/src/python/orchestrator/environments.py",
         bootstrap.GITIGNORE,
         "tests/README.md",   # si#250: the product's own tree, so --orch-dir does not move it
+        "tests/acceptance/.gitkeep",   # si#936: likewise the template's two test levels and src/
+        "tests/system/.gitkeep",
+        "src/README.md",
     }
 
 

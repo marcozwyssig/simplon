@@ -41,13 +41,16 @@ directory when there is no remote yet.
         paths.py                                           the product-context wiring
         environments.py                                    the environment provider
     tests/README.md                                        what belongs in tests/, and how to move it
+    tests/acceptance/.gitkeep                              keeps the acceptance level in git
+    tests/system/.gitkeep                                  keeps the system level in git
+    src/README.md                                          the src/<technology>/<project> template
 
 The starter manifest turns on two host toolchains, `toolchains: [claude, gh]` (si#525). The first run's
 setup installs simplon's Claude Code plugin set, and `./myctl.sh support claude md` writes a `CLAUDE.md`
 with the central working agreements and a region of your own. Remove `claude` from the list to turn
 that off.
 
-Eleven files, and only two of them are yours to edit day to day: `myctl.yaml` and `cli.py`. The
+Fourteen files, and only two of them are yours to edit day to day: `myctl.yaml` and `cli.py`. The
 orchestrator block is a parameter rather than a decree - a product that owns its repository root writes
 `simplon init myctl --dir . --orch-dir orchestrator` instead, and [What `init`
 wrote](../what-init-wrote/#the-orchestrator-block-is-a-parameter) says what moves with it.

@@ -20,7 +20,7 @@ def test_only_the_launchers_are_rewritten_and_the_product_files_keep_their_edits
     # arrange: the product has made the scaffold its own, and a launcher is stale
     target = _scaffold(tmp_path)
     (target / "fooctl.yaml").write_text("# mine\n", encoding="utf-8")
-    requirements = target / bootstrap.DEFAULT_ORCH_DIR / "requirements.txt"
+    requirements = target / bootstrap.TEMPLATE_ORCH_DIR / "requirements.txt"
     requirements.write_text("mine==1\n", encoding="utf-8")
     (target / "fooctl.sh").write_text((target / "fooctl.sh").read_text() + "# stale\n", encoding="utf-8")
     capsys.readouterr()
@@ -112,3 +112,17 @@ def test_a_launcher_without_the_block_line_is_refused(tmp_path, capsys):
     # assert
     assert rc == 2
     assert "carries no `LAUNCH_ORCH_DIR=" in capsys.readouterr().err
+
+
+def test_launchers_only_keeps_the_old_orchestrator_default(tmp_path):
+    """An existing product on the old block dir is not moved to the template's by --launchers-only."""
+    # arrange: a product scaffolded before the template, on the old default
+    target = _scaffold(tmp_path, "--orch-dir", bootstrap.DEFAULT_ORCH_DIR)
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
+
+    # assert
+    assert rc == 0
+    assert f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.DEFAULT_ORCH_DIR}"' in (target / "fooctl.sh").read_text()
+    assert not (target / bootstrap.TEMPLATE_ORCH_DIR).exists(), "the template block dir appeared"

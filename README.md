@@ -83,6 +83,9 @@ It writes ten files:
         paths.py                                           the product-context wiring
         environments.py                                    the environment provider
     tests/README.md                                        what belongs in tests/, and how to move it
+    tests/acceptance/.gitkeep                              keeps the acceptance level in git
+    tests/system/.gitkeep                                  keeps the system level in git
+    src/README.md                                          the src/<technology>/<project> template
 
 The Python package stays `orchestrator` wherever the block sits: it is an
 identifier resolved on `PYTHONPATH`, which the launcher points at

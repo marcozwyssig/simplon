@@ -107,6 +107,12 @@ _PRODUCT_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 # wants, and this changes what a NEW scaffold does.
 DEFAULT_ORCH_DIR = "deploy/provision/orchestrator"
 
+# si#936: where a FRESH `init` puts the block when it declares the directory template (`src/<technology>/
+# <project>`: the orchestrator is a python project). `DEFAULT_ORCH_DIR` stays what it was, because
+# `render`, `write` and every existing product that never passed `--orch-dir` still mean it, and
+# `--launchers-only` reads the block off the launcher rather than defaulting at all.
+TEMPLATE_ORCH_DIR = "src/python/orchestrator"
+
 def pkg_dir_for(orch_dir: str) -> str:
     """The generated package's directory, relative to the scaffold target, for a given block dir."""
     return f"{orch_dir}/src/python/orchestrator"
@@ -421,12 +427,15 @@ toolchains:
 #               looks like it answers and does not: `workdir:` is the path your tree is MOUNTED at, so
 #               naming a subdirectory there relocates the whole tree instead of descending into it. If
 #               your Gradle or CMake build root is not the repository root, say so here.
+#   template    1 opts into the directory template: sources under src/<technology>/<project>, tests under
+#               tests/<level>, outputs under build/. src/README.md names the command that shows your tree against it.
 #   tests       the directory holding the tests above the acceptance line - where a merged report lands
 #               and where acceptance scenarios are read from.
 #
 # Nothing here is prescribed: measured across this family, six products have six layouts, and a kernel
 # that held them to one would refuse five of them. This section is how you tell it yours.
-# layout:
+layout:
+  template: 1           # the directory template (si#936): src/<technology>/<project>, tests/<level>
 #   build_root: ""        # "" is the product root
 #   tests: tests
 
@@ -944,7 +953,8 @@ whole rather than a unit of it. Two kernel commands already look in this directo
 | path | what puts it there |
 | --- | --- |
 | `tests/acceptance/` | your `.feature` scenarios; `docs acceptance` reads them |
-| `tests/reports/` | the merged test report `test report` writes (git-ignored) |
+| `tests/system/` | the system tests that run against a deployed @@PRODUCT@@ |
+| `build/reports/` | the merged test report `test report` writes (git-ignored) |
 
 Tests **below** the line - unit tests beside the code they test - are your own business
 and belong wherever your language puts them. The kernel does not prescribe a shape for
@@ -957,6 +967,14 @@ working around it per command:
 layout:
   tests: test
 ```
+"""
+
+
+_SRC_README = """\
+# src/
+
+Sources sit under `src/<technology>/<project>`, tests under `tests/<level>`, outputs under `build/`.
+`./@@PRODUCT@@.sh support layout` shows this tree against that template.
 """
 
 
@@ -975,6 +993,9 @@ def _templates(name: str, orch_dir: str, env_pass: tuple[str, ...] = ()) -> dict
         f"{pkg_dir}/paths.py": _PATHS,
         f"{pkg_dir}/environments.py": _ENVIRONMENTS,
         f"{layout.DEFAULT_TESTS}/README.md": _TESTS_README,
+        f"{layout.DEFAULT_TESTS}/acceptance/.gitkeep": "",
+        f"{layout.DEFAULT_TESTS}/system/.gitkeep": "",
+        "src/README.md": _SRC_README,
     }
 
 
@@ -1361,8 +1382,8 @@ def main(argv: list[str] | None = None) -> int:
                               "product name was read from the repository); use '.' to scaffold in place"))
     parser.add_argument("--orch-dir", dest="orch_dir", default=None,
                         help=("where the orchestrator block goes, relative to the target: it holds .venv, "
-                              "requirements.txt and src/python/ (default: %(default)s, which is where "
-                              "every product puts it). A product that owns its repository root passes "
+                              "requirements.txt and src/python/ (a fresh init without it uses "
+                              f"{TEMPLATE_ORCH_DIR}, the directory template). A product that owns its repository root passes "
                               "'orchestrator'. Pass it again on a later --force re-run; --launchers-only "
                               "reads it from the existing launcher."))
     parser.add_argument("--force", action="store_true",
@@ -1386,7 +1407,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             product = validate_product_name(args.product)
             implied_target = Path.cwd() / product
-        orch_dir = validate_orch_dir(args.orch_dir if args.orch_dir is not None else DEFAULT_ORCH_DIR)
+        orch_dir = validate_orch_dir(args.orch_dir if args.orch_dir is not None else TEMPLATE_ORCH_DIR)
     except ValueError as exc:
         print(f"simplon init: {exc}", file=sys.stderr)
         return 2
