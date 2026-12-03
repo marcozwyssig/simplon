@@ -98,3 +98,58 @@ def test_a_broken_section_is_refused_naming_where(section, said):
     # Assert
     assert said in str(raised.value)
     assert str(raised.value).startswith("biz-cockpit.yaml: ")
+
+
+# --- what apt would read as something other than "install this name" (si#935 review, measured) ---------
+# `apt-get install -s -y bash-completion-` on Debian 13.8 (2026-12-02): "The following packages will be
+# REMOVED: bash-completion", rc 0. `name/release` never matches dpkg-query's row, and a `.deb` entry is a
+# local file. The host gate hands these names to `sudo apt-get install -y`, so they are refused at load.
+
+PLAIN = "lower-case letters, digits and '+', '.', '-'"
+
+
+@pytest.mark.parametrize("manager, entry, said", [
+    ("apt", "bash-completion-", "ends in '-', which apt reads as 'remove this package'"),
+    ("apk", "graphviz-", "ends in '-', which apt reads as 'remove this package'"),
+    ("apt", "bash/trixie", PLAIN),
+    ("apt", "bash:amd64", PLAIN),
+    ("apt", "libpango*", PLAIN),
+    ("apt", "lib?ango", PLAIN),
+    ("apt", "lib[p]ango", PLAIN),
+    ("apt", "./x.deb", PLAIN),
+    ("apt", "Bash", PLAIN),
+    ("apt", "x", PLAIN),
+    ("apt", "pango.deb", "ends in '.deb', which apt installs as a file from disk"),
+    ("apt", "frr=-1.0", "pins version '-1.0', which is not a package version"),
+    ("apt", "frr=1.0;id", "pins version '1.0;id', which is not a package version"),
+    ("apk", "graphviz=2.4*", "pins version '2.4*', which is not a package version"),
+    ("brew", "user/tap/pango", "is not a Homebrew formula name"),
+    ("brew", "Pango", "is not a Homebrew formula name"),
+    ("brew", "pango*", "is not a Homebrew formula name"),
+])
+def test_a_name_apt_or_brew_reads_as_something_else_is_refused_with_the_way_out(manager, entry, said):
+    # Arrange
+    data = {"system_packages": {manager: [entry]}}
+
+    # Act
+    with pytest.raises(ValueError) as raised:
+        systempackages.declared(data, source="biz-cockpit.yaml")
+
+    # Assert
+    message = str(raised.value)
+    assert message.startswith(f"biz-cockpit.yaml: 'system_packages.{manager}': {entry!r} ")
+    assert said in message
+    assert " - " in message   # the way out follows the dash
+
+
+@pytest.mark.parametrize("manager, entry", [
+    ("apt", "libpango-1.0-0"), ("apt", "g++"), ("apt", "fact++"), ("apt", "libstdc++6"), ("apt", "fonts-liberation=1:2.1.5-3"),
+    ("apt", "frr=10.7.1-0~deb13u1"), ("apk", "ttf-dejavu=2.37-r5"), ("apk", "py3-pillow"),
+    ("brew", "pango"), ("brew", "python@3.12"), ("brew", "gtk+3"), ("brew", "libxml2"), ("brew", "font_x"),
+])
+def test_a_plain_package_name_is_read(manager, entry):
+    # Act
+    got = systempackages.declared({"system_packages": {manager: [entry]}})
+
+    # Assert
+    assert str(got[manager][0]) == entry

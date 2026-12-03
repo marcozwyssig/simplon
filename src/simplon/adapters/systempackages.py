@@ -19,6 +19,16 @@ arguments both start from what it returns, so the two cannot read the section di
 section, a null section, an absent key and an empty list each declare nothing. An apt or apk entry may pin
 `name=version`; a brew entry may not, because Homebrew has no such form. Nothing is stripped or case-folded.
 
+A PLAIN NAME, BECAUSE THE GATE HANDS IT TO `sudo apt-get install -y`. apt reads more than names there: a
+trailing `-` means "remove" (measured, Debian 13.8, 2026-12-02: `apt-get install -s -y bash-completion-`
+plans "REMOVED: bash-completion" and exits 0), `name/release` a release, a `.deb` a file from disk, and a
+glob or `name:arch` never matches the probe's row. So an apt or apk entry is a name by Debian policy
+(lower-case letters, digits, `+ . -`, two characters or more, starting with a letter or digit) that does not
+end in `-` (no package in this host's archive lists does) or `.deb`, and a pin is a version (letters, digits,
+`. + ~ : -`, not starting with `-`). A trailing `+` is NOT refused: apt reads it as "install" only when no
+package of that name exists, and real packages end in `+` (`g++`, `fact++`; measured 2026-12-02). A
+brew entry is a bare formula name, no tap prefix. Each refusal is a diagnosis.
+
 THE HOST GATE (`ensure`). One route per platform: brew on macOS, apt on a Linux with `apt-get` and
 `dpkg-query`; an apk host and everything else get NO_ROUTE naming what to run. Linuxbrew is never used for
 system packages (its libraries are outside the loader path). A probe decides what is missing, so a host that
@@ -30,6 +40,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import re
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
@@ -45,6 +56,13 @@ MANAGERS = ("apt", "apk", "brew")
 
 #: The build argument per declared manager is this prefix and the manager's name upper-cased.
 ARG_PREFIX = "SYSTEM_PACKAGES_"
+
+#: A package name by Debian policy; apk names are read by the same rule.
+_PLAIN_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+#: A package version: Debian's characters, which also cover apk's `2.37-r5`.
+_VERSION = re.compile(r"[A-Za-z0-9.+~:][A-Za-z0-9.+~:-]*")
+#: A Homebrew formula name, without a tap prefix.
+_FORMULA = re.compile(r"[a-z0-9][a-z0-9@+._-]*")
 
 
 @dataclass(frozen=True)
@@ -104,6 +122,26 @@ def _package(manager: str, entry: object, source: str) -> Package:
     if manager == "brew" and pinned:
         raise ValueError(f"{where} pins a version, and Homebrew has no name=version form - name the formula "
                          f"alone")
+    if manager == "brew":
+        if not _FORMULA.fullmatch(name):
+            raise ValueError(f"{where} is not a Homebrew formula name: lower-case letters, digits and '@', '+', "
+                             f"'.', '_', '-', with no tap prefix ('/') - tap the formula outside the manifest and "
+                             f"name it alone")
+        return Package(name, version)
+    if not _PLAIN_NAME.fullmatch(name):
+        raise ValueError(f"{where} is not a plain package name: two or more lower-case letters, digits and '+', "
+                         f"'.', '-', starting with a letter or digit, so no architecture (':'), release ('/'), "
+                         f"glob or path - name the package alone, pinned as name=version if it must be")
+    if name.endswith("-"):
+        raise ValueError(f"{where} ends in '-', which apt reads as 'remove this package' - drop the trailing "
+                         f"'-'")
+    if name.endswith(".deb"):
+        raise ValueError(f"{where} ends in '.deb', which apt installs as a file from disk - name the package "
+                         f"the file holds")
+    if pinned and not _VERSION.fullmatch(version):
+        raise ValueError(f"{where} pins version {version!r}, which is not a package version (letters, digits and "
+                         f"'.', '+', '~', ':', '-', not starting with '-') - pin the version the package manager "
+                         f"shows")
     return Package(name, version)
 
 
@@ -137,6 +175,11 @@ def route(system: str, have: Callable[[str], object]) -> str:
     return "apk" if have("apk") else ""
 
 
+class Unlisted(NoAnswer):
+    """The probe answered rc 0 and has no row for a declared name: it was asked, and its answer does not say.
+    Still never "missing" (si#740); `ensure` reports it in these words instead of "could not ask"."""
+
+
 def _no_answer(tool: str, result: Result) -> NoAnswer | None:
     """Why `result` is no answer at all (timed out, did not start, an rc other than 0 and 1), or None."""
     if result.timed_out:
@@ -166,6 +209,8 @@ def missing_apt(packages: tuple[Package, ...], runner: Callable[..., Result]) ->
                if "no packages found matching " in line}
     for name in names:
         if name not in unknown and not any(row[0] == name for row in rows):
+            if result.rc == 0:
+                raise Unlisted(f"dpkg-query exited 0 without a row for {name}")
             raise NoAnswer(f"dpkg-query exited {result.rc} without naming {name}")
 
     def present(package: Package) -> bool:
@@ -191,7 +236,7 @@ def missing_brew(packages: tuple[Package, ...], runner: Callable[..., Result]) -
     if result.rc == 0:
         for name in names:
             if name not in listed:
-                raise NoAnswer(f"brew exited 0 without naming {name}")
+                raise Unlisted(f"brew exited 0 without a row for {name}")
     return tuple(package for package in packages if package.name not in listed)
 
 
@@ -201,6 +246,13 @@ def _lists(declared: Mapping[str, tuple[Package, ...]]) -> str:
 
 def _names(packages: tuple[Package, ...], sep: str = ", ") -> str:
     return sep.join(str(package) for package in packages)
+
+
+def _unanswered(tool: str, why: NoAnswer, after: str) -> Outcome:
+    """FAILED for a probe that gave no answer, in words that say whether it was asked at all."""
+    if isinstance(why, Unlisted):
+        return Outcome(State.FAILED, f"{why}, so whether it is installed is unknown{after}")
+    return Outcome(State.FAILED, f"could not ask {tool}: {why}")
 
 
 def ensure(declared: Mapping[str, tuple[Package, ...]], *, env: Mapping[str, str] | None = None,
@@ -244,11 +296,11 @@ def ensure(declared: Mapping[str, tuple[Package, ...]], *, env: Mapping[str, str
     try:
         missing = probe(packages, run)
     except NoAnswer as why:
-        return Outcome(State.FAILED, f"could not ask {tool}: {why}")
+        return _unanswered(tool, why, "; nothing was installed over it")
     if not missing:
         return Outcome(State.PRESENT, f"{len(packages)} {manager} package{'' if len(packages) == 1 else 's'}")
     if manager == "apt":
-        commands = [["apt-get", "update"], ["apt-get", "install", "-y", *(str(p) for p in missing)]]
+        commands = [["apt-get", "update"], ["apt-get", "install", "-y", "--", *(str(p) for p in missing)]]
         if hostinstall.privileged(["true"], euid=euid, have=have) is None:
             return Outcome(State.NO_ROUTE, "installing needs root or sudo, and there is no sudo on PATH; as root, "
                                            f"run: {' && '.join(' '.join(argv) for argv in commands)}")
@@ -265,7 +317,7 @@ def ensure(declared: Mapping[str, tuple[Package, ...]], *, env: Mapping[str, str
     try:
         still = probe(packages, run)
     except NoAnswer as why:
-        return Outcome(State.FAILED, f"could not ask {tool}: {why}")
+        return _unanswered(tool, why, "")
     if still:
         verb = "is" if len(still) == 1 else "are"
         return Outcome(State.FAILED, f"{installer} exited 0 but {_names(still)} {verb} not installed")

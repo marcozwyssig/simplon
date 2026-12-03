@@ -233,7 +233,7 @@ def test_a_package_dpkg_knows_but_has_removed_is_missing(dpkg, act):
     systempackages.ensure(APT, runner=dpkg, **DEBIAN)
 
     # Assert
-    assert act.calls[-1] == ["sudo", "apt-get", "install", "-y", "libpango-1.0-0"]
+    assert act.calls[-1] == ["sudo", "apt-get", "install", "-y", "--", "libpango-1.0-0"]
 
 
 def test_a_package_at_another_version_than_its_pin_is_missing(dpkg, act):
@@ -264,7 +264,6 @@ def test_a_package_at_its_pin_is_present(dpkg, act):
     (Result(127, "", "x", not_started="No such file"), "dpkg-query could not be started: No such file"),
     (Result(2, "", "dpkg-query: error: something\n"), "dpkg-query exited 2: dpkg-query: error: something"),
     (Result(1, "", "dpkg-query: something else\n"), "dpkg-query exited 1 without naming libpango-1.0-0"),
-    (Result(0, "fonts-liberation installed 1:2.1.5-3\n", ""), "dpkg-query exited 0 without naming libpango-1.0-0"),
 ])
 def test_a_probe_with_no_answer_is_failed_and_installs_nothing(answer, why, act):
     # Act
@@ -278,6 +277,19 @@ def test_a_probe_with_no_answer_is_failed_and_installs_nothing(answer, why, act)
 # --- installing through apt -----------------------------------------------------------------------------
 
 
+def test_a_probe_at_rc_0_without_a_row_for_a_name_is_failed_in_its_own_words(act):
+    # Arrange: dpkg-query answered, so it was asked; it is the answer that does not say
+    answer = Result(0, "fonts-liberation installed 1:2.1.5-3\n", "")
+
+    # Act
+    out = systempackages.ensure(APT, runner=lambda argv, **kw: answer, **DEBIAN)
+
+    # Assert
+    assert out == Outcome(State.FAILED, "dpkg-query exited 0 without a row for libpango-1.0-0, so whether it is "
+                                        "installed is unknown; nothing was installed over it")
+    assert act.calls == []
+
+
 def test_missing_without_root_or_sudo_is_no_route_with_the_root_command_line(dpkg, act):
     # Arrange
     dpkg.installed = {"fonts-liberation": ("installed", "1:2.1.5-3")}
@@ -287,7 +299,7 @@ def test_missing_without_root_or_sudo_is_no_route_with_the_root_command_line(dpk
 
     # Assert
     assert out == Outcome(State.NO_ROUTE, "installing needs root or sudo, and there is no sudo on PATH; as root, "
-                                          "run: apt-get update && apt-get install -y libpango-1.0-0")
+                                          "run: apt-get update && apt-get install -y -- libpango-1.0-0")
     assert act.calls == []
 
 
@@ -297,7 +309,7 @@ def test_missing_with_sudo_runs_update_then_install_and_confirms(dpkg, act_insta
 
     # Assert
     assert act_installing.calls == [["sudo", "apt-get", "update"],
-                                    ["sudo", "apt-get", "install", "-y", "libpango-1.0-0", "fonts-liberation"]]
+                                    ["sudo", "apt-get", "install", "-y", "--", "libpango-1.0-0", "fonts-liberation"]]
     assert out == Outcome(State.INSTALLED, "apt: libpango-1.0-0, fonts-liberation")
     assert len(dpkg.calls) == 2
 
@@ -308,7 +320,7 @@ def test_as_root_nothing_goes_through_sudo(dpkg, act_installing):
 
     # Assert
     assert act_installing.calls == [["apt-get", "update"],
-                                    ["apt-get", "install", "-y", "libpango-1.0-0", "fonts-liberation"]]
+                                    ["apt-get", "install", "-y", "--", "libpango-1.0-0", "fonts-liberation"]]
     assert out.state is State.INSTALLED
 
 
@@ -327,14 +339,14 @@ def test_a_failed_update_is_failed_and_installs_nothing(dpkg, monkeypatch):
 
 def test_a_failed_install_is_failed_naming_the_command(dpkg, monkeypatch):
     # Arrange
-    fake = Act(fail={"apt-get install -y libpango-1.0-0 fonts-liberation": "apt-get exited 100"}, into=dpkg)
+    fake = Act(fail={"apt-get install -y -- libpango-1.0-0 fonts-liberation": "apt-get exited 100"}, into=dpkg)
     monkeypatch.setattr(hostinstall, "act", fake)
 
     # Act
     out = systempackages.ensure(APT, runner=dpkg, **{**DEBIAN, "euid": 0})
 
     # Assert
-    assert out == Outcome(State.FAILED, "`apt-get install -y libpango-1.0-0 fonts-liberation`: apt-get exited 100")
+    assert out == Outcome(State.FAILED, "`apt-get install -y -- libpango-1.0-0 fonts-liberation`: apt-get exited 100")
     assert len(dpkg.calls) == 1
 
 
@@ -483,5 +495,6 @@ def test_a_brew_probe_at_rc_0_that_does_not_name_a_formula_is_failed(monkeypatch
     out = systempackages.ensure(BREW, runner=lambda argv, **kw: Result(0, "", ""), **MACOS)
 
     # Assert
-    assert out == Outcome(State.FAILED, "could not ask brew: brew exited 0 without naming pango")
+    assert out == Outcome(State.FAILED, "brew exited 0 without a row for pango, so whether it is installed is "
+                                        "unknown; nothing was installed over it")
     assert act.calls == []
