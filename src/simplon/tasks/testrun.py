@@ -88,18 +88,20 @@ from __future__ import annotations
 
 import contextlib
 import os
+import posixpath
 import shutil
 import signal
 import threading
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import FrameType
 from typing import Any, Callable
 
 import typer
 
-from simplon.manifest import context, launcherenv, layout, signatures
+from simplon.manifest import context, launcherenv, layout, outputs, signatures
 from simplon.model import task
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
@@ -443,7 +445,13 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
     # product's directory shape made in passing by a default - and a product whose tests live elsewhere
     # got a report written into a directory it does not use, silently. `layout.declared` answers with the
     # same `tests/` for every manifest that says nothing, so nobody's report moved.
-    reports = _str(section, "reports", f"{source}: '{SECTION}'") or layout.declared(data, source).reports
+    reports = _str(section, "reports", f"{source}: '{SECTION}'")
+    if not reports:
+        # si#936: behind the marker the default is the output root's, not the tests tree's. Decided HERE
+        # because `layout` cannot import `outputs` (cycle), so `Layout.reports` stays the legacy answer.
+        declared_layout = layout.declared(data, source)
+        reports = (posixpath.join(outputs.declared(data, source), "reports") if declared_layout.templated
+                   else declared_layout.reports)
     filtered = _str(section, "filtered_results", f"{source}: '{SECTION}'") or f"{RESULTS}-filtered"
 
     raw_gates = section.get("gates")
@@ -1005,7 +1013,12 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
 
     log.info(gate.announce or f"{gate.name} gate: {gate.suite} against the running lab")
     suite_dir = str(context.current().root / gate.suite)
-    py, _ = pyvenv.venv_python_pip(suite_dir)
+    if layout.declared(context.current().manifest_data()).templated:
+        # si#936: the venv leaves the source tree; one per suite, the path flattened so two suites never share.
+        venv = outputs.root() / "venvs" / "suites" / "--".join(Path(gate.suite).parts)
+        py, _ = pyvenv.venv_python_pip(suite_dir, venv=venv)
+    else:
+        py, _ = pyvenv.venv_python_pip(suite_dir)
     if gate.clears:
         # The FIRST gate clears the run's results + the transient render dir exactly once; every later gate
         # appends into it, so the report step sees every suite of the run and only this run.

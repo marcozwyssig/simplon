@@ -106,14 +106,14 @@ def test_the_line_ending_is_chosen_by_extension_rather_than_by_the_scaffolding_h
     # to be answered in
     assert bootstrap.newline_for("democtl.cmd") == "\r\n"
     assert bootstrap.newline_for("democtl.sh") == "\n"
-    assert bootstrap.newline_for(f"{bootstrap.DEFAULT_ORCH_DIR}/src/python/orchestrator/cli.py") == "\n"
+    assert bootstrap.newline_for(f"{bootstrap.DEFAULT_ORCH_DIR}/orchestrator/cli.py") == "\n"
 
 
 def test_the_kernels_own_launcher_on_disk_matches_what_a_scaffold_would_now_write(tmp_path):
     # Arrange: si#57 came out of si#24's cross-check, which found this exact byte difference between the
     # kernel's committed launcher and the one its own scaffolder writes
     root = ROOT
-    bootstrap.write("simplon", tmp_path, orch_dir="deploy/orchestrator")
+    bootstrap.write("simplon", tmp_path, orch_dir="deploy/orchestrator", templated=False)
 
     # Act / Assert: no difference left, and now at the byte level - `.gitattributes` keeps the kernel's
     # copy CRLF and the scaffolder finally writes the same thing for everybody else

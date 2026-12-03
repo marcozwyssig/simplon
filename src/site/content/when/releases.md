@@ -25,9 +25,23 @@ it is the one section held only to existing.
 
 ## 0.53.0
 
-**What a product has to do:** nothing, unless it ships a VS Code extension. A product that does can hand
-packing, checking and publishing to Open VSX over to the kernel (si#549); the [handover
-page](../../what/handing-a-package-over/) has the VS Code section.
+**What a product has to do:** nothing, unless it ships a VS Code extension or sets `template: 1`. A product
+that ships a VS Code extension can hand packing, checking and publishing to Open VSX over to the kernel
+(si#549); the [handover page](../../what/handing-a-package-over/) has the VS Code section. A product that
+wants the directory template sets `layout: { template: 1 }` and declares its deviations; `support layout`
+shows them (si#936). Nothing refuses a tree: a manifest without `template: 1` gets byte-identical paths
+everywhere. With the marker, three defaults move:
+
+- the reports sit in `<output>/reports` (unless `suites.reports` is set);
+- each test-gate suite's venv sits in `<output>/venvs/suites/<suite>`, the suite path's parts joined with `--` (the orchestrator
+  venv does not move);
+- the docs render into `<output>/docs`, which REQUIRES `outputPath = '<output>/docs'` in the product's
+  `docToolchainConfig.groovy`.
+
+The output root itself does not move.
+
+Every product now gains `support layout` in its `support` group (si#936); a product with its own `layout`
+command named by a `depends_on` has it renamed.
 
 ### A VS Code extension, packed, checked and published to Open VSX (si#549)
 
@@ -56,6 +70,27 @@ as a job loop until si#916, and putting the pack in the aggregate would make a r
 
 Measured against firn v0.21.0 with nothing published: pack, check and its three reds, a dry run, and the
 read-back against a version already on Open VSX.
+
+### The `src/<technology>/<project>` directory template (si#936)
+
+- **`layout:` takes four new keys** (si#936): `template` (the integer `1` and nothing else), and the maps
+  `projects`, `project_tests` and `outputs`, keyed `<technology>/<project>` with the technology one of `cpp`,
+  `dotnet`, `java`, `python`, `site` or `firn`, each value a plain relative directory. A malformed value is
+  refused at load time.
+- **`template: 1` moves three defaults** (si#936) to the `src/<technology>/<project>` shape: the reports,
+  the suite venvs and the docs render directory, listed above. Without the marker they stay where they were.
+- **`outputs.for_kind(kind, project)`** (si#936) returns one project's output directory under a technology
+  kind, the `outputs:` entry the manifest declares or `<output>/<kind>/<project>`. `firn` is a technology a
+  project can be declared under but not an output kind, so `for_kind("firn", ...)` is still refused.
+- **`support layout`** (si#936) reports every directory under `src/` and `tests/` as conformant, declared
+  or undeclared, and changes nothing.
+- **`simplon init` scaffolds the template** (si#936): `src/python/orchestrator` is the python project, with the
+  package at its root, `tests/unit/.gitkeep`, `tests/README.md` and `src/README.md`, and the launchers put the
+  block itself on `PYTHONPATH`. `init --launchers-only` follows the orchestrator block it finds on disk
+  (`src/python/orchestrator/` or `orchestrator/`) before it asks the manifest, so a product that sets
+  `template: 1` ahead of moving its orchestrator keeps a working launcher: the launchers follow the
+  orchestrator block they find on disk.
+- **simplon declares its own tree** (si#936) in `simplon.yaml` without `template: 1`.
 
 ### Also in this release
 

@@ -337,7 +337,7 @@ def test_init_with_no_arguments_at_all_scaffolds_the_repository_it_stands_in(tmp
     assert rc == 0
     assert (repo / "labctl.sh").is_file()
     assert (repo / "labctl.yaml").is_file()
-    assert (repo / bootstrap.DEFAULT_ORCH_DIR / "requirements.txt").is_file()
+    assert (repo / bootstrap.TEMPLATE_ORCH_DIR / "requirements.txt").is_file()
 
 
 def test_the_argument_still_wins_over_the_repository(tmp_path, monkeypatch):
@@ -487,7 +487,7 @@ def test_the_scaffolded_shim_of_a_defaulted_run_names_the_repository_product(tmp
     # assert
     assert "LAUNCH_PRODUCT=labctl" in (repo / "labctl.sh").read_text(encoding="utf-8")
     assert 'ENV_VAR = "LABCTL_ENV"' in (
-        repo / bootstrap.pkg_dir_for(bootstrap.DEFAULT_ORCH_DIR) / "environments.py"
+        repo / bootstrap.pkg_dir_for(bootstrap.TEMPLATE_ORCH_DIR) / "environments.py"
     ).read_text(encoding="utf-8")
 
 

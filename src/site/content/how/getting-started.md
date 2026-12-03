@@ -33,21 +33,25 @@ directory when there is no remote yet.
     myctl.cmd                                              the same entry point for cmd.exe
     myctl.yaml                                             the starter manifest
     .gitignore                                             what the kernel writes into your tree
-    deploy/provision/orchestrator/requirements.txt         the host-venv deps, kernel pinned by version
-    deploy/provision/orchestrator/src/python/orchestrator/
+    src/python/orchestrator/requirements.txt               the host-venv deps, kernel pinned by version
+    src/python/orchestrator/tests/unit/.gitkeep            the project's unit-test level
+    src/python/orchestrator/orchestrator/
         __init__.py                                        the product package
         __main__.py                                        `python -m orchestrator` entry
         cli.py                                             the composition root
         paths.py                                           the product-context wiring
         environments.py                                    the environment provider
     tests/README.md                                        what belongs in tests/, and how to move it
+    tests/acceptance/.gitkeep                              keeps the acceptance level in git
+    tests/system/.gitkeep                                  keeps the system level in git
+    src/README.md                                          the src/<technology>/<project> template
 
 The starter manifest turns on two host toolchains, `toolchains: [claude, gh]` (si#525). The first run's
 setup installs simplon's Claude Code plugin set, and `./myctl.sh support claude md` writes a `CLAUDE.md`
 with the central working agreements and a region of your own. Remove `claude` from the list to turn
 that off.
 
-Eleven files, and only two of them are yours to edit day to day: `myctl.yaml` and `cli.py`. The
+Fifteen files, and only two of them are yours to edit day to day: `myctl.yaml` and `cli.py`. The
 orchestrator block is a parameter rather than a decree - a product that owns its repository root writes
 `simplon init myctl --dir . --orch-dir orchestrator` instead, and [What `init`
 wrote](../what-init-wrote/#the-orchestrator-block-is-a-parameter) says what moves with it.
@@ -90,7 +94,7 @@ Now run something:
 
 ```text
 $ ./myctl.sh build
-[14:48:58] ERR myctl: build is still the scaffold's placeholder and did nothing - replace its body in deploy/provision/orchestrator/src/python/orchestrator/cli.py
+[14:48:58] ERR myctl: build is still the scaffold's placeholder and did nothing - replace its body in src/python/orchestrator/orchestrator/cli.py
 $ echo $?
 1
 ```

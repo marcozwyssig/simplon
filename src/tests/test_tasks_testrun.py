@@ -59,10 +59,11 @@ def _register(monkeypatch, tmp_path, data):
 @pytest.fixture
 def runner(monkeypatch, tmp_path):
     """Stub the two subprocess seams (venv creation, pytest) and the product hooks, and record what ran."""
-    seen = {"argv": None, "cwd": None, "hooks": [], "rc": 0}
+    seen = {"argv": None, "cwd": None, "hooks": [], "rc": 0, "venv": "not called"}
 
     monkeypatch.setattr(testrun, "keep_awake", contextlib.nullcontext)   # no caffeinate/systemd-inhibit here
-    monkeypatch.setattr(testrun.pyvenv, "venv_python_pip", lambda d: (os.path.join(d, ".venv/bin/python"), "pip"))
+    monkeypatch.setattr(testrun.pyvenv, "venv_python_pip",
+                        lambda d, **kw: seen.update(venv=kw.get("venv")) or (os.path.join(d, ".venv/bin/python"), "pip"))
     monkeypatch.setattr(testrun, "run",
                         lambda argv, **kw: seen.update(argv=argv, cwd=kw.get("cwd"))
                         or SimpleNamespace(rc=seen["rc"]))
@@ -203,6 +204,48 @@ def test_declared_letsADeclaredReportsDirWinOverTheDefault():
     assert cfg.reports == "build/reports"
 
 
+def test_a_templated_product_reports_under_its_output_root():
+    """si#936: behind `layout: template: 1` the default report dir follows the product's output root."""
+    # arrange
+    data = _data()
+    del data["suites"]["reports"]
+    data["layout"] = {"template": 1}
+    data["output"] = "out"
+
+    # act
+    cfg = testrun.declared(data, source="sample.yaml")
+
+    # assert
+    assert cfg.reports == "out/reports", "a templated product's reports default belongs under its output root"
+
+
+def test_an_untemplated_product_with_an_output_dir_still_reports_under_tests_reports():
+    """si#936 compatibility control: without the marker `output:` does not move the default report dir."""
+    # arrange
+    data = _data()
+    del data["suites"]["reports"]
+    data["output"] = "dist"
+
+    # act
+    cfg = testrun.declared(data, source="sample.yaml")
+
+    # assert
+    assert cfg.reports == "tests/reports"
+
+
+def test_an_explicit_reports_key_wins_over_the_template():
+    """si#936: the marker moves a DEFAULT only; a declared `reports:` is a statement and stays."""
+    # arrange
+    data = _data(reports="x")
+    data["layout"] = {"template": 1}
+
+    # act
+    cfg = testrun.declared(data, source="sample.yaml")
+
+    # assert
+    assert cfg.reports == "x", "an explicit reports key must beat the template default"
+
+
 def test_declared_stillRejectsAnEmptyReportsDir_ratherThanFallingBackToTheDefault():
     # arrange: `reports: ""` is a statement, not an absence. Reading it as "use the default" would turn a
     # typo into a silently different output directory, which is what the default must NOT buy.
@@ -339,6 +382,36 @@ def test_run_gate_runsPytestFromTheSuiteRoot_intoTheSharedResultsAndItsOwnJunitF
     assert runner["cwd"] == str(tmp_path / "test/acceptance/python")
     assert f"--alluredir={tmp_path / 'test/reports/allure-results'}" in runner["argv"]
     assert f"--junit-xml={tmp_path / 'test/reports/junit-acceptance-dataplane.xml'}" in runner["argv"]
+
+
+def test_a_templated_gate_builds_its_venv_under_the_output_root(monkeypatch, tmp_path, runner):
+    """si#936: behind the marker the suite venv leaves the source tree for `<output>/venvs/suites/`."""
+    # arrange
+    data = _data()
+    data["suites"]["gates"][0]["suite"] = "tests/system/python"
+    data["layout"] = {"template": 1}
+    _register(monkeypatch, tmp_path, data)
+    cfg = testrun.config()
+
+    # act
+    testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+
+    # assert
+    assert runner["venv"] == tmp_path / "build" / "venvs" / "suites" / "tests--system--python", \
+        "a templated gate must build its venv under the output root, one directory per suite"
+
+
+def test_an_untemplated_gate_leaves_its_venv_beside_its_requirements(monkeypatch, tmp_path, runner):
+    """si#936: without the marker no `venv=` is passed, so the venv stays at `<suite>/.venv` byte for byte."""
+    # arrange
+    _register(monkeypatch, tmp_path, _data())
+    cfg = testrun.config()
+
+    # act
+    testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+
+    # assert
+    assert runner["venv"] is None, "an untemplated gate must not pass a venv location"
 
 
 def test_run_gate_runsThePreconditionBeforeThePreamble_andThePreambleBeforePytest(monkeypatch, tmp_path, runner):

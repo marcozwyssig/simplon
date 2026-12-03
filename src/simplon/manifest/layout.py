@@ -23,11 +23,16 @@ could not comply at all: cleon's shape is Eclipse's, and asbundle deploys rather
 CLAUDE.md's first question answered with a count rather than an opinion, and it is why nothing here
 refuses a tree. What the section does is let a product SAY what the kernel was otherwise guessing.
 
-WHY ONLY TWO KEYS. Every key here has a reader in the kernel today, and a key with no reader is
-decoration that the next release has to keep working. Three more were written down and struck:
-`sources:` and `unit_tests:` have no reader - `buildfiles.py` states its own `src/<name>/` shape for the
-CMake and .NET generators and refuses in its own words - and a `components:` flag has none either. They
-belong here the day something reads them, and si#48 is what happens when that rule is not kept.
+WHY THESE SIX KEYS. Every key here has a reader, and a key with no reader is decoration that the next
+release has to keep working. `build_root` and `tests` are read by the toolchain runner and the test
+report today. `template`, `projects`, `project_tests` and `outputs` (si#936, the `src/<technology>/<project>`
+directory template) have these readers today: `template` is read by `testrun` (the reports default and the
+suite venvs), the docs task (its output directory) and `init`; `outputs` by `outputs.for_kind(kind, project)`
+(no kernel caller yet) and the layout report; `projects` and `project_tests` only by the layout report
+(`support layout`) for now. The generators (e.g. the build-file generator's `src/<name>/` assumption) do not
+read them yet. `sources:`,
+`unit_tests:` and a `components:` flag stay struck: no reader, and si#48 is what happens when that rule is
+not kept.
 
 LIBRARY BY INTENT, in `simplon.cli.surface`'s sense, and it names no product: a manifest-section vocabulary
 that is pure and has no I/O in it, the same shape as `carrierspec` and `deployment`. A product's own task
@@ -44,6 +49,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import types
 from typing import Mapping, NamedTuple
 
 #: The manifest section this module owns.
@@ -53,7 +59,17 @@ SECTION = "layout"
 #: is not tidiness either. A manifest that writes `build-root:` for `build_root:` would be read as
 #: declaring nothing, the command would run at the product root, and the product would be back in exactly
 #: the silent wrongness si#250 was filed about. The refusal is what makes a typo loud.
-LAYOUT_KEYS = ("build_root", "tests")
+LAYOUT_KEYS = ("build_root", "tests", "template", "projects", "project_tests", "outputs")
+
+#: The languages a project can be written in, and the technologies a map key may name: a hugo site is a
+#: project owned by hugo, and `site` is already an `outputs` kind. A technology is the build tool that owns
+#: the project, and `firn` (a kernel toolchain name) owns a model. It is NOT an `outputs` kind: nothing reads
+#: a firn build output yet, so `outputs.for_kind("firn", ...)` stays refused.
+LANGUAGES = ("cpp", "dotnet", "java", "python")
+TECHNOLOGIES = LANGUAGES + ("site", "firn")
+
+#: The one template version the kernel knows.
+TEMPLATE_VERSION = 1
 
 #: What a product that says nothing means. The empty build root is the product root - which is what every
 #: profile assumed before this section existed, so a manifest with no `layout:` runs byte-for-byte the
@@ -78,6 +94,15 @@ class Layout(NamedTuple):
 
     build_root: str = DEFAULT_BUILD_ROOT
     tests: str = DEFAULT_TESTS
+    template: int = 0
+    projects: Mapping[str, str] = types.MappingProxyType({})
+    project_tests: Mapping[str, str] = types.MappingProxyType({})
+    outputs: Mapping[str, str] = types.MappingProxyType({})
+
+    @property
+    def templated(self) -> bool:
+        """Whether the product opted into the `src/<technology>/<project>` directory template."""
+        return self.template == TEMPLATE_VERSION
 
     def workdir(self, mount: str) -> str:
         """Where a containerised command RUNS, given the path the tree is mounted at.
@@ -119,6 +144,38 @@ def _relative(value: object, key: str, where: str) -> str:
     return path
 
 
+def validate_project_name(project: str) -> str:
+    """One project name: a single directory name, never empty or blank, `.`, `..`, or a path (si#936). The one
+    check both the `<technology>/<project>` key of a map and `outputs.for_kind` apply, because a project
+    is joined onto a directory and a `..` or an absolute name would leave it."""
+    if not project.strip() or project in (".", "..") or "/" in project or "\\" in project:
+        raise ValueError(f"{project!r} is not a project name: it has to be one directory name")
+    return project
+
+
+def _project_map(value: object, key: str, where: str) -> Mapping[str, str]:
+    """One `<technology>/<project>: path` map, each path a plain relative one (si#936)."""
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{where}: `{key}:` must be a mapping of <technology>/<project> to a directory, "
+                         f"not {type(value).__name__}")
+    out: dict[str, str] = {}
+    for name, path in value.items():
+        technology, _, project = str(name).partition("/")
+        reason = ""
+        try:
+            validate_project_name(project)
+        except ValueError as exc:
+            reason = f" ({exc})"
+        if technology not in TECHNOLOGIES or reason:
+            raise ValueError(
+                f"{where}: `{key}:` key {str(name)!r} has to be <technology>/<project> with the technology "
+                f"one of {', '.join(TECHNOLOGIES)}{reason}")
+        out[str(name)] = validate_relative_dir(
+            str(path) if path is not None else "", f"{where}: `{key}.{name}`",
+            "give a plain relative path under the product root", inside="the product root")
+    return types.MappingProxyType(out)
+
+
 def declared(data: Mapping[str, object], source: str = "manifest") -> Layout:
     """The layout this document declares, or the defaults.
 
@@ -139,11 +196,19 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Layout:
             f"{', '.join(LAYOUT_KEYS)}. A key it ignored would leave the kernel guessing the very thing "
             f"this section exists to be told")
     where = f"{source}: '{SECTION}'"
+    template = section.get("template", 0)
+    if "template" in section and (isinstance(template, bool) or template != TEMPLATE_VERSION
+                                  or not isinstance(template, int)):
+        raise ValueError(f"{where}: `template: {template}` is not a version this kernel knows - the only "
+                         f"one is `template: {TEMPLATE_VERSION}`")
     return Layout(
         build_root=(_relative(section["build_root"], "build_root", where)
                     if "build_root" in section else DEFAULT_BUILD_ROOT),
         tests=(_relative(section["tests"], "tests", where)
                if "tests" in section else DEFAULT_TESTS),
+        template=template,
+        **{k: _project_map(section[k], k, where) for k in ("projects", "project_tests", "outputs")
+           if k in section},
     )
 
 

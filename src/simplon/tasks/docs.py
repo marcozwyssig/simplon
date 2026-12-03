@@ -47,9 +47,10 @@ Silicon it runs under emulation or not at all.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
-from simplon.manifest import context
+from simplon.manifest import context, layout, outputs
 from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.kernel.run import run
@@ -122,7 +123,7 @@ def _version(data: dict) -> str:
     return version
 
 
-def _unusable(root: Path) -> list[Path]:
+def _unusable(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[Path]:
     """Every existing entry under `WRITTEN_PATHS` the calling user cannot write OR does not OWN, first
     one first.
 
@@ -144,7 +145,7 @@ def _unusable(root: Path) -> list[Path]:
     process write here - rather than the one an owner comparison answers.
     """
     blocked: list[Path] = []
-    for rel in WRITTEN_PATHS:
+    for rel in written:
         top = root / rel
         if not top.exists():
             continue
@@ -154,13 +155,13 @@ def _unusable(root: Path) -> list[Path]:
     # The ownership half, from `simplon.adapters.docker` rather than restated: one question asked in two task
     # bodies is one that drifts in one of them. Order is preserved and duplicates dropped - a path can
     # fail both halves and is one finding either way.
-    for path in docker.not_owned(root / rel for rel in WRITTEN_PATHS):
+    for path in docker.not_owned(root / rel for rel in written):
         if path not in blocked:
             blocked.append(path)
     return blocked
 
 
-def _user_args(root: Path) -> list[str]:
+def _user_args(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[str]:
     """``--user`` for the render container: the caller's uid on a tree the caller can write, root on one it
     cannot - and a sentence naming the path that forced the second, because that render leaves a tree the
     product's own build will fail in.
@@ -170,17 +171,33 @@ def _user_args(root: Path) -> list[str]:
     too. On a host with no uid concept `docker.user_args` returns nothing at all and the image's own
     `dtcuser` runs - documented there, and the mount carries no ownership to get wrong.
     """
-    blocked = _unusable(root)
+    blocked = _unusable(root, written)
     if not blocked:
         return docker.user_args()
     who = f"uid {os.getuid()}" if hasattr(os, "getuid") else "this user"
     log.warn(f"{len(blocked)} entr{'y' if len(blocked) == 1 else 'ies'} under "
-             f"{'/, '.join(str(p) for p in WRITTEN_PATHS)}/ are not the caller's to use ({who}) - first: "
+             f"{'/, '.join(str(p) for p in written)}/ are not the caller's to use ({who}) - first: "
              f"{blocked[0].relative_to(root)}. An earlier container that ran without --user left them, so "
              f"this render runs as root (netctl#1133) and everything it writes will be root-owned too. A "
              f"later step running as {who} dies there with \"Cannot create directory\"; removing those two "
              f"trees takes a root shell.")
     return ["--user", "0:0"]
+
+
+def output_dir(data: Mapping[str, object]) -> Path:
+    """Where the render writes (si#936): `<output>/docs` once the product carries the directory-template
+    marker, docToolchain's own `build/docToolchain` otherwise. The path itself is the PRODUCT's
+    `outputPath` in `docToolchainConfig.groovy`; the kernel only knows where to look for the result."""
+    if layout.declared(data).templated:
+        return Path(outputs.declared(data)) / "docs"
+    return OUTPUT_DIR
+
+
+def written_paths(data: Mapping[str, object]) -> tuple[Path, ...]:
+    """The two paths this render writes inside the product root, for THIS manifest: gradle's own state and
+    the top of `output_dir(data)`. A templated product with `output: dist` writes `dist/docs`, so `dist` is
+    the tree whose owner decides the uid - not the `build` of the untemplated default."""
+    return (GRADLE_STATE, Path(output_dir(data).parts[0]))
 
 
 def render() -> int:
@@ -189,9 +206,10 @@ def render() -> int:
     version = _version(ctx.manifest_data())
     docker.ensure_docker()
 
-    out = ctx.root / OUTPUT_DIR
-    user = _user_args(ctx.root)
-    log.info(f"rendering docs via docToolchain ({' + '.join(GENERATORS)}) in Docker -> {OUTPUT_DIR}/")
+    shown = output_dir(ctx.manifest_data())
+    out = ctx.root / shown
+    user = _user_args(ctx.root, written_paths(ctx.manifest_data()))
+    log.info(f"rendering docs via docToolchain ({' + '.join(GENERATORS)}) in Docker -> {shown}/")
     # si#412: named, labelled, and removed if the render is interrupted - `docker.stopped_on_interrupt`.
     container, lifecycle = docker.lifecycle()
     with docker.stopped_on_interrupt(container):
@@ -213,6 +231,8 @@ def render() -> int:
     # names a file which is not there as a warning, not an error, so a stale path after a directory move
     # produces a GREEN run and an empty tree (netctl#548).
     if not any(out.rglob("*.html")):
-        log.die(f"docToolchain exited 0 but produced no HTML under {OUTPUT_DIR} (check {CONFIG_FILE} inputFiles)")
-    log.ok(f"docs rendered -> {OUTPUT_DIR}/ (html5/ + pdf/)")
+        hint = (f"; set outputPath = '{shown}' in {CONFIG_FILE}"
+                if layout.declared(ctx.manifest_data()).templated else "")
+        log.die(f"docToolchain exited 0 but produced no HTML under {shown} (check {CONFIG_FILE} inputFiles){hint}")
+    log.ok(f"docs rendered -> {shown}/ (html5/ + pdf/)")
     return 0

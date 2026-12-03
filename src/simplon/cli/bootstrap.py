@@ -21,7 +21,9 @@ It renders, mirroring the shape netctl's own `netctl.yaml` + `netctl.sh` use but
                                                      tree the Pydantic loader accepts)
     <orch-dir>/requirements.txt                      the host-venv deps: the kernel pinned by version
                                                      (`simplon==...`) + product-only pins
-    <orch-dir>/src/python/orchestrator/
+    <orch-dir>/orchestrator/                         (a product that predates the directory template keeps
+                                                     <orch-dir>/src/python/orchestrator/)
+    <orch-dir>/tests/unit/.gitkeep                   the project's unit-test level (si#936)
         __init__.py                                  the product package
         __main__.py                                  `python -m orchestrator` entry
         cli.py                                       composition root: root Typer app + assemble
@@ -30,7 +32,8 @@ It renders, mirroring the shape netctl's own `netctl.yaml` + `netctl.sh` use but
                                                      found by walking up to the manifest marker, not a depth
         environments.py                              the EnvironmentProvider (its three product values)
 
-`<orch-dir>` is `deploy/provision/orchestrator` unless `--orch-dir` says otherwise (#4, si#130). It is the
+`<orch-dir>` is `src/python/orchestrator` for a fresh init unless `--orch-dir` says otherwise (#4, si#936);
+`deploy/provision/orchestrator` is the pre-template default (si#130) that existing products keep. It is the
 block LAUNCH_ORCH_DIR points at, and both shims derive their venv, their requirements file and PYTHONPATH
 from that one variable, so the whole block moves together. The package name stays `orchestrator` under any
 layout - it is an identifier on PYTHONPATH, not a location.
@@ -89,9 +92,10 @@ from simplon.tasks import gitops
 _PRODUCT_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
 # The generated product package is always `orchestrator` (LAUNCH_MODULE), mirroring netctl. The BLOCK DIR
-# below it is LAUNCH_ORCH_DIR: it holds `.venv`, `requirements.txt` and `src/python/`, and it is the part
+# below it is LAUNCH_ORCH_DIR: it holds `.venv`, `requirements.txt` and the package (`<block>/orchestrator`
+# under the template, `<block>/src/python/orchestrator` before it, si#936), and it is the part
 # that MOVES (#4). The package NAME does not move with it: it is an identifier resolved on PYTHONPATH,
-# which the shim points at `$LAUNCH_ORCH_DIR/src/python` wherever that is. `paths.py` finds the repo root
+# which the shim points at `$LAUNCH_ORCH_DIR` (templated) or `$LAUNCH_ORCH_DIR/src/python` wherever that is. `paths.py` finds the repo root
 # by walking up to the manifest marker (netctl#737), so a deeper block dir needs no hand-edit either.
 #
 # THE DEFAULT IS WHERE THE BLOCK ACTUALLY GOES (si#130), and it did not used to be. `orchestrator/` at the
@@ -105,11 +109,24 @@ _PRODUCT_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 # its repository root now passes `--orch-dir orchestrator`, which is the mirror image of what every
 # product passed before. Nothing existing moves - every current consumer already states the value it
 # wants, and this changes what a NEW scaffold does.
-DEFAULT_ORCH_DIR = "deploy/provision/orchestrator"
+DEFAULT_ORCH_DIR = "deploy/provision/orchestrator"   # the PRE-template default (si#130); see TEMPLATE_ORCH_DIR
 
-def pkg_dir_for(orch_dir: str) -> str:
-    """The generated package's directory, relative to the scaffold target, for a given block dir."""
-    return f"{orch_dir}/src/python/orchestrator"
+# si#936: where a FRESH `init` puts the block when it declares the directory template (`src/<technology>/
+# <project>`: the orchestrator is a python project). This is the default for a fresh init. `DEFAULT_ORCH_DIR`
+# stays what it was, the shape existing products keep, and `--launchers-only` reads the block off the
+# launcher (and the shape off the manifest's `layout.template`) rather than defaulting at all.
+TEMPLATE_ORCH_DIR = "src/python/orchestrator"
+
+def python_root(templated: bool) -> str:
+    """Where, below the block dir, the python import root sits: the block dir itself under the template
+    (it IS the python project dir, si#936 R9), `/src/python` for a product that predates it."""
+    return "" if templated else "/src/python"
+
+
+def pkg_dir_for(orch_dir: str, templated: bool = True) -> str:
+    """The generated package's directory, relative to the scaffold target, for a given block dir. A fresh
+    scaffold is templated, so that is the default; `templated=False` is the pre-template shape."""
+    return f"{orch_dir}{python_root(templated)}/orchestrator"
 
 
 def validate_orch_dir(value: str) -> str:
@@ -117,8 +134,8 @@ def validate_orch_dir(value: str) -> str:
     rule and its reasoning live in `validate_relative_dir`; this names the value and the good example."""
     return validate_relative_dir(
         value, "orchestrator directory",
-        f"give a plain relative path under the scaffold target, e.g. {DEFAULT_ORCH_DIR!r} (the default) "
-        f"or 'orchestrator' for a product that owns its repository root; the Windows shim gets its "
+        f"give a plain relative path under the scaffold target, e.g. {TEMPLATE_ORCH_DIR!r} (the default for a fresh init; {DEFAULT_ORCH_DIR!r} is "
+        f"the pre-template shape) or 'orchestrator' for a product that owns its repository root; the Windows shim gets its "
         f"backslashes written for it",
         inside="the target directory")
 
@@ -396,7 +413,8 @@ _MANIFEST = """\
 #   cd            the delivery half: the deployment env matrix (a backend per env) + the default env,
 #                 and the env-first groups (deploy, monitor) that run against one of them.
 #   support       host preflight and tooling - beside the loop, not a stage of it.
-#   layout        where YOUR tree sits, for the two things the kernel would otherwise guess.
+#   layout        where YOUR tree sits: `template: 1` (the directory template) is on, and two optional
+#                 keys say where a build runs and where tests live.
 product: @@PRODUCT@@
 
 # --- the toolchains this product uses (si#525) ---
@@ -412,21 +430,24 @@ toolchains:
   - gh
 
 # --- where your tree sits (si#250) ---
-# Both keys below are OPTIONAL and the values shown are the defaults, so a product whose shape is the
-# ordinary one deletes this block and loses nothing. It is scaffolded commented-out because the kernel
-# GENERATES against these two facts, and a product that arranges its tree differently otherwise gets
-# commands that look right and are not.
+# `template: 1` is ACTIVE: a fresh product starts on the directory template. The two commented keys
+# further down are OPTIONAL and the values shown are the defaults, so a product whose shape is the
+# ordinary one leaves them alone and loses nothing. The kernel GENERATES against these facts, and a
+# product that arranges its tree differently otherwise gets commands that look right and are not.
 #
 #   build_root  where inside your tree a containerised command RUNS. This is the question `workdir:`
 #               looks like it answers and does not: `workdir:` is the path your tree is MOUNTED at, so
 #               naming a subdirectory there relocates the whole tree instead of descending into it. If
 #               your Gradle or CMake build root is not the repository root, say so here.
+#   template    1 opts into the directory template: sources under src/<technology>/<project>, tests under
+#               tests/<level>, outputs under build/. src/README.md names the command that shows your tree against it.
 #   tests       the directory holding the tests above the acceptance line - where a merged report lands
 #               and where acceptance scenarios are read from.
 #
 # Nothing here is prescribed: measured across this family, six products have six layouts, and a kernel
 # that held them to one would refuse five of them. This section is how you tell it yours.
-# layout:
+layout:
+  template: 1           # the directory template (si#936): src/<technology>/<project>, tests/<level>
 #   build_root: ""        # "" is the product root
 #   tests: tests
 
@@ -558,7 +579,8 @@ USERBASE_CHECK = (
 )
 
 
-def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = ()) -> str:
+def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
+                     templated: bool = True) -> str:
     """Read a launcher template from package data and fill in the product name + the block dir.
 
     Package data rather than a string constant: the launchers are read by
@@ -588,6 +610,11 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
     `{{ forwarded }}` / `{{ forwarded_sh }}` are the FIXED names both launchers forward, from the one
     constant `launcherenv.FORWARDED`, space- and `|`-separated for the batch loop and the shell `case` arm:
     two hand-kept copies drifted by `GH_TOKEN` (si#479).
+
+    `{{ python_root }}` is where the import root sits below the block dir (si#936): empty when `templated`
+    (the block dir is the python project dir), `/src/python` otherwise, so a product that predates the
+    template re-renders to the launcher it already has. `_win` is the backslash spelling, `_hint` the
+    prose one the "no orchestrator here" message prints.
     """
     # files("simplon") and then joinpath -- not files("simplon.templates"):
     # the templates directory is not a package and has no __init__.py.
@@ -598,6 +625,10 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ env_pass }}", " ".join(env_pass))
                .replace("{{ forwarded_sh }}", "|".join(launcherenv.FORWARDED))
                .replace("{{ forwarded }}", " ".join(launcherenv.FORWARDED))
+               .replace("{{ python_root_hint }}", "" if templated else "src/python/")
+               .replace("{{ python_root_hint_win }}", "" if templated else "src\\python\\")
+               .replace("{{ python_root_win }}", python_root(templated).replace("/", "\\"))
+               .replace("{{ python_root }}", python_root(templated))
                .replace("{{ orch_dir_win }}", orch_dir.replace("/", "\\"))
                .replace("{{ orch_dir }}", orch_dir))
 
@@ -908,7 +939,9 @@ _GITIGNORE = f"""\
 /.gradle/
 
 # Where a test gate puts its allure run, its junit xml and its verdict stamp. This is the kernel's
-# DEFAULT for `suites: reports:`; a product that moves that key owns the line for the new place.
+# DEFAULT for `suites: reports:` WITHOUT the template marker. A templated scaffold (`layout: template: 1`,
+# which `init` writes) reports to `build/reports`, which `/build/` above already ignores; a product that
+# moves that key owns the line for the new place.
 /tests/reports/
 
 # The two of those whose names are fixed wherever `reports:` points, so a moved report directory still
@@ -944,7 +977,8 @@ whole rather than a unit of it. Two kernel commands already look in this directo
 | path | what puts it there |
 | --- | --- |
 | `tests/acceptance/` | your `.feature` scenarios; `docs acceptance` reads them |
-| `tests/reports/` | the merged test report `test report` writes (git-ignored) |
+| `tests/system/` | the system tests that run against a deployed @@PRODUCT@@ |
+| `build/reports/` | the merged test report `test report` writes (git-ignored) |
 
 Tests **below** the line - unit tests beside the code they test - are your own business
 and belong wherever your language puts them. The kernel does not prescribe a shape for
@@ -960,12 +994,20 @@ layout:
 """
 
 
-def _templates(name: str, orch_dir: str, env_pass: tuple[str, ...] = ()) -> dict[str, str]:
+_SRC_README = """\
+# src/
+
+Sources sit under `src/<technology>/<project>`, tests under `tests/<level>`, outputs under `build/`.
+`./@@PRODUCT@@.sh support layout` shows this tree against that template.
+"""
+
+
+def _templates(name: str, orch_dir: str, env_pass: tuple[str, ...] = (), templated: bool = True) -> dict[str, str]:
     """The (relative POSIX path -> template) map for a product, BEFORE placeholder substitution."""
-    pkg_dir = pkg_dir_for(orch_dir)
+    pkg_dir = pkg_dir_for(orch_dir, templated)
     return {
-        f"{name}.sh": _render_launcher(name, "launch.sh.j2", orch_dir, env_pass),
-        f"{name}.cmd": _render_launcher(name, "launch.cmd.j2", orch_dir, env_pass),
+        f"{name}.sh": _render_launcher(name, "launch.sh.j2", orch_dir, env_pass, templated),
+        f"{name}.cmd": _render_launcher(name, "launch.cmd.j2", orch_dir, env_pass, templated),
         f"{name}.yaml": _MANIFEST,
         GITIGNORE: _GITIGNORE,
         f"{orch_dir}/requirements.txt": _REQUIREMENTS,
@@ -975,23 +1017,34 @@ def _templates(name: str, orch_dir: str, env_pass: tuple[str, ...] = ()) -> dict
         f"{pkg_dir}/paths.py": _PATHS,
         f"{pkg_dir}/environments.py": _ENVIRONMENTS,
         f"{layout.DEFAULT_TESTS}/README.md": _TESTS_README,
+        f"{layout.DEFAULT_TESTS}/acceptance/.gitkeep": "",
+        f"{layout.DEFAULT_TESTS}/system/.gitkeep": "",
+        "src/README.md": _SRC_README,
+        # the project's unit-test level (si#936 R9): the block dir is the python project dir, tests/unit below
+        **({f"{orch_dir}/tests/unit/.gitkeep": ""} if templated else {}),
     }
 
 
-def render(name: str, *, orch_dir: str = DEFAULT_ORCH_DIR, env_pass: tuple[str, ...] = ()) -> dict[str, str]:
+def render(name: str, *, orch_dir: str = DEFAULT_ORCH_DIR, env_pass: tuple[str, ...] = (),
+           templated: bool = True) -> dict[str, str]:
     """PURE: the product skeleton as a {relative POSIX path -> file content} map, with @@PRODUCT@@,
     @@ENV_VAR@@, @@PKG_DIR@@ and @@KERNEL_PIN@@ substituted. No I/O, no yaml/pydantic import - so a test can validate the
     rendered manifest through the real loader and assert the exact file set without a filesystem or the
     product's deps.
 
     `orch_dir` moves the whole block: the requirements file, the package source, both shims' LAUNCH_ORCH_DIR
-    and the one place the generated cli.py tells the reader which file to edit. Defaults to
-    `deploy/provision/orchestrator` (si#130), which is where every consumer of this scaffolder already put
-    it by hand; a product that owns its repository root passes `orchestrator`."""
+    and the one place the generated cli.py tells the reader which file to edit. The function default is
+    the pre-template `deploy/provision/orchestrator` (si#130) that existing products keep; `simplon init`
+    itself passes `src/python/orchestrator` (`TEMPLATE_ORCH_DIR`) when `--orch-dir` is absent.
+
+    `templated` is the shape of the python import root below the block dir (si#936 R9): True, the default,
+    is the directory template where the block dir IS the project (`<orch>/orchestrator/`, `<orch>/tests/unit/`);
+    False is the pre-template `<orch>/src/python/orchestrator/`, and only `--launchers-only` asks for it, for a
+    product whose manifest does not declare `template: 1`. The manifest text itself is always the template's."""
     product = validate_product_name(name)
     block = validate_orch_dir(orch_dir)
     env_var = env_var_name(product)
-    pkg_dir = pkg_dir_for(block)
+    pkg_dir = pkg_dir_for(block, templated)
     # Still pure - a module constant read, no I/O - and it raises BEFORE any of the other files are
     # rendered, so a kernel that cannot name a released version scaffolds nothing at all rather than a
     # tree with one un-installable file in it.
@@ -1001,7 +1054,7 @@ def render(name: str, *, orch_dir: str = DEFAULT_ORCH_DIR, env_pass: tuple[str, 
                       .replace("@@ENV_VAR@@", env_var)
                       .replace("@@PKG_DIR@@", pkg_dir)
                       .replace("@@KERNEL_PIN@@", kernel_pin))
-        for rel, template in _templates(product, block, env_pass).items()
+        for rel, template in _templates(product, block, env_pass, templated).items()
     }
 
 
@@ -1104,7 +1157,8 @@ def apply_ignore_block(path: Path, block: str) -> bool:
     return True
 
 
-def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR) -> list[Path]:
+def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
+          templated: bool = True) -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
     dirs; sets the shim executable (0o755). Refuses to overwrite an existing file unless ``force`` - a fresh
     scaffold must never silently clobber a hand-edited manifest or shim - raising FileExistsError listing the
@@ -1116,7 +1170,7 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     product = validate_product_name(name)
     # render() validates `orch_dir`, and it does so before any directory is created: a refused path must
     # leave no half-scaffold behind.
-    files = render(product, orch_dir=orch_dir)
+    files = render(product, orch_dir=orch_dir, templated=templated)
     # Taken OUT of the clobber rule and out of the write loop both, because it is the one rendered path
     # the product may already own - see `apply_ignore_block`. Leaving it in would mean a scaffold into
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.
@@ -1221,13 +1275,46 @@ def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ..
     return reader(data, str(path), derive=lambda task: deploy.variables_read(data, task), product=name)
 
 
+def launcher_templated(name: str, target: Path, orch_dir: str | None = None) -> bool:
+    """Whether the launchers `--launchers-only` renders take the templated python root (si#936 R9, R10).
+
+    THE BLOCK ON DISK WINS when `orch_dir` is given and it holds one shape: `<orch>/src/python/orchestrator`
+    is the untemplated shape, `<orch>/orchestrator` the templated one. A product sets `template: 1` before it
+    moves its orchestrator (netctl does), and a re-render in between must not break the launcher. With neither
+    on disk the manifest decides.
+
+    The manifest: whether `<product>.yaml` at `target` declares `layout: template: 1` (si#936 R9):
+    the python import root the launchers name follows that shape, so a re-render has to learn it from the
+    manifest rather than assume. READ, never written; no manifest, or one that does not declare it, is the
+    pre-template shape, so such a product's launchers re-render byte for byte as before."""
+    import yaml
+
+    from simplon.manifest import yamlkeys
+
+    if orch_dir is not None:
+        if (target / orch_dir / "src" / "python" / "orchestrator").is_dir():
+            return False
+        if (target / orch_dir / "orchestrator").is_dir():
+            return True
+    path = target / f"{name}.yaml"
+    if not path.is_file():
+        return False
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"simplon init --launchers-only: cannot read {path}: {exc}") from exc
+    return isinstance(data, dict) and layout.declared(data, str(path)).templated
+
+
 def write_launchers(name: str, target: Path, orch_dir: str) -> dict[str, str]:
     """Write ONLY the two launchers (si#407) and say, per file, what happened: `unchanged`, `replaced` or
     `written`. Overwrites without `force` - re-rendering them is the whole request - and touches nothing
     else, the manifest, `cli.py` and `requirements.txt` above all, which is what `--force` costs today.
     The union of the commands' `env: pass:` lists is read and rendered into both (si#467, si#492)."""
     product = validate_product_name(name)
-    files = render(product, orch_dir=orch_dir, env_pass=launcher_env_pass(product, target))
+    files = render(product, orch_dir=orch_dir, env_pass=launcher_env_pass(product, target),
+                  templated=launcher_templated(product, target, orch_dir))
     shim = shim_relpath(product)
     outcome: dict[str, str] = {}
     for rel in (shim, f"{product}.cmd"):
@@ -1361,8 +1448,8 @@ def main(argv: list[str] | None = None) -> int:
                               "product name was read from the repository); use '.' to scaffold in place"))
     parser.add_argument("--orch-dir", dest="orch_dir", default=None,
                         help=("where the orchestrator block goes, relative to the target: it holds .venv, "
-                              "requirements.txt and src/python/ (default: %(default)s, which is where "
-                              "every product puts it). A product that owns its repository root passes "
+                              "requirements.txt and the python project (a fresh init without it uses "
+                              f"{TEMPLATE_ORCH_DIR}, the directory template). A product that owns its repository root passes "
                               "'orchestrator'. Pass it again on a later --force re-run; --launchers-only "
                               "reads it from the existing launcher."))
     parser.add_argument("--force", action="store_true",
@@ -1386,7 +1473,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             product = validate_product_name(args.product)
             implied_target = Path.cwd() / product
-        orch_dir = validate_orch_dir(args.orch_dir if args.orch_dir is not None else DEFAULT_ORCH_DIR)
+        orch_dir = validate_orch_dir(args.orch_dir if args.orch_dir is not None else TEMPLATE_ORCH_DIR)
     except ValueError as exc:
         print(f"simplon init: {exc}", file=sys.stderr)
         return 2
