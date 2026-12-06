@@ -308,21 +308,30 @@ HANG_MARGIN = 10.0
 
 def test_a_hanging_file_is_red_within_its_timeout(product, capsys, monkeypatch):
     # arrange: time the timed run itself - `_run_file`, the real one, wrapped - and not the warm-up pull
-    # before it, which the kernel keeps outside `timeout` under its own `PULL_TIMEOUT`. A run past its
-    # timeout may take the timeout, the drain of the killed client (`_UNWIND_GRACE`) and the container's
-    # removal (`_REMOVE_GRACE`); past that plus the margin, the time limit was lost (si#914).
+    # before it, which the kernel keeps outside `timeout` under its own `PULL_TIMEOUT`. The kill (the
+    # container's removal starting, `docker.remove`, the real one, wrapped) may come after the timeout and
+    # the drain of the killed client (`_UNWIND_GRACE`); the verdict after that and the removal itself
+    # (`_REMOVE_GRACE`). Past either plus the margin, the time limit was lost (si#914).
     assert imagefile.extract(name="hello-image", file="hello-amd64", inside="/hello") == 0
     capsys.readouterr()
+    killing = HANG_TIMEOUT + kernel_run._UNWIND_GRACE + HANG_MARGIN
     allowed = HANG_TIMEOUT + kernel_run._UNWIND_GRACE + docker_adapter._REMOVE_GRACE + HANG_MARGIN
     reaching = imagefile.PULL_TIMEOUT + HANG_MARGIN
     started = threading.Event()
+    killed: list[float] = []
     timed_run = imagefile._run_file
+    real_remove = docker_adapter.remove
 
     def _timed(*args, **kwargs):
         started.set()
         return timed_run(*args, **kwargs)
 
+    def _removing(name):
+        killed.append(time.monotonic())
+        return real_remove(name)
+
     monkeypatch.setattr(imagefile, "_run_file", _timed)
+    monkeypatch.setattr(docker_adapter, "remove", _removing)
 
     # act: in a thread this test can stop waiting for, so a lost time limit is a red test and not a hung
     # suite; the `product` fixture then removes the container, which ends the run
@@ -339,13 +348,18 @@ def test_a_hanging_file_is_red_within_its_timeout(product, capsys, monkeypatch):
             pytest.fail(f"test:file gave no verdict within {allowed:g} s for a {HANG_TIMEOUT} s timeout")
     took = time.monotonic() - began
 
-    # assert: red, said so, inside what the kernel allows plus the margin, and the container is gone
+    # assert: red, said so, killed and answered inside what the kernel allows plus the margin, and the
+    # container is gone
     assert verdict != 0
     assert f"no answer within {HANG_TIMEOUT} s" in capsys.readouterr().err
+    assert killed, "the run was never killed: `docker.remove` was not called"
+    kill_took = killed[0] - began
+    assert kill_took < killing, f"the kill came after {kill_took:.1f} s, past {killing:g} s"
     assert took < allowed, f"the run took {took:.1f} s, past {allowed:g} s"
     assert _left_by(product.name) == []
     with capsys.disabled():
-        print(f"\nsi914 measure: the hanging run took {took:.2f} s of {allowed:g} s allowed")
+        print(f"\nsi914 measure: killed after {kill_took:.2f} s of {killing:g} s, verdict after {took:.2f} s "
+              f"of {allowed:g} s allowed")
 
 
 def test_tag_reads_the_index_from_a_registry(registered, capsys):
