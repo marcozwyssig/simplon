@@ -29,13 +29,25 @@ MACOS = {"system": "Darwin", "euid": 501, "env": {}, "have": _have("brew")}
 
 
 class Dpkg:
-    """A dpkg-query that answers as measured; records `(argv, kw)`."""
+    """A dpkg-query that answers as measured; records `(argv, kw)` in `calls`.
 
-    def __init__(self, installed: dict[str, tuple[str, str]] | None = None) -> None:
+    It also answers `apt-cache pkgnames -- <prefix>` (recorded in `lookups`) as measured on Debian 13.8
+    (2026-12-02): every archive name that starts with the prefix, literally (no regex: `lib.*` lists
+    nothing), rc 0 also when nothing matches. `archive` None means every name asked about is a package."""
+
+    def __init__(self, installed: dict[str, tuple[str, str]] | None = None,
+                 archive: set[str] | None = None) -> None:
         self.installed = dict(installed or {})
+        self.archive = archive
         self.calls: list[tuple[list[str], dict[str, object]]] = []
+        self.lookups: list[tuple[list[str], dict[str, object]]] = []
 
     def __call__(self, argv: list[str], **kw: object) -> Result:
+        if argv[:2] == ["apt-cache", "pkgnames"]:
+            self.lookups.append((list(argv), kw))
+            prefix = argv[-1]
+            archive = {prefix, prefix + "-doc"} if self.archive is None else self.archive
+            return Result(0, "".join(f"{name}\n" for name in sorted(archive) if name.startswith(prefix)), "")
         self.calls.append((list(argv), kw))
         names = argv[3:]
         out = [f"{name} {self.installed[name][0]} {self.installed[name][1]}" for name in names
@@ -290,6 +302,76 @@ def test_a_probe_at_rc_0_without_a_row_for_a_name_is_failed_in_its_own_words(act
     assert act.calls == []
 
 
+def test_each_missing_name_is_looked_up_literally_after_the_update_and_before_the_install(dpkg, act_installing):
+    # Act
+    systempackages.ensure(APT, runner=dpkg, **DEBIAN)
+
+    # Assert
+    assert [argv for argv, _ in dpkg.lookups] == [["apt-cache", "pkgnames", "--", "libpango-1.0-0"],
+                                                  ["apt-cache", "pkgnames", "--", "fonts-liberation"]]
+    assert all(kw["env"] == {"LC_ALL": "C"} and kw["timeout"] == systempackages.PROBE_TIMEOUT_S
+               for _, kw in dpkg.lookups)
+    assert act_installing.calls[0] == ["sudo", "apt-get", "update"]
+
+
+def test_a_missing_name_the_archive_does_not_have_exactly_installs_nothing(monkeypatch):
+    # Arrange: measured, `apt-get install -s -y -- c++` (no package `c++`) matched packages by regex; the
+    # literal prefix lookup lists `c++-annotations-*` but no `c++`
+    dpkg = Dpkg({"fonts-liberation": ("installed", "1:2.1.5-3")},
+                archive={"c++-annotations-html", "libpango-1.0-0", "fonts-liberation"})
+    fake = Act(into=dpkg)
+    monkeypatch.setattr(hostinstall, "act", fake)
+    declared = {"apt": (Package("c++"), Package("libpango-1.0-0"), Package("fonts-liberation"))}
+
+    # Act
+    out = systempackages.ensure(declared, runner=dpkg, **DEBIAN)
+
+    # Assert
+    assert out == Outcome(State.NO_ROUTE, "apt's archive has no package named exactly c++; apt-get would read it "
+                                          "as a pattern or a virtual package and install whatever that matches, so "
+                                          "nothing was installed - correct the name in system_packages.apt")
+    assert fake.calls == [["sudo", "apt-get", "update"]]
+
+
+def test_two_missing_names_the_archive_lacks_are_both_named(monkeypatch):
+    # Arrange
+    dpkg = Dpkg(archive={"libpango-1.0-0"})
+    fake = Act(into=dpkg)
+    monkeypatch.setattr(hostinstall, "act", fake)
+    declared = {"apt": (Package("x.1"), Package("libpango-1.0-0"), Package("y++"))}
+
+    # Act
+    out = systempackages.ensure(declared, runner=dpkg, **DEBIAN)
+
+    # Assert
+    assert out.state is State.NO_ROUTE
+    assert out.detail.startswith("apt's archive has no package named exactly x.1, y++; apt-get would read them ")
+
+
+@pytest.mark.parametrize("answer, why", [
+    (Result(1, "", "", timed_out=True), "apt-cache timed out after 30 s"),
+    (Result(127, "", "x", not_started="No such file"), "apt-cache could not be started: No such file"),
+    (Result(100, "", "E: The package lists or status file could not be parsed or opened.\n"),
+     "apt-cache exited 100: E: The package lists or status file could not be parsed or opened."),
+    (Result(1, "", ""), "apt-cache exited 1: nothing on stderr"),
+])
+def test_a_lookup_with_no_answer_is_could_not_ask_and_installs_nothing(monkeypatch, answer, why):
+    # Arrange
+    dpkg = Dpkg()
+    fake = Act(into=dpkg)
+    monkeypatch.setattr(hostinstall, "act", fake)
+
+    def runner(argv, **kw):
+        return answer if argv[0] == "apt-cache" else dpkg(argv, **kw)
+
+    # Act
+    out = systempackages.ensure(APT, runner=runner, **DEBIAN)
+
+    # Assert
+    assert out == Outcome(State.FAILED, f"could not ask apt-cache: {why}")
+    assert fake.calls == [["sudo", "apt-get", "update"]]
+
+
 def test_missing_without_root_or_sudo_is_no_route_with_the_root_command_line(dpkg, act):
     # Arrange
     dpkg.installed = {"fonts-liberation": ("installed", "1:2.1.5-3")}
@@ -372,6 +454,7 @@ def test_an_install_that_left_one_package_absent_says_is(dpkg, act):
 def test_a_second_probe_with_no_answer_is_failed(act):
     # Arrange: the first probe answers "both missing", the second times out
     answers = iter([Dpkg()(["dpkg-query", "-W", "-f", "libpango-1.0-0", "fonts-liberation"]),
+                    Result(0, "libpango-1.0-0\n", ""), Result(0, "fonts-liberation\n", ""),
                     Result(1, "", "", timed_out=True)])
 
     # Act

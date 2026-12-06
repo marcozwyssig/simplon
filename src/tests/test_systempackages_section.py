@@ -123,6 +123,11 @@ PLAIN = "lower-case letters, digits and '+', '.', '-'"
     ("apt", "frr=-1.0", "pins version '-1.0', which is not a package version"),
     ("apt", "frr=1.0;id", "pins version '1.0;id', which is not a package version"),
     ("apk", "graphviz=2.4*", "pins version '2.4*', which is not a package version"),
+    ("apt", "R", PLAIN),
+    ("apt", "apr-util-dbd_mysql", PLAIN),
+    ("apk", "graphviz/edge", "is not an apk package name: letters, digits and '+', '.', '_', '-'"),
+    ("apk", "py3-*", "is not an apk package name: letters, digits and '+', '.', '_', '-'"),
+    ("apk", "a:b", "is not an apk package name: letters, digits and '+', '.', '_', '-'"),
     ("brew", "user/tap/pango", "is not a Homebrew formula name"),
     ("brew", "Pango", "is not a Homebrew formula name"),
     ("brew", "pango*", "is not a Homebrew formula name"),
@@ -145,6 +150,8 @@ def test_a_name_apt_or_brew_reads_as_something_else_is_refused_with_the_way_out(
 @pytest.mark.parametrize("manager, entry", [
     ("apt", "libpango-1.0-0"), ("apt", "g++"), ("apt", "fact++"), ("apt", "libstdc++6"), ("apt", "fonts-liberation=1:2.1.5-3"),
     ("apt", "frr=10.7.1-0~deb13u1"), ("apk", "ttf-dejavu=2.37-r5"), ("apk", "py3-pillow"),
+    # measured in alpine:3.20 (2026-12-02): `R`, `libDebugUtils`, `apr-util-dbd_mysql` are real apk names
+    ("apk", "R"), ("apk", "libDebugUtils"), ("apk", "apr-util-dbd_mysql"), ("apk", "R=4.4.0-r0"),
     ("brew", "pango"), ("brew", "python@3.12"), ("brew", "gtk+3"), ("brew", "libxml2"), ("brew", "font_x"),
 ])
 def test_a_plain_package_name_is_read(manager, entry):

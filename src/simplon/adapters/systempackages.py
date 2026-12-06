@@ -22,10 +22,12 @@ section, a null section, an absent key and an empty list each declare nothing. A
 A PLAIN NAME, BECAUSE THE GATE HANDS IT TO `sudo apt-get install -y`. apt reads more than names there: a
 trailing `-` means "remove" (measured, Debian 13.8, 2026-12-02: `apt-get install -s -y bash-completion-`
 plans "REMOVED: bash-completion" and exits 0), `name/release` a release, a `.deb` a file from disk, and a
-glob or `name:arch` never matches the probe's row. So an apt or apk entry is a name by Debian policy
-(lower-case letters, digits, `+ . -`, two characters or more, starting with a letter or digit) that does not
-end in `-` (no package in this host's archive lists does) or `.deb`, and a pin is a version (letters, digits,
-`. + ~ : -`, not starting with `-`). A trailing `+` is NOT refused: apt reads it as "install" only when no
+glob or `name:arch` never matches the probe's row. So an apt entry is a name by Debian policy (lower-case
+letters, digits, `+ . -`, two characters or more, starting with a letter or digit) that does not end in `-`
+(no package in this host's archive lists does) or `.deb`, and a pin is a version (letters, digits,
+`. + ~ : -`, not starting with `-`). An apk entry is read by what apk names hold, measured in alpine:3.20
+(2026-12-02): also upper case and `_`, one character or more (`R`, `libDebugUtils`, `apr-util-dbd_mysql`),
+and no other character; the trailing `-`, `.deb` and version rules are the same. A trailing `+` is NOT refused: apt reads it as "install" only when no
 package of that name exists, and real packages end in `+` (`g++`, `fact++`; measured 2026-12-02). A
 brew entry is a bare formula name, no tap prefix. Each refusal is a diagnosis.
 
@@ -33,7 +35,9 @@ THE HOST GATE (`ensure`). One route per platform: brew on macOS, apt on a Linux 
 `dpkg-query`; an apk host and everything else get NO_ROUTE naming what to run. Linuxbrew is never used for
 system packages (its libraries are outside the loader path). A probe decides what is missing, so a host that
 is already right runs nothing as root and prompts for no sudo. A probe that cannot answer is never "missing"
-(si#740): it is FAILED `could not ask <tool>: <why>`, and nothing is installed over it.
+(si#740): it is FAILED `could not ask <tool>: <why>`, and nothing is installed over it. Before apt installs, each
+missing name is looked up literally (`unknown_apt`): apt-get reads a name that is no package as a pattern, so
+a name the archive lacks is NO_ROUTE and nothing is installed.
 """
 from __future__ import annotations
 
@@ -57,8 +61,10 @@ MANAGERS = ("apt", "apk", "brew")
 #: The build argument per declared manager is this prefix and the manager's name upper-cased.
 ARG_PREFIX = "SYSTEM_PACKAGES_"
 
-#: A package name by Debian policy; apk names are read by the same rule.
+#: A package name by Debian policy.
 _PLAIN_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+#: An apk package name, as the names in alpine:3.20's index are (measured 2026-12-02).
+_APK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
 #: A package version: Debian's characters, which also cover apk's `2.37-r5`.
 _VERSION = re.compile(r"[A-Za-z0-9.+~:][A-Za-z0-9.+~:-]*")
 #: A Homebrew formula name, without a tap prefix.
@@ -128,7 +134,11 @@ def _package(manager: str, entry: object, source: str) -> Package:
                              f"'.', '_', '-', with no tap prefix ('/') - tap the formula outside the manifest and "
                              f"name it alone")
         return Package(name, version)
-    if not _PLAIN_NAME.fullmatch(name):
+    if manager == "apk" and not _APK_NAME.fullmatch(name):
+        raise ValueError(f"{where} is not an apk package name: letters, digits and '+', '.', '_', '-', starting "
+                         f"with a letter or digit, so no repository tag ('@'), path ('/') or glob - name the "
+                         f"package alone, pinned as name=version if it must be")
+    if manager == "apt" and not _PLAIN_NAME.fullmatch(name):
         raise ValueError(f"{where} is not a plain package name: two or more lower-case letters, digits and '+', "
                          f"'.', '-', starting with a letter or digit, so no architecture (':'), release ('/'), "
                          f"glob or path - name the package alone, pinned as name=version if it must be")
@@ -248,6 +258,65 @@ def _names(packages: tuple[Package, ...], sep: str = ", ") -> str:
     return sep.join(str(package) for package in packages)
 
 
+def unknown_apt(packages: tuple[Package, ...], runner: Callable[..., Result]) -> tuple[Package, ...]:
+    """The packages apt's archive has no package named exactly, in declared order; `NoAnswer` when a lookup
+    gives none (any rc but 0 counts: the lookup has no "not found" rc).
+
+    WHY. `apt-get install <name>` reads a name that is no package as a pattern: measured on Debian 13.8
+    (2026-12-02), `apt-get install -s -y -- c++` planned work on packages whose names merely contain `c`.
+    `apt-cache show` and `apt-cache policy` fall back the same way (`c++` answered `libc6`), so neither can
+    say "exactly this name". `apt-cache pkgnames -- <prefix>` lists the archive's names that START with the
+    prefix, literally (`lib.*` lists nothing, `c++` lists `c++-annotations-*`), rc 0 also for none, so the
+    name is a package exactly when one listed line equals it."""
+    unknown = []
+    for package in packages:
+        result = runner(["apt-cache", "pkgnames", "--", package.name], env={"LC_ALL": "C"},
+                        timeout=PROBE_TIMEOUT_S)
+        refused = _no_answer("apt-cache", result)
+        if refused is not None:
+            raise refused
+        if result.rc != 0:
+            lines = [line for line in result.err.splitlines() if line.strip()]
+            raise NoAnswer(f"apt-cache exited {result.rc}: {lines[-1] if lines else 'nothing on stderr'}")
+        if package.name not in result.out.splitlines():
+            unknown.append(package)
+    return tuple(unknown)
+
+
+def _act(argv: list[str], root: list[str] | None) -> Outcome | None:
+    """Run one install command (as `root` when given); FAILED naming the command without its sudo prefix."""
+    reason = hostinstall.act(root if root is not None else argv)
+    return Outcome(State.FAILED, f"`{' '.join(argv)}`: {reason}") if reason else None
+
+
+def _install_apt(missing: tuple[Package, ...], euid: int | None, have: Callable[[str], str | None],
+                 run: Callable[..., Result]) -> Outcome | None:
+    """`apt-get update`, then check each missing name is a package exactly, then `apt-get install`; the
+    outcome that stopped it, or None when every command ran. The lookup runs after the update, because a
+    host whose lists were never fetched knows no package at all."""
+    update = ["apt-get", "update"]
+    install = ["apt-get", "install", "-y", "--", *(str(p) for p in missing)]
+    update_root = hostinstall.privileged(update, euid=euid, have=have)
+    install_root = hostinstall.privileged(install, euid=euid, have=have)
+    if update_root is None or install_root is None:
+        return Outcome(State.NO_ROUTE, "installing needs root or sudo, and there is no sudo on PATH; as root, "
+                                       f"run: {' '.join(update)} && {' '.join(install)}")
+    stopped = _act(update, update_root)
+    if stopped is not None:
+        return stopped
+    try:
+        unknown = unknown_apt(missing, run)
+    except NoAnswer as why:
+        return Outcome(State.FAILED, f"could not ask apt-cache: {why}")
+    if unknown:
+        them = "it" if len(unknown) == 1 else "them"
+        return Outcome(State.NO_ROUTE, f"apt's archive has no package named exactly "
+                                       f"{', '.join(p.name for p in unknown)}; apt-get would read {them} as a "
+                                       f"pattern or a virtual package and install whatever that matches, so "
+                                       f"nothing was installed - correct the name in {SECTION}.apt")
+    return _act(install, install_root)
+
+
 def _unanswered(tool: str, why: NoAnswer, after: str) -> Outcome:
     """FAILED for a probe that gave no answer, in words that say whether it was asked at all."""
     if isinstance(why, Unlisted):
@@ -300,20 +369,14 @@ def ensure(declared: Mapping[str, tuple[Package, ...]], *, env: Mapping[str, str
     if not missing:
         return Outcome(State.PRESENT, f"{len(packages)} {manager} package{'' if len(packages) == 1 else 's'}")
     if manager == "apt":
-        commands = [["apt-get", "update"], ["apt-get", "install", "-y", "--", *(str(p) for p in missing)]]
-        if hostinstall.privileged(["true"], euid=euid, have=have) is None:
-            return Outcome(State.NO_ROUTE, "installing needs root or sudo, and there is no sudo on PATH; as root, "
-                                           f"run: {' && '.join(' '.join(argv) for argv in commands)}")
+        stopped = _install_apt(missing, euid, have, run)
+    elif euid == 0:
+        stopped = Outcome(State.NO_ROUTE, "Homebrew refuses to run as root; run support install as your own user "
+                                          f"(missing: {_names(missing)})")
     else:
-        if euid == 0:
-            return Outcome(State.NO_ROUTE, "Homebrew refuses to run as root; run support install as your own user "
-                                           f"(missing: {_names(missing)})")
-        commands = [["brew", "install", *(p.name for p in missing)]]
-    for argv in commands:
-        command = hostinstall.privileged(argv, euid=euid, have=have) if manager == "apt" else argv
-        reason = hostinstall.act(command or argv)
-        if reason:
-            return Outcome(State.FAILED, f"`{' '.join(argv)}`: {reason}")
+        stopped = _act(["brew", "install", *(p.name for p in missing)], None)
+    if stopped is not None:
+        return stopped
     try:
         still = probe(packages, run)
     except NoAnswer as why:
