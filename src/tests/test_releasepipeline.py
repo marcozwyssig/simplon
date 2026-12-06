@@ -919,3 +919,78 @@ def test_a_release_consumed_artifact_nothing_on_the_tag_produces_is_refused_nami
 
     # assert
     assert said in str(refused.value), str(refused.value)
+
+
+#: si#920: CLOSURE with the evidence fetched from a registry. `handoff.plan` exempts a `registry:` artifact that no
+#: job of the workflow produces, so the release consumes whatever the registry holds; nothing refuses.
+_FETCHED = CLOSURE.replace("app-checked: { kind: test-result, path: build/test/app.json }",
+                           "app-checked: { kind: test-result, path: build/test/app.json, registry: ghcr.io/acme }", 1)
+
+
+def _job_notes(product: str) -> dict[str, str]:
+    return {job.name: job.note for job in _workflows(product)["release"].jobs}
+
+
+@pytest.mark.parametrize("old, new, why", [
+    ('check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: true,',
+     'check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: false,',
+     "`unattended: false`"),
+    ("produces: { result: app-checked } }", 'produces: { result: app-checked }, ci: { skip: "a lab only" } }',
+     "`ci: { skip: }`: a lab only"),
+], ids=["producer-not-unattended", "producer-ci-skipped"])
+def test_a_fetched_artifact_nothing_on_the_tag_produces_is_named_on_the_release_job(old, new, why):
+    """si#920: the only producer of what `support ship` consumes is left off the tag, so no `artifacts` job is
+    derived at all - "nothing to build" and "cannot build" would look the same. The release job's note names
+    the artifact, the step that consumes it, the producer left out and why."""
+    # arrange
+    product = _FETCHED.replace(old, new, 1)
+    assert product != _FETCHED
+
+    # act
+    notes = _job_notes(product)
+
+    # assert
+    assert releasepipeline.ARTIFACTS_JOB not in notes
+    note = " ".join(notes[workflowgen.RELEASE_JOB].split())
+    assert "'app-checked'" in note and "'support ship'" in note and "'test bin'" in note, note
+    assert why in note, note
+    assert "`registry:`" in note, note
+
+
+def test_a_fetched_artifact_a_command_outside_ci_produces_is_named_on_the_artifacts_job():
+    """si#920: beside a release that does select producers, the one it cannot run is named on `artifacts`, the
+    job that would have built it, and the note lands in the rendered file."""
+    # arrange
+    from simplon.manifest import artifactsection
+    product = CLOSURE.replace(
+        "artifacts:\n", "artifacts:\n  app-base: { kind: file, path: build/base.bin, registry: ghcr.io/acme }\n", 1).replace(
+        "input: { evidence: { accepts: test-result } } }",
+        "input: { evidence: { accepts: test-result }, file: { accepts: file } } }", 1).replace(
+        "ship: { task: ship, consumes: { evidence: app-checked } }",
+        "ship: { task: ship, consumes: { evidence: app-checked, file: app-base } }\n"
+        "    base: { task: make, produces: { file: app-base } }", 1)
+    assert product.count("app-base") == 3
+    loaded = manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act
+    notes = _job_notes(product)
+    text = workflowgen.render(_workflows(product)["release"], manifest=loaded, product="app", source="app.yaml",
+                              artifacts=artifactsection.declared(yaml.safe_load(product)))
+
+    # assert
+    note = " ".join(notes[releasepipeline.ARTIFACTS_JOB].split())
+    assert "'app-base'" in note and "'support ship'" in note and "'support base'" in note, note
+    assert "'support' group" in note, note
+    assert "app-base" not in notes[workflowgen.RELEASE_JOB]
+    comments = " ".join(line.strip().lstrip("#").strip() for line in text.splitlines() if line.strip().startswith("#"))
+    assert "'app-base'" in comments, comments
+
+
+def test_a_release_whose_every_consumed_artifact_is_built_says_nothing_left_out():
+    """The note is absent, not empty prose, where nothing was left out."""
+    # act
+    notes = _job_notes(CLOSURE)
+
+    # assert
+    assert "left off the tag" not in notes[workflowgen.RELEASE_JOB]
+    assert "left off the tag" not in notes[releasepipeline.ARTIFACTS_JOB]
