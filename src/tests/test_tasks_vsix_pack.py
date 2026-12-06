@@ -65,6 +65,36 @@ artifacts:
     image: node:22.12.0@sha256:{_DIGEST}
     extension: src/ext
     readme: ../../LISTING.md
+  absolute:
+    kind: vsix
+    path: build/absolute.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    beside: [/etc/hostname]
+  upward:
+    kind: vsix
+    path: build/upward.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    beside: [../outside/SECRET]
+  linked:
+    kind: vsix
+    path: build/linked.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    beside: [SECRET]
+  linkeddir:
+    kind: vsix
+    path: build/linkeddir.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    beside: [vendor/SECRET]
+  mixed:
+    kind: vsix
+    path: build/mixed.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+    beside: [LICENSE, SECRET]
 """
 
 _PACKAGE = {"name": "firn", "publisher": "zwyssig", "version": "0.0.0-dev"}
@@ -285,3 +315,63 @@ def test_a_readme_that_climbs_out_of_the_extension_is_refused(lines, product, ca
     said = _said(capsys)
     assert "`readme:` of the vsix entry" in said and "the extension directory" in said
     assert lines == []
+
+
+# si#943: a `beside:` file is copied into the package `release:open-vsx` publishes, so one that names
+# anything outside the checkout would publish a host file. Each refusal below happens before docker runs
+# and before anything lands beside package.json.
+
+def _outside(product):
+    outside = product.parent / "outside"
+    outside.mkdir(exist_ok=True)
+    (outside / "SECRET").write_text("host secret", encoding="utf-8")
+    return outside
+
+
+@pytest.mark.parametrize("name, said_part", [("absolute", "must be relative"), ("upward", "'..'")])
+def test_a_beside_path_that_leaves_the_product_root_is_refused(lines, product, capsys, name, said_part):
+    _outside(product)
+    assert vsix.pack(name, tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "`beside:` of the vsix entry" in said and said_part in said
+    assert lines == []
+    assert sorted(p.name for p in (product / "src" / "ext").iterdir()) == ["package.json"]
+
+
+def test_a_beside_symlink_to_a_file_outside_the_checkout_is_refused(lines, product, capsys):
+    (product / "SECRET").symlink_to(_outside(product) / "SECRET")
+    assert vsix.pack("linked", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "SECRET" in said and "symlink" in said
+    assert lines == []
+    assert not (product / "src" / "ext" / "SECRET").exists()
+
+
+def test_a_beside_file_under_a_symlinked_directory_outside_the_checkout_is_refused(lines, product, capsys):
+    (product / "vendor").symlink_to(_outside(product), target_is_directory=True)
+    assert vsix.pack("linkeddir", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "vendor/SECRET" in said and "outside the product root" in said
+    assert lines == []
+    assert not (product / "src" / "ext" / "SECRET").exists()
+
+
+def test_a_symlink_beside_package_json_is_not_written_through(lines, product, capsys):
+    # The destination half: `copyfile` follows a symlink at its destination, so a link already standing
+    # where the copy goes would write the licence over whatever file it points at.
+    outside = _outside(product)
+    (product / "src" / "ext" / "LICENSE").symlink_to(outside / "SECRET")
+    (product / "src" / "ext" / "LISTING.md").write_text("# listing", encoding="utf-8")
+    assert vsix.pack("full", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "src/ext/LICENSE" in said and "symlink" in said
+    assert lines == []
+    assert (outside / "SECRET").read_text(encoding="utf-8") == "host secret"
+
+
+def test_a_refused_beside_entry_leaves_the_good_ones_uncopied(lines, product, capsys):
+    (product / "SECRET").symlink_to(_outside(product) / "SECRET")
+    assert vsix.pack("mixed", tag="v0.21.0") == 1
+    assert "SECRET" in _said(capsys)
+    assert lines == []
+    assert sorted(p.name for p in (product / "src" / "ext").iterdir()) == ["package.json"]
