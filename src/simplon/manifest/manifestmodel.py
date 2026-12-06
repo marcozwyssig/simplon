@@ -76,8 +76,8 @@ from simplon.model.task import mangle
 KERNEL_SECTIONS: tuple[str, ...] = (
     "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", "deploy", "doctoolchain_version",
     "env_var", "generate", "generated", "gh", "instance", "lab_egress", "layout", "merge", "nexus", "node",
-    "output", "releases", "runner", "sources", "suites", "support", "tasks", "taxonomy", "toolchains", "tracker",
-    "website", "workflows",
+    "output", "releases", "runner", "sources", "suites", "support", "system_packages", "tasks", "taxonomy",
+    "toolchains", "tracker", "website", "workflows",
 )
 
 #: Sections the bridge models as structure rather than as an opaque KernelSection.

@@ -27,9 +27,10 @@ letters, digits, `+ . -`, two characters or more, starting with a letter or digi
 (no package in this host's archive lists does) or `.deb`, and a pin is a version (letters, digits,
 `. + ~ : -`, not starting with `-`). An apk entry is read by what apk names hold, measured in alpine:3.20
 (2026-12-02): also upper case and `_`, one character or more (`R`, `libDebugUtils`, `apr-util-dbd_mysql`),
-and no other character; the trailing `-`, `.deb` and version rules are the same. A trailing `+` is NOT refused: apt reads it as "install" only when no
-package of that name exists, and real packages end in `+` (`g++`, `fact++`; measured 2026-12-02). A
-brew entry is a bare formula name, no tap prefix. Each refusal is a diagnosis.
+and no other character; the trailing `-`, `.deb` and version rules are the same. A trailing `+` is NOT
+refused: apt reads it as "install" only when no package of that name exists, and real packages end in `+`
+(`g++`, `fact++`; measured 2026-12-02). A brew entry is a bare formula name, no tap prefix. Each refusal is
+a diagnosis.
 
 THE HOST GATE (`ensure`). One route per platform: brew on macOS, apt on a Linux with `apt-get` and
 `dpkg-query`; an apk host and everything else get NO_ROUTE naming what to run. Linuxbrew is never used for
@@ -43,8 +44,8 @@ from __future__ import annotations
 
 import os
 import platform
-import shutil
 import re
+import shutil
 from dataclasses import dataclass
 from typing import Callable, Mapping
 

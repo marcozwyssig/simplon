@@ -81,7 +81,7 @@ from simplon.manifest import sources as sourcesdecl
 from simplon.manifest import merge as mergedecl
 from simplon.model import carrierspec
 from simplon.manifest import context, deployment, environments, launcherenv, layout, outputs
-from simplon.adapters import gh, labegress, labinstance, nexusproxy, nodetool, tracker
+from simplon.adapters import gh, labegress, labinstance, nexusproxy, nodetool, systempackages, tracker
 from simplon.tasks import (artifact, asset, buildfiles, cipipeline, claudeplugins, docs, env, generated,
                            releasenotes,
                            site, testrun)
@@ -171,7 +171,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.claudemd": ("claude", "toolchains"),   # si#525: through claudeplugins.effective
     # si#526: which host gates (brew, gh) support install asks; si#630: the gh extensions, through
     # `gh.declared_extensions`
-    "tasks.hosttools": ("toolchains", "gh", "node"),  # node: si#921, through nodetool.declared_version
+    # node: si#921, through nodetool.declared_version; system_packages: si#935, through systempackages.declared
+    "tasks.hosttools": ("toolchains", "gh", "node", "system_packages"),
     # si#900: hands the document to `firnrelease.pinned_tag` (through `_pinned`), which reads the firn image tag
     # off the command areas, the loader's keys like `cli.__init__`'s; `toolchains:` comes from hosttools
     "tasks.firneditor": (),
@@ -218,6 +219,11 @@ SILENT_ON_ABSENCE = {
           "2026-11-11). WHAT THAT COSTS: `hg:` is silent too, and the extensions are not installed - "
           "which the first `gh <extension>` the product runs then says. A key mistyped INSIDE a correctly "
           "spelled section is refused, and so is the section without the `gh` toolchain (si#630).",
+    "system_packages": "an absent `system_packages:` section is the NORMAL case (spec 4.1, si#935): a product "
+                       "that needs no system package declares none, and `support install` and `build:image` say "
+                       "nothing. WHAT THAT COSTS: `system_packaegs:` is silent too, and nothing is installed or "
+                       "passed. A Dockerfile using the documented `:?` guard then fails at its install line. A "
+                       "key mistyped INSIDE a correctly spelled section is refused.",
     "sources": "an absent `sources:` list is the NORMAL case (si#873): a product with no submodule to check "
                "out declares none, and `support sources` says so in one line and succeeds. WHAT THAT COSTS: "
                "`source:` is silent too, and the submodule is not checked out - which the first step that "
@@ -280,6 +286,8 @@ DRIVERS: dict[str, tuple[dict, object]] = {
     # naming the section - loud on absence, unlike `gh:`, because the kernel pins no Node of its own.
     "node": ({"toolchains": ["node"], "node": {"version": "26.13.0"}},
              lambda: nodetool.declared_version(context.current().manifest_data(), ("node",), "sample.yaml")),
+    "system_packages": ({"system_packages": {"apt": ["libpango-1.0-0"]}},
+                        lambda: systempackages.declared(context.current().manifest_data(), "sample.yaml")),
     "sources": ({"sources": [{"submodule": "lib/platform"}]},
                 lambda: sourcesdecl.declared(context.current().manifest_data())),
     "merge": ({"merge": "auto"}, lambda: mergedecl.declared(context.current().manifest_data())),

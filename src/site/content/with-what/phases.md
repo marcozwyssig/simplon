@@ -724,6 +724,17 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   - **failed:** the plugin is named.
 - **Exit codes:** the launcher never fails a command over a plugin; `support install` is rc 1 on a
   failure.
+- **`system packages`** (si#935): the run-time system packages the manifest's `system_packages:` declares,
+  right after brew and before oras, so a Mac's brew route has its Homebrew. Not a toolchain: the section alone
+  turns it on, and an absent one says nothing. The route is the platform's: brew on macOS (never as root),
+  apt on a Linux with `apt-get` and `dpkg-query`; Linuxbrew is never used. An Alpine host is told the
+  `apk add` line to run, any other host that there is no way to install them here. A probe (`dpkg-query`,
+  `brew list --versions`) decides what is missing, so a host that already has every package says present
+  and runs nothing through sudo. A missing apt package is installed with `apt-get update` and
+  `apt-get install -y`, through sudo unless already root, and only for names the archive has exactly;
+  with neither root nor sudo the line names the command to run as root. A probe that could not be asked
+  is "could not ask", red, and installs nothing over it. A broken section fails the command naming it,
+  and every other gate still runs.
 - **`uv` and `node`** (si#921): the programs `deploy:dev-servers` starts a Python and a JavaScript server
   with, put into the product's own `build/tools/bin` after gh and before the plugins. uv at the version the
   kernel pins, from its GitHub release; Node at the version the manifest's `node: { version: }` declares
@@ -756,7 +767,7 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   The release is read once per run; without a token, without access, or without the asset, the gate
   says which.
 - **The container route provisions nothing** (si#710). Inside the kernel container `support install`
-  skips brew, gh, the gh extensions, uv, Node, the plugins and the firn editor gates, each with one line saying to
+  skips brew, the system packages, gh, the gh extensions, uv, Node, the plugins and the firn editor gates, each with one line saying to
   run it on the venv route, and the skip is rc 0. Before si#710 the gates saw the image's own gh and
   installed into the throwaway container. In CI the firn editor gates are skipped the same way, and a
   `--firn-runtime` given there, or without `firn` declared, is said to be ignored and is not stored.

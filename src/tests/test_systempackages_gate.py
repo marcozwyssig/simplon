@@ -406,6 +406,24 @@ def test_as_root_nothing_goes_through_sudo(dpkg, act_installing):
     assert out.state is State.INSTALLED
 
 
+def test_a_pinned_missing_package_is_looked_up_by_its_bare_name(monkeypatch):
+    """The archive lists names, never `name=version`: a pin looked up as written would be "no such package"
+    on every host. The archive is given explicitly, so the fake does not echo whatever it is asked."""
+    # Arrange
+    dpkg = Dpkg(archive={"libpango-1.0-0", "libpango-1.0-doc"})
+    fake = Act(into=dpkg)
+    monkeypatch.setattr(hostinstall, "act", fake)
+    pinned = {"apt": (Package("libpango-1.0-0", "1.56.3-1"),)}
+
+    # Act
+    out = systempackages.ensure(pinned, runner=dpkg, **DEBIAN)
+
+    # Assert
+    assert [argv for argv, _ in dpkg.lookups] == [["apt-cache", "pkgnames", "--", "libpango-1.0-0"]]
+    assert fake.calls[-1] == ["sudo", "apt-get", "install", "-y", "--", "libpango-1.0-0=1.56.3-1"]
+    assert out == Outcome(State.INSTALLED, "apt: libpango-1.0-0=1.56.3-1")
+
+
 def test_a_failed_update_is_failed_and_installs_nothing(dpkg, monkeypatch):
     # Arrange
     fake = Act(fail={"sudo apt-get update": "sudo exited 1"}, into=dpkg)
