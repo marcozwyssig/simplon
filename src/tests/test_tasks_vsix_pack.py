@@ -95,6 +95,12 @@ artifacts:
     image: node:22.12.0@sha256:{_DIGEST}
     extension: src/ext
     beside: [LICENSE, SECRET]
+  linkedext:
+    kind: vsix
+    path: build/linkedext.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/linked
+    beside: [LICENSE]
 """
 
 _PACKAGE = {"name": "firn", "publisher": "zwyssig", "version": "0.0.0-dev"}
@@ -375,3 +381,16 @@ def test_a_refused_beside_entry_leaves_the_good_ones_uncopied(lines, product, ca
     assert "SECRET" in _said(capsys)
     assert lines == []
     assert sorted(p.name for p in (product / "src" / "ext").iterdir()) == ["package.json"]
+
+
+def test_a_beside_copy_into_an_extension_directory_outside_the_checkout_is_refused(lines, product, capsys):
+    # The write side one level up: `extension:` itself is a symlinked directory, so the final component
+    # of the copy's destination is a plain name and the copy would land outside the product root.
+    outside = _outside(product)
+    (outside / "package.json").write_text(json.dumps(_PACKAGE), encoding="utf-8")
+    (product / "src" / "linked").symlink_to(outside, target_is_directory=True)
+    assert vsix.pack("linkedext", tag="v0.21.0") == 1
+    said = _said(capsys)
+    assert "src/linked" in said and "outside the product root" in said
+    assert lines == []
+    assert not (outside / "LICENSE").exists()

@@ -289,11 +289,16 @@ def _beside(root: Path, source: Path, spec: artifactschema.VsixEntry) -> None:
     WHAT IS COPIED IS PUBLISHED (si#943): `release:open-vsx` uploads the package, so a `beside:` file that is
     anything but a regular file inside the checkout would put a host file on a public marketplace. The path is
     relative without `..`, the file itself is no symlink, and it resolves under the root, so a symlinked
-    directory on the way cannot lead out either. The destination is held too: `copyfile` writes through a
-    symlink standing where the copy goes, onto whatever file it names.
+    directory on the way cannot lead out either. The destination is held too: the extension directory must
+    resolve under the root, and `copyfile` writes through a symlink standing where the copy goes, onto
+    whatever file it names.
     """
     inside = root.resolve()
     copies: list[tuple[Path, Path]] = []  # every entry is held before the first one is copied
+    if spec.beside and not source.resolve().is_relative_to(inside):
+        raise ValueError(f"{source.relative_to(root).as_posix()} resolves to {source.resolve()}, outside the "
+                         f"product root, and the `beside:` files would be copied there: name the extension "
+                         f"directory in this checkout")
     for relative in spec.beside or []:
         where = validate_relative_dir(relative, "`beside:` of the vsix entry",
                                       "name a file under the product root", inside="the product root")
