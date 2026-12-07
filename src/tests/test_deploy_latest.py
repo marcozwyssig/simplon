@@ -46,8 +46,9 @@ def test_the_registrys_latest_wins_over_a_newer_release_tag(monkeypatch):
 
 def test_without_a_latest_tag_the_highest_release_version_is_taken_not_the_last_listed(monkeypatch):
     # arrange: firn's shape (a bare sha first), with the highest version NOT last in the list, a
-    # double-digit minor that a string comparison would get wrong, and a bare `1.2.3` beside the `v` ones
-    _listing(monkeypatch, ["5476a88", "v0.10.0", "v0.9.0", "0.2.0", "sha-7c27e79", "v0.1.0-rc1"])
+    # double-digit minor that a string comparison would get wrong, a bare `1.2.3` beside the `v` ones, and an
+    # rc tag that would be highest if pre-releases counted
+    _listing(monkeypatch, ["5476a88", "v0.10.0", "v0.9.0", "0.2.0", "sha-7c27e79", "v1.0.0-rc1"])
     # act / assert
     assert deploy._newest(_SOURCE) == "v0.10.0"
 
@@ -80,3 +81,14 @@ def test_an_empty_package_is_refused_the_same_way_and_says_it_lists_nothing(monk
         deploy._newest(_SOURCE)
     # assert
     assert "no `latest` tag" in str(refusal.value) and "lists no tags at all" in str(refusal.value)
+
+
+def test_a_registry_that_cannot_be_asked_is_a_failure_not_a_refusal_that_nothing_exists(monkeypatch):
+    # arrange: `oras repo tags` fails (measured 2026-12-07: anonymous access to a ghcr package exits 1,
+    # "denied: requested access to the resource is denied"), which `tags` raises as a PackageError
+    def tags(registry: str, repository: str) -> list[str]:
+        raise deploy.githubpackages.PackageError("could not list tags of demo-app: denied")
+    monkeypatch.setattr(deploy.githubpackages, "tags", tags)
+    # act / assert: "could not ask" must not become "refused: none exist", nor a pick
+    with pytest.raises(deploy.githubpackages.PackageError):
+        deploy._newest(_SOURCE)
