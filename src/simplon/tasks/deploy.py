@@ -135,7 +135,9 @@ def up(version: str = "") -> int:
         log.ok(f"{resolved.tag} is installed in {target}")
         return 0
     env = _environment()
-    log.info(f"deploying {resolved.tag} to {env.name} ({env.backend})")
+    # si#879: `local` resolves to no tag, so the line names the selector instead of printing nothing
+    what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
+    log.info(f"deploying {what} to {env.name} ({env.backend})")
     return backend.resolve(env, drivable_backends()).deploy(env, resolved)
 
 
