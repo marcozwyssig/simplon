@@ -693,6 +693,10 @@ test_image typeOf simplon.pipeline.CatalogueTask {
     key = "env"
     help = "the container's environment, a mapping of names to values; a name with no value (`NAME: ~`) is forwarded from the caller"
   }
+  params p_caches typeOf simplon.pipeline.TaskParam {
+    key = "caches"
+    help = "caches outlasting the tree, as `toolchain:run` takes them: a list of `{ dir: <name>, path: <path in the container> }` (a directory made as the caller) or `{ volume: <name>, path: ... }`"
+  }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.image
     param = "name"

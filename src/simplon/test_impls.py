@@ -97,8 +97,14 @@ def aim_with_a_flag(dry_run: bool = False):
 
 
 def aim_with_a_required_flag(dry_run: bool):
-    """A body whose bool parameter has no default (si#789 review): the refusal says so instead of printing
-    `inspect.Parameter.empty`."""
+    """A body whose bool parameter has no default: the CLI reads it as a POSITIONAL, not a flag (si#681), so a
+    workflow step's `false` is said as `-- false`."""
+    return 0
+
+
+def aim_with_a_flag_on_by_default(dry_run: bool = True):
+    """A body whose bool flag defaults to true (si#681): left out of `params:`, Typer derives `--no-dry-run` for it,
+    so a workflow step's `false` is said with that."""
     return 0
 
 

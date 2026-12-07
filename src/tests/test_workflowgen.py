@@ -2329,13 +2329,37 @@ def test_false_for_a_flag_that_defaults_to_true_is_refused_rather_than_dropped()
     assert workflowgen._parameters(placed, "test", "image", {"user": "true"}, where="x") == " --user"
 
 
-def test_false_for_a_flag_without_a_default_is_refused_saying_it_has_none():
-    # arrange
-    loaded = manifest_mod.load(_FLAG.replace("aim_with_a_flag", "aim_with_a_required_flag"), catalogue=catalogue_mod.load())
+@pytest.mark.parametrize("impl, value, rendered", [
+    ("aim_with_a_flag_on_by_default", "false", "test aim --no-dry-run"),
+    ("aim_with_a_flag_on_by_default", "true", "test aim --dry-run"),
+    ("aim_with_a_required_flag", "false", "test aim -- false"),
+    ("aim_with_a_required_flag", "true", "test aim -- true"),
+])
+def test_a_bool_parameter_says_false_the_way_the_cli_reads_it(impl, value, rendered):
+    """si#681: `false` is refused only where the command line cannot say it. A bool flag `params:` does not
+    describe keeps the `--no-<name>` Typer derives for it, so `false` against a true default renders that; a bool
+    the body takes WITHOUT a default is a positional, not a flag, so `false` is its value. Both used to be refused
+    with a message claiming the opposite. Checked by feeding the line to the command the CLI itself binds."""
+    import shlex
 
-    # act / assert
-    with pytest.raises(ValueError, match="reads `dry_run` as a flag that has no default and has no `--no-dry-run`"):
-        workflowgen._parameters(loaded, "test", "aim", {"dry_run": "false"}, where="argv")
+    import typer
+    from typer.main import get_command
+
+    from simplon import cli
+
+    # arrange
+    loaded = manifest_mod.load(_FLAG.replace("aim_with_a_flag", impl), catalogue=catalogue_mod.load())
+    spec = loaded.commands["test"]["aim"]
+    app = typer.Typer(add_completion=False)
+    app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
+
+    # act
+    line = workflowgen._parameters(loaded, "test", "aim", {"dry_run": value}, where="argv")
+    ctx = get_command(app).make_context("leaf", shlex.split(line))
+
+    # assert
+    assert f"test aim{line}" == rendered
+    assert ctx.params["dry_run"] is (value == "true")
 
 
 def test_simplons_own_release_tag_step_renders_the_tag_as_the_positional_the_cli_reads(kernel_manifest):
