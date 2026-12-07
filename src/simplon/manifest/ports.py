@@ -446,9 +446,11 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
     (with-what/kinds.md); simplon's own case is `build image`'s OCI archive beside the image it tests. On any other
     port, product tasks included, rule 6 is as strict as without the widening.
 
-    And one extension (si#938): a command under `ci: release:` whose task has an evidence port (an input port
-    accepting `test-result`) binds a test result to it, even when it consumes nothing else - its body refuses
-    with nothing bound, so the manifest hears it at load."""
+    And one extension (si#938): a command under `ci: release:` whose task's evidence port declares
+    `compares_evidence` (`artifactschema.COMPARES_EVIDENCE`: the body holds what it publishes against what the
+    evidence ran, `results.untested`) binds a test result to it, even when it consumes nothing else - that body
+    refuses with nothing bound, so the manifest hears it at load. A task whose body compares nothing (a product
+    task, or `release:artifact`) is not reached: nothing at run time would hold the result against its bytes."""
     together: dict[str, set[str]] = {}
     for members in manifest.commands.values():
         for spec in members.values():
@@ -483,13 +485,18 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
                         f"{', '.join(missing)} about it - bind every one to its `evidence` port, so no "
                         f"release goes past a test that ran")
             # si#938 (Marco, 2026-12-07): the rule above starts from what the command consumes, so a release
-            # task with an evidence port and no `consumes:` at all loaded, and reached its body with nothing
-            # bound - which refuses at run time (`results.untested`). Said here, where the manifest can still
-            # be fixed before a release day. An EXPRESSION rule; over every reachable manifest it refused none.
+            # task with an evidence port and nothing bound at all loaded, and reached its body with nothing
+            # bound. Where that body compares the evidence (`compares_evidence`), it refuses at run time
+            # (`results.untested`); said here instead, where the manifest can still be fixed before a release
+            # day. Narrowed to those ports (Marco, 2026-12-07): on any other one no body reads the bytes, so
+            # the rule would demand evidence nobody compares. An EXPRESSION rule; over every reachable manifest
+            # it refused none.
+            task = getattr(spec, "task", "")
             ports = [port.name for port in getattr(spec, "ports", ()) or ()
-                     if port.direction == "input" and port.accepts == "test-result"]
+                     if port.direction == "input" and port.accepts == "test-result"
+                     and (task, port.name) in artifactschema.COMPARES_EVIDENCE]
             if ports and not evidence:
                 raise ValueError(
-                    f"command '{where}' runs `{getattr(spec, 'task', '')}`, which publishes only what a test ran, "
+                    f"command '{where}' runs `{task}`, which publishes only what a test ran, "
                     f"and binds no test result to its `{ports[0]}` port - bind the result of the test that ran "
                     f"what it publishes with `consumes: {{ {ports[0]}: <result> }}`")

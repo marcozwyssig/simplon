@@ -243,10 +243,12 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   port the rule is as strict as without the widening. With no such test the load refuses: "... and no
   test produces a result about it - add a command under `ci: test:` ...". With one left unbound it refuses:
   "... so no release goes past a test that ran". The four kinds a release produces about itself
-  (`test-result`, `release-notes`, `tag`, `release`) need no evidence. A release command whose task has an
-  evidence port binds a test result to it even when it consumes nothing else (si#938): the load refuses
-  "... which publishes only what a test ran, and binds no test result to its ...", naming the port. At run time every release body applies one rule to
-  what it publishes: no evidence bound refuses, a reference no run names refuses, and so does ANY run that
+  (`test-result`, `release-notes`, `tag`, `release`) need no evidence. A release command whose task's body
+  compares the evidence with what it publishes (the evidence ports that declare `compares_evidence`, listed
+  on [the kinds page](../../with-what/kinds/)) binds a test result to its evidence port even when it binds
+  nothing else (si#938): the load refuses
+  "... which publishes only what a test ran, and binds no test result to its ...", naming the port. At run
+  time each of those bodies applies one rule to what it publishes: no evidence bound refuses, a reference no run names refuses, and so does ANY run that
   names the reference with other bytes, even beside a run with the current ones.
 - **Rule 8.** Only an aggregate under `ci: release:` names an output, and it names exactly one, a
   `kind: release` artifact. The load refuses "... only an aggregate under `ci: release:` does" and "... a

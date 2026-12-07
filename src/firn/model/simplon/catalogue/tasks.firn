@@ -949,6 +949,7 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 
@@ -1564,6 +1565,7 @@ release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 release_image typeOf simplon.pipeline.CatalogueTask {
@@ -1611,6 +1613,7 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 // The release NOTES (si#344 C.3, spec decision 16), generated from the merges since the previous tag and
@@ -1757,6 +1760,7 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
   output release_assets typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_assets
