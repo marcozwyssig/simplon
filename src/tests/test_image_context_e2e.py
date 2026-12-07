@@ -38,6 +38,7 @@ artifacts:
 suites:
   gates:
     - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
+    - { name: integration, command: it-tests, results_from: 'tests/run*1' }
 """
 
 #: Large enough that streaming it would be seen, small enough for a unit of the suite.
@@ -54,6 +55,11 @@ def _tree(base: Path) -> Path:
     with open(tree / "tests" / "allure-results" / "large.bin", "wb") as large:
         large.write(os.urandom(LARGE))
     (tree / "tests" / "allure-results" / "keep.json").write_text("{}\n", encoding="utf-8")
+    # a declared path with a glob character in it: written as a pattern, it would also drop its neighbour
+    (tree / "tests" / "run*1").mkdir()
+    (tree / "tests" / "run*1" / "out.json").write_text("{}\n", encoding="utf-8")
+    (tree / "tests" / "run-1").mkdir()
+    (tree / "tests" / "run-1" / "fixture.json").write_text("{}\n", encoding="utf-8")
     (tree / ".dockerignore").write_text("secret.txt\n!tests/allure-results/keep.json\n", encoding="utf-8")
     return tree
 
@@ -91,3 +97,5 @@ def test_measured_a_declared_test_output_never_reaches_the_image_and_the_product
     assert "/ctx/tests/allure-results/large.bin" not in files
     assert "/ctx/secret.txt" not in files
     assert "/ctx/tests/allure-results/keep.json" in files
+    assert "/ctx/tests/run*1/out.json" not in files
+    assert "/ctx/tests/run-1/fixture.json" in files

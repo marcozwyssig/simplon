@@ -3757,6 +3757,20 @@ def test_the_exclusions_are_rebased_onto_the_context_and_what_lies_outside_it_is
     assert _rules(_staged_ignore(_product, "worker", "worker.Dockerfile")) == ["coverage"]
 
 
+def test_a_declared_path_is_escaped_so_dockerignore_reads_it_as_one_literal_path(tmp_path):
+    """`.dockerignore` lines are patterns: unescaped, `tests/st*r` also drops `tests/stXr`, `a[1]` drops `a1`
+    and not itself, and a leading `!` or `#` turns the line into a re-include or a comment. A backslash makes
+    each character literal (measured against BuildKit, docker 29.10.1)."""
+    # arrange
+    declared = ["st*r", "q?x", "a[1]", "#hash", "!bang", "back\\slash", "tests/!mid#dle"]
+
+    # act
+    lines = image.ignore_lines(tmp_path, [tmp_path / path for path in declared])
+
+    # assert
+    assert lines == ["st\\*r", "q\\?x", "a\\[1\\]", "\\#hash", "\\!bang", "back\\\\slash", "tests/\\!mid\\#dle"]
+
+
 def test_the_contexts_own_dockerignore_follows_verbatim_so_a_reinclude_still_holds(cli, _no_provenance, _product):
     # arrange
     (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")

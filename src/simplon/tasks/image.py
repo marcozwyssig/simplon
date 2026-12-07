@@ -631,14 +631,23 @@ def derived_exclusions(root: Path) -> list[Path]:
     return list(dict.fromkeys([*(root / path for path in tests), *(output / kind for kind in UNBUILT_KINDS)]))
 
 
+#: The characters a `.dockerignore` line reads as pattern syntax rather than as part of a path: glob
+#: (`* ? [ ]`), the escape itself, and a leading `!` (re-include) or `#` (comment).
+_IGNORE_SYNTAX = re.compile(r"([\\*?\[\]!#])")
+
+
 def ignore_lines(context_dir: Path, excluded: Iterable[Path]) -> list[str]:
     """`excluded` as `.dockerignore` lines relative to `context_dir`. Pure. A path outside the context, or
-    the context itself, says nothing about what is sent and is dropped."""
+    the context itself, says nothing about what is sent and is dropped.
+
+    Each line is escaped, because a declared path is a path and the file reads patterns: unescaped,
+    `tests/st*r` also dropped `tests/stXr`, `a[1]` dropped `a1` and not itself, and `!x` / `#x` became a
+    re-include and a comment (measured, BuildKit with docker 29.10.1; a backslash made each literal)."""
     lines = []
     for path in excluded:
         relative = os.path.relpath(os.path.normpath(path), os.path.normpath(context_dir))
         if relative != os.curdir and relative != os.pardir and not relative.startswith(os.pardir + os.sep):
-            lines.append(Path(relative).as_posix())
+            lines.append(_IGNORE_SYNTAX.sub(r"\\\1", Path(relative).as_posix()))
     return lines
 
 
