@@ -1,6 +1,6 @@
 """`deploy:dev-servers` (si#921): a product's dev servers, parsed, supervised as one group, and the task body.
 
-`parse_servers` is PURE, like `toolchain`'s `_mounts` and `_caches`: it reads a value and either returns the
+`parse_servers` is PURE, like `toolchain`'s `_mounts` and `declared_caches`: it reads a value and either returns the
 servers or raises `ValueError` naming the server and the key. The body turns the error into the refusal.
 The parser starts no process.
 
