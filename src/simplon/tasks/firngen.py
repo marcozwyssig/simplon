@@ -187,6 +187,12 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
         for b in report.get("breaks") or []:
             print(f"firn: {b.get('file')}:{b.get('line')}:{b.get('column')}: '{b.get('text')}' names what a removed "
                   "decorator held, and resolves nowhere now", file=sys.stderr)
+        if not changed and result.rc != 0:
+            # "nothing to decorate" is a green word: a run firn ended red does not earn it, whatever it reported.
+            log.error(f"{where}: firn reported no change and exited {result.rc}, so this is not 'nothing to "
+                      "decorate'")
+            name_rc(result.rc, who=where)
+            return result.rc
         if not changed:
             print(f"{where}: nothing to decorate - every decorator is in step (firn said {result.rc})")
         else:

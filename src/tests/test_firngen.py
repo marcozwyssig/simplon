@@ -741,6 +741,25 @@ def test_nothing_to_decorate_is_rc_0_and_says_so(ran, tmp_path, capsys):
     assert "nothing to decorate" in out
 
 
+@pytest.mark.parametrize("rc,check", [(1, True), (3, False), (70, False)])
+def test_an_empty_change_list_under_a_red_rc_is_never_nothing_to_decorate(ran, tmp_path, capsys, rc, check):
+    """The recurring defect from the other side: "nothing to decorate" is a green word, so a run firn ended
+    red does not earn it, whatever its report says. firn's rc still comes back unchanged."""
+    # arrange
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=rc, out=NOTHING)
+
+    # act
+    got_rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src", check=check)
+
+    # assert
+    got = capsys.readouterr()
+    assert got_rc == rc
+    assert "nothing to decorate" not in got.out
+    assert f"exited {rc}" in got.err
+
+
 def test_a_decorating_run_is_rc_0_and_lists_what_it_changed(ran, tmp_path, capsys):
     _, answer = ran
     _binary(tmp_path)
