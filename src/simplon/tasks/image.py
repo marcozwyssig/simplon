@@ -46,6 +46,17 @@ kernel placeholder would replace a real statement with an invented one.
 A Dockerfile that declares neither ARG ignores both, at no cost: measured, `docker build --build-arg
 VERSION=1.2.3 --build-arg REVISION=abc` against a Dockerfile with no `ARG` lines exits 0.
 
+THE THIRD DERIVED SET: `SYSTEM_PACKAGES_<MANAGER>` (si#935). The product's `system_packages:` section
+becomes one build argument per declared manager (`SYSTEM_PACKAGES_APT`, `_APK`, `_BREW`), its entries
+joined by single spaces, passed on every build exactly as VERSION and REVISION are and through the same
+derivation (`derived_arguments`); a `build_args:` entry of the same name wins, and a manager the section
+does not declare gets no argument at all. The same silence is a hazard here, not a convenience: measured
+(Debian 13, docker 29.10.1, 2026-12-02), an argument the Dockerfile does not declare arrives empty, rc 0,
+with no warning, and `apt-get install -y` with no package exits 0 - so a Dockerfile that forgot its `ARG`
+line would build green without the packages. That is why the documented line carries the guard
+`${SYSTEM_PACKAGES_APT:?declared in system_packages.apt}`; the guard is the Dockerfile's, and the kernel
+never looks inside a Dockerfile.
+
 THE PUSH IS READ BACK, WHICH IS THE WHOLE POINT (#31 acceptance 3). This project has twice shipped a step
 that reported rc 0 and left nothing behind: `allure.render_report` did it for two releases, and hugo
 still exits 0 on an empty content tree - `tasks/site.py` wipes its destination and looks for a home page
@@ -106,6 +117,7 @@ import shlex
 import shutil
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -113,7 +125,7 @@ from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
-from simplon.adapters import docker, githubpackages, hostpath
+from simplon.adapters import docker, githubpackages, hostpath, systempackages
 from simplon.kernel import limits, log
 from simplon.tasks import gitops
 from simplon.adapters.labhost import BINFMT_IMAGE
@@ -160,6 +172,10 @@ class Image:
     #: passed as `--build-context <name>=<the directory>` - biz-cockpit hands its frontend the backend's
     #: published contract this way.
     directories: tuple[tuple[str, str], ...] = ()
+    #: si#935. The `SYSTEM_PACKAGES_<MANAGER>` build arguments the product's `system_packages:` section
+    #: derives, one per declared manager. Set by `declared` alone: an image read as a context of another
+    #: carries none of its own, and its bake target gets them from the top image's `derived_arguments`.
+    system_packages: dict[str, str] = field(default_factory=dict)
 
 
 def _image_names(section: Mapping) -> list[str]:
@@ -318,7 +334,8 @@ def declared(data: Mapping[str, object], name: str, source: str = "manifest",
     if name not in section:
         raise ValueError(f"{source}: no image '{name}' in the '{SECTION}:' section; declared are: "
                          f"{', '.join(_image_names(section)) or '(none)'}")
-    return declared_image(section, name, source, (), coordinate)
+    packages = systempackages.build_arguments(systempackages.declared(data, source))
+    return dataclasses.replace(declared_image(section, name, source, (), coordinate), system_packages=packages)
 
 
 def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, ...],
@@ -574,16 +591,24 @@ def provenance(root: Path) -> dict[str, str]:
     return {VERSION_ARG: described.out.strip(), REVISION_ARG: revision.out.strip()}
 
 
+def derived_arguments(cfg: Image, root: Path) -> dict[str, str]:
+    """The build arguments the kernel derives: VERSION and REVISION (`provenance`) and the
+    `SYSTEM_PACKAGES_<MANAGER>` the product's `system_packages:` declares (si#935). The one derivation:
+    every build, bake and release in this module starts from it, so no path builds an image without the
+    list."""
+    return {**provenance(root), **cfg.system_packages}
+
+
 def build_arguments(cfg: Image, root: Path) -> dict[str, str]:
-    """Every `--build-arg` the build passes: the derived provenance first, the product's declared ones
-    over it.
+    """Every `--build-arg` the build passes: the derived ones (`derived_arguments`) first, the product's
+    declared ones over it.
 
     That precedence is the decision, not an accident of dict ordering: a `build_args:` entry naming
     VERSION is a product saying where its version really comes from, and the kernel's derivation is a
     default for the products that have not said. Silently winning over a manifest would make the manifest
     a suggestion.
     """
-    return {**provenance(root), **cfg.build_args}
+    return {**derived_arguments(cfg, root), **cfg.build_args}
 
 
 def reference(cfg: Image, tag: str) -> str:
@@ -1067,7 +1092,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     # The same derivation the build used, so the two commands name one reference without the number being
     # typed twice - and a checkout that has moved since the build says so, by naming a tag that is not on
     # this machine, rather than by publishing the wrong one.
-    derived = provenance(root)
+    derived = derived_arguments(cfg, root)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
 
@@ -1892,7 +1917,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
         log.error(f"`archive` was bound, but image '{name}' declares no `platforms:` - a single-platform build "
                   f"makes no index to archive, so there is nothing to push from one")
         return 1
-    derived = provenance(root)
+    derived = derived_arguments(cfg, root)
     ref = reference(cfg, resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, "")))
     tar, record = directory / ARCHIVE.format(name=name), directory / DIGESTS.format(name=name)
     held = _held_record(record, tar, cfg.platforms)
@@ -1953,7 +1978,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     """`build` for an image with `platforms:` - see the block above for the shape and why. `platform`
     narrows it to one declared platform; `archive` is where an un-narrowed build writes the OCI archive."""
     chosen = (platform,) if platform else cfg.platforms
-    derived = provenance(root)
+    derived = derived_arguments(cfg, root)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     ready, unrunnable = prepare_builder(chosen)

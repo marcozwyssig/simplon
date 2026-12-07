@@ -182,7 +182,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.fetchfile": ("artifacts",),   # a `kind: file` entry (si#343)
     "tasks.docs": ("doctoolchain_version",),
     "tasks.env": ("cd", "env_var"),
-    "tasks.image": ("artifacts",),  # its `kind: image` entries (si#344 B2)
+    # its `kind: image` entries (si#344 B2); system_packages: si#935, through systempackages.declared in `declared`
+    "tasks.image": ("artifacts", "system_packages"),
     "tasks.nuget": ("artifacts",),   # likewise
     "tasks.vsix": ("artifacts",),    # likewise (si#549)
     "tasks.maven": ("artifacts",),   # likewise, a fourth time (si#329)

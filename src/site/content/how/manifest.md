@@ -715,6 +715,29 @@ A shallow CI clone has no tags, so `git describe` falls back to the short commit
 release tag in the label, check out with `fetch-depth: 0`.
 {{< /callout >}}
 
+**`SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK` and `SYSTEM_PACKAGES_BREW` are derived from
+`system_packages:`** the same way: one argument per manager the section declares, its entries joined by
+single spaces (a pinned entry as `name=version`), passed on every build. A `build_args:` entry of the same
+name wins. A manager the section does not declare gets no argument at all, not an empty one. The
+Dockerfile carries the line, not the list, and guards it:
+
+```dockerfile
+FROM python:3.12-slim-bookworm AS runtime
+ARG SYSTEM_PACKAGES_APT
+RUN apt-get update && apt-get install --no-install-recommends -y ${SYSTEM_PACKAGES_APT:?declared in system_packages.apt} \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+The guard is not decoration. Measured, a build argument the Dockerfile does not declare with `ARG`
+arrives empty, with no warning, and `apt-get install -y` with no package exits 0: without the `:?` a
+forgotten `ARG` line, a build that passed no argument and a manifest with no `apt:` list each build a
+green image without the packages. With it, each is a red build at the line that needs the list. The
+kernel never looks inside your Dockerfile; the guard is yours.
+
+Only `build:image` passes these arguments. A builder of the same Dockerfile outside it - a compose
+`build:`, your own `docker build` - gets none and stops at the guard until it passes
+`--build-arg SYSTEM_PACKAGES_APT=...` itself or uses the image `build:image` built.
+
 `release:image` asks the **registry** whether the tag arrived before it reports success. A push whose
 result nobody reads is the same defect as a report nobody reads, and this project has shipped that twice.
 The question goes through `oras` - the tool the kernel provisions anyway - and not through a docker

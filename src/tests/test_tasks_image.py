@@ -12,6 +12,7 @@ asserted RED, not merely described.
 AAA throughout; nothing here builds, pushes or logs in for real - except `provenance`, which is measured
 against a real temporary git checkout, because a derivation nobody ran against git is a guess.
 """
+import ast
 import os
 import json
 import re
@@ -474,6 +475,133 @@ def test_a_declared_build_argument_wins_over_the_derived_one(monkeypatch):
 
     # assert
     assert args == {"VERSION": "9.9.9", "REVISION": "abc"}
+
+
+# --- system_packages: the kernel's third derived pair (si#935) ---------------------------------------
+
+_PACKAGES = {"apt": ["libpango-1.0-0", "fonts-liberation"], "brew": ["pango"]}
+
+
+def test_declared_system_packages_become_one_build_argument_per_manager():
+    # arrange
+    data = {**_images(app=_body()), "system_packages": _PACKAGES}
+
+    # act
+    cfg = image.declared(data, "app")
+
+    # assert
+    assert cfg.system_packages == {"SYSTEM_PACKAGES_APT": "libpango-1.0-0 fonts-liberation",
+                                   "SYSTEM_PACKAGES_BREW": "pango"}
+
+
+def test_a_manager_not_declared_gets_no_build_argument(_no_provenance):
+    # arrange: an empty list declares nothing, and nothing declared is no argument at all - absent, not
+    # empty (spec 4.3)
+    cfg = image.declared({**_images(app=_body()), "system_packages": {"apt": ["libpango-1.0-0"], "apk": []}},
+                         "app")
+
+    # act
+    args = image.build_arguments(cfg, Path("/nowhere"))
+
+    # assert
+    assert args == {"SYSTEM_PACKAGES_APT": "libpango-1.0-0"}
+
+
+def test_a_declared_build_arg_of_the_same_name_wins(_no_provenance):
+    # arrange: the precedence VERSION has - a product that states the argument itself means it
+    data = {**_images(app=_body(build_args={"SYSTEM_PACKAGES_APT": "fonts-liberation"})),
+            "system_packages": _PACKAGES}
+    cfg = image.declared(data, "app")
+
+    # act
+    args = image.build_arguments(cfg, Path("/nowhere"))
+
+    # assert
+    assert args["SYSTEM_PACKAGES_APT"] == "fonts-liberation"
+    assert args["SYSTEM_PACKAGES_BREW"] == "pango"
+
+
+def test_the_build_line_passes_the_system_packages(cli, _no_provenance, _product):
+    # arrange
+    (_product / "demo.yaml").write_text(_MANIFEST + "system_packages:\n  apt: [libpango-1.0-0, fonts-liberation]\n",
+                                        encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert: one argv element, so the shell never splits the list into two arguments
+    assert rc == 0
+    argv = cli.argv_starting("docker", "build")[0]
+    assert argv[argv.index("SYSTEM_PACKAGES_APT=libpango-1.0-0 fonts-liberation") - 1] == "--build-arg"
+
+
+def test_the_bake_file_carries_the_system_packages(tmp_path, monkeypatch):
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1"})
+    data = {**_images(app=_body(platforms=["linux/amd64", "linux/arm64"], contexts=["base"]),
+                      base=_body(repository="demo-base")),
+            "system_packages": {"apt": ["libpango-1.0-0"]}}
+    cfg = image.declared(data, "app")
+
+    # act
+    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", image.derived_arguments(cfg, tmp_path),
+                                 tmp_path, archive=tmp_path / "out")
+
+    # assert: every target, the context it is built FROM included, is handed the list
+    assert {name: target["args"].get("SYSTEM_PACKAGES_APT") for name, target in bake["target"].items()} == \
+        {name: "libpango-1.0-0" for name in bake["target"]}
+
+
+def test_no_section_derives_exactly_what_it_derived_before(monkeypatch):
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1", "REVISION": "abc"})
+    cfg = image.declared(_images(app=_body()), "app")
+
+    # act
+    derived = image.derived_arguments(cfg, Path("/nowhere"))
+
+    # assert
+    assert derived == {"VERSION": "v1", "REVISION": "abc"}
+
+
+def test_a_context_image_carries_no_system_packages_of_its_own():
+    # arrange: the list is the product's, handed to every target from the top image's derivation
+    data = {**_images(app=_body(contexts=["base"]), base=_body(repository="demo-base")),
+            "system_packages": {"apt": ["libpango-1.0-0"]}}
+
+    # act
+    cfg = image.declared(data, "app")
+
+    # assert
+    assert cfg.system_packages == {"SYSTEM_PACKAGES_APT": "libpango-1.0-0"}
+    assert dict(cfg.contexts)["base"].system_packages == {}
+
+
+def test_a_broken_system_packages_section_refuses_the_image_naming_it():
+    # arrange
+    data = {**_images(app=_body()), "system_packages": "libpango"}
+
+    # act / assert
+    with pytest.raises(ValueError, match="'system_packages:'"):
+        image.declared(data, "app")
+
+
+def test_every_derivation_in_image_goes_through_derived_arguments():
+    # arrange: a `provenance(root)` called anywhere else would build an image without the list
+    tree = ast.parse(Path(image.__file__).read_text(encoding="utf-8"))
+    outside = []
+
+    # act
+    def visit(node, function=""):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == "provenance" \
+                    and function != "derived_arguments":
+                outside.append((function, child.lineno))
+            visit(child, child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function)
+    visit(tree)
+
+    # assert
+    assert outside == []
 
 
 # --- build --------------------------------------------------------------------------------------------
