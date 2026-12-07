@@ -10,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -75,12 +76,27 @@ def test_env_pass_through_matches_toolchain_run() -> None:
     ({"b": {"argv": ["x"], "env": {"T": "1", "pass": ["T"]}}}, "b: `env`"),
     ({"b": {"argv": ["x"], "env": {"pass": ["not a name"]}}}, "b: `env`"),
     ({"a": {"argv": ["x"], "port": 1}, "b": {"argv": ["y"], "port": 1}}, "port 1"),
+    # si#934: `ready:` is `{ http: <url> }` and nothing else.
+    ({"b": {"argv": ["x"], "ready": "http://localhost:8000/health"}}, "b: `ready`"),
+    ({"b": {"argv": ["x"], "ready": {"tcp": 8000}}}, "b: `ready`"),
+    ({"b": {"argv": ["x"], "ready": {"http": 8000}}}, "b: `ready`"),
+    ({"b": {"argv": ["x"], "ready": {"http": "localhost:8000/health"}}}, "b: `ready`"),
+    ({"b": {"argv": ["x"], "ready": {"http": "file:///etc/hosts"}}}, "b: `ready`"),
+    ({"b": {"argv": ["x"], "ready": {"http": "http://h/x", "within_s": 5}}}, "b: `ready`"),
+    ({"b": {"argv": ["x"], "ready": {}}}, "b: `ready`"),
 ])
 def test_a_malformed_block_names_server_and_key(raw: object, fragment: str) -> None:
     with pytest.raises(ValueError) as caught:
         devservers.parse_servers(raw, WHERE)
     assert str(caught.value).startswith(WHERE)
     assert fragment in str(caught.value)
+
+
+def test_ready_is_read_and_absent_is_none() -> None:
+    a, b = devservers.parse_servers({"a": {"argv": ["x"], "ready": {"http": "http://localhost:8000/health"}},
+                                     "b": {"argv": ["y"]}}, WHERE)
+    assert a.ready == "http://localhost:8000/health"
+    assert b.ready is None
 
 
 def test_empty_words_after_argv0_are_allowed_and_prepare_may_be_empty() -> None:
@@ -845,3 +861,173 @@ def test_a_manifest_path_cannot_drop_the_provisioned_tools(tmp_path: Path,
                     passed=(), prepare=())
     run_group([server], tmp_path, prefix, grace_s=0.5)
     assert f"[t] from-prefix {prefix}:{own}:/usr/bin:/bin\n" in capfd.readouterr().out
+
+
+# --- readiness (si#934): `ready: { http: <url> }`, once after start, within the kernel's default budget ------
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _http_server(name: str, directory: Path, port: int, ready: str | None) -> Server:
+    """A real HTTP server, `python -m http.server`, serving `directory`."""
+    return Server(name=name, argv=(sys.executable, "-m", "http.server", "--bind", "127.0.0.1",
+                                   "--directory", str(directory), str(port)),
+                  cwd=".", port=port, env={}, passed=(), prepare=(), ready=ready)
+
+
+def test_the_kernel_default_budget_is_named() -> None:
+    # biz-cockpit's first start measured ~38 s (PR #929): the default leaves it room.
+    assert devservers.READY_WITHIN_S == 60.0
+
+
+def test_a_server_whose_readiness_url_fails_ends_the_group_rc_1(tmp_path: Path,
+                                                                capfd: pytest.CaptureFixture[str]) -> None:
+    # The defect's shape: the process is alive and listening, and the readiness path does not answer 200
+    # (here 404 from a real http.server; biz-cockpit's was a 500 behind a live reloader).
+    served = tmp_path / "served"
+    served.mkdir()
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}/health"
+    pid = tmp_path / "other.pid"
+    start = time.monotonic()
+    ending = run_group([
+        _http_server("backend", served, port, url),
+        _py("other", f"import os, time; open({str(pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"),
+    ], tmp_path, tmp_path / "bin", grace_s=1.0, ready_within_s=2.0)
+    assert time.monotonic() - start < 15
+    assert ending.server == "backend" and ending.rc == 1
+    assert ending.why.startswith(f"backend did not become ready within 2 s at {url}; the last probe said ")
+    assert "404" in ending.why
+    assert _gone(int(pid.read_text()))
+    captured = capfd.readouterr()
+    err = captured.err
+    assert captured.out.count("other: no readiness check") == 1
+    last = err.strip().splitlines()[-1]
+    assert "backend did not become ready within 2 s" in last
+    assert "so backend and other were ended (rc 1)" in last
+    with socket.socket() as again:  # the not-ready server was stopped: nothing listens (TIME_WAIT allowed)
+        again.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        again.bind(("127.0.0.1", port))
+
+
+def test_a_ready_server_is_said_and_the_group_runs_on(tmp_path: Path,
+                                                      capfd: pytest.CaptureFixture[str]) -> None:
+    served = tmp_path / "served"
+    served.mkdir()
+    (served / "health").write_text("ok")
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}/health"
+    ending = run_group([
+        _http_server("backend", served, port, url),
+        _py("frontend", f"""
+            import sys, time, urllib.request
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                try:
+                    urllib.request.urlopen({url!r}, timeout=1); break
+                except OSError: time.sleep(0.05)
+            time.sleep(1.5)
+            sys.exit(3)
+        """),
+    ], tmp_path, tmp_path / "bin", grace_s=1.0, ready_within_s=10.0)
+    assert ending == Ending("frontend", 3, "frontend exited with rc 3")
+    out = capfd.readouterr().out
+    assert f"backend: ready at {url}" in out
+    assert out.count("frontend: no readiness check") == 1
+
+
+def test_a_server_that_dies_while_awaited_ends_the_run_at_once(tmp_path: Path,
+                                                               capfd: pytest.CaptureFixture[str]) -> None:
+    # The wait is not a blind minute: a server that ends during it ends the run as it would have anyway,
+    # and its output is pumped meanwhile.
+    port = _free_port()
+    dying = _py("backend", "import time, sys; print('dying', flush=True); time.sleep(0.5); sys.exit(5)")
+    start = time.monotonic()
+    ending = run_group([replace(dying, ready=f"http://127.0.0.1:{port}/health")],
+                       tmp_path, tmp_path / "bin", grace_s=0.5, ready_within_s=30.0)
+    assert time.monotonic() - start < 10
+    assert ending == Ending("backend", 5, "backend exited with rc 5")
+    assert "[backend] dying\n" in capfd.readouterr().out
+
+
+_READY_DRIVER = """
+import socket, sys
+from pathlib import Path
+from simplon.tasks.devservers import Server, run_group
+tmp = Path(sys.argv[1])
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+code = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)"
+server = Server(name="a", argv=(sys.executable, "-c", code, str(tmp / "a.pid")), cwd=".", port=None, env={},
+                passed=(), prepare=(), ready=f"http://127.0.0.1:{port}/health")
+ending = run_group([server], tmp, tmp / "bin", grace_s=1.0, ready_within_s=60.0)
+print("ENDING", ending.server, ending.rc, ending.why, flush=True)
+sys.exit(ending.rc)
+"""
+
+
+def test_ctrl_c_during_the_readiness_wait_is_130(tmp_path: Path) -> None:
+    driver = tmp_path / "driver.py"
+    driver.write_text(_READY_DRIVER)
+    src = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": f"{src}{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
+    proc = subprocess.Popen([sys.executable, str(driver), str(tmp_path)], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        pid = int(_wait_for(tmp_path / "a.pid"))
+        time.sleep(0.3)  # inside the readiness wait: the URL never answers and the budget is a minute
+        start = time.monotonic()
+        proc.send_signal(signal.SIGINT)
+        out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert time.monotonic() - start < 8
+    assert proc.returncode == 130, (out, err)
+    assert "ENDING None 130 Ctrl-C" in out
+    assert _gone(pid)
+
+
+def test_readiness_uses_the_shared_prober_with_the_kernel_default(tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch,
+                                                                  capfd: pytest.CaptureFixture[str]) -> None:
+    # A fake for the one seam: the body hands `kernel.waits.await_http` the kernel's budget, and its last
+    # probe result is what the run names.
+    ctx = _product(tmp_path, monkeypatch)
+    _no_ports_freed(monkeypatch)
+    calls: list[tuple[str, float]] = []
+
+    def await_http(url: str, *, budget_s: float, **_kw: object) -> tuple[bool, str]:
+        calls.append((url, budget_s))
+        return False, "HTTP 500"
+
+    monkeypatch.setattr(devservers.waits, "await_http", await_http)
+    rc = devservers.dev_servers(ctx, {
+        "backend": {"argv": _code("import time; time.sleep(30)"),
+                    "ready": {"http": "http://localhost:8000/health"}},
+        "frontend": {"argv": _code("import time; time.sleep(30)")},
+    })
+    assert rc == 1
+    assert [url for url, _ in calls] == ["http://localhost:8000/health"]
+    assert devservers.READY_WITHIN_S - 5 < calls[0][1] <= devservers.READY_WITHIN_S
+    captured = capfd.readouterr()
+    err = captured.err
+    assert captured.out.count("frontend: no readiness check") == 1
+    last = err.strip().splitlines()[-1]
+    assert ("dev servers stopped: backend did not become ready within 60 s at http://localhost:8000/health; "
+            "the last probe said HTTP 500, so backend and frontend were ended (rc 1)") in last
+
+
+def test_a_prepare_is_not_asked_for_readiness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                              capfd: pytest.CaptureFixture[str]) -> None:
+    ctx = _product(tmp_path, monkeypatch)
+    _no_ports_freed(monkeypatch)
+    rc = devservers.dev_servers(ctx, {"web": {"argv": _code("raise SystemExit(4)"), "prepare": _code("pass")}})
+    assert rc == 4
+    out = capfd.readouterr().out
+    assert "web prepare: no readiness check" not in out
+    assert out.count("web: no readiness check") == 1
