@@ -2477,14 +2477,18 @@ def _all_refusals() -> tuple[tuple[str, str, str], ...]:
 #     helper the body (or such a helper) passes a handed-in value to BY NAME - followed transitively. A call
 #     into ANOTHER module is not followed (`docker`, `toolchain` and the adapters rule on their own arguments
 #     for every caller), and a local computed from a parameter is not followed either: measured, following
-#     locals took the set from 49 sites to 229, nearly all of them run-time verdicts on a tool's answer;
+#     locals took the set from 49 sites to 229 (measured before the condition test below existed), nearly all
+#     of them run-time verdicts on a tool's answer;
 #   - a refusal (any of `_own_raises`' three shapes) is class B when the test of an `if` around it names a
 #     handed-in value, and the walk from the two seams does not reach it. A refusal inside a reader the walk
-#     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`).
-#
-# What it over-reaches, said: an `if` comparing a tool's answer WITH a parameter (`result.rc != rc`, the
-# expected exit code of `test:image`) names a parameter too, so such a run-time verdict is listed here. That
-# errs toward listing - the set is the excluded population, and listing too much hides nothing.
+#     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`);
+#   - the NEAREST enclosing condition decides (an `except` around the refusal makes it a run-time one), and
+#     that test must read NOTHING BUT handed-in values (`_reads_only_handed`): every name in it is a handed-in
+#     value, a module-level constant or a builtin; every call a pure builtin, a pure `str`/mapping method or
+#     one into `_KERNEL_TABLES`; and nothing is taken off a host module (`os`, `shutil`, ...). An `if` comparing a tool's answer WITH a parameter
+#     (`result.rc != rc`), asking the environment (`os.environ`, `shutil.which`) or the disk (`path.is_file()`)
+#     is a run-time verdict, not a `with:` value's: it is in neither half - it was never in the population,
+#     and it is not class B either, so the printed count is the with:-decided set and nothing else.
 
 
 @functools.lru_cache(maxsize=None)
@@ -2521,6 +2525,75 @@ def _refusal_statements(function: ast.AST) -> list[tuple[ast.AST, str]]:
     return out
 
 
+#: Calls a condition may make and still be decided on its inputs alone: no tool, no environment, no disk.
+_PURE_BUILTINS = frozenset({"isinstance", "len", "str", "int", "float", "bool", "type", "sorted", "set", "list",
+                            "tuple", "dict", "any", "all", "min", "max", "repr", "frozenset"})
+_PURE_METHODS = frozenset({"startswith", "endswith", "strip", "lstrip", "rstrip", "lower", "upper", "split",
+                           "partition", "rpartition", "isdigit", "isdecimal", "isalnum", "isidentifier", "get",
+                           "keys", "values", "items", "count", "fullmatch", "match", "removeprefix",
+                           "removesuffix"})
+
+#: Kernel modules a with:-decided condition may consult: tables of the kernel's own, no host behind them.
+#: Every other simplon module counts as the host (`kernel.secrets` reads the environment, adapters run tools),
+#: so a module missing here errs toward NOT listing a site as class B, never toward listing a run-time one.
+_KERNEL_TABLES = frozenset({"tasks.profiles"})
+
+
+def _module_level_names(module: _Module) -> set[str]:
+    names = set(module.funcs) | set(module.classes) | set(module.imports)
+    for node in module.tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names |= {t.id for t in targets if isinstance(t, ast.Name)}
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names |= {(alias.asname or alias.name).split(".")[0] for alias in node.names}
+    return names
+
+
+def _host_modules(module: _Module) -> set[str]:
+    """The names `module` binds to a module that is not simplon's (`os`, `shutil`, `subprocess`, ...), `re` and
+    friends excepted: asking one of them is asking the host."""
+    pure = {"re", "string", "posixpath", "typing", "collections", "dataclasses"}
+    out: set[str] = set()
+    for node in module.tree.body:
+        if isinstance(node, ast.Import):
+            out |= {(alias.asname or alias.name).split(".")[0] for alias in node.names
+                    if not alias.name.startswith("simplon") and alias.name.split(".")[0] not in pure}
+    return out
+
+
+def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> bool:
+    """Is `test` decided on handed-in values alone - no local computed at run time, no tool's answer, no
+    environment, no disk? The second half of class B (comment above).
+
+    Allowed: a handed-in value, a name a comprehension in the test binds, a module-level name, a builtin; a
+    call to a pure builtin, to a pure `str`/mapping method, or into one of `_KERNEL_TABLES`
+    (`profiles.known_toolchains()` is the kernel's data; `secrets.read` is the environment). Refused: any other local, any other call (a
+    `Path.is_file()`, a module-local helper), and anything taken off a host module (`os.environ`)."""
+    bound_here = {n.id for comp in ast.walk(test) if isinstance(comp, ast.comprehension)
+                  for n in ast.walk(comp.target) if isinstance(n, ast.Name)}
+    allowed = tainted | bound_here | _module_level_names(module) | set(dir(builtins))
+    host = _host_modules(module) - tainted
+
+    def kernel_data(node: ast.AST) -> bool:
+        return (isinstance(node, ast.Name) and node.id not in tainted
+                and module.imports.get(node.id) in _KERNEL_TABLES)
+
+    for node in ast.walk(test):
+        if isinstance(node, ast.Name) and node.id not in allowed:
+            return False
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in host:
+            return False
+        if isinstance(node, ast.Call):
+            called = node.func
+            if isinstance(called, ast.Name) and called.id not in _PURE_BUILTINS:
+                return False
+            if (isinstance(called, ast.Attribute) and called.attr not in _PURE_METHODS
+                    and not kernel_data(called.value)):
+                return False
+    return True
+
+
 @functools.lru_cache(maxsize=None)
 def _decided_on_a_with_value() -> tuple[tuple[str, str, str], ...]:
     """Class B, computed: the refusals in the task bodies and their module-local helpers that are decided on a
@@ -2540,11 +2613,16 @@ def _decided_on_a_with_value() -> tuple[tuple[str, str, str], ...]:
             tainted = set(params if handed is None else handed)
             parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
             for statement, message in _refusal_statements(function):
+                # The NEAREST condition decides: an `if` on a handed-in value around a check of the disk
+                # (`if binary:` ... `if not on_host.is_file():`) is a run-time verdict, and so is an `except`.
                 at = parents.get(id(statement))
                 while at is not None and at is not function:
-                    if isinstance(at, (ast.If, ast.While)) and _names_in(at.test) & tainted:
+                    if isinstance(at, ast.ExceptHandler):
+                        break
+                    if isinstance(at, (ast.If, ast.While)):
                         site = (dotted.rsplit(".", 1)[-1], function.name, message)
-                        if site not in population:
+                        if (_names_in(at.test) & tainted and site not in population
+                                and _reads_only_handed(at.test, tainted, module)):
                             found.add(site)
                         break
                     at = parents.get(id(at))
@@ -3521,11 +3599,16 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
     population BY RULE (module docstring), and the excluded set is computed and printed rather than typed.
 
     Red when it computes nothing (`_decided_on_a_with_value` raises), and red if an excluded site is also
-    counted - one site cannot be both outside the population by rule and inside it by the walk.
+    counted - one site cannot be both outside the population by rule and inside it by the walk. Red too when
+    the set names more than it says: a run-time verdict whose `if` merely mentions a parameter (a container's
+    exit code against the expected `rc`, a token read from the environment, a file looked for on disk) is
+    not decided on a `with:` value, and a printed count that included it would be a number about the wrong
+    set (si#928 review).
     """
     # act
     excluded = _decided_on_a_with_value()
-    print(f"\nclass B, decided on a with:/param value and excluded by rule: {len(excluded)} site(s)")
+    print(f"\nclass B, refusals whose nearest condition reads only with:/param values, excluded by rule: "
+          f"{len(excluded)} site(s)")
     for module, function, message in excluded:
         print(f"  {module}.{function}: {message[:100]}")
 
@@ -3533,6 +3616,17 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
     assert not set(excluded) & set(_all_refusals())
     body_modules = {dotted.rsplit(".", 1)[-1] for dotted, _ in _task_bodies()}
     assert {module for module, _, _ in excluded} <= body_modules
+
+    # assert: a with:-decided site is in, and the run-time verdicts beside it are not
+    by_function = {(module, function) for module, function, _ in excluded}
+    assert ("imagefile", "extract") in by_function            # `inside:` not absolute
+    for run_time in [("image", "_run_once"),                   # `result.rc != rc`
+                     ("imagefile", "_run_file"),               # the same, for a copied file
+                     ("firngen", "_run"),                      # `if binary:` around `on_host.is_file()`
+                     ("ciprivileges", "grant")]:               # a user looked up on the host
+        assert run_time not in by_function, run_time
+    assert not [m for module, function, m in excluded if (module, function) == ("vsix", "publish")
+                and "TOKEN_VAR" in m], "an unset token is the environment's, not a with: value's"
 
 
 def test_refusals_decided_on_disk_are_outside_the_population():
