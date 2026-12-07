@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Iterable, Mapping, NamedTuple
+from typing import Iterable, Mapping, NamedTuple, TypeVar
 
 from simplon.model import carrierspec
+
+_B = TypeVar("_B")
 
 
 #: What a `repository:` block accepts, and - as in `carrierspec` - everything else is REFUSED rather than
@@ -506,6 +508,19 @@ def parse_data(data: Mapping[str, object],
 LOCAL = "local"
 
 
+def resolve_backend(env: Environment, backends: Mapping[str, _B]) -> _B:
+    """The implementation registered for ``env``'s backend tag, or a `ValueError` naming the tag and the
+    known ones. The body of `simplon.adapters.backend.resolve`, kept here, one layer down and generic over
+    the instance type, so `Provider.is_local` can resolve without the manifest layer importing adapters."""
+    try:
+        return backends[env.backend]
+    except KeyError:
+        known = ", ".join(sorted(backends)) or "(none registered)"
+        raise ValueError(
+            f"environment '{env.name}': no backend registered for '{env.backend}' (known: {known})"
+        ) from None
+
+
 class Provider:
     """The stateful half of the environments seam, built from a product's three values instead of copied.
 
@@ -524,10 +539,18 @@ class Provider:
     product swaps `environments` for `environments.Provider(...)` and nothing downstream notices.
     """
 
-    def __init__(self, env_var: str, *, shim: str, valid_backends: Iterable[str] = (LOCAL,),
-                 local: str = LOCAL, fallback: str = "dev") -> None:
+    def __init__(self, env_var: str, *, shim: str, valid_backends: "Iterable[str] | None" = None,
+                 local: str = LOCAL, fallback: str = "dev",
+                 backends: "Mapping[str, object] | None" = None) -> None:
+        """``backends`` is the product's registry (tag -> `simplon.adapters.backend.Backend` instance), for a
+        product that has one (netctl#735). Given, its keys ARE the valid backends unless ``valid_backends``
+        says otherwise - a new backend is one registry entry, not a second list to keep in step - and
+        `is_local` asks which instance an environment resolves to instead of comparing tags."""
         self.ENV_VAR = env_var
         self.LOCAL = local
+        self._backends = dict(backends) if backends is not None else None
+        if valid_backends is None:
+            valid_backends = tuple(self._backends) if self._backends is not None else (LOCAL,)
         self._valid = tuple(valid_backends)
         self._shim = shim
         self._fallback = fallback
@@ -572,10 +595,20 @@ class Provider:
         return self.registry().environments[self.default()]
 
     def is_local(self, name: str | None = None) -> bool:
-        env = self.get(name) if name else self.current()
-        return env is not None and env.backend == self.LOCAL
+        """Whether environment ``name`` (the active one when omitted) is realised by the local backend.
 
-    def require_backend(self, backend: str = "") -> None:
+        With a backend registry the answer is which INSTANCE the environment resolves to, through
+        `resolve_backend` (what `simplon.adapters.backend.resolve` runs) - so a backend the matrix allows
+        but nobody implements is refused there rather than answered "not local", which would send a caller
+        down a remote path that does not exist. Without one (the kernel's own callers have none) the backend tag decides."""
+        env = self.get(name) if name else self.current()
+        if env is None:
+            return False
+        if self._backends is None:
+            return env.backend == self.LOCAL
+        return resolve_backend(env, self._backends) is self._backends.get(self.LOCAL)
+
+    def require_backend(self, backend: str = "", name: str | None = None) -> None:
         """Gate a deployment command on the active environment's backend, so a target whose backend the
         product has not implemented dies clean instead of mis-running the local path.
 
@@ -584,11 +617,23 @@ class Provider:
         environment, then briefly asked a drivability question instead, and the measurement ended both:
         five of eight products have only their OWN commands in an env-first group, so a gate there ruled
         on bodies the kernel does not dispatch. What the kernel dispatches, it checks in `tasks.deploy`.
+
+        ``name`` selects the environment explicitly, the shape `is_local` has: a product's own CLI gate
+        runs BEFORE `cli.main` publishes ENV_VAR (netctl#1912), so it knows the target from argv and must
+        not write the variable early to ask about it. Omitted, the active environment applies. A name the
+        matrix does not carry dies naming the known ones: passing it would report "nothing to check" as
+        "checked and fine".
         """
         from simplon.kernel import log  # local: keeps this module importable by anything, log imports nothing
 
         wanted = backend or self.LOCAL
-        env = self.current()
+        if name:
+            registry = self.registry()
+            if name not in registry.environments:
+                log.die(f"environment '{name}' is not in the matrix (known: {', '.join(registry.environments)})")
+            env = registry.environments[name]
+        else:
+            env = self.current()
         if env.backend != wanted:
             log.die(f"environment '{env.name}' needs backend '{wanted}', has '{env.backend}'")
 
