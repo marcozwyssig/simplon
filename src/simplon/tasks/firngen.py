@@ -36,25 +36,28 @@ from simplon.tasks import toolchain
 #: firn's diagnostics that leave a file behind with rc 0 (docs/04 §2.5; still rc 0 in v0.5.0).
 #: W301 (and the `kept` list below) stays for a product that pins firn older than v0.3.0 (si#645, Marco
 #: 2026-11-13). From v0.3.0 on firn reports a renamed task's old file itself as W305 and exits 4 (measured on
-#: v0.3.0..v0.11.0). Retire W301 here once no reachable manifest pins firn older than v0.3.0.
+#: v0.3.0..v0.11.0 and v0.21.0). Retire W301 here once no reachable manifest pins firn older than v0.3.0.
 REFUSED = ("W300", "W301")
 #: The kernel's own verdict for them: firn's OUTPUT_NOT_CURRENT, which is what they are in substance.
 KEPT_RC = 4
 
-#: firn's exit codes, as `ExitCode.java` names them in firn v0.6.0 (7 is new there, firn#1196, ADR 0105).
-#: firn's `--help` lists none (measured on v0.2.0), so the table cannot be read from the image; a firn
-#: release that adds a code is named "unknown" here until the table follows.
+#: firn's exit codes, as `ExitCode.java` names them in firn v0.21.0 (read for si#926; 7 is new in v0.6.0,
+#: firn#1196, ADR 0105; 8 in v0.17.0, firn#1413). firn's `--help` lists none (measured on v0.2.0), so the
+#: table cannot be read from the image; a firn release that adds a code is named "unknown" here until the
+#: table follows.
 FIRN_CODES: dict[int, str] = {
     0: "OK",
     1: "MODEL_ERROR - the model or a template is wrong; firn's diagnostics above say where",
     2: "USAGE - firn did not understand the command line",
-    3: "IO - firn could not read or write a file (no firn.toml where it started?)",
+    3: ("IO - firn could not read or write a file (no firn.toml where it started?), or, firn v0.20.0 on, the "
+        "project calls Java functions and its firn.toml names no `[java] registry` (E118 above)"),
     4: "OUTPUT_NOT_CURRENT - firn kept a file it would have rewritten or deleted (W303/W304/W305/E316); see above",
     5: "RESOURCE_EXHAUSTED - firn ran out of a resource (memory, stack)",
     6: "DUPLICATE_REGISTRY_KEY - a product binary refused two functions under one key",
     7: ("BINARY_BOOTSTRAP - the model's only errors are E181 in the project's own files: its templates call "
         "Java functions only the product's own firn holds; build it with build:model-binary, `bootstrap: true` "
         "for the first build, and run this with `binary:`"),
+    8: "PROJECT_FAILED - `firn projects run`: a project of the product failed or was skipped; its report says which",
     70: "INTERNAL - firn's own fault; report it to firn",
 }
 #: docker's own codes for a container that never ran the command.
@@ -77,7 +80,7 @@ def name_rc(rc: int, *, who: str, meanings: dict[int, str] | None = None) -> Non
     elif rc in DOCKER_CODES:
         log.error(f"{who}: rc {rc} is docker's, not firn's: {DOCKER_CODES[rc]}")
     else:
-        log.error(f"{who}: rc {rc} is unknown - not one of firn's codes (v0.6.0) nor docker's")
+        log.error(f"{who}: rc {rc} is unknown - not one of firn's codes (v0.21.0) nor docker's")
 
 
 _WORKDIR = "/workspace"

@@ -256,7 +256,7 @@ ci:
         task: build:model
         help: "Generate the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page from simplon's firn model."
         with:
-          image: ghcr.io/marcozwyssig/firn:v0.11.0
+          image: ghcr.io/marcozwyssig/firn:v0.21.0
           cwd: src
           network: none
         # No `ci: { skip: }`: this leaf is the `by:` of `generated:` entries, and the derived CI leaves such a
@@ -436,7 +436,7 @@ ci:
       model:
         task: test:model
         with:
-          image: ghcr.io/marcozwyssig/firn:v0.11.0
+          image: ghcr.io/marcozwyssig/firn:v0.21.0
           network: none
           cwd: src
       # si#522: the manifest exported fresh and validated against the M2 the kernel ships, in a firn project
@@ -445,7 +445,7 @@ ci:
       manifest-model:
         task: "test:manifest-model"
         with:
-          image: ghcr.io/marcozwyssig/firn:v0.11.0
+          image: ghcr.io/marcozwyssig/firn:v0.21.0
   release:
     commands:
       # The release's members (si#344 C.3, spec C.4; si#491): the gate, the notes and the tag are separate

@@ -87,7 +87,7 @@ def test_no_generated_task_file_is_left_over_from_a_task_the_catalogue_no_longer
 def test_every_generated_file_keeps_its_body_in_two_named_regions():
     # act
     missing = [c for c in COORDINATES
-               for region in (f"[{mangle(c)}.imports]", f"[{mangle(c)}.run]")
+               for region in (f"[[{mangle(c)}.imports]]", f"[[{mangle(c)}.run]]")
                if f"Begin Protected Region {region}" not in (TASKS / f"{mangle(c)}.py").read_text()]
 
     # assert
