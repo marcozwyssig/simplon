@@ -145,7 +145,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 14 |
-| `test` | phase, agnostic | 15 |
+| `test` | phase, agnostic | 16 |
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty coordinates: sixty-seven carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-one coordinates: sixty-eight carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -234,11 +234,12 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify them.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 15 tasks.**
+**In the catalogue today: 16 tasks.**
 
 - `test:generated`
 - `test:gate`
 - `test:accept`
+- `test:failures`
 - `test:file`
 - `test:homebrew-formula`
 - `test:vsix`

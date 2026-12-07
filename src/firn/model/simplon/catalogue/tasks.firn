@@ -326,6 +326,21 @@ test_report typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   after_all = true
 }
+// The failure list per suite (si#679): reads back the junit every gate in `suites:` left, so a red run names
+// its failing tests on the run page. `after_all`, so a derived job runs it last and `if: always()` - a list
+// that ran only when every gate was green would list nothing. Red only on NO VERDICT (a suite with no report):
+// a failure alone already made its gate's step red, and the missing report is what nothing else says.
+test_failures typeOf simplon.pipeline.CatalogueTask {
+  key = "test:failures"
+  body = "simplon.tasks.junitsummary:summary"
+  help = "List the failing tests of every suite in `suites:` from the junit each left; red only when a suite has no report."
+  unattended = true
+  after_all = true
+  params p_filtered typeOf simplon.pipeline.TaskParam {
+    key = "filtered"
+    help = "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones"
+  }
+}
 test_accept typeOf simplon.pipeline.CatalogueTask {
   key = "test:accept"
   body = "simplon.tasks.testrun:accept_cmd"

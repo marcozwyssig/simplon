@@ -289,6 +289,9 @@ BORROWS_A_READER = {
     "tasks.firngen": "`generate` asks `toolchain.invocation` for the docker line `toolchain:run` would build "
                      "(si#400 4b), which reads the product's `layout` itself; this module rules on firn's JSON "
                      "report and on files, never on the manifest",
+    "tasks.junitsummary": "`summary` asks `testrun.config()` for the validated `suites:` section, which "
+                          "testrun reads and refuses on itself; this module rules on the junit files on disk, "
+                          "never on the manifest, and raises nothing (si#679)",
     "tasks.nexus": "`nexus` is a thin task over `nexusproxy.dispatch`, which reads the `nexus:` section "
                    "itself and is the module the census accounts for; this module raises nothing",
     "tasks.releasepipeline": "`_to_job` hands `workflowgen._release_archive` the `suites: reports:` directory it "

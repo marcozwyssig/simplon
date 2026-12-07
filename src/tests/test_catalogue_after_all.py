@@ -28,8 +28,10 @@ def test_the_report_task_runs_after_all():
     assert all(c.after_all is True for c in placed)
 
 
-def test_only_the_report_task_runs_after_all():
-    assert {key for key, task in catalogue.load().tasks.items() if task.get("after_all")} == {"test:report"}
+def test_only_the_report_and_the_failure_list_run_after_all():
+    # si#679: `test:failures` reads the junit the other leaves wrote, for the report's reason.
+    assert ({key for key, task in catalogue.load().tasks.items() if task.get("after_all")}
+            == {"test:report", "test:failures"})
 
 
 def test_a_quoted_after_all_is_refused():

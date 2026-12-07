@@ -762,6 +762,34 @@ directory is read *flat*, and a results dir holding `aaa-result.json` next to `s
 only one of the three that is true. If your runner writes attachments into a subdirectory, flatten them -
 allure would not have read them there either.
 
+## The failure list: `test:failures`
+
+`test:failures` runs no tests either. It reads back the JUnit XML every gate in `suites:` left and prints,
+per gate, one verdict line and one `FAILED <gate>: <test id>` line per red test
+([simplon#679](https://github.com/marcozwyssig/simplon/issues/679)). A pytest gate is read from its
+`junit:` in the reports dir (`<junit>-filtered.xml` with `--filtered`); a `command:` or `impl:` gate from
+the JUnit XML at the top level of its `results_from:`. The same text goes to `failures.txt` in the reports
+dir, so two runs diff with plain `diff`, and to `$GITHUB_STEP_SUMMARY` when that is set.
+
+Each gate gets one of:
+
+- **PASSED** - nothing failed.
+- **FAILED** - the failing test ids follow.
+- **INCOMPLETE** - nothing failed, but tests were skipped with a reason containing `simplon: not started`
+  (`simplon.tasks.junitsummary.NOT_STARTED`). That text is the kernel's contract with a product that stops
+  starting tests (a suite budget that ran out): put it in the `pytest.skip(...)` reason. Any other skip is
+  an ordinary skip.
+- **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case. Whatever the
+  cause (a cancelled run, a killed pytest, a preamble that stopped the suite), the file is the only witness.
+- **NOT READ** - the gate leaves nothing this task reads: an `impl:` or `command:` gate without
+  `results_from:`, or one whose results are in another format (a TRX).
+
+**It is red only on NO VERDICT**, or when no gate left a report it reads. A failure alone exits 0: the
+gate's own step is already red for it. A missing report is what nothing else in the run says, and a list
+that printed nothing for it would read as "0 failures". The catalogue marks it `after_all`, so a derived
+job runs it last and `if: always()`, beside the report step. It has no cutoff: on a workstation, a report
+an earlier run left is read as this run's.
+
 ## What a gate assures that an aggregate does not
 
 You do not have to declare `suites:` at all. A product can put each runner behind its own command and tie
