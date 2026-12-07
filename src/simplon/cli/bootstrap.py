@@ -1312,22 +1312,28 @@ def write_launchers(name: str, target: Path, orch_dir: str) -> dict[str, str]:
     `written`. Overwrites without `force` - re-rendering them is the whole request - and touches nothing
     else, the manifest, `cli.py` and `requirements.txt` above all, which is what `--force` costs today.
     The union of the commands' `env: pass:` lists is read and rendered into both (si#467, si#492)."""
-    product = validate_product_name(name)
-    files = render(product, orch_dir=orch_dir, env_pass=launcher_env_pass(product, target),
-                  templated=launcher_templated(product, target, orch_dir))
-    shim = shim_relpath(product)
+    shim = shim_relpath(name)
     outcome: dict[str, str] = {}
-    for rel in (shim, f"{product}.cmd"):
+    for rel, encoded in launcher_bytes(name, target, orch_dir).items():
         path = target / rel
-        content = files[rel]
-        encoded = content.replace("\n", newline_for(rel)).encode("utf-8")
         if path.is_file() and path.read_bytes() == encoded:
             outcome[rel] = "unchanged"
             continue
         outcome[rel] = "replaced" if path.exists() else "written"
-        path.write_text(content, encoding="utf-8", newline=newline_for(rel))
+        path.write_bytes(encoded)
         path.chmod(0o755 if rel == shim else 0o644)
     return outcome
+
+
+def launcher_bytes(name: str, target: Path, orch_dir: str) -> dict[str, bytes]:
+    """The two launchers `write_launchers` writes under `target`, byte for byte with their line endings,
+    as {relative path -> bytes}, the shell launcher first. Writes nothing: `support launchers --check`
+    (si#690) compares the tree with exactly what a re-render would put there."""
+    product = validate_product_name(name)
+    files = render(product, orch_dir=orch_dir, env_pass=launcher_env_pass(product, target),
+                   templated=launcher_templated(product, target, orch_dir))
+    return {rel: files[rel].replace("\n", newline_for(rel)).encode("utf-8")
+            for rel in (shim_relpath(product), f"{product}.cmd")}
 
 
 def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> str:
