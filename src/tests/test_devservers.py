@@ -124,20 +124,28 @@ def test_output_is_prefixed_per_server(tmp_path: Path, capfd: pytest.CaptureFixt
     # a ends only after b has printed both lines and said so, so no line can be lost to a race. Nothing
     # orders a's line against b's (two independent processes, si#954), so this run puts it between them on
     # purpose: b prints `world`, a prints `hello` only after that, b prints `again` only after `hello`.
+    # Each wait is bounded: a marker that never appears ends its server with a line the assertions reject,
+    # never a group in which both servers wait for each other until something outside kills the run.
     b_first, a_said, printed = (tmp_path / n for n in ("b_first", "a_said", "printed"))
+    wait = """
+            import os, sys, time
+            def wait(path):
+                deadline = time.monotonic() + 10
+                while not os.path.exists(path):
+                    if time.monotonic() > deadline: sys.exit(f'{path} never appeared')
+                    time.sleep(0.02)
+    """
     ending = run_group([
-        _py("a", f"""
-            import os, time
-            while not os.path.exists({str(b_first)!r}): time.sleep(0.02)
+        _py("a", wait + f"""
+            wait({str(b_first)!r})
             print('hello', flush=True)
             time.sleep(0.2); open({str(a_said)!r}, 'w').write('1')
-            while not os.path.exists({str(printed)!r}): time.sleep(0.02)
+            wait({str(printed)!r})
         """),
-        _py("b", f"""
-            import os, time
+        _py("b", wait + f"""
             print('world', flush=True)
             time.sleep(0.2); open({str(b_first)!r}, 'w').write('1')
-            while not os.path.exists({str(a_said)!r}): time.sleep(0.02)
+            wait({str(a_said)!r})
             print('again', flush=True)
             open({str(printed)!r}, 'w').write('1')
             time.sleep(60)
