@@ -197,6 +197,20 @@ class Outcome:
 CRASH_RC = 1
 
 
+class TaskRefused(ValueError):
+    """A task body refused to run: the message is the whole diagnosis (si#544).
+
+    Modelled on `ManifestRefused`, and a ValueError still for the same reason: every caller and test that
+    catches a body's refusal keeps catching it. `simplon.cli.main` prints it as its message alone with rc 1.
+    A plain ValueError keeps its traceback, because that is also what a real bug raises (`int('x')`), so a
+    refusal moves to this type one raise site at a time, the measured ones first.
+
+    DEFINED HERE, in the kernel, because `Step.run` is the second reader (si#912): a body run as a step
+    must record a refusal as the same one line it prints when typed, not as a crash, and the kernel may
+    not import the manifest layer. `simplon.manifest.context.TaskRefused` is this class, by import.
+    """
+
+
 def crash_text(exc: BaseException) -> str:
     """The record a raise leaves: the whole traceback, then one sentence saying it is a crash.
 
@@ -345,6 +359,9 @@ class Step:
         instead of the one it had - `log.error` as it happens, `self.crash`, `self.output` (so the
         details pane and the report show it), the per-step file `steplog` writes, and the transcript.
 
+        A REFUSAL IS NOT A CRASH (si#912). A `TaskRefused` is the body answering, in words: it is recorded
+        by `_refused` as its message and rc 1, exactly as `run_app` prints it when typed, with no traceback.
+
         THE LOG FILE IS WRITTEN HERE rather than left to the action, and the reason is `failure_report`'s
         ten-line tail: a traceback is routinely longer than that, and a report that shows its last ten
         lines and then says "the lines above are all of it" would be claiming the evidence does not
@@ -366,6 +383,9 @@ class Step:
                 # is what makes `run` total instead of leaving `self.action()` as a call on
                 # `Callable | None`.
                 raise ValueError("a Step needs exactly one of action / stream")
+        except TaskRefused as refused:
+            # BEFORE the crash catch, and it must stay before it: a TaskRefused IS a ValueError (si#912).
+            outcome = self._refused(refused)
         except Exception as exc:  # noqa: BLE001 - a crash becomes this step's verdict; see the docstring
             outcome = self._crashed(exc)
         finally:
@@ -377,6 +397,21 @@ class Step:
         self.rc = outcome.rc
         self.state = StepState.OK if outcome.ok else StepState.FAILED
         return outcome
+
+    def _refused(self, refused: TaskRefused) -> Outcome:
+        """Turn a body's refusal into the verdict it gets when typed: its message alone, rc 1 (si#912).
+
+        `run_app` prints a `TaskRefused` as one line and exits 1 (si#544); a step that ran the same body
+        must not call that a crash. So `self.crash` stays "" and no traceback is written, which is what
+        makes `failure_report` and the transcript say "failed (rc 1)" over the reason instead of
+        "crashed" over a stack. The lines the body printed first are kept, as `_crashed` keeps them.
+        """
+        produced = "\n".join(self.live).rstrip("\n")
+        output = f"{produced}\n{refused}" if produced else str(refused)
+        identity = self.command or self.label
+        log.error(f"{identity} - refused: {refused}")
+        steplog.write(identity, output)
+        return Outcome(rc=1, output=output)
 
     def _crashed(self, exc: Exception) -> Outcome:
         """Turn the exception that ended this step into the Outcome it never produced.

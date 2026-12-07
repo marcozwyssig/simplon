@@ -120,7 +120,7 @@ def declared(body: Mapping[str, object], where: str) -> Toolchain:
         argv=[str(a) for a in argv],
         workdir=workdir,
         env=_env(body.get("env"), where),
-        caches=_caches(body.get("caches"), where),
+        caches=declared_caches(body.get("caches"), where),
         mounts=_mounts(body.get("mounts"), where, workdir),
     )
 
@@ -167,14 +167,7 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
     the one mounted. A name it does not carry falls back to the lexical path under `cachedir.root()`,
     which is unchecked: a caller that skips `prepare_caches` gets no guarantee about it.
     """
-    volumes: list[str] = []
-    for cache in cfg.caches:
-        if isinstance(cache, CacheDir):
-            held = (cache_dirs or {}).get(cache.dir) or cachedir.directory(cachedir.root(), product, cache.dir,
-                                                                           instance)
-            volumes += ["-v", f"{hostpath.translate(held)}:{cache.path}"]
-        else:
-            volumes += ["-v", f"{product}-{cache.volume}-{instance}:{cache.path}"]
+    volumes = cache_argv(cfg.caches, product, instance, cache_dirs)
     # si#511: AFTER the caches and, like every flag, before the image - after it docker would hand the
     # flag to the tool as an argument. The points already exist: `invocation` made them, as the caller.
     for mount in cfg.mounts:
@@ -278,7 +271,7 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
     # HANDED OVER RAW, not coerced on the way in, and that is not tidiness. `declared` is the gate that
     # decides what is legal and refuses in a command's voice; a `dict(env)` here would meet a stray
     # `--env foo` FIRST and hand the caller `ValueError: dictionary update sequence element #0 has
-    # length 1` - a traceback where the module head promises a diagnosis. `_env` and `_caches` take
+    # length 1` - a traceback where the module head promises a diagnosis. `_env` and `declared_caches` take
     # `object` for exactly this reason, None included.
     cfg = declared({"image": image, "argv": argv, "workdir": workdir,
                     "env": env, "caches": caches, "cwd": cwd, "mounts": mounts}, where)
@@ -366,11 +359,13 @@ _CACHE_FORMS = ("{ volume: <name>, path: <path in the container> } or "
                 "{ dir: <name>, path: <path in the container> }")
 
 
-def _caches(raw: object, where: str) -> list[Cache | CacheDir]:
+def declared_caches(raw: object, where: str) -> list[Cache | CacheDir]:
     """The caches, each a named volume or a host directory (si#865) and each with a path to mount it at.
 
     EXACTLY ONE OF `volume:` AND `dir:`, because the two are different places: an entry naming both would
     leave the kernel to pick which cache the tool writes into.
+
+    PUBLIC SINCE si#866: `test:image` takes the same key, and one parser is what keeps the two shapes one.
     """
     if raw is None:
         return []
@@ -406,9 +401,16 @@ def prepare_caches(cfg: Toolchain, product: str, instance: str, where: str,
     docker, as it always was. A product that builds a Toolchain in Python and runs `docker_argv` itself
     calls this first, as it calls `prepare_mounts`.
     """
+    return prepare_cache_dirs(cfg.caches, product, instance, where, cache_root)
+
+
+def prepare_cache_dirs(caches: Sequence[Cache | CacheDir], product: str, instance: str, where: str,
+                       cache_root: Path | None = None) -> tuple[dict[str, Path], str]:
+    """`prepare_caches` over a list of caches rather than a Toolchain, for a task that runs a container
+    without one: `test:image` (si#866)."""
     base = cache_root or cachedir.root()
     checked: dict[str, Path] = {}
-    for cache in cfg.caches:
+    for cache in caches:
         if isinstance(cache, CacheDir):
             held, fault = cachedir.prepare(cachedir.directory(base, product, cache.dir, instance),
                                            f"{where}: cache '{cache.dir}'", base)
@@ -418,11 +420,26 @@ def prepare_caches(cfg: Toolchain, product: str, instance: str, where: str,
     return checked, ""
 
 
+def cache_argv(caches: Sequence[Cache | CacheDir], product: str, instance: str,
+               cache_dirs: Mapping[str, Path] | None = None) -> list[str]:
+    """The `-v` arguments for `caches`. PURE. See `docker_argv` for the naming and `cache_dirs`; shared
+    with `test:image` (si#866), so one key names one volume and one directory whichever task mounts it."""
+    volumes: list[str] = []
+    for cache in caches:
+        if isinstance(cache, CacheDir):
+            held = (cache_dirs or {}).get(cache.dir) or cachedir.directory(cachedir.root(), product, cache.dir,
+                                                                           instance)
+            volumes += ["-v", f"{hostpath.translate(held)}:{cache.path}"]
+        else:
+            volumes += ["-v", f"{product}-{cache.volume}-{instance}:{cache.path}"]
+    return volumes
+
+
 _MOUNT_FORM = "`<path under the tree>:<absolute path in the container>`, optionally followed by `:ro`"
 
 
 def _mounts(raw: object, where: str, workdir: str) -> list[Mount]:
-    """`mounts:` as Mount values, or a refusal naming the entry (si#511). Run time, like `_caches`.
+    """`mounts:` as Mount values, or a refusal naming the entry (si#511). Run time, like `declared_caches`.
 
     A target that IS the workdir or one of its ancestors is refused: it would mount over the tree the
     command runs in. Two entries on one target are refused here rather than by docker, which says

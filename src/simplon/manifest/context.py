@@ -26,6 +26,7 @@ from typing import NamedTuple
 
 import yaml
 
+from simplon.kernel.steps import TaskRefused  # noqa: F401 - its documented address; defined in the kernel (si#912)
 from simplon.manifest import yamlkeys
 from simplon.manifest.load import Manifest
 from simplon.manifest.load import load as _load_manifest
@@ -76,16 +77,6 @@ class ManifestUnreadable(RuntimeError):
     `ManifestRefused` does: a product that reads its raw sections at IMPORT (biz-cockpit's
     `environments.py` builds its provider from `paths.CONTEXT.manifest_data()`) raises it before any `main`
     is there to catch it, and it arrived at the foot of a traceback that added nothing to it.
-    """
-
-
-class TaskRefused(ValueError):
-    """A task body refused to run: the message is the whole diagnosis (si#544).
-
-    Modelled on `ManifestRefused`, and a ValueError still for the same reason: every caller and test that
-    catches a body's refusal keeps catching it. `simplon.cli.main` prints it as its message alone with rc 1.
-    A plain ValueError keeps its traceback, because that is also what a real bug raises (`int('x')`), so a
-    refusal moves to this type one raise site at a time, the measured ones first.
     """
 
 
