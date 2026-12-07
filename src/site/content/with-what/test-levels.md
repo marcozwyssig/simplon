@@ -782,9 +782,10 @@ Each gate gets one of:
 - **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case. Whatever the
   cause (a cancelled run, a killed pytest, a preamble that stopped the suite), the file is the only witness.
 - **NOT READ** - the gate leaves nothing this task reads: an `impl:` or `command:` gate without
-  `results_from:`, or one whose results are in another format (a TRX).
+  `results_from:`, or one whose results are in another format (a TRX). Not red, even when every gate is
+  one: nothing is missing, and the overall line says NOT READ rather than PASSED.
 
-**It is red only on NO VERDICT**, or when no gate left a report it reads. A failure alone exits 0: the
+**It is red only on NO VERDICT.** A failure alone exits 0: the
 gate's own step is already red for it. A missing report is what nothing else in the run says, and a list
 that printed nothing for it would read as "0 failures". The catalogue marks it `after_all`, so a derived
 job runs it last and `if: always()`, beside the report step. It has no cutoff: on a workstation, a report

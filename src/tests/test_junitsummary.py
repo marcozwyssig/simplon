@@ -271,11 +271,14 @@ def test_trx_is_not_read_and_says_so_without_going_red(monkeypatch, tmp_path, ca
     out = _listed(capsys)
     assert rc == 0
     assert "== unit: NOT READ - build/test-results holds no JUnit XML (found: .trx)" in out
-    assert out.endswith("== overall: PASSED\n")
+    # PASSED would claim a gate nobody read: the unread one is named in the overall line, and not red
+    assert out.endswith("== overall: NOT READ (unit)\n")
 
 
-def test_a_run_in_which_no_gate_leaves_a_junit_is_no_verdict_not_passed(monkeypatch, tmp_path, capsys):
-    # arrange
+def test_a_run_in_which_no_gate_leaves_a_junit_is_not_read_not_passed_and_not_red(monkeypatch, tmp_path, capsys):
+    # arrange: nothing here is missing, there is only nothing this task reads. Red would fail every run of
+    # such a product for a reason it cannot fix (a .NET product whose gates write TRX); PASSED would claim
+    # what was never read.
     _product(monkeypatch, tmp_path, """\
 - name: unit
   impl: "simplon.test_impls:ok"
@@ -287,9 +290,44 @@ def test_a_run_in_which_no_gate_leaves_a_junit_is_no_verdict_not_passed(monkeypa
 
     # assert
     out = _listed(capsys)
-    assert rc == 1
+    assert rc == 0
     assert "== unit: NOT READ - an 'impl' gate without 'results_from' leaves no junit" in out
-    assert "== overall: NO VERDICT (no gate in 'suites:' left a junit report this task reads)" in out
+    assert out.endswith("== overall: NOT READ (no gate in 'suites:' left a junit report this task reads)\n")
+
+
+def test_a_product_whose_every_gate_writes_trx_is_not_red(monkeypatch, tmp_path, capsys):
+    # arrange: the .NET product, every gate's results present in a format this task does not read
+    _product(monkeypatch, tmp_path, COMMAND_GATES)
+    (tmp_path / "build/test-results").mkdir(parents=True)
+    (tmp_path / "build/test-results/run.trx").write_text("<TestRun/>", encoding="utf-8")
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 0
+    assert _listed(capsys).endswith(
+        "== overall: NOT READ (no gate in 'suites:' left a junit report this task reads)\n")
+
+
+def test_a_missing_pytest_junit_beside_an_unread_gate_stays_no_verdict(monkeypatch, tmp_path, capsys):
+    # arrange: the unread gate must not excuse the pytest gate whose declared junit is not there
+    _product(monkeypatch, tmp_path, COMMAND_GATES + """\
+- name: system
+  suite: suite
+  junit: system.xml
+""")
+    (tmp_path / "build/test-results").mkdir(parents=True)
+    (tmp_path / "build/test-results/run.trx").write_text("<TestRun/>", encoding="utf-8")
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    out = _listed(capsys)
+    assert rc == 1
+    assert "== system: NO VERDICT - no report at build/reports/system.xml" in out
+    assert out.endswith("== overall: NO VERDICT (system); NOT READ (unit)\n")
 
 
 def test_the_catalogue_runs_it_after_every_other_leaf():

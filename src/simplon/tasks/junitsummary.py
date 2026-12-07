@@ -23,8 +23,12 @@ read here, and the run's stamp is not (it holds the last invoked gate only).
 
 A REPORT WITH NO TEST CASE IN IT IS NO VERDICT TOO, for `testrun._harvested`'s reason: a results file
 carrying no case is what a runner whose selection matched nothing writes before it exits 0, and it is not
-evidence that anything passed. Likewise a run in which NO gate names a report at all: a list over nothing
-is not a green list.
+evidence that anything passed.
+
+A GATE THIS TASK CANNOT READ IS NOT READ, AND NOT RED: an `impl`/`command` gate without `results_from`, or
+one whose results are in another format. Nothing is missing there, and red would fail every run of a product
+whose runners do not write JUnit, for a reason it cannot fix. That holds when EVERY gate is such a gate too:
+the overall line then says NOT READ, never PASSED, and the task exits 0.
 
 WHAT IT DOES NOT KNOW, said rather than discovered. There is no cutoff: a report left by an earlier run on
 the same checkout is read as this run's. In CI every run starts from a fresh checkout, so the reports are
@@ -200,15 +204,17 @@ def render(suites: list[Suite]) -> str:
 
 
 def no_verdict(suites: list[Suite]) -> bool:
-    """A suite without a report, or a run in which no gate left one this task reads: the one red outcome."""
-    return all(suite.verdict == NOT_READ for suite in suites) or any(suite.verdict == NO_VERDICT
-                                                                     for suite in suites)
+    """A suite without a report: the one red outcome. A gate this task cannot read is not one - a run in
+    which EVERY gate is NOT READ (a .NET product whose runners write TRX) has nothing missing, and red there
+    would fail every run for a reason the product cannot fix."""
+    return any(suite.verdict == NO_VERDICT for suite in suites)
 
 
 def overall(suites: list[Suite]) -> str:
-    """Every finding of the run, worst first; PASSED only when every gate was read and none had one."""
+    """Every finding of the run, worst first; PASSED only when every gate was read and none had one. A gate
+    not read is named last and is not red; a run of nothing but such gates says so rather than PASSED."""
     if all(suite.verdict == NOT_READ for suite in suites):
-        return f"{NO_VERDICT} (no gate in 'suites:' left a junit report this task reads)"
+        return f"{NOT_READ} (no gate in 'suites:' left a junit report this task reads)"
     parts = []
     missing = [suite.name for suite in suites if suite.verdict == NO_VERDICT]
     if missing:
@@ -220,6 +226,9 @@ def overall(suites: list[Suite]) -> str:
     not_started = sum(suite.not_started for suite in suites)
     if not_started:
         parts.append(f"{INCOMPLETE} ({not_started} not started)")
+    unread = [suite.name for suite in suites if suite.verdict == NOT_READ]
+    if unread:
+        parts.append(f"{NOT_READ} ({', '.join(unread)})")
     return "; ".join(parts) or PASSED
 
 
