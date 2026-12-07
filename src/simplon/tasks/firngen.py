@@ -163,6 +163,63 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     return smoke.rc
 
 
+def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
+             check: bool = False) -> int:
+    """Run `firn decorate --format=json` with the product's own firn, and say which of its three outcomes it
+    was: nothing to decorate, changed (the files), refused (firn's diagnostics). si#940, for cleon-firn.
+
+    THE PROJECT'S BINARY ONLY: a pair whose selector needs a Java function the running firn lacks is skipped in
+    silence (firn docs/03 section 5.4), so the stock image's firn would under-decorate and say nothing.
+    firn exits 0 for "nothing" and for "changed" alike, so the outcome is read from the report, never from the
+    rc; firn's rc reaches the caller unchanged (1 under `--check` when a file would change). An rc 0 whose
+    report says neither is simplon's rc 1: no verdict is not "nothing to decorate".
+    """
+    where = ctx.command_path or "build:model-decorate"
+    result = _run(where, image, ["decorate", "--format=json", *(["--check"] if check else [])], cwd, network, BINARY)
+    if result is None:
+        return 1
+    try:
+        report = json.loads(result.out)
+    except ValueError:
+        report = None
+    changed = report.get("changed") if isinstance(report, dict) else None
+    if isinstance(changed, list):
+        for b in report.get("breaks") or []:
+            print(f"firn: {b.get('file')}:{b.get('line')}:{b.get('column')}: '{b.get('text')}' names what a removed "
+                  "decorator held, and resolves nowhere now", file=sys.stderr)
+        if not changed:
+            print(f"{where}: nothing to decorate - every decorator is in step (firn said {result.rc})")
+        else:
+            print(f"{where}: {'would change' if check else 'changed'} {len(changed)} file(s), "
+                  f"{report.get('added')} added, {report.get('removed')} removed:")
+            for name in changed:
+                print(f"  {name}")
+        name_rc(result.rc, who=where, meanings={1: "a decorator would be added or removed - the files are listed "
+                                                   "above; run it without --check to write them"} if check else None)
+        return result.rc
+    if result.rc == 0:
+        log.error(f"{where}: firn said 0 without a decorate report, so it cannot be told whether anything was "
+                  f"decorated (simplon's verdict, rc 1):\n{result.out}")
+        return 1
+    if isinstance(report, dict) and isinstance(report.get("error"), dict):
+        error = report["error"]
+        log.error(f"{where}: firn refused the pass: {error.get('message')}"
+                  + (f"; {error['label']}" if error.get("label") else ""))
+        for u in error.get("unsettled") or []:
+            print(f"firn: {u.get('file')}:{u.get('line')}:{u.get('column')}: '{u.get('relation')}' adds or removes "
+                  "a decorator in every round", file=sys.stderr)
+    elif isinstance(report, list):
+        log.error(f"{where}: firn refused the pass - the model does not resolve:")
+        for d in report:                    # the diagnostics as `firn validate --format=json` writes them
+            at = d.get("primary") or {}
+            print(f"firn {d.get('code')}: {at.get('file')}:{at.get('line')}:{at.get('column')}: {d.get('message')}",
+                  file=sys.stderr)
+    elif result.out.strip():
+        print(result.out, file=sys.stderr, end="" if result.out.endswith("\n") else "\n")
+    name_rc(result.rc, who=where)
+    return result.rc
+
+
 def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
                     binary: str, meanings: dict[int, str] | None = None) -> int:
     """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer."""

@@ -670,3 +670,164 @@ def test_a_client_that_cannot_reach_the_daemon_is_not_named_as_firns_exit(tmp_pa
     assert died.value.code == 1
     assert "no daemon is reachable" in err and "NOT MOUNTED" in err
     assert "firn exited" not in err and "MODEL_ERROR" not in err
+
+
+# --- si#940: build:model-decorate, `firn decorate` with the project's own binary --------------------------
+# Every `out` below is what firn v0.11.0 and v0.21.0 wrote over firn's acceptance fixture 314 (one decorator
+# whose node is no longer decoratable), measured for si#940; the unsettled one is v0.21.0 over a relation
+# that decorates its own decorators. firn exits 0 for "nothing" and for "changed" alike, so only the
+# report tells them apart.
+
+NOTHING = '{"changed":[],"added":0,"removed":0,"breaks":[]}'
+CHANGED = '{"changed":["model/style.firn"],"added":0,"removed":1,"breaks":[]}'
+BROKEN = ('[{"severity":"ERROR","code":"E200","message":"cannot resolve \'demo.deco.Nope\'","label":null,'
+          '"primary":{"file":"model/style.firn","offset":182,"length":21,"line":9,"column":5},"related":[],'
+          '"help":null}]')
+UNSETTLED = ('{"error":{"message":"the decorators reach no fixpoint in 32 rounds","label":"demo.loop.Deco.deco '
+             'adds or removes a decorator in every round","unsettled":[{"file":"model/loop.firn","line":10,'
+             '"column":3,"relation":"demo.loop.Deco.deco"}]}}')
+NO_PROJECT = ('{"ioError":{"message":"E107: /workspace/firn.toml: no firn.toml here or in any directory above; '
+              'run `firn init` to make one, or name one with --project"}}')
+
+
+class _Decorate:
+    command_path = "build decorate"
+
+
+def test_decorate_runs_the_projects_own_binary_with_the_json_report(ran, tmp_path):
+    # arrange
+    calls, answer = ran
+    _binary(tmp_path)
+    answer.update(out=NOTHING)
+
+    # act
+    firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    # assert
+    assert calls[0]["entrypoint"] == "/workspace/src/build/firn/firn"
+    assert calls[0]["argv"] == ["decorate", "--format=json"]
+
+
+def test_decorate_check_passes_firns_check(ran, tmp_path):
+    calls, answer = ran
+    _binary(tmp_path)
+    answer.update(out=NOTHING)
+
+    firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src", check=True)
+
+    assert calls[0]["argv"] == ["decorate", "--format=json", "--check"]
+
+
+def test_decorate_without_the_projects_binary_runs_nothing_and_names_build_model_binary(ran, capsys):
+    """The stock image's firn skips a pair whose selector needs a Java function it lacks, in silence (firn
+    docs/03 section 5.4), so there is no fallback to it."""
+    calls, _ = ran
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    assert rc == 1 and calls == []
+    assert "build:model-binary" in capsys.readouterr().err
+
+
+def test_nothing_to_decorate_is_rc_0_and_says_so(ran, tmp_path, capsys):
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(out=NOTHING)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "nothing to decorate" in out
+
+
+def test_a_decorating_run_is_rc_0_and_lists_what_it_changed(ran, tmp_path, capsys):
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(out=CHANGED)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "nothing to decorate" not in out
+    assert "changed" in out and "model/style.firn" in out and "0 added, 1 removed" in out
+
+
+def test_check_with_a_change_is_firns_rc_1_listing_it_and_not_named_a_broken_model(ran, tmp_path, capsys):
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=1, out=CHANGED)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src", check=True)
+
+    got = capsys.readouterr()
+    assert rc == 1
+    assert "would change" in got.out and "model/style.firn" in got.out
+    assert "MODEL_ERROR" not in got.err
+
+
+def test_a_model_that_does_not_resolve_is_refused_with_firns_diagnostics(ran, tmp_path, capsys):
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=1, out=BROKEN)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    got = capsys.readouterr()
+    assert rc == 1
+    assert "refused" in got.err and "E200" in got.err and "model/style.firn:9:5" in got.err
+    assert "nothing to decorate" not in got.out and "changed" not in got.out
+
+
+def test_a_run_that_never_settles_is_refused_naming_each_relation(ran, tmp_path, capsys):
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=1, out=UNSETTLED)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "refused" in err and "no fixpoint in 32 rounds" in err
+    assert "model/loop.firn:10:3: 'demo.loop.Deco.deco'" in err
+
+
+def test_a_break_a_removal_leaves_is_said(ran, tmp_path, capsys):
+    """firn docs/03 section 5.4: written all the same, named in `breaks` at its place before the pass."""
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(out='{"changed":["model/style.firn"],"added":0,"removed":1,"breaks":[{"file":"model/style.firn",'
+                      '"line":14,"column":12,"text":"demo.deco.style$1$2"}]}')
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    assert rc == 0
+    assert "model/style.firn:14:12: 'demo.deco.style$1$2'" in capsys.readouterr().err
+
+
+def test_firns_io_refusal_passes_through_named(ran, tmp_path, capsys):
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=3, out=NO_PROJECT)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    err = capsys.readouterr().err
+    assert rc == 3
+    assert "E107" in err and "IO" in err
+
+
+@pytest.mark.parametrize("out", ["", "not json", UNSETTLED, BROKEN, '{"changed": "x"}'])
+def test_rc_0_without_a_decorate_report_is_simplons_rc_1_never_nothing_to_decorate(ran, tmp_path, capsys, out):
+    """The recurring defect: an rc 0 whose report says neither "nothing" nor "changed" is no verdict."""
+    _, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=0, out=out)
+
+    rc = firngen.decorate(_Decorate(), image="firn:v0.21.0", cwd="src")
+
+    got = capsys.readouterr()
+    assert rc == 1
+    assert "nothing to decorate" not in got.out
+    assert "simplon's verdict" in got.err and "firn exited" not in got.err
