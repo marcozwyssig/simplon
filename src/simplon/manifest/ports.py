@@ -444,7 +444,11 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
     `verifies_against_evidence` (`artifactschema.VERIFIED_AGAINST_EVIDENCE`): its body holds Y against what the
     evidence ran before it publishes. Which ports declare it is the generated table, listed on the kinds page
     (with-what/kinds.md); simplon's own case is `build image`'s OCI archive beside the image it tests. On any other
-    port, product tasks included, rule 6 is as strict as without the widening."""
+    port, product tasks included, rule 6 is as strict as without the widening.
+
+    And one extension (si#938): a command under `ci: release:` whose task has an evidence port (an input port
+    accepting `test-result`) binds a test result to it, even when it consumes nothing else - its body refuses
+    with nothing bound, so the manifest hears it at load."""
     together: dict[str, set[str]] = {}
     for members in manifest.commands.values():
         for spec in members.values():
@@ -478,3 +482,14 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
                         f"command '{where}' releases '{subject}' without the test result(s) "
                         f"{', '.join(missing)} about it - bind every one to its `evidence` port, so no "
                         f"release goes past a test that ran")
+            # si#938 (Marco, 2026-12-07): the rule above starts from what the command consumes, so a release
+            # task with an evidence port and no `consumes:` at all loaded, and reached its body with nothing
+            # bound - which refuses at run time (`results.untested`). Said here, where the manifest can still
+            # be fixed before a release day. An EXPRESSION rule; over every reachable manifest it refused none.
+            ports = [port.name for port in getattr(spec, "ports", ()) or ()
+                     if port.direction == "input" and port.accepts == "test-result"]
+            if ports and not evidence:
+                raise ValueError(
+                    f"command '{where}' runs `{getattr(spec, 'task', '')}`, which publishes only what a test ran, "
+                    f"and binds no test result to its `{ports[0]}` port - bind the result of the test that ran "
+                    f"what it publishes with `consumes: {{ {ports[0]}: <result> }}`")

@@ -251,3 +251,39 @@ def test_the_body_learns_what_the_evidence_ran_and_only_while_it_runs(_product):
     assert rc == 0
     assert seen == [(results.Subject("checked", "r:1", "sha256:aa"),)]
     assert results.tested() is None
+
+
+# --- si#938: the one tested-bytes rule ----------------------------------------------------------------
+# The three measured rows run through every release body in its own test file; these are the rule's own edges.
+
+def _untested(subjects, pairs):
+    token = results._tested.set(tuple(results.Subject("checked", ref, id_) for ref, id_ in subjects))
+    try:
+        return results.untested(pairs)
+    finally:
+        results._tested.reset(token)
+
+
+def test_bytes_every_run_names_with_a_current_id_are_tested():
+    # act: one image with two ids (manifest and config digest), each run carrying one of them
+    reasons = _untested([("r:1", "sha256:m"), ("r:1", "sha256:c")], [("r:1", {"sha256:m", "sha256:c"})])
+
+    # assert
+    assert reasons == []
+
+
+def test_an_id_that_cannot_be_read_is_its_own_reason():
+    # act: the daemon could not say what r:1 is now
+    reasons = _untested([("r:1", "sha256:aa")], [("r:1", set())])
+
+    # assert: neither "never tested" nor "changed" - it cannot be compared at all
+    assert reasons == ["r:1: its id cannot be read, so it cannot be compared with what was tested"]
+
+
+def test_every_reference_gets_its_own_reason():
+    # act
+    reasons = _untested([("r:1", "sha256:old")], [("r:1", {"sha256:new"}), ("r:2", {"sha256:x"})])
+
+    # assert
+    assert reasons == ["r:1 changed after it was tested: the evidence ran sha256:old, and it is sha256:new now",
+                       "r:2 was never tested: the evidence ran r:1"]

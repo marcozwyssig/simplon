@@ -197,3 +197,36 @@ ci:
 
     # act / assert: loads
     _load(text)
+
+
+# si#938 (Marco, 2026-12-07): rule 6 starts from what a release consumes, so a release task with an evidence port
+# and no `consumes:` at all loaded and reached a body that refuses with nothing bound. Now said at load.
+@pytest.mark.parametrize("release", [
+    '      image: { task: "release:image" }\n',
+    '      image: { task: "release:image", with: { tag: "1.0" } }\n',
+], ids=["no-consumes", "with-but-no-consumes"])
+def test_a_release_task_with_an_evidence_port_and_nothing_bound_to_it_is_refused(release):
+    # arrange
+    text = CHAIN.replace('      image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }\n',
+                         release)
+
+    # act / assert
+    with pytest.raises(ValueError, match="runs `release:image`, which publishes only what a test ran, and binds no "
+                                         "test result to its `evidence` port"):
+        _load(text)
+
+
+def test_a_product_task_with_an_evidence_port_and_nothing_bound_to_it_is_refused():
+    # arrange: the port is read off the task, so a product task is held like the catalogue's
+    text = HEAD + """
+tasks:
+  ship: { impl: "simplon.test_impls:nullary", help: ship, input: { proof: { accepts: test-result } } }
+ci:
+  release:
+    commands:
+      ship: { task: ship }
+"""
+
+    # act / assert
+    with pytest.raises(ValueError, match="binds no test result to its `proof` port"):
+        _load(text)
