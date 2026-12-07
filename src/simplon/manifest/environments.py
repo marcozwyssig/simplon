@@ -479,9 +479,10 @@ def parse_data(data: Mapping[str, object],
                 f"keep out of the output. Add {'it' if len(inert) == 1 else 'them'} to one of the two "
                 f"lists, or strike {'it' if len(inert) == 1 else 'them'} from `secret:`")
         # ONLY A BACKEND THE KERNEL SHIPS (si#877). Neither of the kernel's hands a declared value to anything
-        # but a stack (`devcontainer` reads none at all), so there the values are inert. A backend the PRODUCT registers is itself the
-        # deployment they are given to: it reads `env.required`/`env.optional`, and `deploy:up` refuses a
-        # missing one and registers a `secret:` one before calling it, as it does for Portainer.
+        # but a stack (`devcontainer` reads none at all), so there the values are inert. A backend the
+        # PRODUCT registers is itself the deployment they are given to: it reads `env.required`/`env.optional`,
+        # and `deploy:up` refuses a missing one and registers a `secret:` one before calling it, as it does
+        # for Portainer.
         if (required or optional) and not stack and backend in KERNEL_BACKENDS:
             raise ValueError(
                 f"environment '{name}': declares `required:`/`optional:` and no `stack:`, and the kernel's "
