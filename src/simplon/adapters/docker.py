@@ -688,12 +688,15 @@ def run_container(argv: list[str], name: str, *, capture: bool = False, timeout:
 
     A RUN PAST `timeout` IS STOPPED BY NAME (si#976): `run` kills only the client and returns `timed_out`
     (si#653), which would leave the container running, so it is removed here with `remove(name)` and the
-    Result comes back with `timed_out` set. Its rc is the killed client's, not the tool's, and the caller
+    Result comes back with `timed_out` set. A removal that fails is said here, the container named with the
+    command that removes it by hand: only this layer knows the name and whether the removal took. Its rc is the killed client's, not the tool's, and the caller
     names the limit instead of reading it as an exit code."""
     with stopped_on_interrupt(name):
         result = run(argv, capture=capture, timeout=timeout)
     if result.timed_out:
-        remove(name)
+        if not remove(name):
+            log.error(f"container {name} ran past its {timeout:g} s limit and could not be removed; it may "
+                      f"still be running: remove it by hand with `docker rm -f {name}`")
         return result
     if result.rc != 0 and not _daemon_reachable():
         if result.err:
@@ -759,18 +762,27 @@ def stopped_on_interrupt(name: str) -> Iterator[None]:
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
-def remove(name: str) -> None:
+def remove(name: str) -> bool:
     """Kill and remove the container called `name`, ignoring "no such container" - the unwind's half.
+    True when it is gone; False, said, when it may still be there.
 
     PUBLIC for the other half (si#653): a `run` past its timeout comes back as a Result with `timed_out`,
     not as an exception, so it no longer unwinds through `stopped_on_interrupt`, and the client `run`
     killed stopped nothing (see there). A caller that ran a container with a timeout calls this itself.
+
+    A NON-ZERO RC IS A FAILURE, NOT "NO SUCH CONTAINER" (si#976): `docker rm -f` of a name the daemon
+    does not know exits 0 (measured, 2026-12-07), so a red rc is a container that may still be running,
+    and it is said with docker's own words rather than dropped.
     """
     try:
         removed = run(["docker", "rm", "-f", name], timeout=_REMOVE_GRACE)
     except Exception as error:          # the unwind must not replace the interruption it is unwinding
         log.warn(f"could not remove container {name}: {error}")
-        return
-    if removed.timed_out or removed.not_started:
+        return False
+    if removed.timed_out or removed.not_started or removed.rc != 0:
         log.warn(f"could not remove container {name}: "
-                 + (removed.not_started or f"`docker rm -f` gave no answer within {_REMOVE_GRACE:g} s"))
+                 + (removed.not_started
+                    or (f"`docker rm -f` gave no answer within {_REMOVE_GRACE:g} s" if removed.timed_out
+                        else removed.err.strip() or f"`docker rm -f` exited {removed.rc}")))
+        return False
+    return True

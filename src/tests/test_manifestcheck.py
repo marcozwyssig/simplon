@@ -228,6 +228,7 @@ def test_a_firn_run_past_its_limit_is_named_and_never_read_as_firns_exit(product
     err = capsys.readouterr().err
     assert rc == 1 and calls[0]["timeout"] == 5
     assert "firn did not finish within 5 s" in err
+    assert "removed" not in err             # the task cannot back that claim; `docker.run_container` says it
 
 
 @pytest.mark.parametrize("timeout", [0, -1])

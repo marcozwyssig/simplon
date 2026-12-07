@@ -99,11 +99,12 @@ def no_limit(where: str, timeout: int) -> bool:
 
 
 def past_limit(where: str, what: str, result: Result, timeout: int) -> bool:
-    """True, said, when the container ran past `timeout` and was stopped (`docker.run_container`)."""
+    """True, said, when the container ran past `timeout` and was stopped (`docker.run_container`, which
+    removes it by name and says so itself when it cannot: the removal is not this line's to claim)."""
     if not result.timed_out:
         return False
-    log.error(f"{where}: {what} did not finish within {timeout} s and was stopped, its container removed; "
-              f"the run has no verdict (simplon's, rc 1). Find what hangs, or raise `timeout:`")
+    log.error(f"{where}: {what} did not finish within {timeout} s and was stopped; the run has no verdict "
+              f"(simplon's, rc 1). Find what hangs, or raise `timeout:`")
     return True
 
 
