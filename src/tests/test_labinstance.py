@@ -262,7 +262,7 @@ def test_spec_reads_the_three_product_values_from_the_manifest(monkeypatch, tmp_
     _register(monkeypatch, tmp_path)
 
     # act / assert
-    assert labinstance.spec(context.current().manifest_data()) == labinstance.InstanceSpec("SAMPLE_INSTANCE", "dev", 2)
+    assert labinstance.spec() == labinstance.InstanceSpec("SAMPLE_INSTANCE", "dev", 2)
 
 
 @pytest.mark.parametrize("document", [{"product": "sample"}, {"instance": 5}, {"instance": ["dev"]}],
@@ -279,7 +279,7 @@ def test_spec_rejects_a_manifest_without_a_usable_instance_section(monkeypatch, 
 
     # act / assert
     with pytest.raises(ValueError, match=r"is missing the 'instance' section"):
-        labinstance.spec(context.current().manifest_data())
+        labinstance.spec()
 
 
 @pytest.mark.parametrize("missing", ["env_var", "default", "max_id_len"])
@@ -290,7 +290,7 @@ def test_spec_rejects_a_manifest_missing_any_of_the_three_keys(monkeypatch, tmp_
 
     # act / assert
     with pytest.raises(ValueError, match=missing):
-        labinstance.spec(context.current().manifest_data())
+        labinstance.spec()
 
 
 @pytest.mark.parametrize("bad", ["two", 2.5, True, [2]])
@@ -300,7 +300,7 @@ def test_spec_rejects_a_non_integer_length_budget(monkeypatch, tmp_path, bad):
 
     # act / assert
     with pytest.raises(ValueError, match="max_id_len"):
-        labinstance.spec(context.current().manifest_data())
+        labinstance.spec()
 
 
 def test_spec_rejects_a_length_budget_below_one(monkeypatch, tmp_path):
@@ -309,7 +309,7 @@ def test_spec_rejects_a_length_budget_below_one(monkeypatch, tmp_path):
 
     # act / assert
     with pytest.raises(ValueError, match="max_id_len"):
-        labinstance.spec(context.current().manifest_data())
+        labinstance.spec()
 
 
 # --- si#742: the transcript header tells "not declared" from "invalid" from "could not be read" -----------

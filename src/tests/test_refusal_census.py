@@ -214,7 +214,7 @@ READS_INLINE = {
                         "the document to `_test_result`, which the walk follows (si#928)",
     "adapters.labinstance": "`declared_id()` reads the `instance:` section only to tell `not declared` from a "
                             "refusal in a status header, and returns a string either way - it refuses nothing. "
-                            "`spec` is handed the document and walked (si#928)",
+                            "`spec` hands the document to `_spec`, which is walked (si#928)",
     "tasks.manifestmodel": "`_load()` fetches the document with `ctx.manifest_data()` only to hand it, "
                            "with the already-validated Manifest, to `manifestmodel.export` - the "
                            "validation is `ctx.manifest()`, which IS the walked seam, and the export's "
@@ -1590,15 +1590,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("tracker", "_destination", "has no `{SECTION}:` section"): DIAGNOSIS,
     ("tracker", "_destination", "which this simplon cannot reach"): DIAGNOSIS,
     ("tracker", "_destination", "declares no `title:`"): DIAGNOSIS,
-    ("labinstance", "spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
-    ("labinstance", "spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
-    ("labinstance", "spec", "must be an integer"): DIAGNOSIS,
-    ("labinstance", "spec", "must be >= 1"): DIAGNOSIS,
-    ("labegress", "spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
-    ("labegress", "spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
+    ("labinstance", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
+    ("labinstance", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
+    ("labinstance", "_spec", "must be an integer"): DIAGNOSIS,
+    ("labinstance", "_spec", "must be >= 1"): DIAGNOSIS,
+    ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
+    ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's
     # rule: the isolation the section exists for, broken
-    ("labegress", "spec", "must not contain ':'"): DIAGNOSIS,
+    ("labegress", "_spec", "must not contain ':'"): DIAGNOSIS,
     ("buildfiles", "_declared_targets", "must be a mapping - this kernel reads"): DIAGNOSIS,
     ("buildfiles", "_declared_targets", "must be a mapping of target name"): DIAGNOSIS,
     ("buildfiles", "_declared_targets", "must be a mapping, got"): DIAGNOSIS,

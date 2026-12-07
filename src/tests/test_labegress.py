@@ -35,7 +35,7 @@ def test_spec_reads_the_three_product_values_from_the_manifest(monkeypatch, tmp_
     _register(monkeypatch, tmp_path)
 
     # act
-    got = labegress.spec(context.current().manifest_data())
+    got = labegress.spec()
 
     # assert
     assert (got.isolation_env, got.harden_env, got.rule_tag) == (
@@ -58,7 +58,7 @@ def test_spec_rejects_a_manifest_without_a_usable_lab_egress_section(monkeypatch
 
     # act / assert
     with pytest.raises(ValueError, match=r"is missing the 'lab_egress' section"):
-        labegress.spec(context.current().manifest_data())
+        labegress.spec()
 
 
 @pytest.mark.parametrize("missing", ["isolation_env", "harden_env", "rule_tag"])
@@ -69,7 +69,7 @@ def test_spec_rejects_a_manifest_missing_any_of_the_three_keys(monkeypatch, tmp_
 
     # act / assert
     with pytest.raises(ValueError, match=missing):
-        labegress.spec(context.current().manifest_data())
+        labegress.spec()
 
 
 def test_spec_rejects_a_rule_tag_containing_the_comment_separator(monkeypatch, tmp_path):
@@ -78,7 +78,7 @@ def test_spec_rejects_a_rule_tag_containing_the_comment_separator(monkeypatch, t
 
     # act / assert
     with pytest.raises(ValueError, match="rule_tag"):
-        labegress.spec(context.current().manifest_data())
+        labegress.spec()
 
 
 # --- the switches --------------------------------------------------------------------------------
