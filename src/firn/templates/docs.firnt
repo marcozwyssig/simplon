@@ -13,6 +13,13 @@ template Docs {
     |GENERATED from `src/firn/model/simplon/vocabulary/kinds.firn` (the kinds) and
     |`src/firn/model/simplon/catalogue/tasks.firn` (the ports) by `./simplon.sh build model`.
     |
+    |**Model first.** A change that adds a kind, a port or any other generated name goes in this order: change
+    |the `.firn` model or template, run `./simplon.sh build model`, then write the code and the manifest that
+    |read the new names. Every `./simplon.sh` command loads `simplon.yaml` first, `build model` too, so code
+    |that reads a name the generated files do not have yet stops every command, the one that would generate
+    |it included. The launcher then names the missing name and its module; set aside the change that reads
+    |it, run `build model`, and bring the change back (si#919).
+    |
     |An artifact names its kind; a port accepts a kind and every kind that refines it.
     |
     || Kind | Refines |

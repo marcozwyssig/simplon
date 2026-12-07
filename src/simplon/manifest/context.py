@@ -90,6 +90,27 @@ def _print_a_refusal_without_its_traceback(previous):
     return hook
 
 
+def _a_name_not_generated_yet(exc: AttributeError | ImportError) -> tuple[str, str] | None:
+    """`(module, name)` when `exc` is a name missing from a module `build model` GENERATES (si#919), else
+    `None`. Generated means the file says so on its first line (`# GENERATED from ...`): a hand-written
+    `simplon.model` module (`command`, `task`, `carrierspec`) missing a name is a defect, and `build model`
+    cannot add it, so that keeps its traceback."""
+    if isinstance(exc, AttributeError):
+        module = getattr(getattr(exc, "obj", None), "__name__", "")
+        name = exc.name or ""
+    else:
+        module, name = exc.name or "", getattr(exc, "name_from", None) or ""
+    if not (module.startswith("simplon.model.") and name):
+        return None
+    source = getattr(sys.modules.get(module), "__file__", None)
+    try:
+        with open(source or "", encoding="utf-8") as stream:
+            generated = stream.readline().startswith("# GENERATED")
+    except OSError:
+        return None
+    return (module, name) if generated else None
+
+
 def environment_name() -> str:
     """The environment this run targeted, or `not set`, for the run transcript's header (si#148 item 4).
 
@@ -223,6 +244,17 @@ class ProductContext:
             return _load_manifest(self.manifest_path.read_text(encoding="utf-8"),
                                   catalogue=catalogue.load(),
                                   manifest_path=str(self.manifest_path))
+        except (AttributeError, ImportError) as exc:
+            missing = _a_name_not_generated_yet(exc)
+            if missing is None:
+                raise
+            module, name = missing
+            raise ManifestRefused(
+                f"simplon: loading the manifest reads `{name}` from {module}, which `./simplon.sh build model` "
+                f"generates, and the generated file does not have it yet - the code that reads it came before the "
+                f"model was generated (si#919). Model first: set aside the change that reads `{name}`, run "
+                f"`./simplon.sh build model`, then bring the change back; in an installed kernel, reinstall it"
+            ) from None
         except ValueError as exc:
             message = str(exc)
             if _treeform.MIGRATE_COMMAND in message:

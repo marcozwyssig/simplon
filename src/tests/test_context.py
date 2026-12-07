@@ -290,3 +290,59 @@ def test_a_manifest_refused_while_the_cli_is_assembled_prints_the_diagnosis_with
     assert done.returncode == 1
     assert "Traceback" not in done.stderr, done.stderr
     assert said in done.stderr, done.stderr
+
+
+def test_a_name_the_generated_model_lacks_prints_the_bootstrap_order_without_a_traceback(tmp_path):
+    # arrange: si#919 - code reading a name firn generates (`artifactschema.VERIFIED_AGAINST_EVIDENCE`) was
+    # written before `build model` ran, so every `./simplon.sh` command, `build model` too, died at import in
+    # an AttributeError traceback. A generated module without a name the load reads is that state.
+    (tmp_path / "sample.yaml").write_text(_SAMPLE_MANIFEST, encoding="utf-8")
+
+    # act
+    done = _run_a_product_import(
+        tmp_path, "from simplon.model import artifactschema\ndel artifactschema.validate\n_MANIFEST = ctx.manifest()")
+
+    # assert: one line naming the missing name, its module and the way out, and still a failure
+    assert done.returncode == 1
+    assert "Traceback" not in done.stderr, done.stderr
+    assert done.stderr.count("\n") == 1, done.stderr
+    assert "`validate`" in done.stderr and "simplon.model.artifactschema" in done.stderr, done.stderr
+    assert "`./simplon.sh build model`" in done.stderr, done.stderr
+
+
+def test_a_name_imported_from_a_generated_module_that_lacks_it_is_the_same_diagnosis(monkeypatch, tmp_path):
+    # arrange: `from simplon.model.artifactschema import X` during the load is the ImportError spelling
+    path = tmp_path / "sample.yaml"
+    path.write_text(_SAMPLE_MANIFEST, encoding="utf-8")
+
+    def a_load_that_imports_a_name_not_generated_yet():
+        from simplon.model.artifactschema import NOT_GENERATED_YET  # type: ignore[attr-defined]
+        return NOT_GENERATED_YET
+
+    from simplon.manifest import catalogue
+    monkeypatch.setattr(catalogue, "load", a_load_that_imports_a_name_not_generated_yet)
+
+    # act
+    with pytest.raises(context.ManifestRefused) as caught:
+        ProductContext("sample", tmp_path, path).manifest()
+
+    # assert
+    assert "`NOT_GENERATED_YET`" in str(caught.value) and "simplon.model.artifactschema" in str(caught.value)
+
+
+def test_a_name_a_hand_written_model_module_lacks_is_a_defect_and_keeps_its_exception(monkeypatch, tmp_path):
+    # arrange: `simplon.model.command` is written by hand, not by firn - `build model` cannot add its names,
+    # so pointing at it would be a fake way out
+    path = tmp_path / "sample.yaml"
+    path.write_text(_SAMPLE_MANIFEST, encoding="utf-8")
+
+    def a_load_with_a_defect():
+        from simplon.model import command
+        return command.NOT_THERE  # type: ignore[attr-defined]
+
+    from simplon.manifest import catalogue
+    monkeypatch.setattr(catalogue, "load", a_load_with_a_defect)
+
+    # act / assert: the AttributeError itself, so the excepthook leaves its traceback
+    with pytest.raises(AttributeError):
+        ProductContext("sample", tmp_path, path).manifest()
