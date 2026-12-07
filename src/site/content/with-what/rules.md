@@ -173,6 +173,14 @@ secret. Over the eight reachable manifests it missed three of the seven measured
 two `*_CLIENT_SECRET`) and hit a flag (`COCKPIT_REQUIRE_SECRET: "0"`), and a product could only change
 the answer by renaming a variable. It reopens if every real secret comes to follow the readers' suffixes.
 
+si#877 narrowed a refusal and added none: `required:`/`optional:` with no `stack:` is refused only on a
+backend the kernel ships (`portainer`, `devcontainer`), which hands such values to a stack and nothing
+else. It was counted as a diagnosis, and for a backend the product registers it was an expression rule: a
+product backend is itself the deployment the values are given to, and agile-cockpit had to keep
+`SECRET_KEY` in its own code, without the redaction, to get past it. Over the ten reachable manifests only
+biz-cockpit declares such values, on two `portainer` environments that both have a `stack:`, and no
+product registers a backend under a name the kernel ships.
+
 si#820 added two diagnoses and no expression rule, on the carrier name and on the prefixes si#815 left
 open. The name reached `inventory.ini`, a `bash -c` line in the Pulumi container and a path unquoted:
 measured with the pinned images, Ansible read a name with a space and a `key=value` in it as a host with

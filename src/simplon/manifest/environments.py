@@ -191,6 +191,13 @@ def _repository(raw: object, where: str) -> "Repository | None":
 #: seam around.
 KERNEL_VARIABLE = "SIMPLON_VERSION"
 
+#: The backend tags the KERNEL ships an implementation for (`tasks.deploy.drivable_backends`), spelled here
+#: for the same reason as `KERNEL_VARIABLE`: the adapters answer to these constants, this leaf imports none
+#: of them. Every other tag is a backend the product registers, and the loader treats it as one (si#877).
+PORTAINER = "portainer"
+DEVCONTAINER = "devcontainer"
+KERNEL_BACKENDS = (PORTAINER, DEVCONTAINER)
+
 
 def _names(raw: object, key: str, where: str) -> tuple[str, ...]:
     """One of the two variable lists, validated as NAMES and never as values.
@@ -471,10 +478,15 @@ def parse_data(data: Mapping[str, object],
                 f"deployment never reads {'it' if len(inert) == 1 else 'them'}, so there is no value to "
                 f"keep out of the output. Add {'it' if len(inert) == 1 else 'them'} to one of the two "
                 f"lists, or strike {'it' if len(inert) == 1 else 'them'} from `secret:`")
-        if (required or optional) and not stack:
+        # ONLY A BACKEND THE KERNEL SHIPS (si#877). Neither of the kernel's hands a declared value to anything
+        # but a stack (`devcontainer` reads none at all), so there the values are inert. A backend the PRODUCT registers is itself the
+        # deployment they are given to: it reads `env.required`/`env.optional`, and `deploy:up` refuses a
+        # missing one and registers a `secret:` one before calling it, as it does for Portainer.
+        if (required or optional) and not stack and backend in KERNEL_BACKENDS:
             raise ValueError(
-                f"environment '{name}': declares `required:`/`optional:` and no `stack:`, so there is no "
-                f"deployment for those values to be given to")
+                f"environment '{name}': declares `required:`/`optional:` and no `stack:`, and the kernel's "
+                f"`{backend}` backend hands such values to a stack only, so there is no deployment for "
+                f"those values to be given to")
         # NO REFUSAL OF `deploys: local`, and it was written and then struck. It reads as obviously wrong
         # for a rollout - a pipeline handing a deployment the current code base it did not build - but
         # CLAUDE.md's first question is whether it forbids something a product might legitimately want,

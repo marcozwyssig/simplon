@@ -2089,7 +2089,9 @@ The kernel derives those names from every `backend: portainer` environment: a de
 `<url_from>_URL` and `<url_from>_TOKEN`, its ghcr.io credential `<url_from>_GHCR_USER` and
 `<url_from>_GHCR_PASSWORD`, the repository's `<credential_from>_USER` and `<credential_from>_PASSWORD`, and
 every name in `required:` and `optional:`. A teardown reads only the first two. They join the launcher's
-list and that command's own, and no other command keeps them. Re-render the launchers after changing a
+list and that command's own, and no other command keeps them. An environment on a backend the product
+registers contributes its `required:` and `optional:` names and nothing else (si#877): the kernel does not
+know what more a backend it does not ship reads. Re-render the launchers after changing a
 carrier or an environment, as after changing a list. A name the launcher sets itself (`HOME`) is not
 derived, and neither is a name no manifest writes (`PORTAINER_STACK`, `PORTAINER_ENDPOINT_ID`).
 
@@ -2310,6 +2312,17 @@ it is up, it failed *(with Portainer's own sentence)*, or it is still deploying 
 environment the deploy command runs in, on *every* deployment - not from a copy maintained by hand in
 Portainer. Portainer stores them either way; the question is only whether its copy is an image something
 refreshes or an original nobody does, and two masters of one set of values drift.
+
+**A backend the product registers is given them too** (si#877). On `portainer` they travel into the
+stack, so there they need a `stack:`; neither backend the kernel ships hands them to anything else, and a
+`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. Any other
+`backend:` is the product's own, and it is the deployment the values are given to: it reads
+`env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
+before calling it and treats a `secret:` name exactly as below.
+
+```yaml
+dev: { backend: local, required: [SECRET_KEY], secret: [SECRET_KEY] }
+```
 
 **Two lists, because "travels" and "may not be empty" are two statements.** A name in `required:` must
 have a value when the deployment runs. A name in `optional:` travels when it has one and is left out when
