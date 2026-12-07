@@ -115,4 +115,8 @@ def test_a_launcher_without_its_block_line_is_refused_not_passed(product, capsys
 
     # assert
     assert rc == 1
-    assert "LAUNCH_ORCH_DIR" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "LAUNCH_ORCH_DIR" in err
+    # and the refusal speaks for the command that was typed, not for `simplon init`
+    assert "./fooctl.sh support launchers:" in err
+    assert "--launchers-only:" not in err

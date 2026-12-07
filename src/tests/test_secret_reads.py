@@ -567,7 +567,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.uvtool", "_install"): _FETCHED,
     ("simplon.cli.bootstrap", "apply_ignore_block"): _GENERATED,
     ("simplon.cli.bootstrap", "write"): _GENERATED,
-    ("simplon.cli.bootstrap", "write_launchers"): _GENERATED,
+    ("simplon.tasks.launchers", "write_launchers"): _GENERATED,
     ("simplon.kernel.degraded", "add"):
         "kernel-authored notes handed between the processes of one run; `items` prints them through the "
         "wrapped stream",
