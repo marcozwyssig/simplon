@@ -154,7 +154,8 @@ def test_output_is_prefixed_per_server(tmp_path: Path, capfd: pytest.CaptureFixt
     ], tmp_path, tmp_path / "bin", grace_s=0.5)
     out = capfd.readouterr().out
     assert "[a] hello\n" in out
-    assert "[b] world\n[b] again\n" in out
+    # Order is per server: under load a's line may land between b's two, which are separate writes.
+    assert [line for line in out.splitlines() if line.startswith("[b] ")] == ["[b] world", "[b] again"]
     assert ending.server == "a"
 
 
