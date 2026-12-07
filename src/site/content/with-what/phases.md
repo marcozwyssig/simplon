@@ -874,6 +874,9 @@ with:
   cannot write into it: `touch: /cache/gradle/x: Permission denied`, measured with `--user 1000:1000`
   (si#865). It works only when the image makes that path writable itself.
 - **Exactly one of the two per entry**, and `path:` always.
+- **`test:image` takes the same key (si#866)**, parsed, made and named by the same code, so an image
+  under test keeps a warm cache too. The `dir:` directory is made as you, which is the uid the image runs
+  as while `user:` stays true; under `user: false` the image's own `USER` must be root or you to write it.
 - **On the container route** the launcher mounts the cache root into the kernel's container at
   `/cache/dirs` and tells the kernel both sides, the way it does for the tree. A cache root that cannot be
   mounted is one warning. A `dir:` cache is then refused by name before its command runs.

@@ -213,10 +213,13 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
     the registry really serves a tag. Asking either one is I/O through an adapter (`githubpackages`, oras),
     and this module is the manifest layer, which imports nothing above itself. The task that deploys,
     `tasks.deploy`, passes the two in.
+
+    BOTH REFUSALS ARE `TaskRefused` (si#876): a person's missing or mistyped version, and the message names
+    the way out, so `simplon.cli` prints it alone with rc 1 instead of at the foot of a traceback.
     """
     selector = (selector or "").strip()
     if not selector:
-        raise ValueError(
+        raise context.TaskRefused(
             f"which version? A deployment names one: a published version like `1.4.0`, `{LATEST}` for "
             f"the newest published one, or `{LOCAL}` to build the current code base and deploy that")
     if selector == LOCAL:
@@ -224,7 +227,7 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
     if selector == LATEST:
         return Version(selector=LATEST, tag=newest(source), builds=False)
     if not serves(source, selector):
-        raise ValueError(
+        raise context.TaskRefused(
             f"{source.reference} does not serve '{selector}', so nothing was deployed. Published "
             f"versions are what `{LATEST}` resolves against; `{LOCAL}` deploys the current code base "
             f"without needing one")
