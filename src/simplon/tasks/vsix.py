@@ -285,17 +285,43 @@ def _beside(root: Path, source: Path, spec: artifactschema.VsixEntry) -> None:
 
     THE LICENCE TRAVELS WITH THE PACKAGE and is copied rather than checked in twice (firn): a second copy in git
     is a second thing to keep right, and a symlink is a file Windows checkouts do not reliably get.
+
+    WHAT IS COPIED IS PUBLISHED (si#943): `release:open-vsx` uploads the package, so a `beside:` file that is
+    anything but a regular file inside the checkout would put a host file on a public marketplace. The path is
+    relative without `..`, the file itself is no symlink, and it resolves under the root, so a symlinked
+    directory on the way cannot lead out either. The destination is held too: the extension directory must
+    resolve under the root, and `copyfile` writes through a symlink standing where the copy goes, onto
+    whatever file it names.
     """
+    inside = root.resolve()
+    copies: list[tuple[Path, Path]] = []  # every entry is held before the first one is copied
+    if spec.beside and not source.resolve().is_relative_to(inside):
+        raise ValueError(f"{source.relative_to(root).as_posix()} resolves to {source.resolve()}, outside the "
+                         f"product root, and the `beside:` files would be copied there: name the extension "
+                         f"directory in this checkout")
     for relative in spec.beside or []:
         where = validate_relative_dir(relative, "`beside:` of the vsix entry",
                                       "name a file under the product root", inside="the product root")
         found = root / where
+        if found.is_symlink():
+            raise ValueError(f"{where} is a symlink, and a `beside:` file is published as it is copied: name the "
+                             f"regular file it points at")
         if not found.is_file():
             raise ValueError(f"{where} is not in this checkout, and the extension's package.json may declare it. "
                              f"vsce asks about a missing licence on stdin, which a build step cannot answer "
                              f"(firn#315); `beside:` names files that must exist")
-        if found.resolve() != (source / found.name).resolve():  # a file already beside package.json stays put
-            shutil.copyfile(found, source / found.name)
+        if not found.resolve().is_relative_to(inside):
+            raise ValueError(f"{where} resolves to {found.resolve()}, outside the product root, and a `beside:` "
+                             f"file is published as it is copied: name a file in this checkout")
+        target = source / found.name
+        if target.resolve() == found.resolve():  # a file already beside package.json stays put
+            continue
+        if target.is_symlink():
+            raise ValueError(f"{target.relative_to(root).as_posix()} is a symlink, and copying `beside:` "
+                             f"{where} there would write through it: remove the link")
+        copies.append((found, target))
+    for found, target in copies:
+        shutil.copyfile(found, target, follow_symlinks=False)
 
 
 def pack(name: str = "", tag: str = "") -> int:
