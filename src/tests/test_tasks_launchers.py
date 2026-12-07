@@ -120,3 +120,20 @@ def test_a_launcher_without_its_block_line_is_refused_not_passed(product, capsys
     # and the refusal speaks for the command that was typed, not for `simplon init`
     assert "./fooctl.sh support launchers:" in err
     assert "--launchers-only:" not in err
+
+
+def test_a_re_render_names_a_derived_name_the_launcher_cannot_forward(product, capsys):
+    # arrange: the same render as `simplon init --launchers-only`, so the same si#824 sentence - a name left
+    # off the pass list is said when the launcher is written, not discovered as "not set" on a later run
+    manifest = product.root / "fooctl.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8")
+                        + "sources:\n  - { submodule: lib/platform, secret: HOME }\n", encoding="utf-8")
+    capsys.readouterr()
+
+    # act
+    rc = launchers.generate()
+
+    # assert
+    assert rc == 0
+    said = capsys.readouterr()
+    assert "HOME does not reach the kernel on the container route" in said.out + said.err

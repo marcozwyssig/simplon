@@ -376,6 +376,9 @@ def generate(check: bool = False) -> int:
         if not check:
             for rel, what in write_launchers(ctx.name, ctx.root, orch_dir, who=typed).items():
                 log.ok(f"{rel} {what}" + (" - commit it" if what != "unchanged" else ""))
+            # si#824, as `--launchers-only` says it: a derived name off the list is said at the render.
+            for name in launcher_left_out(ctx.name, ctx.root, who=typed):
+                log.warn(launcherenv.cannot_carry(name))
             return 0
         expected = launcher_bytes(ctx.name, ctx.root, orch_dir, who=typed)
     except ValueError as exc:
