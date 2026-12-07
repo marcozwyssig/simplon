@@ -88,8 +88,9 @@ template Docs {
     |
     |The evidence is read before anything is published (si#434). The load checks the binding; at run time every bound
     |record is read before the publish body runs, and a record that is missing, red or without a verdict stops it.
-    |`release:image` also compares what the record tested with what it would push (si#439): each run names the
-    |reference and the daemon id it tested, so an image never tested under that tag, or rebuilt since, is refused.
+    |The tasks whose port declares `compares_evidence` (the list above) also compare what the record tested with what
+    |they would publish (si#439, si#938): each run names the reference and the id it tested, so a reference no run
+    |names, or one any run names with other bytes, is refused.
   }
 
   // The auto-merge policy page (si#874): the merge policy's rules, token scopes and script inputs, read off its one
