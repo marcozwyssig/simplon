@@ -71,9 +71,21 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 375 | nothing - the declaration had no working meaning |
-| expression rule | 57 | something it could otherwise have said |
-| **all load-time refusals** | **432** | |
+| diagnosis | 450 | nothing - the declaration had no working meaning |
+| expression rule | 62 | something it could otherwise have said |
+| **all load-time refusals** | **512** | |
+
+si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
+itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
+invisible to the census; each now hands the document to a named reader, and the walk reaches it. No message
+changed and no rule was written: the count grew by refusals that were always there. Most are diagnoses (an
+entry that is not declared, a key a task needs, a version that is no version). The expression rules among
+them, each weighed in the census: a NuGet or Maven `registry:` that is not GitHub Packages (a foreign feed would
+have taken the package, and a GitHub token with it), a NuGet `path:` outside the output root (a pack empties
+its path first), `deploy:dev-servers` with a non-local environment selected (the servers would have started
+anyway, mislabelled), and a `releases: page:` outside the product root. None of the reachable manifests
+violates any of them. A refusal decided on a `with:` or `params:` value handed into a task body is outside
+the count by rule; the census computes that set and prints it rather than leaving it uncounted quietly.
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -366,7 +378,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 49 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 54 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

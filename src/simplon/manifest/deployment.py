@@ -143,10 +143,10 @@ def declared() -> Source:
     going on.
 
     THE DOCUMENT IS HANDED ON RATHER THAN READ AND RULED ON HERE, which is what keeps this module inside
-    the refusal census rather than in its `READS_INLINE` exemption list. `tracker` and
-    `tasks.releasenotes` are named there because they answer with a `log.error` and a None, so the walk
-    would collect nothing from them even if it could follow them. These refusals RAISE, so they are
-    collectable - and a refusal that can be counted and is not is exactly the quiet growth si#53 derived
+    the refusal census rather than in its `READS_INLINE` exemption list. (`tracker` and
+    `tasks.releasenotes`, which answer with a `log.error` and a None, are walked too since si#928: the
+    census collects that shape as well.) Either way, a refusal that can be counted and is not is exactly
+    the quiet growth si#53 derived
     the population to prevent.
     """
     ctx = context.current()

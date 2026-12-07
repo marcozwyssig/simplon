@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import os
 import shlex
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,13 +103,13 @@ class EgressSpec:
     rule_tag: str
 
 
-def spec() -> EgressSpec:
+def spec(document: Mapping[str, object]) -> EgressSpec:
     """Read the product's ``lab_egress:`` section RAW through ``simplon.manifest.context``, the same seam the
     build data and `labinstance` use. Fails loudly naming the manifest and the missing key: a silently
     defaulted env-var name would mean the operator's documented escape hatch does nothing, and a
     silently defaulted tag would make one product's teardown delete another's rules."""
     ctx = context.current()
-    data, blame, _ = context.section(ctx.manifest_data(), MANIFEST_SECTION)
+    data, blame, _ = context.section(document, MANIFEST_SECTION)
     if blame:
         raise ValueError(f"simplon: manifest {ctx.manifest_path} is missing the '{MANIFEST_SECTION}' section")
     values = {}
@@ -221,7 +222,7 @@ def preflight(host: Host | None = None) -> int:
     long deploy, because the post-deploy install is fatal on failure. Fails loudly (no root, missing
     binary, rootless docker without the chain); the product's isolation env var set to 0 skips with a
     prominent warning."""
-    product = spec()
+    product = spec(context.current().manifest_data())
     if not enabled(product.isolation_env):
         log.warn(f"{product.isolation_env}=0: lab egress isolation is DISABLED - the mgmt plane will be "
                  f"able to reach and interfere with the LAN and the internet; debugging only")
@@ -241,7 +242,7 @@ def install(network: str, instance: str, host: Host | None = None) -> int:
     paths adapter can derive. Flushes exactly this instance's own rules first, so a re-`up` never stacks
     duplicates. Any iptables failure is FATAL - a lab that CAN reach the LAN is the incident waiting to
     repeat - with the product's isolation env var set to 0 as the loud escape hatch."""
-    product = spec()
+    product = spec(context.current().manifest_data())
     if not enabled(product.isolation_env):
         log.warn(f"{product.isolation_env}=0: skipping the mgmt egress default-deny - this lab CAN reach "
                  f"and interfere with the LAN and the internet")
@@ -268,7 +269,7 @@ def remove(instance: str, host: Host | None = None) -> int:
     """Remove exactly THIS instance's rules (symmetric teardown, `down` calls this). Quiet no-op when the
     chain is unreadable (then nothing was ever installed - `up` would have died) or when no tagged rule
     exists. Never touches another instance's rules."""
-    product = spec()
+    product = spec(context.current().manifest_data())
     host = host or Host()
     listing = _iptables(host, ["iptables", "-S", DOCKER_USER_CHAIN])
     if not listing.ok:
@@ -293,7 +294,7 @@ def harden_uplinks(interfaces: list[str], *, is_linux: bool = True,
 
     `interfaces` is passed rather than probed: the default-route probe belongs to the product's paths
     adapter, which owns the host-uplink question already."""
-    product = spec()
+    product = spec(context.current().manifest_data())
     if not enabled(product.harden_env):
         log.warn(f"{product.harden_env}=0: skipping the uplink ARP hardening")
         return 0

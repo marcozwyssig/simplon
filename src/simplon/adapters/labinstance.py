@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -57,12 +58,12 @@ class InstanceSpec(NamedTuple):
     max_id_len: int
 
 
-def spec() -> InstanceSpec:
+def spec(document: Mapping[str, object]) -> InstanceSpec:
     """Read the product's ``instance:`` section RAW through ``simplon.manifest.context`` (the same seam the build
     data and the environments listing use). Fails loudly naming the manifest and the missing/invalid key,
     so a yaml typo surfaces here rather than as a lab silently resolving to the wrong tenant."""
     ctx = context.current()
-    data, blame, _ = context.section(ctx.manifest_data(), MANIFEST_SECTION)
+    data, blame, _ = context.section(document, MANIFEST_SECTION)
     if blame:
         raise ValueError(f"simplon: manifest {ctx.manifest_path} is missing the '{MANIFEST_SECTION}' section")
     env_var = str(data.get("env_var") or "").strip()
@@ -147,7 +148,7 @@ def resolve(flag: str | None = None, *, worktree: object = _PROBE) -> str:
     An EXPLICIT id - the flag or the env value - is held to the same rule (si#665): the reserved default,
     or 1 to ``max_id_len`` characters of ``[a-z0-9]``. Before, only the derived id was, and an over-long
     ``--instance`` reached the interface names and failed inside the lab instead of at the flag."""
-    product = spec()
+    product = spec(context.current().manifest_data())
     if flag is not None and flag.strip():
         return _explicit(flag.strip(), "--instance", product)
     value = os.environ.get(product.env_var, "").strip()

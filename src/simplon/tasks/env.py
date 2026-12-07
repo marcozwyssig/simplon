@@ -34,12 +34,10 @@ def _active(envs: dict, default: str, env_var: str) -> str:
     return default
 
 
-def environments() -> int:
-    """List the named environments declared in the manifest, marking the active one. Select an
-    environment env-first: `<product> <env> <command>` (falls back to `default:` with none given)."""
+def _declared(data: dict) -> tuple[dict, str, str]:
+    """The environments, the default and the `env_var:` the document declares, or a refusal naming the
+    section. Handed the DOCUMENT, so the refusal census walks it (si#928)."""
     ctx = context.current()
-    data = ctx.manifest_data()
-
     matrix = environments_mod.matrix_section(data)
     envs = matrix["environments"] or {}
     if not envs:
@@ -48,7 +46,14 @@ def environments() -> int:
     if default not in envs:
         raise ValueError(f"{ctx.manifest_path}: 'cd: default' must name a declared environment, "
                          f"got '{default}'")
-    env_var = str(data.get("env_var", "")).strip()
+    return envs, default, str(data.get("env_var", "")).strip()
+
+
+def environments() -> int:
+    """List the named environments declared in the manifest, marking the active one. Select an
+    environment env-first: `<product> <env> <command>` (falls back to `default:` with none given)."""
+    ctx = context.current()
+    envs, default, env_var = _declared(ctx.manifest_data())
 
     active = _active(envs, default, env_var)
     log.info(f"environments (active: {active}; select env-first, e.g. `{ctx.name} <env> <command>`)")
