@@ -1553,21 +1553,28 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     workflow. The derived file stands where the entry stood, or after the declared ones."""
     from simplon.tasks import releasepipeline  # it writes its trigger with this module's `_on`
     entry = next((workflow for workflow in declared if workflow.key == workflowgen.RELEASE_KEY), None)
+    # si#786: the rollouts a derived release dispatches once it has published.
+    rollouts = [workflow for workflow in declared if workflow.generated and workflow.flow]
     if not releasepipeline.release_commands(manifest):
         if entry is not None:
             releasepipeline.refuse_an_empty_entry(entry)
         releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseCommand")
+        releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
     if entry is not None and not entry.generated:
         releasepipeline.refuse_ci_where_handwritten(manifest, entry)
-        releasepipeline.refuse_pages_nobody_derives(
-            data, f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml")
+        why = f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml"
+        releasepipeline.refuse_pages_nobody_derives(data, why)
+        releasepipeline.refuse_untriggered_rollouts(rollouts, why)
         return tuple(declared)
-    release = releasepipeline.to_workflow(releasepipeline.derive(manifest, data, entry), manifest, data, entry,
-                                          product=product)
+    release = releasepipeline.to_workflow(
+        releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts)), manifest, data,
+        entry, product=product)
+    started = {workflow.key: releasepipeline.started_by_the_release(workflow, release.path) for workflow in rollouts}
+    declared = [started.get(workflow.key, workflow) for workflow in declared]
     if entry is None:
         return (*declared, release)
-    return tuple(release if workflow is entry else workflow for workflow in declared)
+    return tuple(release if workflow.key == entry.key else workflow for workflow in declared)
 
 
 def _refuse_variants_in_owned_gates(owned: Sequence[GateRun], derived: Sequence[GateRun] = ()) -> None:

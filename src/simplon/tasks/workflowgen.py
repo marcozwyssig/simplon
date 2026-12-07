@@ -504,12 +504,8 @@ def _workflow(key: str, body: object) -> Workflow:
     stages = _stages(body, where)
     if trigger is None and not stages:
         trigger = _CI_TRIGGER
-    if trigger is None:
-        raise ValueError(
-            f"{where}: declares no `on:` trigger. The kernel derives one for a workflow of jobs only (pull "
-            f"request, push to {DEFAULT_BRANCH}, dispatch) and for the release (release.yml, from the "
-            f"ReleaseCommand) - a `{FLOW_KEY}:` deploys, and whether a tag or a release starts it is this "
-            f"product's statement")
+    # si#786: a rollout that writes no `on:` keeps none here. Whether a derived release dispatches it is known only
+    # where the release is derived (`cipipeline._with_release`), which gives it `workflow_dispatch` or refuses it.
     # `flow:` AND `jobs:` TOGETHER ARE ALLOWED, and the refusal that stood here was struck for si#267's
     # reason: a product wanting the rollout plus a notification job of its own was saying something the
     # kernel could honour, and forbidding it sent them back to writing the whole file. The generated

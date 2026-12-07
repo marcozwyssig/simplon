@@ -994,3 +994,175 @@ def test_a_release_whose_every_consumed_artifact_is_built_says_nothing_left_out(
     # assert
     assert "left off the tag" not in notes[workflowgen.RELEASE_JOB]
     assert "left off the tag" not in notes[releasepipeline.ARTIFACTS_JOB]
+
+
+# --- si#786: a rollout starts after a kernel-derived release -------------------------------------------------
+
+#: The environment a rollout reaches, and the rollout itself without `on:` (Marco, 2026-12-07, option A).
+ROLLOUT = """carriers:
+  hausportainer: { portainer: { url_from: PORTAINER } }
+cd:
+  default: test
+  deploy:
+    commands:
+      up: { task: "deploy:up" }
+  environments:
+    test: { backend: portainer, carrier: hausportainer, stack: app-test, repository: { url: github.com/me/app },
+            deploys: latest }
+workflows:
+  rollout:
+    path: .github/workflows/deploy.yml
+    runner: { kind: github-ubuntu }
+    flow: [{ to: test }]
+"""
+
+#: A product without a ReleaseCommand: nothing derives a release that could start its rollout.
+NO_RELEASE = """
+product: app
+tasks:
+  gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
+ci:
+  test:
+    commands:
+      gate: { task: gate }
+"""
+
+#: A job declared beside the release, which the dispatch waits for.
+BESIDE = """workflows:
+  release:
+    jobs:
+      publish:
+        needs: release
+        runs-on: ubuntu-latest
+        steps: [{ run: echo published }]
+"""
+
+
+def test_a_derived_release_beside_a_rollout_dispatches_it_last_on_the_tag():
+    """GitHub starts no workflow for an event the run's GITHUB_TOKEN created, except `workflow_dispatch` (si#365,
+    measured). So the release ends with a job that dispatches the rollout on the tag it pushed: after the release
+    job and every job declared beside it, skipped on a rehearsal, with `actions: write` and nothing else."""
+    # arrange
+    extra = ROLLOUT.replace("workflows:\n", BESIDE)
+
+    # act
+    jobs = _rendered(extra=extra)["jobs"]
+
+    # assert
+    assert list(jobs) == ["release", "publish", releasepipeline.ROLLOUT_JOB]
+    job = jobs[releasepipeline.ROLLOUT_JOB]
+    assert job["needs"] == ["release", "publish"]
+    assert job["if"] == "${{ !inputs.dry_run }}"
+    assert job["permissions"] == {"actions": "write"}
+    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == releasepipeline.ROLLOUT_TIMEOUT_MINUTES
+    assert job["env"] == {"RELEASE_VERSION": "${{ inputs.version }}"}
+    (step,) = job["steps"]
+    assert step["env"] == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert 'gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_VERSION"' in step["run"]
+    assert "${{" not in step["run"]
+
+
+def test_the_rollout_dispatch_takes_no_checkout_and_starts_no_container():
+    # act
+    job = next(j for j in _workflows(extra=ROLLOUT)["release"].jobs if j.name == releasepipeline.ROLLOUT_JOB)
+    doc = _rendered(extra=ROLLOUT)["jobs"][releasepipeline.ROLLOUT_JOB]
+
+    # assert
+    assert not job.checkout and not job.reap
+    assert doc["needs"] == "release"
+    assert [step.get("uses") for step in doc["steps"]] == [None]
+
+
+def test_a_release_without_a_rollout_derives_no_dispatch():
+    # act
+    jobs = _rendered()["jobs"]
+
+    # assert
+    assert list(jobs) == ["release"]
+    assert all(job["permissions"].get("actions") != "write" for job in jobs.values())
+
+
+def test_a_rollout_without_on_beside_a_derived_release_is_started_by_dispatch():
+    """The product need not write `on:` for the trigger the release uses."""
+    # act
+    rollout = _workflows(extra=ROLLOUT)["rollout"]
+
+    # assert
+    assert rollout.on == {"workflow_dispatch": None}
+    assert "si#786" in rollout.note
+
+
+def test_the_dispatched_rollout_renders_with_the_dispatch_as_its_trigger():
+    # arrange
+    text = PRODUCT + ROLLOUT
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    data = yaml.safe_load(text)
+
+    # act
+    doc = yaml.safe_load(workflowgen.render(_workflows(extra=ROLLOUT)["rollout"], manifest=loaded, product="app",
+                                            source="app.yaml", environments=data, artifacts={}))
+
+    # assert
+    assert doc[True] == {"workflow_dispatch": None}
+    assert list(doc["jobs"]) == ["deploy-test"]
+
+
+@pytest.mark.parametrize("on, expected", [
+    ("[push]", {"push": None, "workflow_dispatch": None}),
+    ("push", {"push": None, "workflow_dispatch": None}),
+    ("{ schedule: [{ cron: '0 3 * * *' }] }", {"schedule": [{"cron": "0 3 * * *"}], "workflow_dispatch": None}),
+    ("{ workflow_dispatch: { inputs: { why: { type: string } } } }",
+     {"workflow_dispatch": {"inputs": {"why": {"type": "string"}}}}),
+], ids=["list", "word", "mapping", "own-dispatch"])
+def test_a_rollouts_own_on_is_kept_and_the_dispatch_added(on, expected):
+    """A product-written `on:` still composes (the spec's section 6.3 refuses it only once the exception rule
+    ships, #864): what it wrote is kept, and the dispatch the release needs is added where it is missing."""
+    # arrange
+    extra = ROLLOUT.replace("    flow:", f"    on: {on}\n    flow:")
+
+    # act
+    rollout = _workflows(extra=extra)["rollout"]
+
+    # assert
+    assert rollout.on == expected
+
+
+def test_a_rollout_without_on_and_without_a_derived_release_is_refused():
+    """The CI default is for a workflow that CHECKS. A rollout deploys, and one started by every pull request
+    would deploy code nobody reviewed - so where no derived release dispatches it, its start is still the
+    product's statement."""
+    # arrange
+    text = NO_RELEASE + ROLLOUT
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act / assert
+    with pytest.raises(ValueError, match="declares no `on:` trigger.*no ReleaseCommand"):
+        cipipeline.workflows(loaded, yaml.safe_load(text), product="app")
+
+
+def test_a_rollout_without_on_beside_a_handwritten_release_is_refused():
+    # arrange
+    text = PRODUCT + ROLLOUT.replace("workflows:\n", "workflows:\n  release: { handwritten: \"ours\" }\n")
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act / assert
+    with pytest.raises(ValueError, match="declares no `on:` trigger.*handwritten"):
+        cipipeline.workflows(loaded, yaml.safe_load(text), product="app")
+
+
+def test_a_declared_release_job_named_like_the_dispatch_is_refused_beside_a_rollout():
+    # arrange
+    extra = ROLLOUT.replace("workflows:\n", BESIDE.replace("publish:", f"{releasepipeline.ROLLOUT_JOB}:"))
+
+    # act / assert
+    with pytest.raises(ValueError, match=f"declares a job '{releasepipeline.ROLLOUT_JOB}'"):
+        _workflows(extra=extra)
+
+
+def test_a_declared_release_job_named_like_the_dispatch_is_kept_without_a_rollout():
+    """Only a derived job of that name collides; without a rollout the name is free."""
+    # act
+    jobs = _rendered(extra=BESIDE.replace("publish:", f"{releasepipeline.ROLLOUT_JOB}:"))["jobs"]
+
+    # assert
+    assert list(jobs) == ["release", releasepipeline.ROLLOUT_JOB]
