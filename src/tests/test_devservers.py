@@ -121,24 +121,32 @@ def _wait_for(path: Path, timeout: float = 5.0) -> str:
 
 
 def test_output_is_prefixed_per_server(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    # a ends only after b has printed both lines and said so, so no line can be lost to a race.
-    printed = tmp_path / "printed"
+    # a ends only after b has printed both lines and said so, so no line can be lost to a race. Nothing
+    # orders a's line against b's (two independent processes, si#954), so this run puts it between them on
+    # purpose: b prints `world`, a prints `hello` only after that, b prints `again` only after `hello`.
+    b_first, a_said, printed = (tmp_path / n for n in ("b_first", "a_said", "printed"))
     ending = run_group([
         _py("a", f"""
             import os, time
+            while not os.path.exists({str(b_first)!r}): time.sleep(0.02)
             print('hello', flush=True)
+            time.sleep(0.2); open({str(a_said)!r}, 'w').write('1')
             while not os.path.exists({str(printed)!r}): time.sleep(0.02)
         """),
         _py("b", f"""
-            import time
-            print('world', flush=True); print('again', flush=True)
+            import os, time
+            print('world', flush=True)
+            time.sleep(0.2); open({str(b_first)!r}, 'w').write('1')
+            while not os.path.exists({str(a_said)!r}): time.sleep(0.02)
+            print('again', flush=True)
             open({str(printed)!r}, 'w').write('1')
             time.sleep(60)
         """),
     ], tmp_path, tmp_path / "bin", grace_s=0.5)
-    out = capfd.readouterr().out
-    assert "[a] hello\n" in out
-    assert "[b] world\n[b] again\n" in out
+    lines = capfd.readouterr().out.splitlines()
+    # The property: every line carries its server's prefix and each server's lines keep their order.
+    assert [ln for ln in lines if ln.startswith("[a] ")] == ["[a] hello"]
+    assert [ln for ln in lines if ln.startswith("[b] ")] == ["[b] world", "[b] again"]
     assert ending.server == "a"
 
 
