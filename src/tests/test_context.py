@@ -346,3 +346,24 @@ def test_a_name_a_hand_written_model_module_lacks_is_a_defect_and_keeps_its_exce
     # act / assert: the AttributeError itself, so the excepthook leaves its traceback
     with pytest.raises(AttributeError):
         ProductContext("sample", tmp_path, path).manifest()
+
+
+def test_a_model_module_whose_source_is_not_text_is_not_called_generated_and_keeps_its_exception(monkeypatch, tmp_path):
+    # arrange: the `# GENERATED` probe reads the module's file; a file that is not UTF-8 text (a sourceless
+    # `.pyc`) must not replace the load's own exception with a decode error raised inside the handler
+    path = tmp_path / "sample.yaml"
+    path.write_text(_SAMPLE_MANIFEST, encoding="utf-8")
+    binary = tmp_path / "artifactschema.pyc"
+    binary.write_bytes(b"\xff\xfe\x00\x81\x82\n")
+    from simplon.model import artifactschema
+    monkeypatch.setattr(artifactschema, "__file__", str(binary))
+
+    def a_load_that_reads_a_name_not_there():
+        return artifactschema.NOT_THERE  # type: ignore[attr-defined]
+
+    from simplon.manifest import catalogue
+    monkeypatch.setattr(catalogue, "load", a_load_that_reads_a_name_not_there)
+
+    # act / assert: the AttributeError itself, not a UnicodeDecodeError
+    with pytest.raises(AttributeError):
+        ProductContext("sample", tmp_path, path).manifest()
