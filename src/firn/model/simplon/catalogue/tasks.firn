@@ -1175,7 +1175,7 @@ deploy_up typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
-    help = "the version to deploy: a published tag, `latest`, or `local`"
+    help = "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`"
   }
   input source typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.artifact

@@ -2532,6 +2532,11 @@ one, and a version the registry does not serve is refused *before* anything star
 > ghcr.io/acme/demo-app does not serve '9.9.9', so nothing was deployed. Published versions are what
 > `latest` resolves against; `local` deploys the current code base without needing one
 
+**`latest` is the registry's own `latest` tag** when the package has one, so a product whose CI moves
+that tag decides what `latest` means. Without it, `latest` is the highest release version among the
+package's tags (`1.4.0` or `v1.4.0`, compared by number, not by the order the registry lists them). With
+neither, it is refused, and the message says both are missing and how many tags the package does list.
+
 Asking for nothing is refused too. "Whatever is newest" is a choice somebody makes, and a deployment that
 made it silently would be exactly the accident this section exists to remove.
 
