@@ -319,6 +319,19 @@ test_release_notes typeOf simplon.pipeline.CatalogueTask {
   help = "Check the product's releases page against the tags and merges its repository carries."
   unattended = true
 }
+// THE KERNEL PIN GATE (si#682). A product reaches the kernel by two pins - the orchestrator's
+// requirements.txt `simplon==X.Y.Z` (venv route) and image.pin's `:vX.Y.Z` (container route) - and the
+// launcher's stale check (si#366) compares them only on the container route with docker up. A text
+// comparison, no docker, no network; it replaces firn's Gradle `kernelPinsAgree`.
+//
+// DECLARED, NOT PLACED: of the reachable products only firn carries both pins, and a product with one
+// has nothing to compare - placed there the task is red by design, so a product opts in.
+test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
+  key = "test:kernel-pins"
+  body = "simplon.tasks.kernelpins:check"
+  help = "Fail unless the orchestrator's simplon== pin and image.pin's tag name the same simplon version."
+  unattended = true
+}
 test_report typeOf simplon.pipeline.CatalogueTask {
   key = "test:report"
   body = "simplon.tasks.testrun:report_cmd"
