@@ -409,9 +409,12 @@ def ran(tmp_path, monkeypatch):
         calls.append(kw)
         return (["docker", "run", kw.get("image", "")], "c")
 
+    def run_container(line, name, capture=True, timeout=None):
+        calls[-1]["timeout"] = timeout
+        return Result(rc=answer["rc"], out=answer["out"], err="", timed_out=answer.get("timed_out", False))
+
     monkeypatch.setattr(firngen.toolchain, "invocation", invocation)
-    monkeypatch.setattr(firngen.docker, "run_container",
-                        lambda line, name, capture=True: Result(rc=answer["rc"], out=answer["out"], err=""))
+    monkeypatch.setattr(firngen.docker, "run_container", run_container)
     return calls, answer
 
 
@@ -536,7 +539,7 @@ def test_model_binary_is_red_when_the_binary_does_not_run(ran, tmp_path, monkeyp
     _binary(tmp_path)
     rcs = iter([0, 126])
     monkeypatch.setattr(firngen.docker, "run_container",
-                        lambda line, name, capture=True: Result(rc=next(rcs), out="", err=""))
+                        lambda line, name, capture=True, timeout=None: Result(rc=next(rcs), out="", err=""))
 
     # act
     rc = firngen.model_binary(_Ctx(), image="firn-builder:v0.5.0", cwd="src")
@@ -670,3 +673,104 @@ def test_a_client_that_cannot_reach_the_daemon_is_not_named_as_firns_exit(tmp_pa
     assert died.value.code == 1
     assert "no daemon is reachable" in err and "NOT MOUNTED" in err
     assert "firn exited" not in err and "MODEL_ERROR" not in err
+
+
+# --- si#976: every firn run has a time limit, and a run past it says so by name -------------------------
+
+#: The four firn tasks, each called with what it needs to reach docker (`model_binary` needs its binary).
+FIRN_TASKS = {"build:model": firngen.generate, "test:model": firngen.validate,
+              "test:model-format": firngen.format_check, "build:model-binary": firngen.model_binary}
+
+
+@pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
+def test_every_firn_run_carries_the_default_limit(ran, tmp_path, task):
+    # arrange
+    calls, _ = ran
+    _binary(tmp_path)
+
+    # act
+    task(_Ctx(), image="firn:v0.21.0", cwd="src")
+
+    # assert: no container started without a limit, `--version` after gradle included
+    assert calls and all(each["timeout"] == firngen.FIRN_TIMEOUT for each in calls)
+
+
+@pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
+def test_a_given_timeout_is_the_limit(ran, tmp_path, task):
+    calls, _ = ran
+    _binary(tmp_path)
+
+    task(_Ctx(), image="firn:v0.21.0", cwd="src", timeout=7)
+
+    assert calls and all(each["timeout"] == 7 for each in calls)
+
+
+@pytest.mark.parametrize("task,what", [(firngen.generate, "firn"), (firngen.validate, "firn"),
+                                       (firngen.format_check, "firn"),
+                                       (firngen.model_binary, "gradle firnBinary")],
+                         ids=FIRN_TASKS.keys())
+def test_a_run_past_its_limit_is_named_and_never_read_as_firns_exit(ran, tmp_path, capsys, task, what):
+    """rc -9 is the killed client's, not firn's: it must not reach `name_rc`, nor `verdict` as a report."""
+    # arrange
+    calls, answer = ran
+    _binary(tmp_path)
+    answer.update(rc=-9, out="", timed_out=True)
+
+    # act
+    rc = task(_Ctx(), image="firn:v0.21.0", cwd="src", timeout=7)
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1 and len(calls) == 1
+    assert f"{what} did not finish within 7 s" in err and "no verdict" in err
+    assert "firn exited" not in err and "rc -9" not in err and "unknown" not in err
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+@pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
+def test_a_timeout_that_is_no_limit_is_refused_before_docker(ran, tmp_path, capsys, task, timeout):
+    calls, _ = ran
+    _binary(tmp_path)
+
+    rc = task(_Ctx(), image="firn:v0.21.0", cwd="src", timeout=timeout)
+
+    assert rc == 1 and calls == []
+    assert f"`timeout: {timeout}` is no limit" in capsys.readouterr().err
+
+
+@needs_docker
+def test_a_hanging_firn_is_stopped_at_its_limit_and_leaves_no_container(tmp_path, monkeypatch, capsys):
+    """STAGED with the real toolchain line, the real client and the pinned firn image: only the binary is a
+    script that sleeps, standing in for a firn that never answers. Nothing else is faked."""
+    # arrange
+    import time
+    from simplon.kernel.run import run
+    product = f"si976-{tmp_path.name}".lower()
+    (tmp_path / "sample.yaml").write_text(f"product: {product}\n")
+    hang = tmp_path / "m" / "hang"
+    hang.parent.mkdir()
+    hang.write_text("#!/bin/sh\nsleep 120\n")
+    hang.chmod(0o755)
+    monkeypatch.setattr(context_mod, "_current", ProductContext(product, tmp_path, tmp_path / "sample.yaml"))
+
+    # act
+    started = time.monotonic()
+    rc = firngen.validate(_Ctx(), image=FIRN_IMAGE, cwd="m", network="none", binary="hang", timeout=3)
+    took = time.monotonic() - started
+
+    # assert: red, named, well before the sleep would end, and no container left behind under the label
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "firn did not finish within 3 s" in err and "firn exited" not in err
+    assert took < 60
+    left = run(["docker", "ps", "-a", "-q", "--filter", f"label=simplon.run={product}"]).out.split()
+    assert left == []
+
+
+def test_every_firn_tasks_timeout_help_names_the_kernels_default():
+    """The help types the default, as test:unit's and test:image's do; this keeps it the constant's."""
+    from simplon.manifest import catalogue
+    tasks = catalogue.load().tasks
+
+    for key in [*FIRN_TASKS, "test:manifest-model"]:
+        assert f"default {firngen.FIRN_TIMEOUT})" in tasks[key]["params"]["timeout"]["help"], key

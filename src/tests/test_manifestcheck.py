@@ -34,7 +34,12 @@ def firn(monkeypatch):
         calls.append(kw)
         return ["true"], "n"
     monkeypatch.setattr(task.toolchain, "invocation", invocation)
-    monkeypatch.setattr(task.docker, "run_container", lambda line, name, **kw: SimpleNamespace(rc=answer.rc))
+    answer.timed_out = False
+
+    def run_container(line, name, **kw):
+        calls[-1]["timeout"] = kw.get("timeout")
+        return SimpleNamespace(rc=answer.rc, timed_out=answer.timed_out)
+    monkeypatch.setattr(task.docker, "run_container", run_container)
     return calls, answer
 
 
@@ -199,3 +204,37 @@ def test_a_stage_that_cannot_be_rebuilt_is_a_reason_not_a_traceback(tmp_path, mo
 
     # assert
     assert str(tmp_path / "s") in reason and "Permission denied" in reason
+
+
+# --- si#976: the firn run has a time limit, and a run past it says so by name ---------------------------
+
+def test_the_firn_run_carries_firns_default_limit(product, firn):
+    calls, _ = firn
+
+    task.check(_ctx(), image="firn:v0.21.0")
+
+    assert calls[0]["timeout"] == task.firngen.FIRN_TIMEOUT
+
+
+def test_a_firn_run_past_its_limit_is_named_and_never_read_as_firns_exit(product, firn, capsys):
+    # arrange
+    calls, answer = firn
+    answer.rc, answer.timed_out = -9, True
+
+    # act
+    rc = task.check(_ctx(), image="firn:v0.21.0", timeout=5)
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1 and calls[0]["timeout"] == 5
+    assert "firn did not finish within 5 s" in err
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_a_timeout_that_is_no_limit_is_refused_before_docker(product, firn, capsys, timeout):
+    calls, _ = firn
+
+    rc = task.check(_ctx(), image="firn:v0.21.0", timeout=timeout)
+
+    assert rc == 1 and calls == []
+    assert f"`timeout: {timeout}` is no limit" in capsys.readouterr().err

@@ -674,7 +674,7 @@ def lifecycle(product: str | None = None, instance: str = "") -> tuple[str, list
     return name, lifecycle_args(name, product, instance)
 
 
-def run_container(argv: list[str], name: str, *, capture: bool = False) -> Result:
+def run_container(argv: list[str], name: str, *, capture: bool = False, timeout: float | None = None) -> Result:
     """`run(argv)` for a `docker run` line whose container is called `name`, inside
     `stopped_on_interrupt(name)` - see that for why (si#409). Returns the real Result.
 
@@ -684,9 +684,17 @@ def run_container(argv: list[str], name: str, *, capture: bool = False) -> Resul
     container never started" from a tool's own 1, and `build:model` named it firn's MODEL_ERROR (CI run
     42979640016). The rc does not carry the difference, so the daemon is asked: one `docker version` after
     a red run, none after a green one, and an unreachable daemon dies with `ensure_docker`'s diagnosis
-    instead of handing the caller an rc that is not the tool's. What the client said is printed first."""
+    instead of handing the caller an rc that is not the tool's. What the client said is printed first.
+
+    A RUN PAST `timeout` IS STOPPED BY NAME (si#976): `run` kills only the client and returns `timed_out`
+    (si#653), which would leave the container running, so it is removed here with `remove(name)` and the
+    Result comes back with `timed_out` set. Its rc is the killed client's, not the tool's, and the caller
+    names the limit instead of reading it as an exit code."""
     with stopped_on_interrupt(name):
-        result = run(argv, capture=capture)
+        result = run(argv, capture=capture, timeout=timeout)
+    if result.timed_out:
+        remove(name)
+        return result
     if result.rc != 0 and not _daemon_reachable():
         if result.err:
             print(result.err, file=sys.stderr, end="")
