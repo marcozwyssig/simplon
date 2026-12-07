@@ -26,6 +26,7 @@ from typing import NamedTuple
 
 import yaml
 
+from simplon.kernel.steps import TaskRefused  # noqa: F401 - its documented address; defined in the kernel (si#912)
 from simplon.manifest import yamlkeys
 from simplon.manifest.load import Manifest
 from simplon.manifest.load import load as _load_manifest
@@ -66,22 +67,25 @@ class ManifestRefused(ValueError):
     """
 
 
-class TaskRefused(ValueError):
-    """A task body refused to run: the message is the whole diagnosis (si#544).
+class ManifestUnreadable(RuntimeError):
+    """`ProductContext.manifest_data()` could not read or parse the manifest: the message is the whole
+    diagnosis - the path, and the parser's own line, column and problem (si#927).
 
-    Modelled on `ManifestRefused`, and a ValueError still for the same reason: every caller and test that
-    catches a body's refusal keeps catching it. `simplon.cli.main` prints it as its message alone with rc 1.
-    A plain ValueError keeps its traceback, because that is also what a real bug raises (`int('x')`), so a
-    refusal moves to this type one raise site at a time, the measured ones first.
+    A RuntimeError still, because that is what every caller of `manifest_data()` catches, and NOT a
+    ValueError, because a caller that catches a section's refusal (`labinstance` reads one as "invalid")
+    must keep telling it apart from a manifest nobody could read. The subclass exists for the same reader
+    `ManifestRefused` does: a product that reads its raw sections at IMPORT (biz-cockpit's
+    `environments.py` builds its provider from `paths.CONTEXT.manifest_data()`) raises it before any `main`
+    is there to catch it, and it arrived at the foot of a traceback that added nothing to it.
     """
 
 
 def _print_a_refusal_without_its_traceback(previous):
-    """An excepthook that prints an uncaught `ManifestRefused` as its message alone and hands every other
-    exception to `previous`, so a defect keeps its traceback. Python still exits 1 after the hook: a
-    refused manifest stays a failure, never "nothing to do"."""
+    """An excepthook that prints an uncaught `ManifestRefused` or `ManifestUnreadable` as its message alone
+    and hands every other exception to `previous`, so a defect keeps its traceback. Python still exits 1
+    after the hook: a refused manifest stays a failure, never "nothing to do"."""
     def hook(kind, value, traceback):
-        if isinstance(value, ManifestRefused):
+        if isinstance(value, (ManifestRefused, ManifestUnreadable)):
             sys.stderr.write(f"{value}\n")
             return
         previous(kind, value, traceback)
@@ -203,7 +207,7 @@ class ProductContext:
             with self.manifest_path.open(encoding="utf-8") as stream:
                 return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
         except (OSError, yaml.YAMLError) as exc:
-            raise RuntimeError(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
+            raise ManifestUnreadable(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
 
     def manifest(self) -> Manifest:
         """The parsed + validated command manifest the CLI engine assembles the product's CLI from

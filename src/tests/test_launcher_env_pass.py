@@ -179,7 +179,7 @@ def test_a_broken_section_stops_launchers_only_with_the_loaders_sentence(tmp_pat
 
 def _kernel(root, env):
     """The scaffolded product's CLI, in THIS worktree's kernel, as the launcher's `inside` branch runs it."""
-    pythonpath = os.pathsep.join([str(root / "deploy" / "provision" / "orchestrator" / "src" / "python"),
+    pythonpath = os.pathsep.join([str(root / "deploy" / "provision" / "orchestrator"),
                                   str(ROOT / "src")])
     return subprocess.run([sys.executable, "-m", "orchestrator", "--help"], cwd=root, capture_output=True,
                           text=True, env={**_env_without("DELIVERY_ENV_PASS", "DELIVERY_ROUTE"),

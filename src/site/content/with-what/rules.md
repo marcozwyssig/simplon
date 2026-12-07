@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 387 | nothing - the declaration had no working meaning |
-| expression rule | 55 | something it could otherwise have said |
-| **all load-time refusals** | **442** | |
+| diagnosis | 389 | nothing - the declaration had no working meaning |
+| expression rule | 57 | something it could otherwise have said |
+| **all load-time refusals** | **446** | |
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -268,6 +268,12 @@ builds what it consumes in its own run (the `artifacts` job), so no run is read 
 is kept for it: the two names cannot collide, and a refusal for a collision that cannot happen would be a rule
 with no cause. Two diagnoses went and no expression rule moved; the table above is the census.
 
+si#936 added four to `layout:` (428 to 432). A `projects:`, `project_tests:` or `outputs:` that is not a mapping is a
+diagnosis, it declares nothing. **Expression rules:** a map key that is not `<technology>/<project>` and a
+`template:` that is not the int 1, plus a project name that is empty, blank, `.`, `..` or a path (diagnosis, the
+shared helper). The two expression rules would load, and the value would simply never be read as meant. Nothing
+there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon.yaml declares them now).
+
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an
 unknown key under either, would forward nothing, so the command that needed the variable would fail on the
@@ -360,7 +366,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 47 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 49 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -384,9 +390,9 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **79** coordinates and its own tree places
-**17** of them; those 17 are the platform's half - in the merged tree because the catalogue put them there,
-not because this product asked - and all 17 reach every rule the table calls *held to it too*. Exactly two
+rule is asked what it was actually handed. The catalogue holds **80** coordinates and its own tree places
+**18** of them; those 18 are the platform's half - in the merged tree because the catalogue put them there,
+not because this product asked - and all 18 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
 the catalogue until si#85, for the rewrite it no longer prints) and the one that enforces which groups
 exist, and every rule in both is a seam statement. A rule labelled *held to it too* that was handed only the product's

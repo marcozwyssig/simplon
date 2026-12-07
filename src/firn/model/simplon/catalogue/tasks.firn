@@ -487,6 +487,12 @@ support_environments typeOf simplon.pipeline.CatalogueTask {
   help = "List the named environments and the backend each targets, marking the active one."
   unattended = true
 }
+support_layout typeOf simplon.pipeline.CatalogueTask {
+  key = "support:layout"
+  body = "simplon.tasks.layoutreport:report"
+  help = "Show where this product's tree follows the directory template and where it declares otherwise."
+  unattended = true
+}
 // The manifest's SECOND output (si#40). `simplon.manifest.load` has promised since it was
 // written that "the same manifest assembles the runtime CLI now and, in Phase 2, the CI workflows";
 // this is that phase, and it is the same shape as `tasks:generate` for the same reason - the files are
@@ -686,6 +692,10 @@ test_image typeOf simplon.pipeline.CatalogueTask {
   params p_env typeOf simplon.pipeline.TaskParam {
     key = "env"
     help = "the container's environment, a mapping of names to values; a name with no value (`NAME: ~`) is forwarded from the caller"
+  }
+  params p_caches typeOf simplon.pipeline.TaskParam {
+    key = "caches"
+    help = "caches outlasting the tree, as `toolchain:run` takes them: a list of `{ dir: <name>, path: <path in the container> }` (a directory made as the caller) or `{ volume: <name>, path: ... }`"
   }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.image

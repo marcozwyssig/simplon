@@ -810,6 +810,19 @@ def test_the_release_archive_uploads_with_report_upload():
     assert archive[-1].verbatim["with"]["path"] == "tests/reports/*.html"
 
 
+def test_a_templated_manifest_uploads_its_report_from_the_output_root():
+    """si#936: the derived CI's `report_upload` follows the templated reports default, `build/reports`."""
+    # arrange
+    data = {"layout": {"template": 1},
+            "suites": {"gates": [{"name": "unit", "command": "test one", "results": "clear"}]}}
+
+    # act
+    upload = workflowgen.report_upload(workflowgen.report_dir(data))
+
+    # assert
+    assert upload.verbatim["with"]["path"] == "build/reports/*.html", "the upload must read the templated dir"
+
+
 def test_the_derived_workflow_reads_the_repository_and_writes_nothing():
     doc, _ = _rendered(_THREE)
     assert doc["permissions"] == {"contents": "read"}

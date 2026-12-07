@@ -1540,6 +1540,103 @@ def test_a_malformed_env_leaves_no_earlier_record_behind(cli, _no_provenance, _p
     assert not record.exists()
 
 
+# --- test:image `caches:` - the toolchain's caches, over the image under test (si#866) -------------------
+
+def test_a_smoke_run_mounts_a_dir_cache_it_made_as_the_caller(cli, _no_provenance, _product, _tagged,
+                                                              monkeypatch, tmp_path):
+    """firn's builder job ran `test:image` with an empty Gradle home on every run: `mount:` binds under the
+    product tree, which actions/checkout empties. A `dir:` cache lives outside it and is made as the caller
+    before the run, the same guarantee `toolchain:run` gives (si#865)."""
+    # arrange
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+    monkeypatch.setenv("DELIVERY_DIR_CACHE", str(tmp_path / "caches"))
+    monkeypatch.setattr(image.labinstance, "resolve", lambda *a, **k: "main")
+
+    # act
+    rc = image.smoke("app", argv="check", caches=[{"dir": "gradle", "path": "/cache/gradle"}])
+
+    # assert
+    assert rc == 0
+    made = tmp_path / "caches" / "demo" / "gradle-main"
+    assert made.is_dir() and made.stat().st_uid == os.getuid()
+    started = cli.argv_starting("docker", "run")[0]
+    bound = f"{made.resolve()}:/cache/gradle"
+    assert bound in started
+    assert started.index(bound) < started.index("ghcr.io/owner/demo-app:1.2.3")
+
+
+def test_a_smoke_run_names_a_volume_cache_as_the_toolchain_does(cli, _no_provenance, _product, _tagged,
+                                                                monkeypatch):
+    """One naming for one key: `<product>-<volume>-<instance>`, netctl#453's property."""
+    # arrange
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+    monkeypatch.setattr(image.labinstance, "resolve", lambda *a, **k: "main")
+
+    # act
+    rc = image.smoke("app", user=False, caches=[{"volume": "gradle", "path": "/cache/gradle"}])
+
+    # assert
+    assert rc == 0
+    started = cli.argv_starting("docker", "run")[0]
+    assert "demo-gradle-main:/cache/gradle" in started
+
+
+def test_a_smoke_run_without_caches_resolves_no_instance(cli, _no_provenance, _product, _tagged, monkeypatch):
+    """The instance is read only where a cache needs it (si#105): a manifest with no `instance:` section
+    must keep running its smoke tests."""
+    # arrange
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+
+    def refused(*a, **k):
+        raise AssertionError("no cache, no instance")
+    monkeypatch.setattr(image.labinstance, "resolve", refused)
+
+    # act / assert
+    assert image.smoke("app") == 0
+
+
+def test_a_smoke_run_refuses_a_cache_it_cannot_make_before_anything_runs(cli, _no_provenance, _product, _tagged,
+                                                                         monkeypatch, tmp_path, capsys):
+    """A cache the image was told to use and cannot reach is a refusal, never a run without it: the tool
+    would write into a path in the image the caller cannot write."""
+    # arrange
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+    (tmp_path / "blocker").write_text("a file, not a directory", encoding="utf-8")
+    monkeypatch.setenv("DELIVERY_DIR_CACHE", str(tmp_path / "blocker" / "caches"))
+    monkeypatch.setattr(image.labinstance, "resolve", lambda *a, **k: "main")
+
+    # act
+    rc = image.smoke("app", caches=[{"dir": "gradle", "path": "/cache/gradle"}])
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "run") == []
+    assert "cache 'gradle'" in capsys.readouterr().err
+
+
+def test_a_malformed_cache_is_refused_and_leaves_no_earlier_record(cli, _no_provenance, _product, _tagged,
+                                                                   monkeypatch):
+    """The toolchain's own refusal, in this command's name, and a run that did not happen leaves no
+    yesterday's green record for a release to read."""
+    # arrange
+    text = (_product / "demo.yaml").read_text(encoding="utf-8")
+    (_product / "demo.yaml").write_text(
+        text + "  app-checked: { kind: test-result, path: build/test/app.json }\n", encoding="utf-8")
+    record = _product / "build" / "test" / "app.json"
+    record.parent.mkdir(parents=True)
+    record.write_text('{"image": "app", "verdict": 0, "runs": []}\n', encoding="utf-8")
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+
+    # act
+    with pytest.raises(SystemExit):
+        image.smoke("app", results="app-checked",
+                    caches=[{"volume": "gradle", "dir": "gradle", "path": "/cache/gradle"}])
+
+    # assert
+    assert not record.exists()
+    assert cli.argv_starting("docker", "run") == []
+
+
 def test_smoke_expects_the_resolved_tag(_no_provenance, _product, monkeypatch):
     """`expect` is what the output must contain, and an image that prints its own version names the tag
     it was built under; a product should not retype that constant in a second place."""

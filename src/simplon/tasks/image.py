@@ -125,9 +125,9 @@ from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
-from simplon.adapters import docker, githubpackages, hostpath, systempackages
+from simplon.adapters import docker, githubpackages, hostpath, labinstance, systempackages
 from simplon.kernel import limits, log
-from simplon.tasks import gitops
+from simplon.tasks import gitops, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel.run import Result, run, stream
@@ -849,7 +849,8 @@ def expand_tag(text: str, tag: str) -> str:
 
 def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect: str = "",
           rc: int = 0, user: bool = True, platform: str = "", results: str = "",
-          timeout: int = SMOKE_TIMEOUT, env: Mapping[str, object] | None = None) -> int:
+          timeout: int = SMOKE_TIMEOUT, env: Mapping[str, object] | None = None,
+          caches: list[dict[str, str]] | None = None) -> int:
     """Run the container image `name` declares and check that it answers (si#301).
 
     `rc` IS AN EXPECTATION AND NOT A TOLERANCE (si#303), which is the whole of why it takes a value
@@ -915,6 +916,14 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     **`user` defaults to the caller's uid for the bind mount's sake.** An image with no `mount` that writes
     to a volume owned by its own `USER` fails to start under it (agile-cockpit#157: "unable to open database
     file"), and usually wants `user: false`.
+
+    **`caches` is `toolchain:run`'s key, parsed, prepared and named by the same code** (si#866): a `dir:`
+    entry is a host directory outside the tree, made as the caller before the run and refused by name when
+    it cannot be, a `volume:` entry the volume `<product>-<volume>-<instance>`. It is what `mount` cannot
+    be: firn's builder job resolved every dependency from the network on every run, because `mount` binds
+    under the tree and actions/checkout empties it. The `dir:` guarantee is about the CALLER's uid, so it
+    holds with `user` left true; under `user: false` the image's own `USER` writes into it, which only works
+    when that is root or the caller.
     """
     cfg, root = _declared_for(name, "test:image")
     # Resolved before docker starts, so an entry that is not a test result is refused before anything runs.
@@ -925,6 +934,7 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
         record_path.unlink(missing_ok=True)
     # After the unlink, for the same reason: a malformed `env` raises, and that is a run that did not happen.
     environment = _env_argv(env)
+    declared_caches = toolchain.declared_caches(caches, "test:image")
     docker.ensure_docker()
     resolved = resolve_tag(cfg, tag, build_arguments(cfg, root).get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
@@ -953,6 +963,15 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
         if bound is None:
             return 1
         options += bound
+    if declared_caches:
+        product = context.current().name
+        # The instance only where a cache needs it, as `toolchain.invocation` reads it (si#105).
+        instance = labinstance.resolve()
+        cache_dirs, fault = toolchain.prepare_cache_dirs(declared_caches, product, instance, f"test:image {name}")
+        if fault:
+            log.error(fault)
+            return 1
+        options += toolchain.cache_argv(declared_caches, product, instance, cache_dirs)
     options += environment
     outcomes = [(one, each, local_id(each),
                  *_run_once(each, [*(["--platform", one] if one else []), *options], argv, expected, rc,

@@ -124,6 +124,11 @@ support typeOf simplon.pipeline.CatalogueGroup {
   command sources typeOf simplon.pipeline.CatalogueCommand {
     task = simplon.catalogue.support_sources
   }
+  // `support layout` (si#936): placed like `sources`, because the scaffold's `src/` README and the manifest's
+  // `layout:` comment both tell every product to run it, and a command nobody has is a promise nobody keeps.
+  command layout typeOf simplon.pipeline.CatalogueCommand {
+    task = simplon.catalogue.support_layout
+  }
   // PLACED since si#550, by the same bar. si#525 made `toolchains:` a list every product has (init
   // writes claude and gh), and this is the command that adds to it, so a product without a compiled
   // language uses it too. Unplaced, the scaffold's comment promised a command nobody had.

@@ -11,11 +11,13 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 import simplon
 from simplon.cli import bootstrap
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import environments as env_mod
+from simplon.manifest import layout
 from simplon.manifest import load as manifest
 from simplon.manifest import yamlkeys
 
@@ -52,7 +54,7 @@ def _run_generated(pkg_src: Path, argv: list[str], *, code: str | None = None) -
 #: retyped, because every path below hangs off it and the value is stated once, in `bootstrap`.
 BLOCK = bootstrap.DEFAULT_ORCH_DIR
 
-#: The generated package's directory under that block - `<block>/src/python/orchestrator`.
+#: The generated package's directory under that block - `<block>/orchestrator`.
 PKG = bootstrap.pkg_dir_for(BLOCK)
 
 _EXPECTED_FILES = {
@@ -73,6 +75,12 @@ _EXPECTED_FILES = {
     # that is NOT part of the orchestrator block - it belongs to the product's own tree, which is why
     # `--orch-dir` does not move it.
     "tests/README.md",
+    # si#936: the template's two test levels exist from the first commit, and src/ says what it is for.
+    "tests/acceptance/.gitkeep",
+    "tests/system/.gitkeep",
+    "src/README.md",
+    # si#936 R9: the block dir is the python project dir, so its unit-test level is a sibling of the package.
+    f"{BLOCK}/tests/unit/.gitkeep",
 }
 
 
@@ -483,7 +491,7 @@ def test_scaffolded_aggregate_actually_runs_through_the_shared_runner(tmp_path):
     )
 
     # act
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", [], code=probe)
+    res = _run_generated(tmp_path / BLOCK, [], code=probe)
 
     # assert: the `all` command ran its dependency plan through run_command (leaves build -> up)
     assert res.returncode == 0, res.stderr
@@ -519,7 +527,7 @@ def test_scaffolded_aggregate_keeps_the_plan_tree_and_with_it_every_stop_scope(t
     )
 
     # act
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", [], code=probe)
+    res = _run_generated(tmp_path / BLOCK, [], code=probe)
 
     # assert: each step names its planned leaf's dotted path, so the kernel keeps the tree it was given
     assert res.returncode == 0, res.stderr
@@ -539,7 +547,7 @@ def test_root_detection_survives_relocating_the_orchestrator_dir(tmp_path):
     (tmp_path / "orchestrator").rename(relocated)
 
     # act: import paths from the relocated tree and read the derived ROOT
-    res = _run_generated(relocated / "src" / "python", [],
+    res = _run_generated(relocated, [],
                          code="import orchestrator.paths as p; print(p.ROOT)")
 
     # assert: the walk-up-to-manifest-marker still finds the true repo root - no hand-edited parent depth
@@ -555,7 +563,7 @@ def test_generated_cli_help_runs_end_to_end(tmp_path):
 
     # act: boot the assembled CLI headless - this resolves every manifest impl and binds the `all`
     # aggregate at assembly
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", ["help"])
+    res = _run_generated(tmp_path / BLOCK, ["help"])
 
     # assert: help renders and exits clean, so a freshly-scaffolded product's `./<name>.sh help` works
     assert res.returncode == 0, res.stderr
@@ -575,7 +583,7 @@ def test_a_scaffolded_placeholder_body_exits_non_zero_naming_the_file_to_fill_in
     bootstrap.write("fooctl", tmp_path)
 
     # act
-    res = _run_generated(tmp_path / BLOCK / "src" / "python", argv)
+    res = _run_generated(tmp_path / BLOCK, argv)
 
     # assert: not green, and the way out is the file that holds the body
     assert res.returncode != 0, res.stdout + res.stderr
@@ -723,3 +731,42 @@ def test_every_support_command_the_scaffold_names_exists_in_the_scaffolded_produ
     missing = {word for word in named
                if word not in mf.commands["support"] and f"support.{word}" not in mf.commands}
     assert not missing, f"the scaffold names `support {sorted(missing)}`, which a scaffolded product does not have"
+
+
+def test_a_fresh_init_declares_the_template():
+    """The scaffolded manifest opts into the directory template, so a new product starts on it."""
+    # arrange / act
+    text = bootstrap.manifest_yaml("p")
+    declared = layout.declared(yaml.safe_load(text))
+
+    # assert
+    assert "template: 1" in text, "the scaffolded manifest does not carry `template: 1`"
+    assert declared.templated, "the scaffolded layout block does not read back as templated"
+
+
+def test_a_fresh_init_places_the_orchestrator_under_src_python(tmp_path):
+    """`init` without --orch-dir puts the orchestrator block at the template's src/python/orchestrator."""
+    # arrange
+    target = tmp_path / "demo"
+
+    # act
+    rc = bootstrap.main(["init", "demo", "--dir", str(target)])
+
+    # assert
+    assert rc == 0
+    assert bootstrap.TEMPLATE_ORCH_DIR == "src/python/orchestrator"
+    assert (target / "src/python/orchestrator/requirements.txt").is_file(), "no block under src/python"
+    assert not (target / bootstrap.DEFAULT_ORCH_DIR).exists(), "the old default block was written as well"
+
+
+def test_a_freshly_rendered_manifest_places_support_layout():
+    # arrange: the scaffold's README and the manifest comment both tell the product to run
+    # `./<product>.sh support layout` (si#936)
+    from simplon.manifest import catalogue as catalogue_mod
+    from simplon.manifest import load as manifest_mod
+
+    # act
+    loaded = manifest_mod.load(bootstrap.render("demo")["demo.yaml"], catalogue=catalogue_mod.load())
+
+    # assert
+    assert loaded.commands["support"]["layout"].task == "support:layout"

@@ -72,16 +72,16 @@ RELOCATED = [OWN, NESTED]
 # The tail every package path ends in, whatever the block dir is. Under a chosen dir, EVERY occurrence
 # of it must be prefixed by that dir -- an occurrence prefixed by anything else is a path the parameter
 # failed to reach. A plain "is the default string absent" check cannot be used here: the default IS a
-# suffix of the nested path (`deploy/provision/orchestrator/src/python/orchestrator`), so it would flag
+# suffix of the nested path (`deploy/provision/orchestrator/orchestrator`), so it would flag
 # a correct render.
-PKG_TAIL = "src/python/orchestrator"
+PKG_TAIL = "/orchestrator/cli.py"
 
 
 def _unprefixed_pkg_paths(text: str, orch_dir: str) -> list[str]:
     """Every place `text` spells a package path that does NOT hang off `orch_dir`, with context."""
     stray, start = [], 0
     while (hit := text.find(PKG_TAIL, start)) != -1:
-        if not text[:hit].endswith(f"{orch_dir}/"):
+        if not text[:hit].endswith(orch_dir):
             stray.append(text[max(0, hit - 60):hit + len(PKG_TAIL)])
         start = hit + len(PKG_TAIL)
     return stray
@@ -100,13 +100,17 @@ def test_orch_dir_moves_the_whole_block_in_the_file_set():
         "democtl.cmd",
         "democtl.yaml",
         f"{SHORT}/requirements.txt",
-        f"{SHORT}/src/python/orchestrator/__init__.py",
-        f"{SHORT}/src/python/orchestrator/__main__.py",
-        f"{SHORT}/src/python/orchestrator/cli.py",
-        f"{SHORT}/src/python/orchestrator/paths.py",
-        f"{SHORT}/src/python/orchestrator/environments.py",
+        f"{SHORT}/orchestrator/__init__.py",
+        f"{SHORT}/orchestrator/__main__.py",
+        f"{SHORT}/orchestrator/cli.py",
+        f"{SHORT}/orchestrator/paths.py",
+        f"{SHORT}/orchestrator/environments.py",
         bootstrap.GITIGNORE,
         "tests/README.md",   # si#250: the product's own tree, so --orch-dir does not move it
+        f"{SHORT}/tests/unit/.gitkeep",   # si#936 R9: the block dir is the python project dir
+        "tests/acceptance/.gitkeep",   # si#936: likewise the template's two test levels and src/
+        "tests/system/.gitkeep",
+        "src/README.md",
     }
 
 
@@ -136,7 +140,7 @@ def test_write_lands_the_block_on_disk_under_the_chosen_dir(tmp_path):
     # assert
     on_disk = {p.relative_to(tmp_path).as_posix() for p in written}
     assert f"{SHORT}/requirements.txt" in on_disk
-    assert f"{SHORT}/src/python/orchestrator/cli.py" in on_disk
+    assert f"{SHORT}/orchestrator/cli.py" in on_disk
     assert not (tmp_path / "deploy").exists(), "the default block dir was written anyway"
     assert (tmp_path / "democtl.sh").stat().st_mode & 0o111, "the shim lost its exec bit"
 
@@ -157,7 +161,7 @@ def test_the_sh_shim_points_every_derived_path_at_the_chosen_dir():
     # spelling a path of their own - a half-parametrised shim only breaks on a fresh host
     assert 'VENV="$LAUNCH_ORCH_DIR/.venv"' in sh
     assert 'REQ="$LAUNCH_ORCH_DIR/requirements.txt"' in sh
-    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR/src/python${PYTHONPATH:+:$PYTHONPATH}"' in sh
+    assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH:+:$PYTHONPATH}"' in sh
 
     # assert: the package identifier is NOT the directory and does not move with it
     assert "LAUNCH_MODULE=orchestrator" in sh
@@ -190,7 +194,7 @@ def test_the_cmd_shim_spells_the_chosen_dir_with_windows_separators():
     # assert: the derived paths hang off the variable, as on the sh side
     assert 'set "VENV=%LAUNCH_ORCH_DIR%\\.venv"' in cmd
     assert 'set "REQ=%LAUNCH_ORCH_DIR%\\requirements.txt"' in cmd
-    assert 'set "PYTHONPATH=%LAUNCH_ORCH_DIR%\\src\\python;%PYTHONPATH%"' in cmd
+    assert 'set "PYTHONPATH=%LAUNCH_ORCH_DIR%;%PYTHONPATH%"' in cmd
 
 
 # --- the sweep: nothing anywhere still names the default -------------------------------------------
@@ -218,7 +222,7 @@ def test_next_steps_points_at_the_chosen_dir(tmp_path):
     steps = bootstrap.next_steps("democtl", tmp_path, orch_dir=OWN)
 
     # assert: the guidance names the file the user actually has to open
-    assert f"{OWN}/src/python/orchestrator/cli.py" in steps
+    assert f"{OWN}/orchestrator/cli.py" in steps
     assert _unprefixed_pkg_paths(steps, OWN) == []
 
 
@@ -297,7 +301,7 @@ def test_the_default_writes_the_nested_block_and_nothing_at_the_root(tmp_path):
 
     # assert: an `init` with no flag now writes the layout every real product hand-passed
     assert (tmp_path / NESTED / "requirements.txt").is_file()
-    assert (tmp_path / NESTED / "src" / "python" / "orchestrator" / "cli.py").is_file()
+    assert (tmp_path / NESTED / "orchestrator" / "cli.py").is_file()
     assert not (tmp_path / "orchestrator").exists(), "the old root-level block was written anyway"
     assert f'LAUNCH_ORCH_DIR="$ROOT/{NESTED}"' in (tmp_path / "democtl.sh").read_text()
 
@@ -348,7 +352,7 @@ def test_a_relocated_scaffold_assembles_and_finds_its_repo_root(tmp_path, orch_d
         "print('ROOT=%s' % paths.ROOT)\n"
         "print('MANIFEST=%s' % paths.MANIFEST)\n"
     )
-    res = _run_generated(tmp_path / orch_dir / "src" / "python", [], code=probe)
+    res = _run_generated(tmp_path / orch_dir, [], code=probe)
 
     # assert: the root is the scaffold target itself, not a directory inside the block
     assert res.returncode == 0, res.stderr
@@ -376,7 +380,7 @@ def test_a_relocated_scaffold_runs_its_aggregate_through_the_shared_runner(tmp_p
     )
 
     # act
-    res = _run_generated(tmp_path / orch_dir / "src" / "python", [], code=probe)
+    res = _run_generated(tmp_path / orch_dir, [], code=probe)
 
     # assert: a product whose block dir moved still gets a working, manifest-driven CLI
     assert res.returncode == 0, res.stderr

@@ -39,7 +39,7 @@ CONFIGURES_THIS_REPO = ["simplon.sh", "simplon.cmd", "mypy.ini", "simplon.yaml"]
 
 def _own_shim(template: str) -> str:
     """The launcher the kernel's OWN scaffolder writes for the kernel, at the kernel's own block dir."""
-    return bootstrap._render_launcher("simplon", template, OWN_ORCH_DIR)
+    return bootstrap._render_launcher("simplon", template, OWN_ORCH_DIR, templated=False)   # si#936: the kernel predates the template
 
 
 def _counts_out_a_parent(rel: str) -> bool:
@@ -178,7 +178,7 @@ def test_the_kernels_block_is_what_its_scaffolder_would_have_written_there(tmp_p
     the two disagreed about that, one of them would be wrong and it would not be obvious which.
     """
     # arrange
-    bootstrap.write("simplon", tmp_path, orch_dir=OWN_ORCH_DIR)
+    bootstrap.write("simplon", tmp_path, orch_dir=OWN_ORCH_DIR, templated=False)
 
     # act: every path the scaffolder places under the block, relative to the block
     block = tmp_path / "deploy" / "orchestrator"

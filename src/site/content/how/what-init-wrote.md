@@ -54,10 +54,10 @@ dependency.
 
 ## The orchestrator block is a parameter
 
-The block - the directory holding `.venv`, `requirements.txt` and `src/python/` - is a parameter, not a
-decree. `deploy/provision/orchestrator` is the default because it is where every product that adopted
-Simplon put it by hand: their own structure rules reserve the repository root. A product that owns its
-root moves the whole block back up to it with `--orch-dir`.
+The block - the directory holding `.venv`, `requirements.txt`, the `orchestrator` package and `tests/unit/` - is a parameter, not a
+decree. `src/python/orchestrator` is the default for a fresh `init`: under the directory template the
+block is the python project (si#936). `deploy/provision/orchestrator` is the shape before the template,
+which existing products keep. A product that owns its root can move the whole block with `--orch-dir`.
 
 The value must be a plain relative path under the target; an absolute one, or one containing `..`, is
 refused rather than scaffolded somewhere unexpected. Both launchers derive their virtual environment,
@@ -281,7 +281,7 @@ Two files, and the division between them is the whole design:
 **`myctl.yaml`** - what commands exist, what they are called, which group they live in, what their
 options are named, which ones take an environment, what depends on what.
 
-**`deploy/provision/orchestrator/src/python/orchestrator/cli.py`** - the callables the manifest's
+**`src/python/orchestrator/orchestrator/cli.py`** - the callables the manifest's
 `tasks:` block points its `impl:` at. Replace
 `build`/`check`/`up`/`down`/`status` with your own; keep them as module-level functions, because that is
 what `"orchestrator.cli:build"` means - import this module, get the attribute named after the colon.

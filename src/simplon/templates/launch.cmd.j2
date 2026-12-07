@@ -46,12 +46,12 @@ rem block below is parsed - no delayed expansion needed.
 set "ORCH_MISSING="
 if not exist "%LAUNCH_ORCH_DIR%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%"
 if not defined ORCH_MISSING if not exist "%REQ%" set "ORCH_MISSING=%REQ%"
-if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%\src\python\%LAUNCH_MODULE%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%\src\python\%LAUNCH_MODULE%"
+if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%{{ python_root_win }}\%LAUNCH_MODULE%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%{{ python_root_win }}\%LAUNCH_MODULE%"
 if defined ORCH_MISSING (
     >&2 echo {{ product }}: no orchestrator here.
     >&2 echo {{ product }}:   LAUNCH_ORCH_DIR = %LAUNCH_ORCH_DIR%
     >&2 echo {{ product }}:   missing         = %ORCH_MISSING%
-    >&2 echo {{ product }}: the block holds requirements.txt and src\python\%LAUNCH_MODULE%. If it moved,
+    >&2 echo {{ product }}: the block holds requirements.txt and {{ python_root_hint_win }}%LAUNCH_MODULE%. If it moved,
     >&2 echo {{ product }}: point LAUNCH_ORCH_DIR ^(above, in this file^) at it, or write it again with
     >&2 echo {{ product }}:   simplon init {{ product }} --dir . --orch-dir ^<dir^> --force
     exit /b 1
@@ -166,7 +166,7 @@ set "DOCKER_ENV=%DOCKER_ENV% -e "LAUNCH_ORCH_DIR=%ORCH_IN_SRC%" -e "LAUNCH_MODUL
 rem The pin file in the container's coordinates, so a refusal can name the image (si#344). Spelled from the
 rem same default LAUNCH_IMAGE_PIN carries above: a hand-moved pin has to be moved here too.
 set "DOCKER_ENV=%DOCKER_ENV% -e LAUNCH_IMAGE_PIN=/src/deploy/image/image.pin"
-set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONPATH=%ORCH_IN_SRC%/src/python"
+set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONPATH=%ORCH_IN_SRC%{{ python_root }}"
 set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONUSERBASE=/src/build/container/python -e HOME=/tmp"
 rem THE DOWNLOAD CACHE IS OFF ON THIS ROUTE (si#600). The `.sh` mounts the host's cache at /cache/dist;
 rem this file does not, because a drive-letter `-v` source is the undriven gap above and there was no
@@ -258,6 +258,6 @@ if errorlevel 1 (
     python -c "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()" "%STAMP%"
 )
 
-set "PYTHONPATH=%LAUNCH_ORCH_DIR%\src\python;%PYTHONPATH%"
+set "PYTHONPATH=%LAUNCH_ORCH_DIR%{{ python_root_win }};%PYTHONPATH%"
 "%VPY%" -u -m %LAUNCH_MODULE% %*
 exit /b %ERRORLEVEL%

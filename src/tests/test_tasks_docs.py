@@ -5,6 +5,7 @@ The docker invocation is stubbed, so these assert the DECISIONS (which tag is pi
 rather than that docker works. AAA throughout.
 """
 import os
+from pathlib import Path
 
 import pytest
 
@@ -39,6 +40,43 @@ def _html(root):
     out = root / docs_cmd.OUTPUT_DIR / "html5"
     out.mkdir(parents=True)
     (out / "index.html").write_text("<html></html>", encoding="utf-8")
+
+
+# --- where the render lands (si#936) ----------------------------------------------------------------------
+
+
+def test_a_templated_product_renders_docs_under_output_docs():
+    """The template marker moves the docs tree to `<output>/docs`."""
+    # arrange / act
+    out = docs_cmd.output_dir({"layout": {"template": 1}})
+
+    # assert
+    assert out == Path("build/docs"), f"expected build/docs, got {out}"
+
+
+def test_an_untemplated_product_renders_docs_under_the_toolchain_default():
+    """Without the marker the path is byte-identical to before."""
+    # arrange / act
+    out = docs_cmd.output_dir({})
+
+    # assert
+    assert out == Path("build/docToolchain"), f"expected build/docToolchain, got {out}"
+
+
+def test_an_empty_templated_render_names_the_config_key(monkeypatch, tmp_path):
+    """A templated render that finds no HTML tells the product which docToolchain key to set."""
+    # arrange
+    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v9.9.9", "layout": {"template": 1}})
+    _stub_run(monkeypatch, rc=0)
+    messages = []
+    monkeypatch.setattr(log, "die", lambda msg, *a, **k: (_ for _ in ()).throw(SystemExit(messages.append(msg) or 1)))
+
+    # act
+    with pytest.raises(SystemExit):
+        docs_cmd.render()
+
+    # assert
+    assert "outputPath = 'build/docs'" in messages[0], f"the message must name the config key: {messages[0]}"
 
 
 # --- the pinned version ---------------------------------------------------------------------------------
@@ -262,6 +300,52 @@ def test_render_falls_back_to_root_for_an_unwritable_directory_below_the_tree(mo
     # assert
     argv = seen[0]
     assert argv[argv.index("--user") + 1] == "0:0"
+
+
+def _ownership_follows_the_tops(monkeypatch, blocked):
+    """`_as` answers `not_owned` for ANY tops; these two tests are about WHICH tops are asked, so the
+    answer is restricted to the blocked paths that sit under a top actually handed over."""
+    def not_owned(tops):
+        tops = list(tops)
+        return [b for b in blocked if any(b == t or t in b.parents for t in tops)]
+    monkeypatch.setattr(docs_cmd.docker, "not_owned", not_owned)
+
+
+def test_a_templated_render_inspects_the_output_tree_it_writes(monkeypatch, tmp_path):
+    # arrange: a templated product with `output: dist` writes `dist/docs`; an unwritable `dist/` must decide
+    # the uid even though `build/` is fine
+    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0", "output": "dist",
+                                      "layout": {"template": 1}})
+    _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / "dist")])
+    _ownership_follows_the_tops(monkeypatch, [tmp_path / "dist"])
+    seen = []
+    _stub_run(monkeypatch, rc=0, seen=seen)
+    out = tmp_path / "dist" / "docs" / "html5"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    # act
+    docs_cmd.render()
+
+    # assert
+    argv = seen[0]
+    assert argv[argv.index("--user") + 1] == "0:0", "a blocked dist/ must force root for a templated product"
+
+
+def test_an_untemplated_render_ignores_a_blocked_output_dir_it_does_not_write(monkeypatch, tmp_path):
+    # arrange: the twin - without the marker the render writes build/docToolchain whatever `output:` says
+    _register(monkeypatch, tmp_path, {"doctoolchain_version": "v3.5.0", "output": "dist"})
+    _as(monkeypatch, *CALLER, unwritable=[_blocked(tmp_path / "dist")])
+    _ownership_follows_the_tops(monkeypatch, [tmp_path / "dist"])
+    seen = []
+    _stub_run(monkeypatch, rc=0, seen=seen)
+    _html(tmp_path)
+
+    # act
+    docs_cmd.render()
+
+    # assert
+    assert "0:0" not in seen[0], "an untemplated render must keep inspecting build/ only"
 
 
 def test_render_says_which_path_forced_it_to_run_as_root(monkeypatch, tmp_path, capsys):

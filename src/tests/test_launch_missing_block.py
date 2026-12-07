@@ -38,7 +38,7 @@ ORCH_DIR = "deploy/orchestrator"
 NEEDED = [
     ORCH_DIR,
     f"{ORCH_DIR}/requirements.txt",
-    f"{ORCH_DIR}/src/python/orchestrator",
+    f"{ORCH_DIR}/orchestrator",
 ]
 
 
@@ -111,7 +111,7 @@ def test_the_windows_launcher_checks_the_same_three_paths():
 
     assert 'if not exist "%LAUNCH_ORCH_DIR%\\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%"' in cmd
     assert 'if not exist "%REQ%" set "ORCH_MISSING=%REQ%"' in cmd
-    assert '%LAUNCH_ORCH_DIR%\\src\\python\\%LAUNCH_MODULE%\\" set "ORCH_MISSING=' in cmd
+    assert '%LAUNCH_ORCH_DIR%\\%LAUNCH_MODULE%\\" set "ORCH_MISSING=' in cmd
     assert "no orchestrator here" in cmd
     assert "exit /b 1" in cmd
 
@@ -121,7 +121,18 @@ def test_the_guard_does_not_move_with_the_block_dir():
     # every layout - which is also why it costs the default nothing.
     default = bootstrap.render(PRODUCT)[f"{PRODUCT}.sh"]
     relocated = bootstrap.render(PRODUCT, orch_dir="deploy/provision/orchestrator")[f"{PRODUCT}.sh"]
-    guard = '''for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR/src/python/$LAUNCH_MODULE"; do'''
+    guard = '''for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR/$LAUNCH_MODULE"; do'''
 
     assert guard in default
     assert guard in relocated
+
+
+def test_a_product_that_predates_the_template_keeps_the_old_guard_paths():
+    """si#936: `templated=False` (what `--launchers-only` picks for a manifest without `template: 1`)
+    still guards `<block>/src/python/<module>` in both launchers, byte for byte."""
+    # arrange / act
+    files = bootstrap.render(PRODUCT, orch_dir=ORCH_DIR, templated=False)
+
+    # assert
+    assert '"$LAUNCH_ORCH_DIR/src/python/$LAUNCH_MODULE"; do' in files[f"{PRODUCT}.sh"]
+    assert '%LAUNCH_ORCH_DIR%\\src\\python\\%LAUNCH_MODULE%\\" set "ORCH_MISSING=' in files[f"{PRODUCT}.cmd"]

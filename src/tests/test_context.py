@@ -252,6 +252,37 @@ def test_an_exception_that_is_not_a_manifest_refusal_keeps_its_traceback(tmp_pat
     assert "ValueError: a defect, not a diagnosis" in done.stderr
 
 
+def test_a_duplicate_key_read_raw_at_import_prints_the_diagnosis_without_a_traceback(tmp_path):
+    # arrange: si#927 - biz-cockpit's `environments.py` reads `manifest_data()` at module level, before its
+    # `cli.py` loads the manifest, so a key written twice reached the hook as a RuntimeError and got a traceback
+    (tmp_path / "sample.yaml").write_text(
+        "product: sample\nservers:\n  web:\n    env: {}\n    env: {}\n", encoding="utf-8")
+
+    # act
+    done = _run_a_product_import(tmp_path, "_DATA = ctx.manifest_data()")
+
+    # assert: the diagnosis alone, naming the key and both lines, and still a failure
+    assert done.returncode == 1
+    assert "Traceback" not in done.stderr, done.stderr
+    assert done.stderr.startswith(f"simplon: cannot read manifest {tmp_path / 'sample.yaml'}"), done.stderr
+    assert "found `env:` a second time (first on line 4)" in done.stderr, done.stderr
+    assert "line 5, column 5" in done.stderr, done.stderr
+
+
+def test_a_manifest_unreadable_raw_is_still_a_runtime_error_to_a_caller(tmp_path):
+    # arrange: every caller that catches `manifest_data()`'s RuntimeError keeps catching it, and none that
+    # catches a body's ValueError starts to (labinstance reads a ValueError as "invalid", this as "unknown")
+    path = tmp_path / "sample.yaml"
+    path.write_text("product: sample\nproduct: sample\n", encoding="utf-8")
+
+    # act
+    with pytest.raises(RuntimeError) as caught:
+        ProductContext("sample", tmp_path, path).manifest_data()
+
+    # assert
+    assert not isinstance(caught.value, ValueError)
+
+
 def test_a_manifest_refusal_is_still_a_value_error_to_a_caller(tmp_path):
     # arrange: every caller and test that catches the load's ValueError keeps catching it
     path = tmp_path / "sample.yaml"

@@ -31,6 +31,7 @@ import shlex
 import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from typing import NamedTuple
 
 from simplon.manifest import artifactsection, runners, signatures, sources
 from simplon.manifest import load as manifest_load
@@ -388,10 +389,14 @@ def _release_steps(manifest: Manifest, data: Mapping[str, object]) -> tuple[work
     return tuple(steps)
 
 
-def _release_leaves(manifest: Manifest, data: Mapping[str, object]) -> tuple[TaskCommand, ...]:
-    """Every leaf `_release_steps` runs, with repeats where two steps run one leaf."""
-    return tuple(leaf for step in _release_steps(manifest, data)
-                 for _, leaf in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}'"))
+class LeftOut(NamedTuple):
+    """si#920: an artifact with a `registry:` that release.yml consumes and nothing in the run builds. `consumers`
+    are the command words of the steps that consume it; `producers` each command that produces it, with why it
+    is not run on the tag."""
+
+    artifact: str
+    consumers: tuple[str, ...]
+    producers: tuple[tuple[str, str], ...]
 
 
 def producers_on_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[cipipeline.Leaf, ...]:
@@ -412,30 +417,89 @@ def producers_on_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[ci
 
     A candidate that has not ruled on `unattended:` is refused where it is selected
     (`workflowgen.require_unattended`), because whether it may run on the tag is then unknown."""
-    leaves = _release_leaves(manifest, data)
-    if not leaves:
-        return ()
+    return _on_tag(manifest, data)[0]
+
+
+def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[LeftOut, ...]:
+    """si#920: what release.yml consumes from a registry and nothing in the run builds, because every producer
+    of it is left off the tag: `unattended: false`, `ci: { skip: }`, or outside the build and test groups of
+    `ci:`. `handoff.plan` exempts such an artifact (it is fetched, not handed over), so the step takes whatever
+    the registry holds and generation is otherwise silent. An artifact without a `registry:` is not listed:
+    `handoff.plan` refuses it, naming the artifact and the step. () where nothing is left out."""
+    return _on_tag(manifest, data)[1]
+
+
+def _on_tag(manifest: Manifest, data: Mapping[str, object]
+            ) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+    """`producers_on_tag` and `left_off_the_tag`, from one walk."""
+    pairs = [pair for step in _release_steps(manifest, data)
+             for pair in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}'")]
+    if not pairs:
+        return (), ()
     candidates: list[cipipeline.Leaf] = []
+    why: dict[str, str] = {}
     for group, members in manifest.commands.items():
-        if group.split(".", 1)[0] not in cipipeline.CI_PHASES or manifest.area_of(group) != "ci":
-            continue
+        in_ci = group.split(".", 1)[0] in cipipeline.CI_PHASES and manifest.area_of(group) == "ci"
         for name, spec in members.items():
-            if isinstance(spec, TaskCommand) and not spec.ci_skip:
-                candidates.append(cipipeline.Leaf(cipipeline._words(group, name), spec))
-    own = {artifact for leaf in leaves for names in leaf.produces.values() for artifact in names}
-    wanted = {artifact for leaf in leaves for names in leaf.consumes.values() for artifact in names} - own
+            if not isinstance(spec, TaskCommand):
+                continue
+            words = cipipeline._words(group, name)
+            if not in_ci:
+                why[words] = f"it is in the '{group}' group, not a build or test group of `ci:`"
+            elif spec.ci_skip:
+                why[words] = f"`ci: {{ skip: }}`: {spec.ci_skip}"
+            else:
+                candidates.append(cipipeline.Leaf(words, spec))
+    own = {artifact for _, step in pairs for names in step.produces.values() for artifact in names}
+    consumers: dict[str, list[str]] = {}
+    for line, step in pairs:
+        for names in step.consumes.values():
+            for artifact in names:
+                consumers.setdefault(artifact, []).append(line)
+    wanted = set(consumers) - own
     chosen: list[cipipeline.Leaf] = []
     while True:
         found = [leaf for leaf in candidates if leaf not in chosen
                  and any(artifact in wanted for names in leaf.spec.produces.values() for artifact in names)]
         for leaf in found:
             workflowgen.require_unattended(leaf.spec, leaf.words, f"release job '{ARTIFACTS_JOB}'")
+            if not leaf.spec.unattended:
+                why[leaf.words] = "`unattended: false`"
         found = [leaf for leaf in found if leaf.spec.unattended]
         if not found:
             break
         chosen += found
+        for leaf in found:
+            for names in leaf.spec.consumes.values():
+                for artifact in names:
+                    consumers.setdefault(artifact, []).append(leaf.words)
         wanted |= {artifact for leaf in found for names in leaf.spec.consumes.values() for artifact in names} - own
-    return cipipeline.order([leaf for leaf in candidates if leaf in chosen])
+    built = own | {artifact for leaf in chosen for names in leaf.spec.produces.values() for artifact in names}
+    declared = artifactsection.declared(data)
+    left = tuple(
+        LeftOut(artifact, tuple(dict.fromkeys(consumers[artifact])),
+                tuple((words, why[words]) for group, members in manifest.commands.items()
+                      for name, spec in members.items() if isinstance(spec, TaskCommand)
+                      for words in (cipipeline._words(group, name),)
+                      if any(artifact in names for names in spec.produces.values())))
+        for artifact in sorted(wanted - built) if artifact in declared and declared[artifact].registry)
+    return cipipeline.order([leaf for leaf in candidates if leaf in chosen]), left
+
+
+#: si#920: said on the `artifacts` job, or on `release` where no `artifacts` job is derived, for each `LeftOut`.
+LEFT_OUT_NOTE = """si#920: '{artifact}' is consumed by {consumers}, and nothing in this run builds it: {producers}.
+It has a `registry:`, so the step takes whatever the registry holds, which nothing in this run put there
+for the version being released."""
+
+
+def _left_out_note(left: Sequence[LeftOut]) -> str:
+    """The note `to_workflow` adds for `left_off_the_tag`, wrapped as `_docs_note` is; "" for nothing left out."""
+    paragraphs = (LEFT_OUT_NOTE.format(
+        artifact=item.artifact, consumers=", ".join(f"'{words}'" for words in item.consumers),
+        producers="; ".join(f"'{words}' is left off the tag ({reason})" for words, reason in item.producers))
+        for item in left)
+    return "\n\n".join("\n".join(textwrap.wrap(text.replace("\n", " "), 104, break_on_hyphens=False))
+                       for text in paragraphs)
 
 
 def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand,
@@ -604,6 +668,13 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     release, *rest = (_to_job(job, manifest, data, spec, product=product) for job in model.job)
     artifacts = tuple(job for job in rest if job.name == ARTIFACTS_JOB)
     website = tuple(job for job in rest if job.name != ARTIFACTS_JOB)
+    # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
+    # no `artifacts` job is derived, so "nothing to build" and "cannot build" do not look alike.
+    left = _left_out_note(left_off_the_tag(manifest, data))
+    if left and artifacts:
+        artifacts = (replace(artifacts[0], note="\n\n".join(p for p in (artifacts[0].note, left) if p)),)
+    elif left:
+        release = replace(release, note="\n\n".join(p for p in (release.note, left) if p))
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
                    jobs=(release, *artifacts, *base.jobs, *website), release=words, derived=True)
 

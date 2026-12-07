@@ -72,6 +72,63 @@ def test_every_kind_resolves_under_the_root(monkeypatch, tmp_path):
         assert outputs.for_kind(kind) == tmp_path / "build-out" / kind
 
 
+def test_a_project_output_sits_under_its_kind(monkeypatch, tmp_path):
+    """Without a declaration a project's output is `<output>/<kind>/<project>`."""
+    # arrange
+    _register(monkeypatch, tmp_path, {})
+
+    # act
+    path = outputs.for_kind("java", "netctl")
+
+    # assert
+    assert path == tmp_path / "build" / "java" / "netctl", f"got {path}"
+
+
+def test_a_declared_project_output_wins(monkeypatch, tmp_path):
+    """A product whose tool writes into its own tree names that directory and gets it."""
+    # arrange
+    _register(monkeypatch, tmp_path, {"layout": {"outputs": {"java/netctl": "src/netctl/build"}}})
+
+    # act
+    path = outputs.for_kind("java", "netctl")
+
+    # assert
+    assert path == tmp_path / "src/netctl/build", f"the declared directory must win, got {path}"
+
+
+def test_a_project_under_a_non_language_kind_is_refused(monkeypatch, tmp_path):
+    """`docs` is a kind of output but not a technology, so it has no projects."""
+    # arrange
+    _register(monkeypatch, tmp_path, {})
+
+    # act / assert
+    with pytest.raises(ValueError) as excinfo:
+        outputs.for_kind("docs", "x")
+    assert "no projects" in str(excinfo.value), f"the refusal must say why: {excinfo.value}"
+
+
+def test_firn_is_a_technology_but_not_yet_an_output_kind(monkeypatch, tmp_path):
+    """No build-output reader for firn exists, so `for_kind("firn", ...)` stays refused as an unknown kind."""
+    # arrange
+    _register(monkeypatch, tmp_path, {})
+
+    # act / assert
+    with pytest.raises(ValueError) as excinfo:
+        outputs.for_kind("firn", "x")
+    assert "not a kind of build output" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("project", ["..", "/etc", ".", "a/b"])
+def test_a_project_name_that_is_not_one_directory_name_is_refused(monkeypatch, tmp_path, project):
+    """`for_kind` never joins a project that could leave its kind directory."""
+    # arrange
+    _register(monkeypatch, tmp_path, {})
+
+    # act / assert
+    with pytest.raises(ValueError):
+        outputs.for_kind("java", project)
+
+
 def test_the_kinds_are_the_ones_the_ticket_decided():
     # arrange / act / assert: `site` is its own kind beside `docs` - a built website is not a document -
     # and `logs` is its own beside both, because a run protocol is not an artefact (si#314)

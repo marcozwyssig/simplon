@@ -369,6 +369,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_env typeOf simplon.architecture.Module {
     path = "tasks.env"
   }
+  module m_tasks_layoutreport typeOf simplon.architecture.Module {
+    path = "tasks.layoutreport"
+  }
   module m_tasks_generated typeOf simplon.architecture.Module {
     path = "tasks.generated"
   }

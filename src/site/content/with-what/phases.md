@@ -149,13 +149,13 @@ the number that says whether a rib is filled:
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 18 |
+| `support` | not a phase | 19 |
 | `vcs` | family | 6 |
 | `docs` | family | 4 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Seventy-nine coordinates: sixty-six carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty coordinates: sixty-seven carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -509,13 +509,14 @@ environment.
 
 *Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 18 tasks.**
+**In the catalogue today: 19 tasks.**
 
 - `support:install`
 - `support:nexus`
 - `support:claude-plugins`
 - `support:claude-md`
 - `support:environments`
+- `support:layout`
 - `support:workflows`
 - `support:completion`
 - `support:migrate`
@@ -883,6 +884,9 @@ with:
   cannot write into it: `touch: /cache/gradle/x: Permission denied`, measured with `--user 1000:1000`
   (si#865). It works only when the image makes that path writable itself.
 - **Exactly one of the two per entry**, and `path:` always.
+- **`test:image` takes the same key (si#866)**, parsed, made and named by the same code, so an image
+  under test keeps a warm cache too. The `dir:` directory is made as you, which is the uid the image runs
+  as while `user:` stays true; under `user: false` the image's own `USER` must be root or you to write it.
 - **On the container route** the launcher mounts the cache root into the kernel's container at
   `/cache/dirs` and tells the kernel both sides, the way it does for the tree. A cache root that cannot be
   mounted is one warning. A `dir:` cache is then refused by name before its command runs.
