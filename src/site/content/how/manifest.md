@@ -1352,7 +1352,8 @@ command in another job of the same workflow `consumes:`, the generated file says
 
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
-kept a day. A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
+kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
 runner the `tar` lines are not measured.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
