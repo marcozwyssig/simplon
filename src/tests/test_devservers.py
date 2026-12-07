@@ -13,6 +13,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -1021,6 +1022,33 @@ def test_readiness_uses_the_shared_prober_with_the_kernel_default(tmp_path: Path
     last = err.strip().splitlines()[-1]
     assert ("dev servers stopped: backend did not become ready within 60 s at http://localhost:8000/health; "
             "the last probe said HTTP 500, so backend and frontend were ended (rc 1)") in last
+
+
+def test_every_ready_server_shares_one_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # One budget after the start, not one per server: the time the first knock took comes out of the
+    # second's budget, so the whole wait stays within `ready_within_s`.
+    calls: list[tuple[str, float]] = []
+
+    def await_http(url: str, *, budget_s: float, **_kw: object) -> tuple[bool, str]:
+        calls.append((url, budget_s))
+        time.sleep(1.0)
+        return True, "ok"
+
+    monkeypatch.setattr(devservers.waits, "await_http", await_http)
+    servers = [Server(name=name, argv=tuple(_code("import time; time.sleep(30)")), cwd=".", port=None, env={},
+                      passed=(), prepare=(), ready=f"http://localhost/{name}") for name in ("a", "b")]
+    await_ready = devservers._await_ready
+
+    def then_end(*args: Any, **kwargs: Any) -> Ending:
+        # `_await_ready`, then an ending, so the group does not run on for the servers' 30 s.
+        return await_ready(*args, **kwargs) or Ending("a", 1, "test over")
+
+    with monkeypatch.context() as m:
+        m.setattr(devservers, "_await_ready", then_end)
+        run_group(servers, tmp_path, tmp_path, grace_s=0.5, ready_within_s=10.0)
+    assert [url for url, _ in calls] == ["http://localhost/a", "http://localhost/b"]
+    assert calls[0][1] <= 10.0
+    assert calls[1][1] <= 10.0 - 1.0
 
 
 def test_a_prepare_is_not_asked_for_readiness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
