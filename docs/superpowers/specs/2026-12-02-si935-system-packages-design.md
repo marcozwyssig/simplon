@@ -98,7 +98,9 @@ Only biz-cockpit has a host-side run-time library need that a manifest or script
   found matching <pkg>` to stderr, rc 1. Several names in one call: the found ones print, the missing ones are
   named on stderr, rc 1. dpkg-query cannot tell a typo from a missing package.
 - **`apt-get -s install -y <pkg>`** needs no root: rc 0 for a known package (`libpango-1.0-0`), rc 100 with
-  `E: Unable to locate package` for an unknown name.
+  `E: Unable to locate package` for an unknown name. (The gate does not rely on it: a name with no exact
+  package is read by apt-get as a pattern, so the gate looks each missing name up with `apt-cache pkgnames`
+  first and stops at NO_ROUTE, see step 4.)
 - Not measured (no such host here): Homebrew's probe and install, an Alpine host, a host where `sudo` needs a
   password. The builder measures brew on a Mac (section 8).
 
@@ -173,8 +175,10 @@ Per gate run, on a host the gate may provision:
    `privileged` and `act` (uncaptured: a sudo prompt reaches the person). brew: `brew install <missing>`,
    never as root (the brew gate's rule, `brew.py:127-129`).
 5. **Probe again.** Every declared package present: INSTALLED, naming what was installed. Still missing after
-   the manager exited 0: FAILED, "<manager> exited 0 but <names> are not installed". A typo'd name ends here
-   or in step 4 with apt's own "Unable to locate package" (rc 100, measured).
+   the manager exited 0: FAILED, "<manager> exited 0 but <names> are not installed". A typo'd apt name never
+   reaches `apt-get install`: after `apt-get update` the gate looks each missing name up exactly
+   (`apt-cache pkgnames`), and a name the archive has no package for is NO_ROUTE, "apt's archive has no
+   package named exactly <names>", with nothing installed.
 
 ### 4.3 `build:image`: handing the list to the Dockerfile
 
@@ -367,7 +371,8 @@ against real hosts and runs against staged failures are reported apart.
 - On a Debian 13 host (or a Debian 13 container as root, without `DELIVERY_ROUTE` and `CI`) without pango:
   `support install` reports the gate INSTALLED, naming the four packages; a second run reports PRESENT and runs
   no apt command. As a non-root user without sudo: NO_ROUTE, rc 1, with the exact `apt-get update && apt-get
-  install -y ...` line. A typo'd name: FAILED with apt's "Unable to locate package".
+  install -y ...` line. A typo'd name: NO_ROUTE, "apt's archive has no package named exactly <name>", and
+  nothing installed.
 - Staged, reported separately: `dpkg-query` made to hang or exit 2 gives FAILED "could not ask", and nothing
   is installed.
 - On biz-cockpit's Proxmox LXC after `support install`: `deploy dev` starts, the backend worker imports

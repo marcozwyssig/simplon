@@ -705,7 +705,7 @@ test_image typeOf simplon.pipeline.CatalogueTask {
 build_image typeOf simplon.pipeline.CatalogueTask {
   key = "build:image"
   body = "simplon.tasks.image:build"
-  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION, for every declared platform."
+  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
