@@ -25,6 +25,7 @@ from simplon.kernel.steps import (
     Pipeline,
     Step,
     StepState,
+    capturing,
     failure_report,
     run_headless,
     transcript,
@@ -252,3 +253,51 @@ def test_the_tui_reaches_its_done_handler_when_a_body_blows_up():
     assert sub_title == "done - failures (press q)"
     assert not any(step.state == StepState.RUNNING for step in pipeline.steps)
     assert pipeline.steps[1].crash and pipeline.steps[2].state == StepState.OK
+
+
+# --- a refusal is not a crash (si#912) -----------------------------------------------------------------
+
+
+def _refusing_member(command: str = "probe.refuse", message: str = "probe.refuse: no inventory at x.yaml"):
+    """A task body run the way an aggregate runs its members: in-process, through `capturing`, printing a
+    line before it refuses, which is exactly what `run_app` prints as the message alone when typed."""
+    def body() -> None:
+        print("reading the inventory")
+        raise context.TaskRefused(message)
+    return capturing(command, body, command=command)
+
+
+def test_an_aggregate_whose_member_refuses_shows_the_message_and_no_traceback(capsys):
+    """si#912: typed, a `TaskRefused` is one line and rc 1 (si#544); run as an aggregate's member it used
+    to come out as a crash with a traceback, so the report could not tell a refusal from a defect."""
+    # Arrange
+    pipeline = Pipeline("probe", [_ok_step("probe.first"), _refusing_member(), _ok_step("probe.last")])
+    # Act
+    rc = run_headless(pipeline)
+    # Assert: red, the message is the record, and nothing calls it a crash
+    out = capsys.readouterr().out
+    refused = pipeline.steps[1]
+    assert rc == 1 and refused.rc == 1 and refused.state == StepState.FAILED
+    assert refused.crash == ""
+    assert refused.output == "reading the inventory\nprobe.refuse: no inventory at x.yaml"
+    assert "probe.refuse: no inventory at x.yaml" in out
+    assert "Traceback" not in out and "crashed" not in out
+    assert failure_report(pipeline)[0] == "why probe.refuse failed (rc 1):"
+    assert any(line.startswith("✗ probe.refuse  rc 1") for line in transcript(pipeline, []))
+    log = steplog.existing_log("probe.refuse")
+    assert log is not None and "Traceback" not in log.read_text()
+
+
+def test_a_plain_value_error_from_a_member_is_still_a_crash_with_its_traceback():
+    """The other side of si#912: `TaskRefused` IS a ValueError, so a catch written one level too wide
+    would turn every `int('x')` into a quiet refusal. A bug keeps its traceback."""
+    # Arrange
+    def body() -> None:
+        int("x")
+    step = capturing("probe.bug", body, command="probe.bug")
+    # Act
+    step.run()
+    # Assert
+    assert step.rc == CRASH_RC
+    assert "Traceback (most recent call last):" in step.crash
+    assert "ValueError: invalid literal for int()" in step.output
