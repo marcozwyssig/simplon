@@ -287,3 +287,12 @@ def test_every_reference_gets_its_own_reason():
     # assert
     assert reasons == ["r:1 changed after it was tested: the evidence ran sha256:old, and it is sha256:new now",
                        "r:2 was never tested: the evidence ran r:1"]
+
+
+def test_a_release_that_names_nothing_it_publishes_is_not_tested():
+    # act: evidence is bound and green, but the caller handed the rule no reference at all
+    reasons = _untested([("r:1", "sha256:aa")], [])
+
+    # assert: "nothing compared" is not "tested" (the recurring defect: an empty list must not read as a pass)
+    assert reasons == ["nothing to compare: the release named no reference it publishes, so the evidence "
+                       "cannot be held against anything"]

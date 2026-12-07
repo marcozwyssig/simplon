@@ -235,6 +235,10 @@ def untested(pairs: Sequence[tuple[str, AbstractSet[str]]]) -> list[str]:
     if subjects is None:
         return ["no evidence bound: nothing says what this release publishes was tested - bind the test's result "
                 "to the command's `evidence` port with `consumes:`"]
+    if not pairs:
+        # no caller hands an empty list today; if one ever does, "compared nothing" must not read as "tested"
+        return ["nothing to compare: the release named no reference it publishes, so the evidence cannot be "
+                "held against anything"]
     reasons: list[str] = []
     for reference, ids in pairs:
         ran = [s for s in subjects if s.reference == reference]
