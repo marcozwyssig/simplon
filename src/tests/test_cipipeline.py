@@ -297,7 +297,7 @@ def _rendered(body: str, *extra: str) -> tuple[dict, str]:
 
 
 def _steps(doc: dict) -> list[dict]:
-    return [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") != workflowgen.REAP_NAME]
+    return [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
 
 
 def _runs(doc: dict) -> list[str]:
@@ -758,6 +758,145 @@ def test_the_job_is_keyed_ci_and_runs_on_the_product_runner():
     assert doc["jobs"]["ci"]["env"]["DELIVERY_DOCKER_BOOTSTRAP"] == "1"
 
 
+def test_the_derived_jobs_note_announces_no_setup_python_it_does_not_run():
+    # arrange: si#997 - every derived ci.yml on github-ubuntu announced `actions/setup-python` and ran none
+    doc, out = _rendered(_THREE)
+    lines = out.splitlines()
+    at = lines.index("  ci:")
+    note = []
+    while lines[at - 1].startswith("  #"):
+        at -= 1
+        note.insert(0, lines[at].removeprefix("  #").strip())
+    said = " ".join(note)
+
+    # act
+    setup = [step for step in _steps(doc) if "setup-python" in str(step.get("uses", ""))]
+
+    # assert: no step, so the note says what runs instead
+    assert setup == []
+    assert "setup-python" not in said, said
+    assert "runner's own python3" in said, said
+
+
+#: si#997 (Marco, 2026-12-08, option 1): the product runner's interpreter, agile-cockpit's pin (si#896).
+_PINNED = """
+runner: { kind: github-ubuntu, python: "3.14" }
+"""
+
+
+def _setup_python(job: dict) -> list[dict]:
+    return [step for step in job["steps"] if "setup-python" in str(step.get("uses", ""))]
+
+
+def test_the_product_runners_python_puts_a_setup_python_step_in_the_derived_job():
+    # arrange: si#997 - agile-cockpit pins 3.14 with `setup-python`; the derived job ran the runner's python3
+    doc, out = _rendered(_THREE, _PINNED)
+
+    # act
+    setup = _setup_python(doc["jobs"]["ci"])
+
+    # assert: the step, the version as written, and a note that reads against it
+    assert setup == [{"uses": workflowgen.SETUP_PYTHON_ACTION, "with": {"python-version": "3.14"}}]
+    lines = out.splitlines()
+    at = lines.index("  ci:")
+    note = []
+    while lines[at - 1].startswith("  #"):
+        at -= 1
+        note.insert(0, lines[at].removeprefix("  #").strip())
+    assert "puts Python 3.14 here" in " ".join(note), note
+
+
+def test_the_product_runners_python_reaches_a_gated_job_and_not_its_decide_job():
+    # arrange: a gate's job runs the launcher on the product runner; its decide job runs a bash script only
+    text = _text(_THREE.replace("three: { task: ship, unattended: true }",
+                                "three: { task: ship, unattended: true }\n"
+                                "              all: { depends_on: [three], help: \"All.\", "
+                                "ci: { gate: { label: lab } } }"))
+    text += textwrap.dedent(_PINNED)
+    loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    data = yaml.safe_load(text)
+    (run,) = cipipeline.gates(loaded)
+
+    # act
+    workflow = cipipeline.to_workflow(cipipeline.derive_gate(loaded, data, run), loaded, data, product="demo")
+    doc = yaml.safe_load(workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
+                                            artifacts={}, reports="tests/reports"))
+
+    # assert
+    jobs = {key: _setup_python(job) for key, job in doc["jobs"].items()}
+    assert jobs.pop(cipipeline.DECIDE_JOB) == []
+    assert [len(setup) for setup in jobs.values()] == [1], jobs
+
+
+def test_a_python_cell_keeps_its_own_version_beside_the_product_runners():
+    # arrange: matrix cells keep their own `ci: python:` (the decision)
+    doc, _ = _rendered(_THREE.replace("two: { task: ship, unattended: true }",
+                                      'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }'), _PINNED)
+
+    # act
+    cells = {key: job for key, job in doc["jobs"].items() if key != "ci"}
+
+    # assert
+    assert [_setup_python(job) for job in cells.values()] == [
+        [{"uses": workflowgen.SETUP_PYTHON_ACTION, "with": {"python-version": "${{ matrix.python }}"}}]]
+    assert _setup_python(doc["jobs"]["ci"])[0]["with"]["python-version"] == "3.14"
+
+
+def test_a_python_pin_on_a_runner_without_setup_python_is_refused_as_a_declared_jobs_is():
+    # arrange: the existing refusal, reused (the decision): setup-python carries no Debian archive
+    data = yaml.safe_load('runner: { kind: self-hosted-debian, labels: ghr-8, python: "3.14" }')
+
+    # act / assert
+    with pytest.raises(ValueError, match="'self-hosted-debian' cannot be handed an interpreter by"):
+        cipipeline.runner_of(data)
+
+
+@pytest.mark.parametrize("version", ["3.10", "3"], ids=["float", "int"])
+def test_an_unquoted_python_version_on_the_product_runner_is_refused(version):
+    # arrange: 3.10 unquoted reads as 3.1
+    data = yaml.safe_load(f"runner: {{ kind: github-ubuntu, python: {version} }}")
+
+    # act / assert
+    with pytest.raises(ValueError, match="quote the version"):
+        cipipeline.runner_of(data)
+
+
+def test_an_unknown_key_in_the_product_runner_names_python_among_what_it_takes():
+    # arrange: a typo of the new key
+    data = {"runner": {"kind": "github-ubuntu", "pyhton": "3.14"}}
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"takes `kind:`, `labels:` and `python:`, not 'pyhton'"):
+        cipipeline.runner_of(data)
+
+
+@pytest.mark.parametrize("section", [
+    {"kind": "github-ubuntu", "pyhton": "3.14"},
+    {"kind": "self-hosted-debian", "labels": "ghr-8", "python": "3.14"},
+    {"kind": "nowhere"},
+], ids=["unknown-key", "pin-it-cannot-honour", "unknown-kind"])
+def test_a_product_runner_refusal_names_its_section_with_one_colon(section):
+    # arrange: the section's name was handed in with its colon and the refusals add one ("runner:: ...")
+    data = {"runner": section}
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        cipipeline.runner_of(data)
+
+    # assert
+    assert str(refused.value).startswith("runner: "), str(refused.value)
+    assert "runner::" not in str(refused.value), str(refused.value)
+
+
+def test_a_declared_jobs_runner_takes_no_python_of_its_own():
+    # arrange: a declared job pins with its own `python:` beside `runner:`, so one spelling per job
+    from simplon.manifest import runners
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"takes `kind:` and `labels:`, not 'python'"):
+        runners.resolve({"kind": "github-ubuntu", "python": "3.14"}, "job:")
+
+
 def test_the_model_carries_the_steps_and_no_conditions():
     text = _text(_THREE)
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
@@ -1017,6 +1156,205 @@ def test_check_before_any_generate_reports_the_absent_derived_file(tmp_path, mon
     assert f"{_CI_PATH} disagrees with demo.yaml" in captured.out + captured.err
 
 
+# --- a `support` command the file at the derived path runs, and the derived file does not (si#996) ----------
+#
+# The three shapes are the measured population: firn's generated ci.yml (`exec ./firn.sh support
+# workflows-check` in job `build`, beside the kernel's own support steps), swi's generated ci.yml (a bare
+# `- run: ./swi.sh support completion-check`) and asbundle's hand-written ci.yml (`./asbundle.sh support tasks
+# generate --check` after `./asbundle.sh help`). The product is `demo` here, so the launcher is `./demo.sh`.
+
+_FIRN_LIKE = """\
+# GENERATED from demo.yaml by `demo support github workflows`. Do not edit.
+#
+# and names `./demo.sh support only-in-a-comment`.
+name: ci
+on:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: [self-hosted, ghr-7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: support ci-disk-preflight
+        run: exec ./demo.sh support ci-disk-preflight
+      - name: support install
+        run: exec ./demo.sh support install
+      - name: build one
+        run: exec ./demo.sh build one
+      - name: support workflows-check
+        if: ${{ !cancelled() }}
+        run: exec ./demo.sh support workflows-check
+      - name: support ci-disk-cleanup
+        if: always()
+        continue-on-error: true
+        run: exec ./demo.sh support ci-disk-cleanup
+"""
+
+_SWI_LIKE = """\
+# GENERATED from demo.yaml by `demo support workflows`. Do not edit.
+#
+name: ci
+on: [push]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./demo.sh test two
+      - run: ./demo.sh support completion-check
+"""
+
+_ASBUNDLE_LIKE = """\
+# demo CI - VERIFICATION ONLY.
+name: ci
+on: [push]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Launcher provisions itself
+        run: ./demo.sh help
+      - name: Install
+        run: ./demo.sh support install
+      - name: Generated tasks are in sync
+        run: ./demo.sh support tasks generate --check
+"""
+
+
+def _said(capsys) -> str:
+    captured = capsys.readouterr()
+    return captured.out + captured.err
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_generated_ci_that_ran_a_support_command_names_it_on_overwrite(tmp_path, monkeypatch, capsys, check):
+    """firn's shape: the kernel's own support steps are not reported, the product's check is, with the way out."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_FIRN_LIKE, encoding="utf-8")
+
+    rc = workflows_task.generate(check=check)
+
+    # The diagnosis lines only: `--check` also prints the diff, which quotes every old step.
+    said = "\n".join(line for line in _said(capsys).splitlines() if "si#996" in line)
+    assert rc == (1 if check else 0)
+    assert "./demo.sh support workflows-check" in said
+    assert "`generated:`" in said and "`test:generated`" in said
+    for kernel_written in ("support install", "support ci-disk-preflight", "support ci-disk-cleanup"):
+        assert f"./demo.sh {kernel_written}" not in said, kernel_written
+    assert "only-in-a-comment" not in said, "a comment is not a step"
+    assert (target.read_text(encoding="utf-8") == _FIRN_LIKE) is check
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_bare_run_step_is_read_like_a_named_one(tmp_path, monkeypatch, capsys, check):
+    """swi's shape: `- run: ./swi.sh support completion-check`, no `exec`, no `name:`."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE, encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    said = _said(capsys)
+    assert "./demo.sh support completion-check" in said
+    assert "`test:generated`" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_foreign_ci_refusal_lists_the_support_commands_it_runs(tmp_path, monkeypatch, check):
+    """asbundle's shape: the refusal that keeps the file also names what deleting it would drop."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_ASBUNDLE_LIKE, encoding="utf-8")
+
+    with pytest.raises(ValueError) as refused:
+        workflows_task.generate(check=check)
+
+    said = str(refused.value)
+    assert "./demo.sh support tasks generate --check" in said
+    assert "`generated:`" in said and "`test:generated`" in said
+    assert "./demo.sh support install" not in said
+    assert "./demo.sh help" not in said
+    assert target.read_text(encoding="utf-8") == _ASBUNDLE_LIKE
+
+
+def test_a_foreign_ci_with_no_support_command_is_refused_without_a_list(tmp_path, monkeypatch):
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text("name: mine\non: [push]\njobs: {}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError) as refused:
+        workflows_task.generate()
+
+    assert "test:generated" not in str(refused.value)
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_run_that_loses_nothing_says_nothing_about_it(tmp_path, monkeypatch, capsys, check):
+    """The kernel's own file, overwritten or checked again: no support command is lost, so no line says one is."""
+    _product(tmp_path, monkeypatch, _THREE)
+    assert workflows_task.generate() == 0
+    capsys.readouterr()
+
+    assert workflows_task.generate(check=check) == 0
+
+    assert "test:generated" not in _said(capsys)
+
+
+def test_a_generated_ci_that_does_not_parse_says_it_was_not_compared(tmp_path, monkeypatch, capsys):
+    """An unreadable file is no file that ran nothing: the run says it could not look."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text("# GENERATED from demo.yaml\njobs: [unclosed\n", encoding="utf-8")
+
+    workflows_task.generate()
+
+    said = _said(capsys)
+    assert _CI_PATH in said and "not compared" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_product_command_at_a_kernel_coordinates_words_is_still_named(tmp_path, monkeypatch, capsys, check):
+    """The product's own `support install` (its own task, not the catalogue's) is no kernel step: dropping it is named."""
+    _product(tmp_path, monkeypatch, _THREE + """
+        support:
+          commands:
+            install: { task: ship, unattended: true, override: true }
+        """)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support install"), encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    said = "\n".join(line for line in _said(capsys).splitlines() if "si#996" in line)
+    assert "./demo.sh support install" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path, monkeypatch, capsys, check):
+    """The kernel's preflight placed as `support disk-check` is still the kernel's step: its name is the product's."""
+    _product(tmp_path, monkeypatch, _THREE + """
+        support:
+          commands:
+            disk-check: { task: "support:ci-disk-preflight" }
+        """)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support disk-check"), encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    assert "si#996" not in _said(capsys)
+
+
 def test_platform_cells_are_the_measured_five() -> None:
     # act: the cells cleon ci.yml and asbundle build-matrix.yml carry (si#860, measured 2026-11-23)
     cells = workflowschema.PLATFORMS
@@ -1057,7 +1395,7 @@ def _generated(tmp_path, monkeypatch, body: str) -> dict[str, tuple[dict, str]]:
 
 def _job_runs(doc: dict, job: str) -> list[str]:
     return [step["run"].removeprefix("exec ./demo.sh ") for step in doc["jobs"][job]["steps"]
-            if step.get("name") != workflowgen.REAP_NAME and "run" in step]
+            if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES and "run" in step]
 
 
 def _comments(text: str) -> str:
@@ -1145,7 +1483,7 @@ def test_cadence_workflow_carries_the_report_last(tmp_path, monkeypatch):
     for path, leaf in ((_CI_PATH, "test one"), (_NIGHTLY_PATH, "test late")):
         doc, _ = files[path]
         assert _job_runs(doc, "ci") == [leaf, "test report"]
-        steps = [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") != workflowgen.REAP_NAME]
+        steps = [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
         report = next(at for at, step in enumerate(steps) if step.get("run") == "exec ./demo.sh test report")
         assert steps[report]["if"] == "always()"
         assert steps[report + 1]["uses"] == workflowgen.UPLOAD_ACTION
@@ -1317,7 +1655,7 @@ def _top(*parts: str) -> str:
 
 
 def _cell_steps(doc: dict, job: str) -> list[dict]:
-    return [step for step in doc["jobs"][job]["steps"] if step.get("name") != workflowgen.REAP_NAME]
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
 
 
 def _cell_runs(doc: dict, job: str) -> list[str]:

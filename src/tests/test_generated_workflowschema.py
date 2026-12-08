@@ -18,8 +18,7 @@ WORKFLOW_MODEL = Path(__file__).resolve().parents[1] / "firn" / "model" / "simpl
 
 GITHUB_UBUNTU = RunnerKind(
     labels=("ubuntu-latest",), setup_python=True, disk_persists=False, can_emulate=True,
-    why="GitHub-hosted Ubuntu: `actions/setup-python` unpacks an interpreter here, and docker is already on the "
-        "machine.",
+    why="GitHub-hosted Ubuntu: docker is already on the machine.",
     env=())
 SELF_HOSTED_DEBIAN = RunnerKind(
     labels=(), setup_python=False, disk_persists=True, can_emulate=True,

@@ -326,13 +326,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # string had no working meaning, so refusing it takes nothing away - and the path rules underneath
     # (absolute, `..`, backslash) are `layout.validate_relative_dir`'s, counted where they live.
     ("outputs", "declared", "must be a relative directory"): DIAGNOSIS,
-    ("runners", "resolve", "takes `kind:` and `labels:`"): DIAGNOSIS,
+    ("runners", "resolve", "`{KEY}:` takes"): DIAGNOSIS,
     ("runners", "resolve", "names a kind of machine"): DIAGNOSIS,
     ("runners", "resolve", "is not a runner kind this kernel knows"): DIAGNOSIS,
     ("runners", "resolve", "carries no label of its own"): DIAGNOSIS,
     ("runners", "_labels", "is a list of runner LABELS"): DIAGNOSIS,
     ("runners", "_labels", "is a label or a list of labels"): DIAGNOSIS,
-    ("workflowgen", "_job", "cannot be handed an interpreter"): DIAGNOSIS,
+    ("workflowgen", "refuse_a_pin_it_cannot_honour", "cannot be handed an interpreter"): DIAGNOSIS,
+    # si#997: the product runner's `python:`, a string as `ci: python:` is (3.10 unquoted reads as 3.1). No
+    # working meaning: the pin would name another interpreter than the one written.
+    ("cipipeline", "_python", "a version is a non-empty string"): DIAGNOSIS,
     ("workflowgen", "_with_runner_env", "is a mapping of name -> value"): DIAGNOSIS,
     # si#488: a `params:` value is a scalar or `{ env: NAME }`. A list or another mapping used to reach the
     # command as its Python text, so neither refusal costs a working product anything

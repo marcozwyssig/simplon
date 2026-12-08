@@ -109,7 +109,15 @@ REAP_STEP = "Remove the containers a cancelled job left running"
 
 
 def _old_release_jobs() -> dict:
-    return yaml.safe_load(HANDWRITTEN_SITE.read_text(encoding="utf-8"))["jobs"]
+    """The fixture's jobs, with the si#991 reclaim step the kernel now emits after every reap step: the fixture
+    predates it, and what it pins is everything else."""
+    jobs = yaml.safe_load(HANDWRITTEN_SITE.read_text(encoding="utf-8"))["jobs"]
+    reclaim = dict(workflowgen._reclaim_step().verbatim or {})
+    for job in jobs.values():
+        at = next((i for i, step in enumerate(job["steps"]) if step.get("name") == REAP_STEP), None)
+        if at is not None:
+            job["steps"].insert(at + 1, reclaim)
+    return jobs
 
 
 def test_simplons_release_yml_is_derived():
@@ -128,7 +136,8 @@ def test_simplons_release_yml_is_derived():
                          **{"timeout-minutes": old["release"]["timeout-minutes"]},
                          steps=[s for s in old["docs"]["steps"]
                                 if not str(s.get("uses", "")).startswith("actions/setup-python")])
-    expected_pages = dict(old["pages"], steps=[s for s in old["pages"]["steps"] if s.get("name") != REAP_STEP])
+    expected_pages = dict(old["pages"], steps=[s for s in old["pages"]["steps"]
+                                                   if s.get("name") not in workflowgen.PRE_CHECKOUT_NAMES])
 
     # act
     text = workflowgen.render(release, manifest=loaded, product="simplon", source=MANIFEST.name,
@@ -144,7 +153,7 @@ def test_simplons_release_yml_is_derived():
     del old["release"]["permissions"]["packages"]
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
-    assert len(expected_pages["steps"]) == len(old["pages"]["steps"]) - 1
+    assert len(expected_pages["steps"]) == len(old["pages"]["steps"]) - len(workflowgen.PRE_CHECKOUT_NAMES)
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
 
@@ -202,7 +211,7 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
     is a different thing - it orders the job after the upload, it does not decide whether it happens."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",  # held below
-               workflowgen.REAP_NAME)  # si#756, held in test_workflow_reap.py
+               *workflowgen.PRE_CHECKOUT_NAMES)  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
     conditions = [(step.get("uses"), step["if"]) for job in (docs_job, pages_job) for step in job["steps"]
                   if "if" in step and step.get("name") not in opening]
 
@@ -220,7 +229,7 @@ def test_the_documentation_job_runs_exactly_one_build_command(docs_job):
     developer types in a checkout."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",
-               workflowgen.REAP_NAME)  # si#756, held in test_workflow_reap.py
+               *workflowgen.PRE_CHECKOUT_NAMES)  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
     commands = [str(step["run"]).strip() for step in docs_job["steps"]
                 if "run" in step and step.get("name") not in opening]
 
@@ -574,7 +583,7 @@ TAG_REQUIRED = "The tag is on origin at this commit"
 
 def _opening(steps):
     """A product job's steps after si#756's reap, the checkout, the interpreter and the hand-off (si#789)."""
-    return [step for step in steps if step.get("name") != workflowgen.REAP_NAME
+    return [step for step in steps if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES
             and not str(step.get("uses", "")).startswith(("actions/checkout", "actions/setup-python",
                                                            workflowgen.DOWNLOAD_ACTION))
             and not str(step.get("run", "")).startswith("tar -xf ")]

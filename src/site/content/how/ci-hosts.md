@@ -162,6 +162,23 @@ those commands live in, so it is a short shell step the kernel writes into the f
   An orphan that is still there after `docker rm --force` **fails** the step, because it would be writing
   into this job's checkout. The step has a 5-minute limit.
 
+### What a root container left in the workspace (si#991)
+
+Removing a container does not give its files back. A container that ran as root leaves root-owned files
+in the workspace, and the next job's `actions/checkout` dies in its own cleanup with EACCES (netctl#478,
+si#899). A product step after the checkout comes too late.
+
+So **the step after the reap reclaims the workspace**, still ahead of the checkout, on the same jobs and
+under the same `if:`. The product writes nothing for it.
+
+- **When it acts:** only when `find "$GITHUB_WORKSPACE" ! -user "$(id -u)"` names a path. Then it runs
+  `sudo -n chown -hR <uid>:<gid> "$GITHUB_WORKSPACE"`; `-h` changes a link, never what it points at.
+- **What it says:** `nothing to reclaim` on a clean workspace; the first foreign path with its owner and
+  `reclaimed` after a chown that left nothing foreign. Both are green.
+- **When it fails:** foreign files and no passwordless sudo for the runner's user, or a path still foreign
+  after the chown. It fails here and names the way out, rather than three steps later in the checkout. A
+  workspace `find` cannot read fails too: that is not "nothing to reclaim". The step has a 5-minute limit.
+
 ## Verifying it
 
 ```bash

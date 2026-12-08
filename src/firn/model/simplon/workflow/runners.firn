@@ -39,7 +39,10 @@ github_ubuntu typeOf simplon.workflow.RunnerKind {
   // Destroyed after every job, so there is no disk to look after.
   disk_persists = false
   can_emulate = true
-  why = "GitHub-hosted Ubuntu: `actions/setup-python` unpacks an interpreter here, and docker is already on the machine."
+  // si#997: no word on `actions/setup-python` here. Whether a job runs it is the job's `python:`, not the
+  // machine's, so `workflowgen._note_of` says per job which interpreter it gets; this line, written above
+  // every derived ci.yml, announced a step none of them had.
+  why = "GitHub-hosted Ubuntu: docker is already on the machine."
 }
 self_hosted_debian typeOf simplon.workflow.RunnerKind {
   setup_python = false

@@ -554,7 +554,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
 | `output:` | every producing coordinate | the one directory this product's build writes into, as `<output>/<kind>/`. Defaults to `build` |
 | `releases:` | `test:release-notes` | `page:`, `from:` and `complete_from:`, the three values that gate says what it measures against |
-| `runner:` | the derived CI workflow (si#858) | the machine its jobs run on: a kind such as `github-ubuntu` (the default), or `{ kind: self-hosted-debian, labels: <label> }` |
+| `runner:` | the derived CI workflow (si#858) | the machine its jobs run on: a kind such as `github-ubuntu` (the default), or `{ kind: self-hosted-debian, labels: <label> }`; `python: "3.14"` pins the interpreter `actions/setup-python` puts there for every derived job on it that runs the launcher (si#997) |
 | `sources:` | `support:sources` | optional (si#873): a list of `submodule:` (a path in `.gitmodules`) and, for a private one, `secret:`, the name of the variable that holds its GitHub token. `support sources` checks each out at the commit the superproject pins, handing the token to git through its environment and never its command line. An empty `secret:` variable is refused under GitHub Actions (a fork or Dependabot pull request gets no secrets) and, outside Actions, the submodule is updated with your own git configuration and the run says so. An absent section checks nothing out and says so in one line |
 | `suites:` | `test:*` | the test-level taxonomy: the gates, their order, and which one clears the shared results |
 | `support:` | the loader | the commands that support the five phases rather than being one, and their sub-groups |
@@ -587,7 +587,9 @@ refuses the same way, naming the key it looked for. The ones that say nothing sa
 - **`runner:`** - an absent section is the normal case (si#858): the derived CI workflow then runs on
   `github-ubuntu`, which is what a product that never named a machine has always had. The cost, stated:
   `runnre:` is silent too, and the jobs stay on `github-ubuntu`. A kind the table does not carry, and a
-  self-hosted kind with no label, are refused inside a correctly spelled section.
+  self-hosted kind with no label, are refused inside a correctly spelled section, and so are a `python:`
+  that is no quoted version and a `python:` on a kind `actions/setup-python` cannot serve (si#997). A
+  matrix cell keeps its own `ci: python:`; a release on its own `ci: { runner: }` takes no pin from here.
 
 Each is driven in the test module above, so the silence is measured rather than assumed.
 
@@ -1510,7 +1512,8 @@ an expression, at the step, job or workflow level) keeps the plain line.
 
 Three things are the kernel's, and all are settings you should not have to remember. Every job starts
 with a step that removes the containers a cancelled job left running on a self-hosted machine, ahead of
-the checkout it would otherwise write into ([CI hosts](../ci-hosts/), si#756). The checkout is
+the checkout it would otherwise write into ([CI hosts](../ci-hosts/), si#756), and then gives back to the
+runner's user the files such a container left as root, which the checkout could not clean (si#991). The checkout is
 emitted with `fetch-depth: 0`, because `actions/checkout` defaults to a shallow clone that carries no
 tags - so anything deriving a version from one gets a wrong answer *silently* rather than an error - and
 with `persist-credentials: false`, so the job's token is not left in `.git/config` for every step to

@@ -486,7 +486,7 @@ def _lab_doc(text: str | None = None) -> dict:
 
 def _gated_steps(doc: dict) -> list[dict]:
     from simplon.tasks import workflowgen
-    return [step for step in doc["jobs"]["test-lab"]["steps"] if step.get("name") != workflowgen.REAP_NAME]
+    return [step for step in doc["jobs"]["test-lab"]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
 
 
 def _lab_step(doc: dict, words: str) -> dict:

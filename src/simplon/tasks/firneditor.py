@@ -458,28 +458,28 @@ def _pinned(document: Mapping[str, object], source: str) -> tuple[Mapping[str, o
     return document, tag, image
 
 
-def editor(container: bool, flag: str, declared: tuple[str, ...]) -> bool:
+def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
     """`support install`'s firn editor gates (si#900): extension, runtime, workspace, in that order, each
     reported in its own words. Says nothing and reads nothing when `firn` is not declared; on the container
-    route and in CI all three are SKIPPED before the manifest's pin or the release is read. False when any
-    gate failed."""
+    route and in CI all three are SKIPPED before the manifest's pin or the release is read. The names of the
+    gates that failed, as each reported itself (si#923); empty when none did."""
     if "firn" not in declared:
         if flag:
             log.info(f"--firn-runtime {flag} ignored: `firn` is not in toolchains:")
-        return True
+        return []
     skip = hostinstall.machine_skip_reason(os.environ, container, "editor tools")
     if skip:
         if flag:
             log.info(f"--firn-runtime {flag} ignored: the firn editor gates are skipped ({skip})")
         for name in EDITOR_GATES:
             hostinstall.report(name, hostinstall.Outcome(hostinstall.State.SKIPPED, skip))
-        return True
+        return []
     ctx = context.current()
     try:
         data, tag, image = _pinned(ctx.manifest_data(), str(ctx.manifest_path))
     except (ValueError, RuntimeError) as e:  # RuntimeError: an unreadable manifest (context.py)
         log.error(f"firn editor: {e}; not run: {', '.join(EDITOR_GATES)}")
-        return False
+        return ["firn editor"]
     root = Path(ctx.root)
     # si#930: which projects carry Java functions decides which binary the editor runs, so it is read first.
     # A firn.toml that cannot be read is not "none": the workspace gate fails with it (below).
@@ -514,7 +514,7 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> bool:
         with scratch as directory:
             extension = extension_gate(tag, release_of, Path(directory))
     hostinstall.report("firn extension", extension)
-    ok = hostinstall.rc(extension) == 0
+    failed = ["firn extension"] if hostinstall.rc(extension) else []
     if found:
         # O4: the runtime's binary or docker script would be used by no window, and a green line for an unused
         # binary is presence reported as capability.
@@ -522,7 +522,7 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> bool:
                                                                f"the editor runs {firnaggregate.BINARY}"))
         workspace = aggregate_gate(root, ctx.name, data, str(ctx.manifest_path), tag, folders, workspace_toml, found)
         hostinstall.report("firn workspace", workspace)
-        return ok and hostinstall.rc(workspace) == 0
+        return failed + (["firn workspace"] if hostinstall.rc(workspace) else [])
     if choice is None:
         # nothing was installed, so not the gate's "install failed": the runtime could not be chosen
         log.error(f"firn runtime: could not be chosen: {unchosen}")
@@ -530,11 +530,12 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> bool:
     else:
         runtime, binary = runtime_gate(choice, tag, release_of, ctx.root, image=image)
         hostinstall.report("firn runtime", runtime)
-    ok = ok and hostinstall.rc(runtime) == 0
+    if hostinstall.rc(runtime):
+        failed.append("firn runtime")
     if binary is None:
         log.error(f"firn workspace: not written, because the runtime gate left no firn binary to point the editor "
                   f"at ({runtime.state.value})")
-        return False
+        return failed + ["firn workspace"]
     try:
         if unknown:
             raise ValueError(unknown)
@@ -542,4 +543,4 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> bool:
     except ValueError as e:
         workspace = hostinstall.Outcome(hostinstall.State.FAILED, str(e))
     hostinstall.report("firn workspace", workspace)
-    return ok and hostinstall.rc(workspace) == 0
+    return failed + (["firn workspace"] if hostinstall.rc(workspace) else [])
