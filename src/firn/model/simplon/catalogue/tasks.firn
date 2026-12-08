@@ -623,6 +623,23 @@ support_workflows typeOf simplon.pipeline.CatalogueTask {
     help = "report drift and write nothing"
   }
 }
+// si#1020: the products still on `master` rename their default branch to `main` (si#1014). OFFERED, NOT
+// PLACED: a product needs it once, and the product names the command. `unattended: true` because the
+// default is a check that changes nothing, and `--force` is the deliberate act, the shape of `vcs:clean`.
+support_default_branch typeOf simplon.pipeline.CatalogueTask {
+  key = "support:default-branch"
+  body = "simplon.tasks.defaultbranch:rename"
+  help = "Rename origin's default branch to main on GitHub and fix this clone; a check unless --force, which needs a token with admin rights. Lines naming the old branch are reported, never rewritten."
+  unattended = true
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "report what would change and change nothing (the default)"
+  }
+  params p_force typeOf simplon.pipeline.TaskParam {
+    key = "force"
+    help = "rename on GitHub and fix this clone"
+  }
+}
 
 // --- docs: the documentation render ------------------------------------------------------------------
 // Placed as a TASK, not as a command in the `build` group above: it needs the product's pinned image tag
