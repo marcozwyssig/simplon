@@ -120,6 +120,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
@@ -366,10 +367,12 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
     )
 
 
-def _archive_directory(archive: str, root: Path, coordinate: str = "build:image") -> Path:
-    """The directory the `archive` artifact declares, under the product root (si#789)."""
+def _archive_directory(document: Mapping[str, Any], archive: str, root: Path,
+                       coordinate: str = "build:image") -> Path:
+    """The directory the `archive` artifact declares, under the product root (si#789). Handed the DOCUMENT,
+    so the refusal census walks it (si#928)."""
     ctx = context.current()
-    section = ctx.manifest_data().get(SECTION) or {}
+    section = document.get(SECTION) or {}
     if archive not in section:
         raise ValueError(f"no artifact '{archive}' in {ctx.manifest_path.name}'s `{SECTION}:` section; "
                          f"declared are: {', '.join(sorted(section)) or '(none)'}")
@@ -864,7 +867,7 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     `platform:` build writes none, and an image without `platforms:` has no index to archive.
     """
     cfg, root = _declared_for(name, "build:image")
-    archive_dir = _archive_directory(archive, root) if archive else None
+    archive_dir = _archive_directory(context.current().manifest_data(), archive, root) if archive else None
     if not _platform_declared(cfg, name, platform):
         return 1
     if archive and not cfg.platforms:
@@ -1211,7 +1214,8 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     """
     if archive:
         cfg, root = _declared_for(name, "release:image")
-        return _release_archive(cfg, name, root, tag, _archive_directory(archive, root, "release:image"), dry_run)
+        archive_dir = _archive_directory(context.current().manifest_data(), archive, root, "release:image")
+        return _release_archive(cfg, name, root, tag, archive_dir, dry_run)
     docker.ensure_docker()
     cfg, root = _declared_for(name, "release:image")
     # The same derivation the build used, so the two commands name one reference without the number being

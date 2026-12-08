@@ -511,7 +511,7 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
         raise TaskRefused(f"{where}: the dev servers run on this host, and this run is in the kernel's "
                           f"container, which cannot start host processes; run it on the venv route "
                           f"(DELIVERY_ROUTE=venv)")
-    _refuse_unless_local(where)
+    _refuse_unless_local(context.current().manifest_data(), where)
     root = context.current().root
     path_prefix = tools.bin_dir()
     try:
@@ -532,19 +532,17 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
     return run_group(parsed, root, path_prefix, where=where, ready_within_s=READY_WITHIN_S).rc
 
 
-def _refuse_unless_local(where: str) -> None:
+def _refuse_unless_local(document: Mapping[str, object], where: str) -> None:
     """The servers serve the local tree and the local data (spec 4.4): refuse unless the active environment's
     backend is `local`, naming it and the command for a local one.
 
     The active environment is the one `cli.main` selected, read off `context.ENVIRONMENT_ENV` (a kernel leaf
     cannot read the product's own variable, `deploy._environment` says why), and the matrix is read through
     `environments.Provider`, so a manifest with no `environments:` section is the single local environment
-    it is everywhere else.
+    it is everywhere else. Handed the DOCUMENT, so the refusal census walks it (si#928).
     """
-    product = context.current()
-    data = product.manifest_data()
-    provider = environments.Provider(context.ENVIRONMENT_ENV, shim=product.name,
-                                     valid_backends=environments.declared_backends(data))
+    provider = environments.Provider(context.ENVIRONMENT_ENV, shim=context.current().name,
+                                     valid_backends=environments.declared_backends(document))
     if provider.is_local():
         return
     current = provider.current()

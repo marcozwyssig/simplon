@@ -137,12 +137,11 @@ RUNNER_DIR = "/opt/actions-runner"
 VARS_FILE = "manifest_vars.yml"
 
 
-def _carrier_of(env_name: str = "") -> ("tuple[environments.Environment, carrierspec.Carrier, "
-                                        "carrierspec.Proxmox]"):
+def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Environment, carrierspec.Carrier, "
+                                                        "carrierspec.Proxmox]"):
     """The environment being targeted and the carrier it points at, or a refusal that says which is
     missing. Both halves are read from the ONE manifest, so nothing here can disagree with `support
-    environments`."""
-    document = context.current().manifest_data()
+    environments`. Handed the DOCUMENT, so the refusal census walks it (si#928)."""
     where = context.current().manifest_path.name
     declared = carrierspec.declared(document, where)
 
@@ -1211,7 +1210,7 @@ def up(environment: str = "") -> int:
     environment's. biz-cockpit's `test` and `prod` share one machine and are separated inside it; an
     implementation that named the machine after the environment would have quietly ruled that out.
     """
-    environment_, carrier, machine = _carrier_of(environment)
+    environment_, carrier, machine = _carrier_of(context.current().manifest_data(), environment)
     check_no_password(machine)
     # Called for its REFUSALS, not for its value: the password now reaches Ansible through the
     # environment, and what this returns is thrown away. Reading it here all the same is what stops a

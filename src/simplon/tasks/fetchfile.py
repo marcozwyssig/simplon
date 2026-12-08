@@ -141,6 +141,13 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
     return File(path, url, sha256, version_file, version_from["key"].strip())
 
 
+def _from_document(document: Mapping[str, object], name: str, source: str) -> File:
+    """`declared` on the document's `artifacts:` section - handed the DOCUMENT, so the refusal census walks
+    into `declared` (si#928)."""
+    section = document.get(SECTION)
+    return declared(section if isinstance(section, Mapping) else {}, name, source)
+
+
 def version_of(spec: File, root: Path, where: str) -> str:
     """The version `version_from` names, read out of the product tree."""
     toml = root / spec.version_file
@@ -264,9 +271,8 @@ def fetch(name: str = "") -> int:
         raise ValueError(f"which file? pin one with `with: {{ name: ... }}` from the `{SECTION}:` section, or "
                          f"pass --name")
     ctx = context.current()
-    section = ctx.manifest_data().get(SECTION)
     source = ctx.manifest_path.name
-    spec = declared(section if isinstance(section, Mapping) else {}, name, source)
+    spec = _from_document(ctx.manifest_data(), name, source)
     where = f"{source}: '{SECTION}.{name}'"
     root = ctx.root
     version = version_of(spec, root, where) if spec.version_file else ""

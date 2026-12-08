@@ -402,7 +402,7 @@ def test_the_publish_lines_get_a_fresh_empty_home_that_is_not_packs(product, mon
     (ci, ci_home_held), (publish, publish_home_held) = seen
     assert _home(ci) == _home(publish) != vsix.outputs.home_in_container(vsix.WORKDIR)
     assert ci_home_held == [] and publish_home_held == [".npm"]
-    pack = vsix.node_line(vsix.entry("ext", vsix.PACK_COORDINATE, param="name"), ["npm", "ci"], vsix.PACK_COORDINATE)
+    pack = vsix.node_line(vsix.entry(context.current().manifest_data(), "ext", vsix.PACK_COORDINATE, param="name"), ["npm", "ci"], vsix.PACK_COORDINATE)
     assert _home(pack) == vsix.outputs.home_in_container(vsix.WORKDIR)
     assert not (product.root / _home(publish).removeprefix("/work/")).exists()
 

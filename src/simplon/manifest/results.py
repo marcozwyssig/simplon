@@ -11,7 +11,7 @@ generated module is rendered from the manifest's commands and does not carry the
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence, Set as AbstractSet
+from collections.abc import Callable, Mapping, Sequence, Set as AbstractSet
 from contextvars import ContextVar
 from pathlib import Path
 from typing import NamedTuple
@@ -33,8 +33,15 @@ def _section() -> dict:
 
 def path_of(name: str) -> Path:
     """The absolute path of the `test-result` entry `name`, refused by name when it is not one."""
+    return _test_result(context.current().manifest_data(), name)
+
+
+def _test_result(document: Mapping[str, object], name: str) -> Path:
+    """`path_of`'s reading of the document. Handed the DOCUMENT, so the refusal census walks it (si#928):
+    every test body asks it first, before anything runs."""
     ctx = context.current()
-    body = _section().get(name)
+    section = document.get("artifacts") or {}
+    body = section.get(name) if isinstance(section, dict) else None
     if not isinstance(body, dict):
         raise ValueError(f"no artifact '{name}' in {ctx.manifest_path.name}'s `artifacts:` section")
     kind = str(body.get("kind", ""))

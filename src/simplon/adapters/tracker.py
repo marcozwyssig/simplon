@@ -63,7 +63,7 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from simplon.manifest import context
@@ -144,7 +144,6 @@ def declared() -> Destination | None:
     problem never costs a refusal.
     """
     ctx = context.current()
-    where = ctx.manifest_path.name
     try:
         document = ctx.manifest_data()
     except RuntimeError as exc:
@@ -153,6 +152,13 @@ def declared() -> Destination | None:
         # and a YAML typo answered with a traceback would take the record down with it.
         log.error(f"{exc} - so no ticket could be opened for the refusals this walk recorded")
         return None
+    return _destination(document)
+
+
+def _destination(document: Mapping[str, object]) -> Destination | None:
+    """`declared`'s reading of the fetched document: the `tracker:` section, or None with the reason already
+    said. Handed the DOCUMENT, so the refusal census walks it (si#928)."""
+    where = context.current().manifest_path.name
     section, blame, _ = context.section(document, SECTION)
     if blame or not section:
         log.error(
