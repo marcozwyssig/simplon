@@ -1021,7 +1021,7 @@ def test_a_failed_run_ends_on_one_error_naming_the_failed_gate(firn, tmp_path, c
     # assert: the last thing said is the verdict, on stderr, not the last gate's green line
     err = capsys.readouterr().err
     assert rc == 1
-    assert err.splitlines()[-1].endswith("support install: 1 gate(s) failed: firn editor"), err
+    assert err.splitlines()[-1].endswith("support install: 1 gate(s) failed: firn extension"), err
 
 
 def test_the_closing_error_counts_and_names_every_failed_gate_in_run_order(gates, tmp_path, capsys):
@@ -1051,3 +1051,36 @@ def test_a_green_run_says_no_closing_verdict(gates, tmp_path, capsys):
     said = capsys.readouterr()
     assert rc == 0
     assert "gate(s) failed" not in said.out + said.err
+
+
+def test_the_closing_error_names_each_failed_firn_gate_as_it_printed_itself(firn, tmp_path, capsys):
+    # arrange: two of the three firn editor gates fail; each says so under its own name
+    _, answers, _ = firn
+    answers["firn extension"] = Outcome(State.FAILED, "`code` is not on PATH")
+    answers["firn workspace"] = Outcome(State.FAILED, "not writable")
+    _declare_firn(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="docker")
+
+    # assert: the verdict counts and names the gates the run printed, not their umbrella
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "firn workspace: install failed" in err, err
+    assert err.splitlines()[-1].endswith("support install: 2 gate(s) failed: firn extension, firn workspace"), err
+
+
+def test_the_closing_error_names_the_claude_gate_as_it_printed_itself(gates, tmp_path, monkeypatch, capsys):
+    # arrange: the claude toolchain's gate fails
+    _declare(tmp_path, "claude")
+    monkeypatch.setattr(claudeplugins, "step", lambda container: claudeplugins.Outcome(
+        claudeplugins.State.FAILED, "marketplace unreachable"))
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 1
+    assert "Claude Code plugins: the set is INCOMPLETE" in said.out + said.err, said
+    assert said.err.splitlines()[-1].endswith("support install: 1 gate(s) failed: Claude Code plugins"), said

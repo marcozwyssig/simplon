@@ -178,9 +178,8 @@ def install(firn_runtime: str = "") -> int:
         # The section is broken (said above and already failed): there is no version to install.
         log.info("node skipped: `node:` could not be read, so there is no version to install")
     if not _claude_plugins(container):
-        failed.append("claude")
-    if not firneditor.editor(container, firn_runtime, declared):
-        failed.append("firn editor")
+        failed.append("Claude Code plugins")
+    failed.extend(firneditor.editor(container, firn_runtime, declared))
     if failed:
         # si#923: the last gate's line may be green; the run says its own verdict last.
         log.error(f"support install: {len(failed)} gate(s) failed: {', '.join(failed)}")
