@@ -1058,7 +1058,7 @@ helper or an ssh rewrite work.
 
 **Every job checks them out, right after its own checkout.** `support github workflows` places the step after
 `actions/checkout` (and `setup-python` where the job has one), before the docker probe, the disk preflight and
-`support install`. The step's `env:` names each source's secret as `${{ secrets.<NAME> }}`, on that step only.
+the commands `ci: prepare:` names. The step's `env:` names each source's secret as `${{ secrets.<NAME> }}`, on that step only.
 A derived job carries it as its first preparation step, `prepare_sources`, and each later leaf waits for its
 success, so a failed checkout stops the job instead of letting a leaf read an empty directory. The release
 workflow's jobs get it too. A job with `checkout: false` has no checkout to follow and gets no step and no
@@ -1629,8 +1629,13 @@ Each runs as a preparation step (`prepare_install`, then `prepare_install_2`, ..
 cadence or gate job and every cell job, whatever body the command runs (the catalogue's `support:install`
 or one of the product's own, `override: true`), and every later leaf waits for each one's success. A
 command the merged tree does not hold is refused at load, naming it, and so is a value that is not a
-non-empty list. Without the key no derived job prepares, and the file says nothing about it. The release
-job does not read it.
+non-empty list. Without the key no derived job prepares, and the file says nothing about it.
+
+The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
+promotion job and the website's `docs` job run the named commands, in order, before any command of their
+own. In `release` they run after the launcher is provisioned and before the tag is cut, so a failed
+preparation stops the release before the tag exists. `pages` and `rollout` run no command of the product
+and get none.
 
 Declaring `toolchains:` no longer adds a `support install` step (si#1003, reversing si#858's "install
 where `toolchains:` is declared"). Under `CI=true`, `support install` provisions only oras and skips
@@ -1753,8 +1758,8 @@ ci:
 - **`python:`** adds cells rather than replacing the run: the leaf still runs in the main job, and once
   more per listed version in `<command words>-python`, on GitHub-hosted Ubuntu with `setup-python`
   whatever the product's `runner:` is. Quote a version: `3.10` unquoted is the number 3.1, and refused.
-- **A cell job carries no report.** Its result is its colour, one per cell; it gets `support install`
-  where the product declares `toolchains:`, and no disk preflight or docker probe, since a hosted machine's
+- **A cell job carries no report.** Its result is its colour, one per cell; it runs the commands
+  `ci: prepare:` names, and no disk preflight or docker probe, since a hosted machine's
   disk does not persist. A cell job runs beside the main job, never after it, so an `after_all` leaf with
   `python:` or `platforms:` gets cells that run while the main job's leaves still run, not after them.
   A cell leaf that produces an artifact another leaf consumes is refused: its cells would produce it once
