@@ -18,8 +18,8 @@ from simplon.manifest import catalogue
 CATALOGUE = catalogue.DEFAULT_PATH
 KINDS_MODEL = Path(__file__).resolve().parents[1] / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
 TASKS_MODEL = Path(__file__).resolve().parents[1] / "firn" / "model" / "simplon" / "catalogue" / "tasks.firn"
-BEGIN = "# Begin Protected Region [handwritten]"
-END = "# End Protected Region  [handwritten]"
+#: Any region marker, in either form firn writes: `[id]` before v0.19.0, `[[id]]` from it on (firn#1408, si#926).
+MARKER = "Protected Region ["
 
 
 def _lines() -> list[str]:
@@ -33,7 +33,7 @@ def test_the_catalogue_is_generated_whole_with_no_hand_written_region():
     lines = _lines()
 
     # assert
-    assert BEGIN not in lines and END not in lines
+    assert [line for line in lines if MARKER in line] == []
 
 
 def test_every_task_in_the_model_is_in_the_generated_section():

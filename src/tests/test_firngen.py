@@ -136,7 +136,7 @@ def test_firns_rc_wins_over_a_missing_report(rc, out, tmp_path, capsys):
     assert out in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("rc,said", [(4, "OUTPUT_NOT_CURRENT"), (1, "MODEL_ERROR"), (70, "INTERNAL"),
+@pytest.mark.parametrize("rc,said", [(4, "OUTPUT_NOT_CURRENT"), (1, "MODEL_ERROR"), (3, "E118"), (70, "INTERNAL"),
                                      (125, "docker"), (126, "docker"), (127, "docker"), (42, "unknown")])
 def test_name_rc_names_firns_dockers_and_unknown_codes(rc, said, capsys):
     firngen.name_rc(rc, who="build model")
@@ -150,9 +150,9 @@ def test_name_rc_says_nothing_for_0(capsys):
     assert capsys.readouterr().err == ""
 
 
-def test_the_table_is_firns_v0_6_0():
-    # ExitCode.java at firn v0.6.0 (read 2026-11-05): 0-7 and 70; LSP_UNEXPECTED_EXIT reuses 1.
-    assert set(firngen.FIRN_CODES) == {0, 1, 2, 3, 4, 5, 6, 7, 70}
+def test_the_table_is_firns_v0_21_0():
+    # ExitCode.java at firn v0.21.0 (read 2026-12-07, si#926): 0-8 and 70; LSP_UNEXPECTED_EXIT reuses 1.
+    assert set(firngen.FIRN_CODES) == {0, 1, 2, 3, 4, 5, 6, 7, 8, 70}
     assert set(firngen.DOCKER_CODES) == {125, 126, 127}
 
 
@@ -325,7 +325,7 @@ def test_build_model_is_build_model_on_simplons_own_project():
 
 
 #: si#645: firn v0.2.0 keeps the renamed task's old class file with rc 0 (W301) and only build:model refuses
-#: it; from v0.3.0 on (measured on v0.3.0, v0.4.0, v0.5.0, v0.8.0 to v0.11.0) firn itself leaves it with
+#: it; from v0.3.0 on (measured on v0.3.0, v0.4.0, v0.5.0, v0.8.0 to v0.11.0, and v0.21.0) firn itself leaves it with
 #: W305, "not deleted ... firn has no record of writing it", and exits 4. Both are held: a product may pin either.
 RENAMED = [("ghcr.io/marcozwyssig/firn:v0.2.0", 0, "W301"), (None, 4, "W305")]
 
@@ -342,6 +342,16 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path, image, firn_s
     (project / "site" / "content" / "with-what").mkdir(parents=True)
     (project / "tests" / "generated").mkdir(parents=True)
     shutil.rmtree(project / "firn" / "model" / "product")   # its commands reference the instance by name
+    if image:
+        # si#926: the tree is written by the pinned firn, whose region markers (v0.19.0 on, firn#1408) are
+        # `[[id]]`; a firn before v0.19.0 reads them as the region `[id]` and orphans every one (W300), and its
+        # id line's hash is not the old firn's. A product on such a firn holds that firn's own output, so the
+        # markers are put back into the old form and the old firn writes the tree once, before the rename.
+        for path in (project / "simplon" / "tasks").glob("*.py"):
+            path.write_text(re.sub(r"(Begin|End) Protected Region +\[\[([^\]]*)\]\]",
+                                   lambda m: f"{m[1]} Protected Region {'' if m[1] == 'Begin' else ' '}[{m[2]}]",
+                                   path.read_text()))
+        assert firn_rc(tmp_path, "gen", "--force", cwd="src", image=image)[0] == 0
     tasks = project / "firn" / "model" / "simplon" / "catalogue" / "tasks.firn"
     tasks.write_text(tasks.read_text().replace("vcs_push typeOf", "vcs_pushed typeOf", 1))
     # si#561: the catalogue's placed `push` names the instance too, so the rename reaches it as a rename would
