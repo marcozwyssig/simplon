@@ -319,12 +319,55 @@ test_release_notes typeOf simplon.pipeline.CatalogueTask {
   help = "Check the product's releases page against the tags and merges its repository carries."
   unattended = true
 }
+// THE STALE-BRANCH GUARD (si#678), netctl's `staleguard.py` (netctl#1737, netctl#1760) moved into the kernel
+// because it needs no product knowledge. Two questions asked of HISTORY, which a branch cannot rewrite: does
+// HEAD delete a file origin's default branch changed after the fork, and does it point a submodule at an
+// ancestor of the default branch's commit? Decided by Marco on 2026-12-08: those two semantics rather than a
+// commit counter, the base is the default branch origin names (`gitops.remote_default_branch`), a shallow
+// clone, a missing fork point or a failed fetch is COULD NOT TELL and never green, and no manifest key.
+//
+// DECLARED, NOT PLACED: it compares against origin and fetches, so placed in a product without a reachable
+// origin (or in a shallow CI checkout) it is red by design. A product opts in.
+test_stale_branch typeOf simplon.pipeline.CatalogueTask {
+  key = "test:stale-branch"
+  body = "simplon.tasks.stalebranch:check"
+  help = "Fail if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
+  unattended = true
+}
+// THE KERNEL PIN GATE (si#682). A product reaches the kernel by two pins - the orchestrator's
+// requirements.txt `simplon==X.Y.Z` (venv route) and image.pin's `:vX.Y.Z` (container route) - and the
+// launcher's stale check (si#366) compares them only on the container route with docker up. A text
+// comparison, no docker, no network; it replaces firn's Gradle `kernelPinsAgree`.
+//
+// DECLARED, NOT PLACED: of the reachable products only firn carries both pins, and a product with one
+// has nothing to compare - placed there the task is red by design, so a product opts in.
+test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
+  key = "test:kernel-pins"
+  body = "simplon.tasks.kernelpins:check"
+  help = "Fail unless the orchestrator's simplon== pin and image.pin's tag name the same simplon version."
+  unattended = true
+}
 test_report typeOf simplon.pipeline.CatalogueTask {
   key = "test:report"
   body = "simplon.tasks.testrun:report_cmd"
   help = "Merge the unit results into the shared Allure results and render the HTML archive."
   unattended = true
   after_all = true
+}
+// The failure list per suite (si#679): reads back the junit every gate in `suites:` left, so a red run names
+// its failing tests on the run page. `after_all`, so a derived job runs it last and `if: always()` - a list
+// that ran only when every gate was green would list nothing. Red only on NO VERDICT (a suite with no report):
+// a failure alone already made its gate's step red, and the missing report is what nothing else says.
+test_failures typeOf simplon.pipeline.CatalogueTask {
+  key = "test:failures"
+  body = "simplon.tasks.junitsummary:summary"
+  help = "List the failing tests of every suite in `suites:` from the junit each left; red only when a suite has no report."
+  unattended = true
+  after_all = true
+  params p_filtered typeOf simplon.pipeline.TaskParam {
+    key = "filtered"
+    help = "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones"
+  }
 }
 test_accept typeOf simplon.pipeline.CatalogueTask {
   key = "test:accept"
@@ -363,6 +406,10 @@ test_manifest_model typeOf simplon.pipeline.CatalogueTask {
   params p_network typeOf simplon.pipeline.TaskParam {
     key = "network"
     help = "the docker network firn runs on (default 'none')"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
 }
 test_walk typeOf simplon.pipeline.CatalogueTask {
@@ -415,6 +462,10 @@ test_model typeOf simplon.pipeline.CatalogueTask {
     key = "binary"
     help = "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)"
   }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
 }
 
 test_model_format typeOf simplon.pipeline.CatalogueTask {
@@ -434,6 +485,10 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
   params p_network typeOf simplon.pipeline.TaskParam {
     key = "network"
     help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
 }
 
@@ -521,6 +576,19 @@ support_completion typeOf simplon.pipeline.CatalogueTask {
   key = "support:completion"
   body = "simplon.tasks.completion:generate"
   help = "Regenerate the product's shell completion from its manifest (--check reports drift and writes nothing)."
+  unattended = true
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "report drift and write nothing"
+  }
+}
+// The launchers' drift check (si#690), the same shape as `support:completion`: the two launchers are
+// committed, rendered from `launch.{sh,cmd}.j2`, and nothing checked they still match the template.
+// The renderer is `simplon init --launchers-only`'s, so the check and the re-render cannot disagree.
+support_launchers typeOf simplon.pipeline.CatalogueTask {
+  key = "support:launchers"
+  body = "simplon.tasks.launchers:generate"
+  help = "Re-render the product's two launchers from the kernel's templates (--check reports drift and writes nothing)."
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -715,7 +783,7 @@ test_image typeOf simplon.pipeline.CatalogueTask {
 build_image typeOf simplon.pipeline.CatalogueTask {
   key = "build:image"
   body = "simplon.tasks.image:build"
-  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION, for every declared platform."
+  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -949,6 +1017,7 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 
@@ -1102,6 +1171,10 @@ build_model typeOf simplon.pipeline.CatalogueTask {
     key = "binary"
     help = "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)"
   }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
 }
 
 // THE PRODUCT'S OWN FIRN (si#568): firn with the project's Java functions, built by the product's own Gradle
@@ -1131,6 +1204,42 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
     key = "bootstrap"
     required = true
     help = "true for a product's FIRST binary (firn v0.6.0 on): passes -Pfirn.bootstrap=true, so the build goes on past firn's rc 7; false for every other build"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed"
+  }
+}
+
+// `firn decorate` (si#940, demand from cleon-firn): with the product's own firn only, because the stock firn
+// skips a pair whose selector needs a Java function it lacks, in silence (firn docs/03 section 5.4). firn exits
+// 0 for "nothing to decorate" and for "changed" alike, so the task reads `--format=json` and says which it
+// was, or that firn refused; firn's rc passes through (1 under --check when a file would change).
+build_model_decorate typeOf simplon.pipeline.CatalogueTask {
+  key = "build:model-decorate"
+  body = "simplon.tasks.firngen:decorate"
+  help = "Add and remove decorators with this product's own firn, saying nothing to decorate, changed, or refused."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image the product's own firn (build/firn/firn after build:model-binary) runs in"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root where firn.toml is (a plain relative path)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "write nothing; rc 1 and the files that would change"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
 }
 
@@ -1175,7 +1284,7 @@ deploy_up typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
-    help = "the version to deploy: a published tag, `latest`, or `local`"
+    help = "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`"
   }
   input source typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.artifact
@@ -1214,6 +1323,11 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to publish (normally pinned per command with `with:`)"
@@ -1250,6 +1364,11 @@ release_asset typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the asset to publish (normally pinned per command with `with:`)"
@@ -1301,6 +1420,11 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to push (normally bound with `consumes:`)"
@@ -1336,6 +1460,11 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to publish (normally pinned per command with `with:`)"
@@ -1412,6 +1541,11 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to upload (normally bound with `consumes:`)"
@@ -1564,6 +1698,7 @@ release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 release_image typeOf simplon.pipeline.CatalogueTask {
@@ -1573,6 +1708,11 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the image to publish (normally pinned per command with `with:`)"
@@ -1611,6 +1751,7 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 // The release NOTES (si#344 C.3, spec decision 16), generated from the merges since the previous tag and
@@ -1656,6 +1797,11 @@ release_check typeOf simplon.pipeline.CatalogueTask {
   help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml push run on the default branch for HEAD, no other version tag at HEAD, the tag free or at this commit on origin."
   unattended = true
   token = "github"
+  permission actions typeOf simplon.pipeline.TaskPermission {
+    scope = "actions"
+    access = "read"
+    reason = "it reads main's CI runs for the commit (si#789)"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the version exactly as its tag will be (e.g. v1.4.0)"
@@ -1681,6 +1827,11 @@ release_tag typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag to cut, exactly as it will exist (e.g. v1.4.0)"
@@ -1724,6 +1875,11 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the release-notes artifact whose text is the body (normally bound with `consumes:`)"
@@ -1746,6 +1902,11 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"
@@ -1757,6 +1918,7 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
   output release_assets typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_assets
@@ -1771,6 +1933,11 @@ release_github_publish typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"

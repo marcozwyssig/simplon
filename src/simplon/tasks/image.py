@@ -46,6 +46,17 @@ kernel placeholder would replace a real statement with an invented one.
 A Dockerfile that declares neither ARG ignores both, at no cost: measured, `docker build --build-arg
 VERSION=1.2.3 --build-arg REVISION=abc` against a Dockerfile with no `ARG` lines exits 0.
 
+THE THIRD DERIVED SET: `SYSTEM_PACKAGES_<MANAGER>` (si#935). The product's `system_packages:` section
+becomes one build argument per declared manager (`SYSTEM_PACKAGES_APT`, `_APK`, `_BREW`), its entries
+joined by single spaces, passed on every build exactly as VERSION and REVISION are and through the same
+derivation (`derived_arguments`); a `build_args:` entry of the same name wins, and a manager the section
+does not declare gets no argument at all. The same silence is a hazard here, not a convenience: measured
+(Debian 13, docker 29.10.1, 2026-12-02), an argument the Dockerfile does not declare arrives empty, rc 0,
+with no warning, and `apt-get install -y` with no package exits 0 - so a Dockerfile that forgot its `ARG`
+line would build green without the packages. That is why the documented line carries the guard
+`${SYSTEM_PACKAGES_APT:?declared in system_packages.apt}`; the guard is the Dockerfile's, and the kernel
+never looks inside a Dockerfile.
+
 THE PUSH IS READ BACK, WHICH IS THE WHOLE POINT (#31 acceptance 3). This project has twice shipped a step
 that reported rc 0 and left nothing behind: `allure.render_report` did it for two releases, and hugo
 still exits 0 on an empty content tree - `tasks/site.py` wipes its destination and looks for a home page
@@ -106,16 +117,18 @@ import shlex
 import shutil
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
-from simplon.adapters import docker, githubpackages, hostpath, labinstance
+from simplon.adapters import docker, githubpackages, hostpath, labinstance, systempackages
 from simplon.kernel import limits, log
-from simplon.tasks import gitops, toolchain
+from simplon.tasks import gitops, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel.run import Result, run, stream
@@ -160,6 +173,10 @@ class Image:
     #: passed as `--build-context <name>=<the directory>` - biz-cockpit hands its frontend the backend's
     #: published contract this way.
     directories: tuple[tuple[str, str], ...] = ()
+    #: si#935. The `SYSTEM_PACKAGES_<MANAGER>` build arguments the product's `system_packages:` section
+    #: derives, one per declared manager. Set by `declared` alone: an image read as a context of another
+    #: carries none of its own, and its bake target gets them from the top image's `derived_arguments`.
+    system_packages: dict[str, str] = field(default_factory=dict)
 
 
 def _image_names(section: Mapping) -> list[str]:
@@ -318,7 +335,8 @@ def declared(data: Mapping[str, object], name: str, source: str = "manifest",
     if name not in section:
         raise ValueError(f"{source}: no image '{name}' in the '{SECTION}:' section; declared are: "
                          f"{', '.join(_image_names(section)) or '(none)'}")
-    return declared_image(section, name, source, (), coordinate)
+    packages = systempackages.build_arguments(systempackages.declared(data, source))
+    return dataclasses.replace(declared_image(section, name, source, (), coordinate), system_packages=packages)
 
 
 def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, ...],
@@ -349,10 +367,12 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
     )
 
 
-def _archive_directory(archive: str, root: Path, coordinate: str = "build:image") -> Path:
-    """The directory the `archive` artifact declares, under the product root (si#789)."""
+def _archive_directory(document: Mapping[str, Any], archive: str, root: Path,
+                       coordinate: str = "build:image") -> Path:
+    """The directory the `archive` artifact declares, under the product root (si#789). Handed the DOCUMENT,
+    so the refusal census walks it (si#928)."""
     ctx = context.current()
-    section = ctx.manifest_data().get(SECTION) or {}
+    section = document.get(SECTION) or {}
     if archive not in section:
         raise ValueError(f"no artifact '{archive}' in {ctx.manifest_path.name}'s `{SECTION}:` section; "
                          f"declared are: {', '.join(sorted(section)) or '(none)'}")
@@ -574,16 +594,24 @@ def provenance(root: Path) -> dict[str, str]:
     return {VERSION_ARG: described.out.strip(), REVISION_ARG: revision.out.strip()}
 
 
+def derived_arguments(cfg: Image, root: Path) -> dict[str, str]:
+    """The build arguments the kernel derives: VERSION and REVISION (`provenance`) and the
+    `SYSTEM_PACKAGES_<MANAGER>` the product's `system_packages:` declares (si#935). The one derivation:
+    every build, bake and release in this module starts from it, so no path builds an image without the
+    list."""
+    return {**provenance(root), **cfg.system_packages}
+
+
 def build_arguments(cfg: Image, root: Path) -> dict[str, str]:
-    """Every `--build-arg` the build passes: the derived provenance first, the product's declared ones
-    over it.
+    """Every `--build-arg` the build passes: the derived ones (`derived_arguments`) first, the product's
+    declared ones over it.
 
     That precedence is the decision, not an accident of dict ordering: a `build_args:` entry naming
     VERSION is a product saying where its version really comes from, and the kernel's derivation is a
     default for the products that have not said. Silently winning over a manifest would make the manifest
     a suggestion.
     """
-    return {**provenance(root), **cfg.build_args}
+    return {**derived_arguments(cfg, root), **cfg.build_args}
 
 
 def reference(cfg: Image, tag: str) -> str:
@@ -593,7 +621,107 @@ def reference(cfg: Image, tag: str) -> str:
     return githubpackages.reference(cfg.registry, cfg.repository, tag)
 
 
-def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str]) -> int:
+# --- si#964: the build context leaves out what the manifest already says is output ---------------------
+#
+# A local build of simplon's own image streamed ~15 GB of context: `tests/allure-results/` and
+# `tests/reports/`, both declared in the manifest as test outputs and listed in `.gitignore`. Writing them
+# into `.dockerignore` by hand would be a third copy of paths two files already carry, so the kernel derives
+# the exclusions instead (decision, Marco, 2026-12-07).
+#
+# HOW THEY REACH THE BUILD. Neither `docker build` nor `buildx bake` has a context-exclusion flag. What both
+# honour is `<Dockerfile>.dockerignore` beside the file `--file` names, even outside the context, and it
+# REPLACES the context's own `.dockerignore` rather than merging with it (measured, docker 29.10.1, buildx
+# 0.39.1). So the kernel writes a VERBATIM copy of the Dockerfile under `<output>/docker/<image>/` - a copy,
+# because a symlinked Dockerfile measured wrong (docker build ignores the sibling, buildx fails) - and the
+# ignore file beside it: the derived lines first, rebased onto the image's context, then the file BuildKit
+# would have read without ours, verbatim, so a product's own lines and its `!` re-includes keep working. The
+# copy keeps the source's basename, so docker's error messages name the file they always named.
+#
+# WHAT IS DERIVED. The declared test outputs (`Suites.outputs`) and the output kinds no Dockerfile copies
+# from: `logs`, `reports`, `site` and `docker`. The artefact kinds (`<output>/python`, ...) stay in the
+# context, because a Dockerfile may COPY a built artefact - netctl's does, with a `!` re-include.
+#
+# NOT MODELLED IN FIRN, and that is not an exception to "generated always through firn": these two files are
+# run-time artefacts of one build under the gitignored output root, beside the bake file `write_bake` has
+# always written there, not a model output anybody commits or reviews.
+
+#: The output kinds an image's build context leaves out: what a run writes, as opposed to what it builds.
+#: `reports` is not one of `outputs.KINDS`, but it is where a templated manifest's test reports go.
+UNBUILT_KINDS = ("logs", "reports", "site", "docker")
+
+
+def derived_exclusions(root: Path) -> list[Path]:
+    """The directories no image's build context needs: the declared test outputs and `UNBUILT_KINDS` under
+    the output root, absolute, in that order. A product without a `suites:` section has no test outputs."""
+    ctx = context.current()
+    tests = testrun.declared_outputs(ctx.manifest_data(), str(ctx.manifest_path))
+    output = outputs.root()
+    return list(dict.fromkeys([*(root / path for path in tests), *(output / kind for kind in UNBUILT_KINDS)]))
+
+
+#: The characters a `.dockerignore` line reads as pattern syntax rather than as part of a path: glob
+#: (`* ? [ ]`), the escape itself, and a leading `!` (re-include) or `#` (comment).
+_IGNORE_SYNTAX = re.compile(r"([\\*?\[\]!#])")
+
+
+def ignore_lines(context_dir: Path, excluded: Iterable[Path]) -> list[str]:
+    """`excluded` as `.dockerignore` lines relative to `context_dir`. Pure. A path outside the context, or
+    the context itself, says nothing about what is sent and is dropped.
+
+    Each line is escaped, because a declared path is a path and the file reads patterns: unescaped,
+    `tests/st*r` also dropped `tests/stXr`, `a[1]` dropped `a1` and not itself, and `!x` / `#x` became a
+    re-include and a comment (measured, BuildKit with docker 29.10.1; a backslash made each literal)."""
+    lines = []
+    for path in excluded:
+        relative = os.path.relpath(os.path.normpath(path), os.path.normpath(context_dir))
+        if relative != os.curdir and relative != os.pardir and not relative.startswith(os.pardir + os.sep):
+            lines.append(_IGNORE_SYNTAX.sub(r"\\\1", Path(relative).as_posix()))
+    return lines
+
+
+def product_ignore(cfg: Image, root: Path) -> Path | None:
+    """The ignore file BuildKit reads for `cfg` when the kernel stages nothing: `<Dockerfile>.dockerignore`
+    beside the source Dockerfile, else `<context>/.dockerignore`, else none."""
+    dockerfile = root / cfg.dockerfile
+    for candidate in (dockerfile.with_name(dockerfile.name + ".dockerignore"), root / cfg.context / ".dockerignore"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def staged_dockerfile(directory: Path, name: str, cfg: Image) -> Path:
+    """Where `stage` copies `cfg`'s Dockerfile: `<directory>/<name>/<the source's basename>`. Pure."""
+    return directory / name / Path(cfg.dockerfile).name
+
+
+def stage(images: Iterable[tuple[str, Image]], root: Path) -> Path | None:
+    """Write each image's Dockerfile copy and its `.dockerignore` under `<output>/docker/`, and return that
+    directory - or say why it could not be and return None. A failure is red: the build reads these files,
+    and building from the source instead would send the very context this exists to keep out. The manifest
+    is read outside the `try`, so a fault in it is not reported as a file that could not be written."""
+    directory = outputs.for_kind("docker")
+    excluded = derived_exclusions(root)
+    try:
+        for name, cfg in images:
+            copy = staged_dockerfile(directory, name, cfg)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / cfg.dockerfile, copy)
+            own = product_ignore(cfg, root)
+            then = own.relative_to(root).as_posix() if own else "nothing: the product has no ignore file"
+            text = (f"# written by simplon for image '{name}' (si#964): the declared outputs first, then {then}\n"
+                    + "".join(f"{line}\n" for line in ignore_lines(root / cfg.context, excluded)))
+            if own is not None:
+                body = own.read_text(encoding="utf-8")
+                text += body if body.endswith("\n") or not body else body + "\n"
+            copy.with_name(copy.name + ".dockerignore").write_text(text, encoding="utf-8")
+        return directory
+    except (OSError, RuntimeError, ValueError) as broken:
+        log.error(f"the Dockerfile copy that keeps declared outputs out of the build context could not be "
+                  f"written, so nothing was built: {broken}")
+        return None
+
+
+def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path) -> int:
     """Build the declared image under `root` and return docker's real rc.
 
     `--file` and the context are joined onto the product root rather than passed as the manifest wrote
@@ -601,9 +729,12 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str]) -> int:
 
     `args` is handed in rather than computed here since si#200: the tag may BE the derived VERSION, so
     the caller has to hold the arguments before it can name the reference to build.
+
+    `dockerfile` is the copy `stage` wrote (si#964), whose sibling `.dockerignore` keeps the declared outputs
+    out of the context.
     """
     ref = reference(cfg, tag)
-    argv = ["docker", "build", "--file", str(root / cfg.dockerfile), "--tag", ref]
+    argv = ["docker", "build", "--file", str(dockerfile), "--tag", ref]
     for key in sorted(args):
         argv += ["--build-arg", f"{key}={args[key]}"]
     for name, directory in {**file_contexts(cfg, root), **directory_contexts(cfg, root)}.items():
@@ -736,7 +867,7 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     `platform:` build writes none, and an image without `platforms:` has no index to archive.
     """
     cfg, root = _declared_for(name, "build:image")
-    archive_dir = _archive_directory(archive, root) if archive else None
+    archive_dir = _archive_directory(context.current().manifest_data(), archive, root) if archive else None
     if not _platform_declared(cfg, name, platform):
         return 1
     if archive and not cfg.platforms:
@@ -796,7 +927,10 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     if not _contexts_in_the_daemon(cfg, name, args.get(VERSION_ARG, "")):
         return 1
     resolved = resolve_tag(cfg, tag, args.get(VERSION_ARG, ""))
-    rc = build_image(cfg, resolved, root, args)
+    staging = stage([(name, cfg)], root)
+    if staging is None:
+        return 1
+    rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg))
     if rc != 0:
         log.error(f"docker build failed (rc={rc}); {reference(cfg, resolved)} was not built "
                   f"(see output above)")
@@ -1080,13 +1214,14 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     """
     if archive:
         cfg, root = _declared_for(name, "release:image")
-        return _release_archive(cfg, name, root, tag, _archive_directory(archive, root, "release:image"), dry_run)
+        archive_dir = _archive_directory(context.current().manifest_data(), archive, root, "release:image")
+        return _release_archive(cfg, name, root, tag, archive_dir, dry_run)
     docker.ensure_docker()
     cfg, root = _declared_for(name, "release:image")
     # The same derivation the build used, so the two commands name one reference without the number being
     # typed twice - and a checkout that has moved since the build says so, by naming a tag that is not on
     # this machine, rather than by publishing the wrong one.
-    derived = provenance(root)
+    derived = derived_arguments(cfg, root)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
 
@@ -1174,37 +1309,12 @@ def _credentialed(cfg: Image, ref: str, login: Callable[..., None], push: Callab
 
 def _untested(name: str, refs: Sequence[str]) -> bool:
     """True, after saying which, when a reference about to be pushed is not what the bound evidence ran
-    (si#439).
-
-    `results.tested()` is None when this command is bound to no evidence: there is no record to compare,
-    and whether there should be is rule 6's question at load, not this one's. Otherwise every reference
-    needs a run that names it with the daemon id it has NOW. Two answers are kept apart: never tested (the
-    record is about another tag - a release run by hand with a different `--tag`) and rebuilt since (the
-    same tag over new bytes). Both are compared in one daemon, so the id means the same on either image
-    store.
-    """
-    subjects = results_mod.tested()
-    if subjects is None:
-        return False
-    reasons: list[str] = []
-    for ref in refs:
-        now = local_id(ref)
-        ran = [s for s in subjects if s.reference == ref]
-        if not ran:
-            named = ", ".join(sorted({s.reference for s in subjects}))
-            reasons.append(f"{ref} was never tested: the evidence ran {named}")
-        elif not now:
-            reasons.append(f"{ref}: the daemon's id for it cannot be read, so it cannot be compared with "
-                           f"what was tested")
-        elif all(s.id != now for s in ran):
-            reasons.append(f"{ref} was rebuilt after it was tested: the test ran {ran[0].id}, and it is "
-                           f"{now} now")
-    if reasons:
-        log.error(f"nothing was published: {name}'s evidence is green, but not about what this release "
-                  f"would push\n  " + "\n  ".join(reasons)
-                  + "\n  run `test image` with the same --tag, then release again")
-        return True
-    return False
+    (si#439), by the one rule every release applies (`results.untested`, si#938): no evidence bound refuses,
+    and every run naming a reference must carry the daemon id it has NOW. Both are compared in one daemon, so
+    the id means the same on either image store."""
+    return results_mod.refused_untested(
+        f"release:image '{name}'", [(ref, {local_id(ref)} - {""}) for ref in refs],
+        "run `test image` with the same --tag, then release again")
 
 
 def _push(cfg: Image, name: str, root: Path, ref: str, derived: Mapping[str, str]) -> int:
@@ -1336,7 +1446,7 @@ def archive_target(name: str) -> str:
 
 
 def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str], root: Path,
-                    platform: str = "", archive: Path | None = None) -> dict:
+                    platform: str = "", archive: Path | None = None, *, staging: Path) -> dict:
     """The bake file for `cfg`: its dependencies, the pushing target `name`, and one loading target per
     platform. Pure.
 
@@ -1353,24 +1463,28 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
     every platform, `type=oci`, baked in the same invocation as the loading targets so the archive and the
     images `test image` runs are one build. A narrowed build writes none - it is not the image a release
     publishes.
+
+    `staging` is the directory `stage` wrote each target's Dockerfile copy into (si#964): every target bakes
+    from its copy, whose sibling `.dockerignore` keeps the declared outputs out of its context.
     """
     chosen = [platform] if platform else list(cfg.platforms)
 
-    def target(image_: Image) -> dict:
-        body: dict = {"context": str(root / image_.context), "dockerfile": str(root / image_.dockerfile),
+    def target(name_: str, image_: Image) -> dict:
+        body: dict = {"context": str(root / image_.context),
+                      "dockerfile": str(staged_dockerfile(staging, name_, image_)),
                       "platforms": list(chosen), "args": {**derived, **image_.build_args}}
         if image_.contexts or image_.files or image_.directories:
             body["contexts"] = _target_contexts(image_, derived.get(VERSION_ARG, ""), root)
         return body
 
-    targets = {dep_name: target(dep) for dep_name, dep in dependencies(cfg)}
-    targets[name] = {**target(cfg), "tags": [ref], "output": ["type=registry"]}
+    targets = {dep_name: target(dep_name, dep) for dep_name, dep in dependencies(cfg)}
+    targets[name] = {**target(name, cfg), "tags": [ref], "output": ["type=registry"]}
     for each in chosen:
         targets[platform_target(name, each)] = {
-            **target(cfg), "platforms": [each],
+            **target(name, cfg), "platforms": [each],
             "output": [f"type=docker,name={platform_reference(ref, each)}"]}
     if archive is not None and not platform:
-        targets[archive_target(name)] = {**target(cfg), "tags": [ref],
+        targets[archive_target(name)] = {**target(name, cfg), "tags": [ref],
                                          "output": [f"type=oci,dest={archive / ARCHIVE.format(name=name)}"]}
     return {"target": targets}
 
@@ -1874,29 +1988,13 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
 def _untested_in_archive(name: str, ref: str, platforms: Sequence[str],
                          children: Mapping[str, tuple[str, str]]) -> bool:
     """True, after saying which, when the bound evidence did not run the images the archive holds (si#439 for the
-    archive): every platform's reference under this tag, with the daemon id of the archive's image for it."""
-    subjects = results_mod.tested()
-    if subjects is None:
-        return False
-    reasons: list[str] = []
-    for platform in platforms:
-        wanted = platform_reference(ref, platform)
-        ran = [s for s in subjects if s.reference == wanted]
-        held = {digest for digest in children.get(platform, ()) if digest}
-        if not ran:
-            named = ", ".join(sorted({s.reference for s in subjects}))
-            reasons.append(f"{wanted} was never tested: the evidence ran {named}")
-        elif all(s.id not in held for s in ran):
-            manifest, config = children.get(platform, ("", ""))
-            reasons.append(f"{wanted}: the test ran {ran[0].id}, and the archive's {platform} image is {manifest} "
-                           f"(config {config or 'not readable'})")
-    if reasons:
-        log.error(f"nothing was published: {name}'s evidence is green, but not about the archive this release "
-                  f"would push\n  " + "\n  ".join(reasons)
-                  + "\n  run `build image` (without `platform:`) and `test image` with the same --tag, then "
-                    "release again")
-        return True
-    return False
+    archive): every platform's reference under this tag, with the archive's manifest or config digest for it -
+    the daemon id a run records is one or the other, by image store (`results.untested`, si#938)."""
+    return results_mod.refused_untested(
+        f"release:image '{name}'",
+        [(platform_reference(ref, platform), {digest for digest in children.get(platform, ()) if digest})
+         for platform in platforms],
+        "run `build image` (without `platform:`) and `test image` with the same --tag, then release again")
 
 
 def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Path, dry_run: bool) -> int:
@@ -1911,7 +2009,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
         log.error(f"`archive` was bound, but image '{name}' declares no `platforms:` - a single-platform build "
                   f"makes no index to archive, so there is nothing to push from one")
         return 1
-    derived = provenance(root)
+    derived = derived_arguments(cfg, root)
     ref = reference(cfg, resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, "")))
     tar, record = directory / ARCHIVE.format(name=name), directory / DIGESTS.format(name=name)
     held = _held_record(record, tar, cfg.platforms)
@@ -1972,7 +2070,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     """`build` for an image with `platforms:` - see the block above for the shape and why. `platform`
     narrows it to one declared platform; `archive` is where an un-narrowed build writes the OCI archive."""
     chosen = (platform,) if platform else cfg.platforms
-    derived = provenance(root)
+    derived = derived_arguments(cfg, root)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     ready, unrunnable = prepare_builder(chosen)
@@ -1990,7 +2088,10 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
         except OSError as broken:
             log.error(f"the archive directory {archive} could not be prepared, so nothing was built: {broken}")
             return 1
-    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive), name)
+    staging = stage([(name, cfg), *dependencies(cfg)], root)
+    if staging is None:
+        return 1
+    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging), name)
     if path is None:
         return 1
     metadata = path.parent / f"bake-{name}.metadata.json"
@@ -2105,7 +2206,10 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     ready, unrunnable = prepare_builder(cfg.platforms)
     if not ready:
         return 1
-    path = write_bake(bake_definition(cfg, name, ref, derived, root), name)
+    staging = stage([(name, cfg), *dependencies(cfg)], root)
+    if staging is None:
+        return 1
+    path = write_bake(bake_definition(cfg, name, ref, derived, root, staging=staging), name)
     if path is None:
         return 1
     log.info(f"pushing {ref} for {', '.join(cfg.platforms)}")

@@ -97,7 +97,7 @@ def test_the_three_declared_values_are_read_back_as_the_product_wrote_them(tmp_p
     _manifest(monkeypatch, root, THREE_KEYS)
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     assert spec is not None
@@ -118,7 +118,7 @@ def test_a_manifest_with_no_releases_section_is_refused_naming_the_three_keys(tm
     _manifest(monkeypatch, root, "product: sample\n")
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     captured = capsys.readouterr()
@@ -137,7 +137,7 @@ def test_each_missing_key_is_refused_by_its_own_name(tmp_path, capsys, monkeypat
                               if not line.strip().startswith(f"{missing}:")))
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     assert spec is None
@@ -158,7 +158,7 @@ def test_a_floor_that_is_not_a_three_part_version_is_refused_with_the_value_in_i
     _manifest(monkeypatch, root, THREE_KEYS.replace('from: "0.4.0"', f'from: "{value}"'))
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     captured = capsys.readouterr()
@@ -176,7 +176,7 @@ def test_a_completeness_floor_below_the_notes_floor_is_refused(tmp_path, capsys,
     _manifest(monkeypatch, root, THREE_KEYS.replace('complete_from: "0.5.0"', 'complete_from: "0.3.0"'))
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     captured = capsys.readouterr()
@@ -194,7 +194,7 @@ def test_the_two_floors_may_be_equal_and_then_nothing_is_excused(tmp_path, monke
     _manifest(monkeypatch, root, THREE_KEYS.replace('complete_from: "0.5.0"', 'complete_from: "0.4.0"'))
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     assert spec is not None
@@ -210,7 +210,7 @@ def test_a_page_outside_the_product_root_is_refused(tmp_path, capsys, monkeypatc
     _manifest(monkeypatch, root, THREE_KEYS.replace('page: "notes.md"', f'page: "{page}"'))
 
     # act
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
 
     # assert
     captured = capsys.readouterr()

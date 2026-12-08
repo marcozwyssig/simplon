@@ -43,8 +43,10 @@ the feed. That asymmetry is the design rather than an omission in one of the two
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from typing import Any
 
 from simplon.manifest import artifactsection, context
 from simplon.manifest.context import TaskRefused
@@ -62,13 +64,13 @@ SECTION = "artifacts"
 ENTRY = artifactschema.ConanEntry
 
 
-def _declared(name: str, coordinate: str) -> artifactschema.ConanEntry:
+def _declared(document: Mapping[str, Any], name: str, coordinate: str) -> artifactschema.ConanEntry:
     """The `artifacts:` entry `name` names, in `simplon.tasks.artifact`'s wording deliberately."""
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
     ctx = context.current()
-    section = (ctx.manifest_data().get(SECTION) or {})
+    section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no artifact '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
@@ -76,14 +78,16 @@ def _declared(name: str, coordinate: str) -> artifactschema.ConanEntry:
     return artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name, coordinate)
 
 
-def _reference(name: str, tag: str, coordinate: str) -> tuple[str, str, Path, str]:
+def _reference(document: Mapping[str, Any], name: str, tag: str,
+               coordinate: str) -> tuple[str, str, Path, str]:
     """The registry, the full reference, the archive path and the media type - everything both verbs need.
 
     One reader for both, because a publish and a fetch that disagreed about where the file lives would be a
     transport whose two ends do not meet, and that failure shows up only on the consumer's machine. What
     each verb NEEDS is the model's (si#344 B2): both need registry, repository, media_type and path.
+    Handed the DOCUMENT, so the refusal census walks it (si#928).
     """
-    spec = _declared(name, coordinate)
+    spec = _declared(document, name, coordinate)
     resolved = tag or spec.tag or ""
     if not resolved:
         raise ValueError(
@@ -122,7 +126,7 @@ def publish(name: str = "", tag: str = "") -> int:
     The archive is the PRODUCT's: it is written by its own `conan cache save`, in its own container,
     against its own cache. This moves it.
     """
-    registry, ref, archive, media_type = _reference(name, tag, "release:conan")
+    registry, ref, archive, media_type = _reference(context.current().manifest_data(), name, tag, "release:conan")
     if not archive.is_file():
         # A TaskRefused (si#745), like the pull's (si#709): a red run with its reason, never a traceback.
         raise TaskRefused(
@@ -153,7 +157,7 @@ def fetch(name: str = "", tag: str = "") -> int:
     nothing behind is a defect this repository has shipped twice, and a pull is not different in kind
     from a render.
     """
-    registry, ref, archive, _ = _reference(name, tag, "build:conan-cache")
+    registry, ref, archive, _ = _reference(context.current().manifest_data(), name, tag, "build:conan-cache")
     archive.parent.mkdir(parents=True, exist_ok=True)
     before = _listing(archive.parent)
     # si#443: a login made here lives as long as this pull, not in the runner's own docker config.

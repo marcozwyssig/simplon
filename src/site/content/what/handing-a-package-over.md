@@ -224,17 +224,21 @@ read-back that does not see the version within its limit is red with `published 
 job confirms rather than publishes twice.
 
 {{< callout type="info" >}}
-Until the promotion job is derived (si#916), a product writes the job that downloads what `artifacts` built and runs
-`release:open-vsx` itself. A publish placed in the derived `release` job while the build runs in `artifacts` is
-refused as a job loop.
+The release derives the promotion job (si#916). Place the `release:open-vsx` command in the release group and
+leave it out of the release aggregate: release.yml then runs it in a job of its own, named after the command,
+after the jobs that built the `.vsix` and its record, which hand both over. Its token scopes are its task's in the
+catalogue. A rehearsal runs it with `--dry-run` and without the secret; the `release` job checks that the secret
+is set before it cuts the tag. A job a product still declares for the command keeps running it, through
+`command:` or a `run:` line that calls the launcher with it, and no second job is derived. A command declared
+`unattended: false` gets no job: release.yml names it in a comment, and a person runs it. A publish placed in the derived `release` job while the
+build runs in `artifacts` is refused as a job loop.
 
 Putting `build:vsix-pack` and `test:vsix` into the release aggregate instead does derive, and it is unsafe twice.
 The `release` job then packs and publishes in one checkout, so the extension's install scripts run in the tree
 the token's container reads. And a rerun packs again, and a `.vsix` is not byte-for-byte reproducible, so the
 rerun gets a new digest. If the first attempt uploaded and its read-back timed out, the rerun's bytes differ from
-what Open VSX holds, and the publish is refused for that tag for good. Publish from a job that `needs: artifacts`, downloads the
-`.vsix` and its `test:vsix` record, and runs the product's `release:open-vsx` command with the release tag and
-`OVSX_PAT` passed.
+what Open VSX holds, and the publish is refused for that tag for good. Keep the publish out of the aggregate and
+let the release derive its job.
 {{< /callout >}}
 
 ## When a publish is refused

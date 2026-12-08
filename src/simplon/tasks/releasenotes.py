@@ -55,8 +55,10 @@ tests do. What a failure means here (it raises) stays here, in `_git`.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from simplon.model import artifactschema
 from simplon.manifest import artifactsection, context
@@ -159,15 +161,16 @@ def tag_of(version: Version) -> str:
 
 # --- the product's declaration -----------------------------------------------------------------------
 
-def declared() -> Declared | None:
+def declared(document: Mapping[str, object]) -> Declared | None:
     """The `releases:` section, or None with the reason already said.
 
     None rather than a raise, because the caller is a gate whose whole output is a return code and a
     sentence: a traceback out of a manifest typo would be the failure declining to say what it knows.
+    Handed the DOCUMENT, so the refusal census walks it (si#928).
     """
     ctx = context.current()
     where = ctx.manifest_path.name
-    section, blame, _ = context.section(ctx.manifest_data(), SECTION)
+    section, blame, _ = context.section(document, SECTION)
     if blame or not section:
         log.error(
             f"{where} has no `{SECTION}:` section, so this gate has nothing to measure. It needs three "
@@ -479,7 +482,7 @@ def check() -> int:
     finding turns a five-minute fix into five runs.
     """
     try:
-        spec = declared()
+        spec = declared(context.current().manifest_data())
         if spec is None:
             return 1
         return _assess(context.current().root, spec)
@@ -671,20 +674,27 @@ def render(root: Path, tag: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write(name: str = "", tag: str = "") -> int:
-    """`release:notes`: write `render(root, tag)` to the `release-notes` artifact `name`'s `path:`."""
-    if not tag.strip():
-        raise ValueError("which release? pass the tag being cut, exactly as it will exist (e.g. v1.4.0)")
+def _notes_entry(document: Mapping[str, Any], name: str) -> artifactschema.Release_notesEntry:
+    """The `release-notes` entry `release:notes` writes to. Handed the DOCUMENT, so the refusal census walks
+    it (si#928)."""
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the "
                          f"`{ARTIFACTS}:` section, or pass --name")
     ctx = context.current()
-    section = ctx.manifest_data().get(ARTIFACTS) or {}
+    section = document.get(ARTIFACTS) or {}
     if name not in section:
         raise ValueError(f"no artifact '{name}' in {ctx.manifest_path.name}'s `{ARTIFACTS}:` "
                          f"section; declared are: {', '.join(sorted(section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name,
-                                  "release:notes")
+    return artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name,
+                                 "release:notes")
+
+
+def write(name: str = "", tag: str = "") -> int:
+    """`release:notes`: write `render(root, tag)` to the `release-notes` artifact `name`'s `path:`."""
+    if not tag.strip():
+        raise ValueError("which release? pass the tag being cut, exactly as it will exist (e.g. v1.4.0)")
+    ctx = context.current()
+    entry = _notes_entry(ctx.manifest_data(), name)
     target = ctx.root / str(entry.path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render(ctx.root, tag.strip()), encoding="utf-8")

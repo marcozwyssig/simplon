@@ -741,17 +741,20 @@ def test_a_declared_trigger_is_kept_over_the_ci_default():
     assert workflows[0].on == ["push"]
 
 
-def test_a_rollout_declaring_no_trigger_is_still_refused():
+def test_a_rollout_declaring_no_trigger_gets_no_ci_default():
     """The CI default is for a workflow that CHECKS. A rollout deploys, and a rollout started by every
-    pull request would deploy code nobody has reviewed - so whether it runs on a tag, a release or a
-    dispatch stays the product's statement, and its absence stays a refusal."""
+    pull request would deploy code nobody has reviewed - so `parse` leaves its trigger empty. si#786:
+    beside a derived release the derivation gives it `workflow_dispatch`, and without one it is refused
+    there (`test_releasepipeline.py`), because only the derivation knows whether a release exists."""
     # Arrange
     body = _section(_ROLLOUT_SECTION)
     del body["workflows"]["rollout"][True]
 
-    # Act / Assert
-    with pytest.raises(ValueError, match="declares no `on:` trigger"):
-        workflowgen.parse(body)
+    # Act
+    (rollout,) = workflowgen.parse(body)
+
+    # Assert
+    assert rollout.on is None and not rollout.declared_on
 
 
 def test_a_job_declaring_no_runner_is_refused():

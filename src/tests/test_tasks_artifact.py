@@ -164,3 +164,61 @@ def test_the_login_and_the_push_share_a_docker_config_that_ends_with_them(_produ
     assert rc == 0
     assert seen[0] == seen[1] != str(tmp_path / "operator")
     assert os.environ["DOCKER_CONFIG"] == str(tmp_path / "operator")
+
+
+def _elsewhere(product) -> None:
+    new = _MANIFEST.replace("registry: ghcr.io/owner", "registry: registry.example.com/team")
+    assert new != _MANIFEST  # the replace really moved the registry, or these tests would pass on ghcr.io
+    (product / "demo.yaml").write_text(new, encoding="utf-8")
+
+
+def test_a_registry_that_is_not_githubs_never_receives_the_github_token(_product, monkeypatch, tmp_path):
+    """si#983: `registry:` is a manifest key, so a product naming a third-party host must not have this
+    task hand it the run's GitHub token. The stub sits at the process seam, below `login`, so the test
+    sees what would really reach `oras login`, not whether one Python function was called."""
+    # arrange
+    from types import SimpleNamespace
+
+    from simplon.kernel import run as kernel_run
+
+    _elsewhere(_product)
+    launched: list = []
+    monkeypatch.setattr(githubpackages, "token", lambda: "SENTINEL-GITHUB-TOKEN")
+    monkeypatch.setattr(githubpackages, "require_oras", lambda: None)
+    def _run(argv, **kw):  # a login that succeeds, so a regression fails on what it sent and not on a crash
+        launched.append((list(argv), kw.get("input_text")))
+        return SimpleNamespace(rc=0, timed_out=False, out="", err="")
+
+    monkeypatch.setattr(kernel_run, "run", _run)
+    monkeypatch.setattr(githubpackages, "push_directory",
+                        lambda ref, *a, **kw: launched.append((["push", ref], None)))
+
+    # act
+    rc = artifact.publish(name="updatesite", tag="1")
+
+    # assert
+    assert rc == 0
+    assert launched == [(["push", "registry.example.com/team/demo-updatesite:1"], None)]
+    assert not any("SENTINEL-GITHUB-TOKEN" in str(call) for call in launched)
+
+
+def test_a_registry_that_is_not_githubs_pushes_with_the_operators_own_stored_login(_product, monkeypatch,
+                                                                                    tmp_path, capsys):
+    """No scoped config there: the scope would hide the credential `oras login <host>` already stored,
+    which is the only one this task may use for a host that is not GitHub's (conan's rule, si#443)."""
+    # arrange
+    import os
+
+    _elsewhere(_product)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path / "operator"))
+    seen: list = []
+    # stubbed even though it must not be called: a regression would otherwise send a real token out
+    monkeypatch.setattr(githubpackages, "login", lambda registry, **kw: seen.append("login"))
+    monkeypatch.setattr(githubpackages, "push_directory", lambda *a, **kw: seen.append(os.environ["DOCKER_CONFIG"]))
+
+    # act
+    artifact.publish(name="updatesite", tag="1")
+
+    # assert
+    assert seen == [str(tmp_path / "operator")]
+    assert "registry.example.com is not GitHub Packages" in capsys.readouterr().out

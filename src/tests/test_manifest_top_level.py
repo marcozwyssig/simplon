@@ -81,7 +81,7 @@ from simplon.manifest import sources as sourcesdecl
 from simplon.manifest import merge as mergedecl
 from simplon.model import carrierspec
 from simplon.manifest import context, deployment, environments, launcherenv, layout, outputs
-from simplon.adapters import gh, labegress, labinstance, nexusproxy, nodetool, tracker
+from simplon.adapters import gh, labegress, labinstance, nexusproxy, nodetool, systempackages, tracker
 from simplon.tasks import (artifact, asset, buildfiles, cipipeline, claudeplugins, docs, env, generated,
                            releasenotes,
                            site, testrun)
@@ -173,7 +173,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.claudemd": ("claude", "toolchains"),   # si#525: through claudeplugins.effective
     # si#526: which host gates (brew, gh) support install asks; si#630: the gh extensions, through
     # `gh.declared_extensions`
-    "tasks.hosttools": ("toolchains", "gh", "node"),  # node: si#921, through nodetool.declared_version
+    # node: si#921, through nodetool.declared_version; system_packages: si#935, through systempackages.declared
+    "tasks.hosttools": ("toolchains", "gh", "node", "system_packages"),
     # si#900: hands the document to `firnrelease.pinned_tag` (through `_pinned`), which reads the firn image tag
     # off the command areas, the loader's keys like `cli.__init__`'s; `toolchains:` comes from hosttools
     "tasks.firneditor": (),
@@ -183,7 +184,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.fetchfile": ("artifacts",),   # a `kind: file` entry (si#343)
     "tasks.docs": ("doctoolchain_version",),
     "tasks.env": ("cd", "env_var"),
-    "tasks.image": ("artifacts",),  # its `kind: image` entries (si#344 B2)
+    # its `kind: image` entries (si#344 B2); system_packages: si#935, through systempackages.declared in `declared`
+    "tasks.image": ("artifacts", "system_packages"),
     "tasks.nuget": ("artifacts",),   # likewise
     "tasks.vsix": ("artifacts",),    # likewise (si#549)
     "tasks.maven": ("artifacts",),   # likewise, a fourth time (si#329)
@@ -220,6 +222,11 @@ SILENT_ON_ABSENCE = {
           "2026-11-11). WHAT THAT COSTS: `hg:` is silent too, and the extensions are not installed - "
           "which the first `gh <extension>` the product runs then says. A key mistyped INSIDE a correctly "
           "spelled section is refused, and so is the section without the `gh` toolchain (si#630).",
+    "system_packages": "an absent `system_packages:` section is the NORMAL case (spec 4.1, si#935): a product "
+                       "that needs no system package declares none, and `support install` and `build:image` say "
+                       "nothing. WHAT THAT COSTS: `system_packaegs:` is silent too, and nothing is installed or "
+                       "passed. A Dockerfile using the documented `:?` guard then fails at its install line. A "
+                       "key mistyped INSIDE a correctly spelled section is refused.",
     "sources": "an absent `sources:` list is the NORMAL case (si#873): a product with no submodule to check "
                "out declares none, and `support sources` says so in one line and succeeds. WHAT THAT COSTS: "
                "`source:` is silent too, and the submodule is not checked out - which the first step that "
@@ -282,6 +289,8 @@ DRIVERS: dict[str, tuple[dict, object]] = {
     # naming the section - loud on absence, unlike `gh:`, because the kernel pins no Node of its own.
     "node": ({"toolchains": ["node"], "node": {"version": "26.13.0"}},
              lambda: nodetool.declared_version(context.current().manifest_data(), ("node",), "sample.yaml")),
+    "system_packages": ({"system_packages": {"apt": ["libpango-1.0-0"]}},
+                        lambda: systempackages.declared(context.current().manifest_data(), "sample.yaml")),
     "sources": ({"sources": [{"submodule": "lib/platform"}]},
                 lambda: sourcesdecl.declared(context.current().manifest_data())),
     "merge": ({"merge": "auto"}, lambda: mergedecl.declared(context.current().manifest_data())),
@@ -304,9 +313,11 @@ DRIVERS: dict[str, tuple[dict, object]] = {
                   "cd": {"environments": {"prod": {"backend": "local", "carrier": "haus"}},
                          "default": "prod"}},
                  lambda: environments.parse_data(context.current().manifest_data(), ("local",))),
-    "releases": ({"releases": {"page": "releases.md"}}, releasenotes.declared),
-    "assets": ({"assets": {"bundle": {}}}, lambda: asset._declared("bundle")),
-    "artifacts": ({"artifacts": {"site": {"kind": "directory"}}}, lambda: artifact._declared("site")),
+    "releases": ({"releases": {"page": "releases.md"}},
+                 lambda: releasenotes.declared(context.current().manifest_data())),
+    "assets": ({"assets": {"bundle": {}}}, lambda: asset._declared(context.current().manifest_data(), "bundle")),
+    "artifacts": ({"artifacts": {"site": {"kind": "directory"}}},
+                  lambda: artifact._declared(context.current().manifest_data(), "site")),
     # si#235. The document carries BOTH halves because the section points rather than restates: a
     # `deploy:` that named a section the document does not declare is one of this reader's own refusals,
     # so driving it with a complete pair is what makes a MISTYPED `deploy:` the thing under test here.
@@ -315,13 +326,15 @@ DRIVERS: dict[str, tuple[dict, object]] = {
     "deploy": ({"artifacts": {"app": {"kind": "image", "registry": "r", "repository": "d"}},
                 "deploy": {"source": {"artifacts": "app"}}},
                deployment.declared),
-    "instance": ({"instance": {"env_var": "X", "max_id_len": 2}}, labinstance.spec),
-    "lab_egress": ({"lab_egress": {"interface": "eth0"}}, labegress.spec),
+    "instance": ({"instance": {"env_var": "X", "max_id_len": 2}},
+                 labinstance.spec),
+    "lab_egress": ({"lab_egress": {"interface": "eth0"}},
+                   labegress.spec),
     "doctoolchain_version": ({"doctoolchain_version": "docker/x:1"},
                              lambda: docs._version(context.current().manifest_data())),
     "cd": ({"cd": {"environments": {"dev": {}}, "default": "dev"}}, env.environments),
     "build": ({"build": {"targets": {}}},
-              lambda: buildfiles._declared_targets(context.current())),
+              lambda: buildfiles._declared_targets(context.current(), context.current().manifest_data())),
     "env_var": ({"cd": {"environments": {"dev": {}}, "default": "dev"}, "env_var": "SAMPLE_ENV"},
                 env.environments),
     "tracker": ({"tracker": {"title": "Refused: {scenario}"}}, tracker.declared),

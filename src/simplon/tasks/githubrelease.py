@@ -38,8 +38,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import requests
 from github import GithubException
@@ -143,12 +145,12 @@ def attach(tag: str = "", assets: str = "") -> int:
     release step: the message names what is on the draft and that a re-run replaces it. `attach` never calls
     `update_release`, so it cannot publish."""
     version = _tag(tag)
-    record_path = _record_path(assets)
+    record_path = _record_path(context.current().manifest_data(), assets)
     # A record from an earlier run says "attached"; this run has not yet, and may refuse below, so it is not
     # left standing. Needs no GitHub, so no request precedes a refusal.
     record_path.unlink(missing_ok=True)
-    plan = _planned(version)
-    if plan is None:
+    plan = _planned(context.current().manifest_data(), version)
+    if plan is None or not _tested(plan):
         return 1
     try:
         owner = _public_repository()
@@ -166,6 +168,20 @@ def attach(tag: str = "", assets: str = "") -> int:
         return 1
 
 
+def _notes_entry(document: Mapping[str, Any], name: str) -> artifactschema.Release_notesEntry:
+    """The `release-notes` entry `name`: the manifest half of `_notes`, which the refusal census walks
+    (si#928). Whether its file holds notes is decided on disk, by `_notes`."""
+    if not name:
+        raise ValueError(f"which artifact? pin the release notes with `consumes:` from the `{ARTIFACTS}:` "
+                         f"section, or pass --name")
+    ctx = context.current()
+    section = document.get(ARTIFACTS) or {}
+    if name not in section:
+        raise ValueError(f"no artifact '{name}' in {ctx.manifest_path.name}'s `{ARTIFACTS}:` section; "
+                         f"declared are: {', '.join(sorted(section)) or '(none)'}")
+    return artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name, "release:github-draft")
+
+
 def _public_repository() -> str:
     """`owner/name` as the adapter reads it (environment first, origin for the rest), for the URLs a record
     names."""
@@ -173,11 +189,11 @@ def _public_repository() -> str:
     return github.where(gitops.origin_url())[0]
 
 
-def _record_path(name: str) -> Path:
+def _record_path(document: Mapping[str, Any], name: str) -> Path:
     """The absolute path of the `release-assets` entry `name`, refused by name when it is not one, as
-    `results.path_of` does for a `test-result`."""
+    `results.path_of` does for a `test-result`. Handed the DOCUMENT, so the refusal census walks it (si#928)."""
     ctx = context.current()
-    section = ctx.manifest_data().get(ARTIFACTS) or {}
+    section = document.get(ARTIFACTS) or {}
     if not name:
         raise ValueError(f"which artifact does {ATTACH_COORDINATE} record what it attached in? bind a "
                          f"`release-assets` artifact with `produces: {{ release-assets: <artifact> }}`")
@@ -265,18 +281,20 @@ def _attached(release: GitRelease, tag: str, plan: list[_Upload], owner: str, re
     return 0
 
 
-def _planned(tag: str) -> list[_Upload] | None:
+def _planned(document: Mapping[str, Any], tag: str) -> list[_Upload] | None:
     """What `attach` would put on the draft, or None after saying why not, before GitHub was asked.
 
     Every refusal names the entry, what is wrong and the way out. Nothing is read from GitHub: a file that is
-    not the tested one, or whose name GitHub would rewrite, costs a draft's assets once uploaded."""
+    not the tested one, or whose name GitHub would rewrite, costs a draft's assets once uploaded. Handed the
+    DOCUMENT, so the refusal census walks it (si#928); the evidence (`_tested`) is asked by the caller, because
+    it is decided on the bound records on disk, not on the manifest."""
     names = bound.names("files")
     if not names:
         log.error(f"{ATTACH_COORDINATE} is bound to no files, so there is nothing to attach: bind the files to "
                   f"attach with `consumes: {{ files: [...] }}`")
         return None
     ctx = context.current()
-    section = ctx.manifest_data().get(ARTIFACTS) or {}
+    section = document.get(ARTIFACTS) or {}
     source = ctx.manifest_path.name
     planned: list[_Upload] = []
     problems: list[str] = []
@@ -322,35 +340,16 @@ def _planned(tag: str) -> list[_Upload] | None:
         log.error(f"{ATTACH_COORDINATE} refused for {tag}, so no asset was uploaded or deleted:\n  "
                   + "\n  ".join(problems))
         return None
-    return planned if _tested(planned) else None
+    return planned
 
 
 def _tested(planned: list[_Upload]) -> bool:
     """True when the bound evidence names every file by its product-relative path with the digest it has now,
-    else False after saying which does not (the `release:homebrew-tap` rule, for several files)."""
-    subjects = results_mod.tested()
-    if subjects is None:
-        log.error(f"refused: {ATTACH_COORDINATE} has no evidence bound, so nothing says the files were tested. "
-                  f"Bind the test:file results to `evidence` with `consumes:`")
-        return False
-    problems: list[str] = []
-    for upload in planned:
-        digest = "sha256:" + upload.sha256
-        named = [s for s in subjects if s.reference == upload.relative]
-        if not named:
-            ran = ", ".join(s.reference for s in subjects) or "nothing"
-            problems.append(f"{upload.relative} ('{upload.entry}'): no test names it (the evidence tested "
-                            f"{ran}); run test:file on it with its result bound to `evidence`")
-        elif stale := [s for s in named if s.id != digest]:
-            # ANY record naming the file with another digest refuses, not only when none matches: a current
-            # record does not excuse a stale one (spec goal 6)
-            problems.append(f"{upload.relative} ('{upload.entry}') is {digest}, and the evidence tested "
-                            f"{', '.join(sorted({s.id for s in stale}))}: the file changed after that test; "
-                            f"re-run it (test:file on the file), then attach")
-    if problems:
-        log.error("refused, so no asset was uploaded or deleted:\n  " + "\n  ".join(problems))
-        return False
-    return True
+    else False after saying which does not (`results.untested`, the one rule every release applies)."""
+    return not results_mod.refused_untested(
+        ATTACH_COORDINATE, [(upload.relative, {"sha256:" + upload.sha256}) for upload in planned],
+        "no asset was uploaded or deleted; run test:file on each file with its result bound to `evidence`, "
+        "then attach")
 
 
 def publish(tag: str = "") -> int:
@@ -430,15 +429,8 @@ def _one_draft(repo: Repository, tag: str, *, publishing: bool = False) -> tuple
 
 def _notes(name: str) -> str | None:
     """The text of the `release-notes` artifact `name`, or None after saying why there is none."""
-    if not name:
-        raise ValueError(f"which artifact? pin the release notes with `consumes:` from the `{ARTIFACTS}:` "
-                         f"section, or pass --name")
     ctx = context.current()
-    section = ctx.manifest_data().get(ARTIFACTS) or {}
-    if name not in section:
-        raise ValueError(f"no artifact '{name}' in {ctx.manifest_path.name}'s `{ARTIFACTS}:` section; "
-                         f"declared are: {', '.join(sorted(section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name, "release:github-draft")
+    entry = _notes_entry(ctx.manifest_data(), name)
     path = ctx.root / str(entry.path)
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     if not text.strip():

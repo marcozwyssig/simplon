@@ -17,7 +17,9 @@ the product's, and a kernel task guessing any of them would be simplon's layout 
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from simplon.manifest import artifactsection, context
 from simplon.model import artifactschema
@@ -33,14 +35,25 @@ SECTION = "artifacts"
 ENTRY = artifactschema.DirectoryEntry
 
 
-def _declared(name: str) -> artifactschema.DirectoryEntry:
+def _declared(document: Mapping[str, Any], name: str) -> artifactschema.DirectoryEntry:
     ctx = context.current()
-    section = (ctx.manifest_data().get(SECTION) or {})
+    section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no artifact '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
             f"{', '.join(sorted(section)) or '(none)'}")
     return artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name, "release:artifact")
+
+
+def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[artifactschema.DirectoryEntry, str]:
+    """`release:artifact`'s manifest half, decided with nothing running (si#928): the entry and its tag."""
+    spec = _declared(document, name)
+    resolved = tag or spec.tag or ""
+    if not resolved:
+        raise ValueError(
+            f"artifact '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant "
+            f"one, or pass --tag for a version that is only known after a build")
+    return spec, resolved
 
 
 def publish(name: str = "", tag: str = "") -> int:
@@ -52,27 +65,35 @@ def publish(name: str = "", tag: str = "") -> int:
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
-    spec = _declared(name)
+    spec, resolved = _to_publish(context.current().manifest_data(), name, tag)
     root = context.current().root
     # `registry`, `repository`, `media_type` and `path` are there: `release:artifact` NEEDS them, and
     # `artifactsection.entry` refused the entry otherwise (si#344 B2). `or ""` is for the type checker.
     registry, repository = spec.registry or "", spec.repository or ""
     media_type, path = spec.media_type or "", spec.path or ""
-    resolved = tag or spec.tag or ""
-    if not resolved:
-        raise ValueError(
-            f"artifact '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant "
-            f"one, or pass --tag for a version that is only known after a build")
     directory = root / path
     if not directory.is_dir():
         raise ValueError(f"nothing to publish: {path} does not exist under the product root. "
                          f"the artifact is built by the product, not by this task")
     reference = githubpackages.reference(registry, repository, resolved)
-    # si#443: the login lives as long as this push, not in the runner's own docker config.
-    with githubpackages.scoped_credentials():
-        githubpackages.login(registry)
-        # `archive:` is optional: without it the archive is named after the directory, which is right
-        # when that name says what it holds and misleading when it says where it was built.
-        githubpackages.push_directory(reference, directory, media_type, archive_name=spec.archive or "")
+    if githubpackages.is_github_packages(registry):
+        # si#443: the login lives as long as this push, not in the runner's own docker config.
+        with githubpackages.scoped_credentials():
+            githubpackages.login(registry)
+            _push(reference, directory, media_type, spec)
+    else:
+        # si#983: a GITHUB token goes to GITHUB and nowhere else. `registry:` is a manifest key, so any
+        # other host would otherwise be handed the run's token; `release:conan` and `release:image` already
+        # refuse that. No scope either: it would hide the login the operator stored for that host.
+        host = githubpackages.registry_host(registry)
+        log.info(f"{host} is not GitHub Packages, so no GitHub token is minted for it - the push uses "
+                 f"the credential `oras login {host}` has already stored")
+        _push(reference, directory, media_type, spec)
     log.ok(f"published {reference}")
     return 0
+
+
+def _push(reference: str, directory: Path, media_type: str, spec: artifactschema.DirectoryEntry) -> None:
+    # `archive:` is optional: without it the archive is named after the directory, which is right when
+    # that name says what it holds and misleading when it says where it was built.
+    githubpackages.push_directory(reference, directory, media_type, archive_name=spec.archive or "")

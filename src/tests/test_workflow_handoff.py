@@ -76,7 +76,18 @@ def test_the_producing_job_archives_and_uploads_after_its_producing_step():
                         "with": {"name": "app-checked",
                                  "path": "${{ runner.temp }}/simplon-handoff-app-checked.tar",
                                  "if-no-files-found": "error",
-                                 "retention-days": 1, "overwrite": True}}
+                                 "retention-days": workflowgen.HANDOFF_RETENTION_DAYS, "overwrite": True}}
+
+
+def test_a_handoff_outlives_a_single_job_rerun():
+    """si#944: one kernel value for every hand-off, long enough that a red job rerun days later still finds what it
+    takes. A day meant a red `homebrew-tap` or `image` job could only be rerun by rebuilding the whole run."""
+    # act
+    doc = yaml.safe_load(_render(SPLIT))
+
+    # assert
+    (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == "actions/upload-artifact@v4"]
+    assert upload["with"]["retention-days"] == 30
 
 
 def test_the_consuming_job_needs_the_producer_and_downloads_before_its_first_step():

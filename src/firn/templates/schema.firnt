@@ -95,6 +95,29 @@ template ArtifactSchema {
     }
     |})
     |
+    |#: si#938, rule 6: the (task, evidence port) pairs whose body holds every reference it publishes against what the
+    |#: bound evidence ran (`results.untested`). Only these must be bound under `ci: release:` with nothing else consumed.
+    |COMPARES_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
+    for t : `simplon.pipeline.CatalogueTask` {
+      for p : t.input {
+        if p.compares_evidence {
+          |    ("${t.key}", "${p.name.replace("_", "-")}"),
+        }
+      }
+    }
+    |})
+    |
+    |#: si#916: each catalogue task -> the token scopes its step needs beyond `contents: read`, as GitHub's
+    |#: `permissions:` spells them. A derived promotion job (`releasepipeline`) carries them as its own; a task with
+    |#: none is no entry.
+    |PERMISSIONS: dict[str, dict[str, str]] = {
+    for t : `simplon.pipeline.CatalogueTask` {
+      if t.permission {
+        |    "${t.key}": {<<for s : t.permission sep ", ">>"${s.scope}": "${s.access}"<<end>>},
+      }
+    }
+    |}
+    |
     |#: Every catalogue task -> the body the model names. Since si#400 4c the one place a body is named.
     |BODIES: dict[str, str] = {
     for t : `simplon.pipeline.CatalogueTask` {

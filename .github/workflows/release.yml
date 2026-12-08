@@ -330,15 +330,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-dist.tar" dist
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: ${{ runner.temp }}/simplon-handoff-dist.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
       - run: exec ./simplon.sh build image --tag "$RELEASE_VERSION"
       # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
@@ -349,15 +349,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-oci.tar" build/image
       - uses: actions/upload-artifact@v4
         with:
           name: kernel-oci
           path: ${{ runner.temp }}/simplon-handoff-kernel-oci.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
       - run: exec ./simplon.sh test image --tag "$RELEASE_VERSION"
       # si#344 C.4: 'kernel-checked' is produced in one job of this workflow and consumed in another, and every
@@ -368,15 +368,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-checked.tar" build/test/kernel-image.json
       - uses: actions/upload-artifact@v4
         with:
           name: kernel-checked
           path: ${{ runner.temp }}/simplon-handoff-kernel-checked.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
 
   # The wheel `artifacts` built from the tagged commit (si#789: handed over as `dist`, not built
@@ -481,8 +481,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
           name: dist
@@ -555,15 +555,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-simplon-formula.tar" build/homebrew/simplon.rb
       - uses: actions/upload-artifact@v4
         with:
           name: simplon-formula
           path: ${{ runner.temp }}/simplon-handoff-simplon-formula.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
       - if: ${{ inputs.dry_run }}
         run: exec ./simplon.sh test homebrew-formula --online false
@@ -577,15 +577,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar" build/test/homebrew-formula.json
       - uses: actions/upload-artifact@v4
         with:
           name: simplon-formula-checked
           path: ${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
 
   # The tap commit, in a job of its own after `publish` (si#638). It needs the formula and its
@@ -690,8 +690,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
           name: simplon-formula
@@ -705,8 +705,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
           name: simplon-formula-checked
@@ -839,8 +839,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
           name: kernel-oci
@@ -854,8 +854,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
           name: kernel-checked

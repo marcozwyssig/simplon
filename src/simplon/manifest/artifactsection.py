@@ -21,9 +21,9 @@ it, included - with a traceback. Here it stops them with the way out.
 THE CENSUS SEES ALL OF IT. Each refusal here is a `raise ValueError` the refusal census reaches from the
 loader (`check`) and from `tasks.image.declared` (`entry`); a shape or unknown-key refusal is raised in the
 generated root's validators, which the walk reaches through the model classes. `_validated` re-raises what a
-model raised and carries `_validation_message`, the census's funnel: it refuses nothing of its own. The readers
-that read the section INLINE (`tasks.artifact`, `.conan`, `.nuget`, `.maven`) still fetch it themselves and
-hand `entry` the SECTION, never the document, so they stay in the census's `READS_INLINE` and the hole
+model raised and carries `_validation_message`, the census's funnel: it refuses nothing of its own. The task
+readers (`tasks.artifact`, `.conan`, `.nuget`, `.maven` and the rest) take the section out of a document they
+are HANDED and give `entry` the SECTION; the census walks them from that hand-off (si#928), and the hole
 `tasks/maven.py`'s `_declared` describes stays closed.
 """
 from __future__ import annotations

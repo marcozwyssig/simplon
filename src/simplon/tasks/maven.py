@@ -58,6 +58,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from simplon.manifest import artifactsection, context, outputs
 from simplon.model import artifactschema
@@ -150,7 +151,7 @@ def pack_argv(version: str) -> list[str]:
 WITHDRAWN = ("task",)
 
 
-def _declared(name: str, coordinate: str) -> artifactschema.MavenEntry:
+def _declared(document: Mapping[str, Any], name: str, coordinate: str) -> artifactschema.MavenEntry:
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
     COPIED FROM `tasks/nuget` RATHER THAN IMPORTED, and the asymmetry with `_env_file` above is the point.
@@ -168,15 +169,16 @@ def _declared(name: str, coordinate: str) -> artifactschema.MavenEntry:
     the census's `BORROWS_A_READER` now turns a borrowed reader red.
 
     Since si#344 B2 it hands the SECTION, never the document, to `artifactsection.entry`, which checks the
-    kind, the keys and what `release:maven` needs - the census still reads that as an inline read, so the
-    reasoning above holds. It asks `refuse_withdrawn` FIRST, on the raw entry: the schema would refuse `task:`
+    kind, the keys and what `release:maven` needs. Since si#928 it is itself handed the DOCUMENT, by the two
+    fronts below, so the census walks it and them; reading the section here is still what keeps the module
+    visible to the census, so the reasoning above holds. It asks `refuse_withdrawn` FIRST, on the raw entry: the schema would refuse `task:`
     too, as a key a maven artifact does not take, but only this sentence says what replaced it.
     """
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
     ctx = context.current()
-    section = (ctx.manifest_data().get(SECTION) or {})
+    section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no artifact '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
@@ -407,17 +409,25 @@ def _resolved(spec: artifactschema.MavenEntry, name: str, tag: str) -> str:
     return resolved
 
 
-def pack(name: str = "", tag: str = "") -> int:
-    """Stage the jars `name` declares into its `path:` as a Maven file repository (si#344 C.3)."""
-    spec = _declared(name, "build:maven-pack")
-    group = spec.group or ""
+def _to_pack(document: Mapping[str, Any], name: str,
+             tag: str) -> tuple[artifactschema.MavenEntry, list[str], str, str, Path]:
+    """`build:maven-pack`'s manifest half, decided with nothing running (si#928): the entry, its modules,
+    the pinned image, the version and the staging directory, which has to lie inside the output root."""
+    spec = _declared(document, name, "build:maven-pack")
     modules = _modules(spec, name)
     pinned = docker.pinned_image(spec.image or "", f"artifact '{name}'",
                                  hint="a published jar names the JDK and Gradle it was built with")
     resolved = _resolved(spec, name, tag)
+    target = _inside_the_output_root(context.current().root, spec.path or "", name)
+    return spec, modules, pinned, resolved, target
+
+
+def pack(name: str = "", tag: str = "") -> int:
+    """Stage the jars `name` declares into its `path:` as a Maven file repository (si#344 C.3)."""
+    spec, modules, pinned, resolved, target = _to_pack(context.current().manifest_data(), name, tag)
+    group = spec.group or ""
     root = context.current().root
     relative = spec.path or ""
-    target = _inside_the_output_root(root, relative, name)
 
     docker.ensure_docker()
     # si#319: the tree this container writes has to be the CALLER'S, not merely writable.
@@ -451,13 +461,19 @@ def pack(name: str = "", tag: str = "") -> int:
     return 0
 
 
+def _to_push(document: Mapping[str, Any], name: str,
+             tag: str) -> tuple[artifactschema.MavenEntry, list[str], str]:
+    """`release:maven`'s manifest half, decided with nothing running (si#928): the entry, with its registry
+    refused unless it is GitHub's, its modules and the version."""
+    spec = _declared(document, name, "release:maven")
+    repository_url(spec.registry or "", checked=True)
+    return spec, _modules(spec, name), _resolved(spec, name, tag)
+
+
 def push(name: str = "", tag: str = "") -> int:
     """Upload what `build:maven-pack` staged for this version and read it back (si#344 C.3)."""
-    spec = _declared(name, "release:maven")
+    spec, modules, resolved = _to_push(context.current().manifest_data(), name, tag)
     (registry, group) = (spec.registry or "", spec.group or "")
-    repository_url(registry, checked=True)
-    modules = _modules(spec, name)
-    resolved = _resolved(spec, name, tag)
     root = context.current().root
     relative = spec.path or ""
     staging = (root / relative).resolve()

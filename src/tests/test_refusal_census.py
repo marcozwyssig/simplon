@@ -50,12 +50,41 @@ from its file under the product root (no file, a file outside the root, no workf
 `cipipeline.workflows` does not reach it;
 `test_refusals_decided_on_disk_are_outside_the_population` holds that.
 
-WHAT THE WALK CANNOT DO, said here rather than left to be discovered. Eleven modules read the manifest
-document INLINE, in the middle of a task body, so the reading and the tool-running are one function and no
-static rule separates them. They are named in `READS_INLINE` with the reason - and which modules read the
-document is COMPUTED, so a new one that is in neither half turns
-`test_every_module_that_reads_the_manifest_is_accounted_for` red. The population is derived; the handling
-of what it cannot walk is declared. That is the same division the census makes everywhere else.
+WHAT THE WALK CANNOT DO, said here rather than left to be discovered. A function that fetches the manifest
+document and then reads it ITSELF, rather than handing it to a function, is one the walk cannot enter: the
+reading and whatever follows are one body, and no static rule separates them. Which modules hold such a
+function is COMPUTED (`_inline_readers`), and each is named in `READS_INLINE` with the reason - EXACTLY, so a
+new one, or an entry that outlived its reading, turns `test_every_module_that_reads_the_manifest_is_accounted_for`
+red. The population is derived; the handling of what it cannot walk is declared. That is the same division the
+census makes everywhere else. This paragraph used to give their number, and it was stale the day si#928
+measured it: a count about a set belongs to the code that computes the set.
+
+si#928 MOVED THE TASK FRONTS INTO THE WALK (class A). Most of those inline readers were the front of a task
+body - `ctx.manifest_data().get("artifacts")`, then the refusals about what it found - and none of their
+refusals was counted. Each now hands the document to a named reader (`tasks.nuget._to_pack`,
+`tasks.env._declared`, `adapters.tracker._destination`, the `artifactsection` shape), and the walk reaches
+it; no message changed. Two widenings of the walk came with it, both measured to add nothing to the
+population as it stood: a refusal is also `log.die(message)` and `log.error(message)` followed by a return
+that is not `return 0` (`_own_raises`), because a reader refuses the way its module does; and a raise counts
+for every kernel class that IS a ValueError (`_refusal_types`), because `TaskRefused` is one by design.
+Two more changed what the walk sees. A hand-off through a local bound to the document
+(`document = ctx.manifest_data()`, then `f(document)`) is a hand-off (`_handoffs_in`): it found `carrier`'s
+two narrowings, reached from `tasks.deploy`. And "reads inline" is asked per FUNCTION, not per module: a
+module that held one entry point used to be excused whole, which hid `tasks.image._archive_directory`.
+What that still cannot see: a function that fetches the document, hands it on, and refuses on what came
+BACK - `tasks.workflowgen._rollout` refuses a stage naming no environment of the matrix `parse_data` returned.
+It reads nothing inline, so it is neither walked nor listed; found by si#928, left for its own ticket.
+
+CLASS B IS OUTSIDE THE POPULATION BY RULE. A task body takes its `with:` and `params:` values as arguments,
+and a refusal decided on one of them is decided on the command's own declaration when the command runs. It
+is not counted - and it is not dropped quietly either: `_decided_on_a_with_value` computes the set and
+`test_refusals_decided_on_a_with_value_are_excluded_by_rule` prints it with its size (run it with `-s`).
+Two expression-rule candidates si#928's measurement named sit in it, so they are weighed here, not in
+CENSUS: homebrew's `shape: binary` (a shape this kernel does not build yet - no formula would be rendered,
+so it would be a diagnosis), and a toolchain mount that covers the workdir (it hides the product tree the
+command exists to run in, so a diagnosis too; it is decided inside `toolchain`, a module the derivation
+does not follow into). Reopens if a `with:` value comes to be validated at load, through the task's
+signature: then these are load-time refusals and belong in CENSUS.
 
 THE THREE KINDS, AND WHY ONLY TWO OF THEM PARTITION. `CLAUDE.md` names diagnosis, self-binding and
 expression rule. Those are not three buckets of refusal sites, and its own examples say so: si#34 is
@@ -179,79 +208,13 @@ CHAPTER = sitepages.chapter("rules.md")
 #: red the day a new one appears. That is the property si#61 asked for: a manifest reader cannot join the
 #: kernel quietly, whether or not the walk can follow it.
 READS_INLINE = {
-    "manifest.results": "`before`/`path_of` read `artifacts:` at RUN time, around a body the dispatcher is "
-                      "calling - the read and the run are one wrapper (si#344 C.3)",
-    "manifest.environments": "reads `environments:`/`default:` into a local `data` inside `Provider.registry`, "
-                    "which then builds backends - the reading and the wiring are one function",
-    "adapters.labinstance": "`spec()` reads the topology section and goes on to talk to docker in the same body",
-    "adapters.labegress": "`spec()`, same shape as labinstance",
-    "tasks.artifact": "`_declared(name)` reads its section inline and is the front half of a task body - "
-                      "and since si#344 B2 it hands `artifactsection.entry` the SECTION, never the "
-                      "document, so it stays an inline reader",
-    "tasks.asset": "`_declared(name)`, same shape as tasks.artifact",
-    "tasks.githubrelease": "`_notes(name)` reads its `artifacts:` entry inline at the front of "
-                           "`release:github-draft`, and `_planned` and `_record_path` read the `files` "
-                           "and `release-assets` entries of `release:github-attach` the same way (si#553); "
-                           "the same shape as tasks.artifact, each handing `artifactsection.entry` the "
-                           "SECTION (si#486)",
-    "tasks.homebrewformula": "`_entry(name, param)` reads its two `artifacts:` entries inline at the front of "
-                             "`build:homebrew-formula`, the same shape as tasks.githubrelease, and hands "
-                             "`artifactsection.entry` the SECTION (si#536)",
-    "tasks.homebrewtap": "`_entry(name, param)` reads its `artifacts:` entries inline at the front of "
-                         "`test:homebrew-formula` (three) and `release:homebrew-tap` (one), the same shape as "
-                         "tasks.homebrewformula, and hands "
-                         "`artifactsection.entry` the SECTION (si#536)",
-    "tasks.imagefile": "`file_entry(name, coordinate)` reads its `artifacts:` entry inline at the front of "
-                       "`build:image-file` and `test:file`, the same shape as tasks.fetchfile, and hands "
-                       "`artifactsection.entry` the SECTION; its own refusals (`platform:` missing or not "
-                       "declared, `inside:` not absolute, no `timeout`, a `stdin` outside the product, no "
-                       "file to run) are `log.error` and rc 1 at run time (si#552)",
-    "tasks.fetchfile": "`fetch(name)` reads its `artifacts:` entry inline, the same shape as tasks.artifact, and "
-                       "hands `declared` the SECTION; the version it reads is in the product tree (si#343)",
-    "tasks.env": "`environments()` reads the document inline to answer a listing",
-    "tasks.layoutreport": "`report()` fetches the document only to hand `layout.declared` and "
-                          "`outputs.declared` the document, which the walk already follows, and then prints "
-                          "a survey; the report itself refuses nothing and exits 0 (si#936)",
-    "tasks.devservers": "`_refuse_unless_local` fetches the document only to hand `environments.Provider` "
-                        "the matrix's own backends (si#921). Its one refusal - the active environment is "
-                        "not `local` - is decided on the manifest with nothing running, a diagnosis, but it "
-                        "is the front of the `deploy:dev-servers` body, which goes on to probe tools and "
-                        "start processes; the `servers:` block itself is parsed at run time "
-                        "(`parse_servers`, the shape of `toolchain`'s `_mounts`)",
-    "tasks.carrier": "reads `environments:` and `carriers:` through `environments.parse_data` and "
-                     "`carrierspec.declared`, both of which the walk already follows, then holds the "
-                     "document nowhere. Its own refusals are RUN-time - a missing token, a storage the "
-                     "node cannot use, a key file that is not there - and every one of them is reached "
-                     "after a tool has been asked something, which is the line the census draws",
-    "tasks.buildfiles": "`_declared_targets(product)` fetches the document itself to read `build: "
-                        "targets:`, the same shape as tasks.artifact - and it refuses the way the rest "
-                        "of that module refuses, with `log.die`, so the walk would collect nothing from "
-                        "it even if it could follow it",
-    "tasks.nuget": "`_declared(name)` reads its `artifacts:` entry inline, the same shape as "
-                   "tasks.artifact - which is deliberate: si#127 extends that section rather than "
-                   "inventing one, so it reads it the way its neighbour does",
-    "tasks.vsix": "`entry(name, coordinate)` reads its `artifacts:` entry inline, the same shape as "
-                  "tasks.nuget - si#549 extends that section a fifth time rather than inventing one",
-    "tasks.conan": "`_declared(name)`, same shape as tasks.nuget and tasks.artifact",
-    "tasks.maven": "`_declared(name)`, same shape as tasks.nuget and tasks.conan - si#329 extends the "
-                   "same `artifacts:` section a fourth time rather than inventing one. IT WAS FOUND BY "
-                   "THIS CHECK: the module first IMPORTED `_declared` from tasks.nuget, every test "
-                   "passed, and this assertion stayed green - because the population is derived from "
-                   "which modules call the document accessor, and a module that borrows another's reader "
-                   "calls it nowhere. Three manifest refusals were invisible to the count. Reading the "
-                   "section here is what makes the module visible, and the wider hole - a refusal "
-                   "decided on manifest values obtained through ANOTHER module's reader - was si#331, "
-                   "and BORROWS_A_READER now holds it",
-    "adapters.tracker": "`declared()` reads the `tracker:` section inline at the front of the one function that "
-               "reaches a tracker, the same shape as tasks.releasenotes - and it refuses the same way, "
-               "with `log.error` and a None, because it is called after a person has answered a walk "
-               "and a raise there would cost the sitting the record it exists for (si#206). The walk "
-               "would collect nothing from it even if it could follow it.",
-    "tasks.releasenotes": "`declared()` reads the `releases:` section inline at the front of the gate "
-                          "body, the same shape as tasks.artifact - and it refuses with `log.error` and "
-                          "a return code rather than a raise, because the caller is a gate whose whole "
-                          "output is an rc and a sentence, so the walk would collect nothing from it "
-                          "even if it could follow it",
+    "manifest.results": "`before` reads `artifacts:` through `_section` at RUN time, around a body the dispatcher "
+                        "is calling, to snapshot the test results the body produces (si#344 C.3); it refuses "
+                        "nothing, and `held`'s refusal is decided on the files the body wrote. `path_of` hands "
+                        "the document to `_test_result`, which the walk follows (si#928)",
+    "adapters.labinstance": "`declared_id()` reads the `instance:` section only to tell `not declared` from a "
+                            "refusal in a status header, and returns a string either way - it refuses nothing. "
+                            "`spec` hands the document to `_spec`, which is walked (si#928)",
     "tasks.manifestmodel": "`_load()` fetches the document with `ctx.manifest_data()` only to hand it, "
                            "with the already-validated Manifest, to `manifestmodel.export` - the "
                            "validation is `ctx.manifest()`, which IS the walked seam, and the export's "
@@ -289,6 +252,9 @@ BORROWS_A_READER = {
     "tasks.firngen": "`generate` asks `toolchain.invocation` for the docker line `toolchain:run` would build "
                      "(si#400 4b), which reads the product's `layout` itself; this module rules on firn's JSON "
                      "report and on files, never on the manifest",
+    "tasks.junitsummary": "`summary` asks `testrun.config()` for the validated `suites:` section, which "
+                          "testrun reads and refuses on itself; this module rules on the junit files on disk, "
+                          "never on the manifest, and raises nothing (si#679)",
     "tasks.nexus": "`nexus` is a thin task over `nexusproxy.dispatch`, which reads the `nexus:` section "
                    "itself and is the module the census accounts for; this module raises nothing",
     "tasks.releasepipeline": "`_to_job` hands `workflowgen._release_archive` the `suites: reports:` directory it "
@@ -551,6 +517,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_names", "is not one"): DIAGNOSIS,
     ("environments", "_names", "may not name"): EXPRESSION,
     ("environments", "parse_data", "stand(s) in both"): DIAGNOSIS,
+    # si#877: filed as a diagnosis and, for every backend, it was not one. agile-cockpit's own `backend:
+    # local` needs `SECRET_KEY`; refused, it kept the name in its code and lost the redaction. A product
+    # backend IS a deployment the values are given to, so the refusal now holds only on the backends the
+    # kernel ships (`environments.KERNEL_BACKENDS`), which hand them to a stack and nothing else - there the
+    # declaration is inert, and that is a diagnosis. Measured 2026-12-07 over all ten reachable manifests:
+    # only biz-cockpit declares `required:`/`optional:`, on two portainer environments, both with `stack:`;
+    # none registers a backend under a kernel-shipped name, so no product backend is still refused.
     ("environments", "parse_data", "no deployment for those values to be given to"): DIAGNOSIS,
     # si#833: a name under `secret:` that is in neither list is never read by the deployment, so there is no
     # value to keep out of the output - the declaration is inert, the typo it most likely is goes unseen.
@@ -997,6 +970,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "_check_results", "so only a command under `ci: test:` produces one"): EXPRESSION,
     ("ports", "_check_release", "and no test produces a result about it"): EXPRESSION,
     ("ports", "_check_release", "so no release goes past a test that ran"): EXPRESSION,
+    # si#938 (Marco, 2026-12-07): rule 6 extended to a release command that binds nothing at all, when its
+    # task's evidence port declares `compares_evidence` (release:image, github-attach, homebrew-tap, open-vsx:
+    # the bodies that call `results.untested`). Those bodies refuse at run time with nothing bound, so a manifest
+    # that says it would have loaded and failed only on release day: an expression rule. Measured over the ten
+    # reachable manifests on 2026-12-07: the seven that load bind evidence on every such command, the three
+    # that refuse do so for other reasons and name none of these tasks. It refuses none.
+    ("ports", "_check_release", "and binds no test result to its"): EXPRESSION,
     # si#344 C.3 rule 8: a release is one aggregate naming one bundle, and its tag follows every publish.
     ("load", "_command", "only an aggregate under `ci: release:` does"): EXPRESSION,
     ("load", "_command", "a release aggregate names exactly"): EXPRESSION,
@@ -1235,6 +1215,31 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("nodetool", "declared_version", "is not a release of the form"): DIAGNOSIS,
     ("nodetool", "declared_version", "`node:` is set but `node` is not in `toolchains:`"): DIAGNOSIS,
 
+    # --- adapters/systempackages.py: the system_packages: section (si#935) ------------------------------
+    # A scalar section or list would iterate as letters; an unknown key (`atp:`) installs nothing without a
+    # word; a scalar manager value is no list of names. None could have produced what its author meant.
+    ("systempackages", "declared", "must be a mapping of package manager to package list"): DIAGNOSIS,
+    ("systempackages", "declared", "declares unknown key(s)"): DIAGNOSIS,
+    ("systempackages", "declared", "must be a list of package names"): DIAGNOSIS,
+    # A name twice has no second meaning; two pins of one name would contradict each other.
+    ("systempackages", "declared", "names '{package.name}' twice"): DIAGNOSIS,
+    # An entry the package manager would not read as one package: empty, `name=`, split by whitespace into
+    # two arguments, or read as an option.
+    ("systempackages", "_package", "is not a package name or name=version"): DIAGNOSIS,
+    ("systempackages", "_package", "contains whitespace, which would split it"): DIAGNOSIS,
+    ("systempackages", "_package", "starts with '-', which the package manager reads as an option"): DIAGNOSIS,
+    # Homebrew has no name=version form, and a tap prefix names a tap, not a formula.
+    ("systempackages", "_package", "pins a version, and Homebrew has no name=version form"): DIAGNOSIS,
+    ("systempackages", "_package", "is not a Homebrew formula name"): DIAGNOSIS,
+    # What `sudo apt-get install -y` reads as something other than this package (measured, si#935): an
+    # architecture, release, glob or path; a trailing '-' REMOVES the package; a '.deb' installs a file from
+    # disk; a pin that is no version. apk names are measured in alpine:3.20 and read by their own rule.
+    ("systempackages", "_package", "is not a plain package name"): DIAGNOSIS,
+    ("systempackages", "_package", "is not an apk package name"): DIAGNOSIS,
+    ("systempackages", "_package", "ends in '-', which apt reads as 'remove this package'"): DIAGNOSIS,
+    ("systempackages", "_package", "ends in '.deb', which apt installs as a file from disk"): DIAGNOSIS,
+    ("systempackages", "_package", "which is not a package version"): DIAGNOSIS,
+
     # --- tasks/docs.py: the docToolchain image tag ----------------------------------------------------
     ("docs", "_version", "pin the docToolchain image tag"): DIAGNOSIS,
 
@@ -1330,9 +1335,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # the same call as `missing help` on a command - and made in the same place, over a merged surface
     # the kernel's own manifest goes through.
     ("workflowgen", "_workflow", "`handwritten:` must say why"): EXPRESSION,
-    # GitHub itself requires a trigger and a runner: a file without either is not a workflow that runs
-    # differently, it is a file that never runs.
-    ("workflowgen", "_workflow", "declares no `on:` trigger"): DIAGNOSIS,
+    # GitHub itself requires a runner: a file without one is not a workflow that runs differently, it is a
+    # file that never runs. (The trigger's refusal moved to `releasepipeline.refuse_untriggered_rollouts`, si#786.)
     ("workflowgen", "_workflow", "`jobs:` must be a non-empty mapping"): DIAGNOSIS,
     ("workflowgen", "_workflow", "so it cannot also declare"): DIAGNOSIS,
     # si#862 retired `release:`, `emulates:` and `timeout_minutes:` under `workflows:`, and a workflow-level machine
@@ -1467,9 +1471,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # declares a release job by that name (measured 2026-11-27).
     ("releasepipeline", "_refuse_beside_the_release", "the name of the derived job that runs the release's producers"):
         DIAGNOSIS,
+    # si#786: the derived `rollout` job's name, as `artifacts`' above, and only where a rollout derives that job.
+    ("releasepipeline", "_refuse_beside_the_release", "the name of the derived job that dispatches"): DIAGNOSIS,
+    # si#786: moved from `workflowgen._workflow`, where it refused every rollout without `on:`; only the derivation
+    # knows whether a derived release dispatches it. GitHub refuses a workflow without a trigger.
+    ("releasepipeline", "refuse_untriggered_rollouts", "declares no `on:` trigger"): DIAGNOSIS,
     # si#789 meets si#903: a producer on the tag whose required parameter only `ci: params:` binds; the
     # `artifacts` job does not apply them, so its step would be red on every release.
     ("releasepipeline", "_refuse_unbound_on_tag", "so its step would be red on every release"): DIAGNOSIS,
+    # si#916: a promotion job's name taken by a declared job (GitHub would keep one of two jobs of one name).
+    ("releasepipeline", "_promotion_jobs", "and release.yml already has a job of that name"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two
@@ -1518,6 +1529,137 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # as `toolchain._cwd` reads it) names no folder for the workspace (nor for `toolchain:run`); decided on the
     # manifest alone, so it is checked where the pin is read, not past a tool.
     ("firnrelease", "firn_commands", "which is not a folder name"): DIAGNOSIS,
+
+    # --- si#928: the task fronts, read through a named reader instead of inline -----------------------------
+    # Each of these was a refusal decided on a manifest section a task body read INLINE, so the walk never
+    # reached it (READS_INLINE excused the module). si#928 handed the document to a named reader in each
+    # module - the `artifactsection` shape - and the walk now reaches them. No message changed.
+    #
+    # Most are diagnosis on sight: an entry that is not there, a key a coordinate needs and does not get, a
+    # shape no tool can read, a version that is no version. None of those manifests produced anything.
+    # A `which artifact?` refusal is decided on the PARAMETER, not on the manifest (class B), and is counted
+    # because it sits inside a reader the walk now enters - the rule is "what the walk reaches is counted",
+    # not "what the reader was meant for". The `has no tag` refusals read both (`tag or spec.tag`), and the
+    # way out they name is the manifest's `tag:`, so they are manifest refusals with a fallback.
+    ("artifact", "_declared", "no artifact '{name}'"): DIAGNOSIS,
+    ("artifact", "_to_publish", "has no tag"): DIAGNOSIS,
+    ("asset", "_declared", "no asset '{name}'"): DIAGNOSIS,
+    ("asset", "_to_publish", "has no tag"): DIAGNOSIS,
+    ("conan", "_declared", "which artifact?"): DIAGNOSIS,
+    ("conan", "_declared", "no artifact '{name}'"): DIAGNOSIS,
+    ("conan", "_reference", "has no tag"): DIAGNOSIS,
+    ("vsix", "entry", "which artifact?"): DIAGNOSIS,
+    ("vsix", "entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("homebrewformula", "_entry", "which artifact?"): DIAGNOSIS,
+    ("homebrewformula", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
+    ("homebrewtap", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
+    ("results", "_test_result", "no artifact '{name}'"): DIAGNOSIS,
+    ("results", "_test_result", "not a `test-result`"): DIAGNOSIS,
+    ("results", "_test_result", "declares no `path:`"): DIAGNOSIS,
+    ("releasenotes", "_notes_entry", "which artifact?"): DIAGNOSIS,
+    ("releasenotes", "_notes_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("githubrelease", "_notes_entry", "which artifact?"): DIAGNOSIS,
+    ("githubrelease", "_notes_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("githubrelease", "_record_path", "which artifact does"): DIAGNOSIS,
+    ("githubrelease", "_record_path", "no artifact '{name}'"): DIAGNOSIS,
+    ("githubrelease", "_record_path", "not a `release-assets`"): DIAGNOSIS,
+    ("githubrelease", "_record_path", "declares no `path:`"): DIAGNOSIS,
+    # `_planned`'s one sentence carries every problem it collected - an entry without `asset_name`, a name
+    # GitHub would rewrite, a file not there, two entries expanding to one asset - and each is a draft whose
+    # URLs would be wrong or whose files would be missing. One site, one kind.
+    ("githubrelease", "_planned", "is bound to no files"): DIAGNOSIS,
+    ("githubrelease", "_planned", "no artifact '{name}'"): DIAGNOSIS,
+    ("githubrelease", "_planned", "so no asset was uploaded or deleted"): DIAGNOSIS,
+    ("imagefile", "file_entry", "which file?"): DIAGNOSIS,
+    ("imagefile", "file_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
+    ("imagefile", "_platform_of", "declares no `platforms:`"): DIAGNOSIS,
+    ("imagefile", "_platform_of", "is not built for it"): DIAGNOSIS,
+    ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,
+    ("fetchfile", "declared", "not 64 hexadecimal characters"): DIAGNOSIS,
+    ("fetchfile", "declared", "the url writes {VERSION} and the entry declares no"): DIAGNOSIS,
+    ("fetchfile", "declared", "takes exactly"): DIAGNOSIS,
+    # a version read and written nowhere: inert, so refusing it takes nothing away
+    ("fetchfile", "declared", "the version would reach nothing"): DIAGNOSIS,
+    ("nuget", "_declared", "which artifact?"): DIAGNOSIS,
+    ("nuget", "_declared", "no artifact '{name}'"): DIAGNOSIS,
+    ("nuget", "_version", "has no tag"): DIAGNOSIS,
+    ("nuget", "_source_name", "cannot be an XML element"): DIAGNOSIS,
+    ("nuget", "_without_a_scheme", "carries a scheme"): DIAGNOSIS,
+    ("nuget", "index_url", "names no owner"): DIAGNOSIS,
+    ("maven", "_declared", "which artifact?"): DIAGNOSIS,
+    ("maven", "_declared", "no artifact '{name}'"): DIAGNOSIS,
+    # a key si#337 withdrew: it does nothing any more, so a manifest carrying it is not a different product
+    ("maven", "refuse_withdrawn", "was withdrawn in 0.25.0"): DIAGNOSIS,
+    ("maven", "_modules", "declares no `modules:`"): DIAGNOSIS,
+    ("maven", "_modules", "is a list of module NAMES"): DIAGNOSIS,
+    ("maven", "_resolved", "has no tag"): DIAGNOSIS,
+    ("maven", "repository_url", "carries a scheme"): DIAGNOSIS,
+    # THE EXPRESSION RULES the fronts carry, each weighed against CLAUDE.md's three questions. The
+    # population for the first question is the ten reachable manifests (fetched 2026-12-07 through the
+    # GitHub API, `reachable-manifests` list): NONE declares a `kind: nuget` or `kind: maven` entry, so for
+    # the three artifact rules the count of manifests they refuse is a zero over an empty set, and is said
+    # as one.
+    #
+    # The registry must be GitHub Packages (nuget, maven). Would a foreign host have produced a working
+    # product? Yes for any feed that takes the push without that credential - a private feed is exactly
+    # what a product might want, and the transport is the same (the module head of `tasks/nuget.py`
+    # measured it against BaGet; a feed that ignores the credential was NOT measured, it is the reading of
+    # that transcript). What it would also have done is hand a GitHub token to that host - the reason for
+    # the rule, and the reason
+    # deleting it is not cheaper than guarding (`credentials.py`'s measured leak is the same shape). What a
+    # product does instead: write its own config for its own feed; the kernel generates only what it can
+    # vouch for.
+    ("nuget", "_github_registry", "which is not GitHub Packages"): EXPRESSION,
+    ("maven", "repository_url", "is not GitHub's"): EXPRESSION,
+    # `path:` inside the output root (nuget's pack, and maven's through the same function): a `path:` such
+    # as `dist/nuget` would have packed there and worked. The rule exists because a pack EMPTIES its path
+    # first, so a path outside the kernel's own tree would delete a product's files. What a product does
+    # instead: declare the path under `output:`; the fix costs the one key, and no reachable manifest has it.
+    ("nuget", "_inside_the_output_root", "which is not inside the output root"): EXPRESSION,
+    # `deploy:dev-servers` only where the active environment's backend is `local`. The servers would have
+    # started anyway - they serve the local tree whatever the selection says - so the refused run would have
+    # WORKED, mislabelled. biz-cockpit is the one reachable product that places the coordinate (three
+    # commands) and declares a `portainer` environment beside `local`, so the rule refuses a run it can
+    # make, not a manifest it declares: its manifest is not in violation. The way out is in the sentence -
+    # select a local environment env-first.
+    ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): EXPRESSION,
+    # `releases: page:` inside the product root. A page elsewhere would have been read and measured - a
+    # working gate over another checkout's file. Both reachable products that declare `releases:`
+    # (agile-cockpit, simplon) keep the page inside their root; the rule costs them nothing.
+    ("releasenotes", "declared", "which is outside the product root"): EXPRESSION,
+    ("releasenotes", "declared", "has no `{SECTION}:` section, so this gate"): DIAGNOSIS,
+    ("releasenotes", "declared", "declares no `page:`"): DIAGNOSIS,
+    ("releasenotes", "declared", "which is not a version"): DIAGNOSIS,
+    # `complete_from` below `from`: a requirement about a section the same manifest says may be absent
+    ("releasenotes", "declared", "which would mean nothing"): DIAGNOSIS,
+    ("tracker", "_destination", "has no `{SECTION}:` section"): DIAGNOSIS,
+    ("tracker", "_destination", "which this simplon cannot reach"): DIAGNOSIS,
+    ("tracker", "_destination", "declares no `title:`"): DIAGNOSIS,
+    ("labinstance", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
+    ("labinstance", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
+    ("labinstance", "_spec", "must be an integer"): DIAGNOSIS,
+    ("labinstance", "_spec", "must be >= 1"): DIAGNOSIS,
+    ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
+    ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
+    # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's
+    # rule: the isolation the section exists for, broken
+    ("labegress", "_spec", "must not contain ':'"): DIAGNOSIS,
+    ("buildfiles", "_declared_targets", "must be a mapping - this kernel reads"): DIAGNOSIS,
+    ("buildfiles", "_declared_targets", "must be a mapping of target name"): DIAGNOSIS,
+    ("buildfiles", "_declared_targets", "must be a mapping, got"): DIAGNOSIS,
+    ("env", "_declared", "section is missing or empty"): DIAGNOSIS,
+    ("env", "_declared", "must name a declared environment"): DIAGNOSIS,
+    ("carrier", "_carrier_of", "is not a declared environment"): DIAGNOSIS,
+    ("carrier", "_carrier_of", "declares no `carrier:`"): DIAGNOSIS,
+    ("carrier", "_carrier_of", "declares no `proxmox:`"): DIAGNOSIS,
+    # Reached from `carrier.variable_roles`, which `tasks.deploy` hands a document bound to a local (the walk
+    # follows that hand-off since si#928). Narrowings for a branch `up` has already taken: a carrier without
+    # the half has no working meaning on that path.
+    ("carrier", "_declared_portainer", "declares no `portainer:`"): DIAGNOSIS,
+    ("carrier", "_declared_runner", "declares no `runner:`"): DIAGNOSIS,
 }
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
@@ -1534,6 +1676,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("ports", "_check_results", "so only a command under `ci: test:` produces one"): REACH_MERGED,
     ("ports", "_check_release", "and no test produces a result about it"): REACH_MERGED,
     ("ports", "_check_release", "so no release goes past a test that ran"): REACH_MERGED,
+    ("ports", "_check_release", "and binds no test result to its"): REACH_MERGED,
     ("load", "_command", "only an aggregate under `ci: release:` does"): REACH_MERGED,
     ("load", "_command", "a release aggregate names exactly"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
@@ -1617,6 +1760,11 @@ REACH: dict[tuple[str, str, str], str] = {
     ("site", "_pinned_theme", "'theme' must pin a version"): REACH_MERGED,
     ("site", "_pinned_theme", "which is a query rather than a version"): REACH_MERGED,
     ("workflowgen", "_workflow", "`handwritten:` must say why"): REACH_MERGED,
+    ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,
+    ("maven", "repository_url", "is not GitHub's"): REACH_MERGED,
+    ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
+    ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
+    ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
 }
 
 
@@ -1748,6 +1896,76 @@ def _is_the_section_walk(called, module: _Module) -> bool:
             and called.attr == name and module.imports.get(called.value.id) == target)
 
 
+def _is_the_accessor_call(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == DOCUMENT_ACCESSOR)
+
+
+def _bound_to_the_document(scope: ast.AST) -> set[str]:
+    """The locals `scope` binds to a `manifest_data()` call (`document = ctx.manifest_data()`), or to one of
+    two values of which that call is one (`data = registry if registry is not None else ctx.manifest_data()`)."""
+    def fetched(value: ast.AST) -> bool:
+        if isinstance(value, ast.IfExp):
+            return fetched(value.body) or fetched(value.orelse)
+        if isinstance(value, ast.BoolOp):
+            return any(fetched(operand) for operand in value.values)
+        return _is_the_accessor_call(value)
+
+    return {node.targets[0].id for node in ast.walk(scope)
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name) and fetched(node.value)}
+
+
+def _handoffs_in(scope: ast.AST, module: _Module) -> list[ast.Call]:
+    """Every call in `scope` HANDED the manifest document, the section walk excepted: an argument that is a
+    `manifest_data()` call, or a local the function bound to one (si#928).
+
+    The local is the shape a reader takes when the fetch has a failure of its own to answer -
+    `adapters.tracker.declared` fetches inside a `try` that turns an unreadable manifest into a sentence, and
+    then hands the document on. Without the local that hand-off was invisible.
+    """
+    bound = _bound_to_the_document(scope) if scope is not module.tree else set()
+    out: list[ast.Call] = []
+    for node in ast.walk(scope):
+        if not isinstance(node, ast.Call) or _is_the_section_walk(node.func, module):
+            continue
+        handed = [*node.args, *(kw.value for kw in node.keywords)]
+        if any(_is_the_accessor_call(arg) or (isinstance(arg, ast.Name) and arg.id in bound) for arg in handed):
+            out.append(node)
+    return out
+
+
+def _reads_the_document_inline(scope: ast.AST, module: _Module) -> bool:
+    """Does `scope` read the document by key ITSELF - `.get(k)`, `[k]`, `k in`, a method on it, or the first
+    step of the section walk - on a `manifest_data()` call or on a local bound to one?"""
+    bound = _bound_to_the_document(scope)
+
+    def is_document(node: ast.AST) -> bool:
+        return _is_the_accessor_call(node) or (isinstance(node, ast.Name) and node.id in bound)
+
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Attribute) and is_document(node.value):
+            return True
+        if isinstance(node, ast.Subscript) and is_document(node.value):
+            return True
+        if (isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops)
+                and any(is_document(c) for c in node.comparators)):
+            return True
+        if (isinstance(node, ast.Call) and _is_the_section_walk(node.func, module)
+                and node.args and is_document(node.args[0])):
+            return True
+    return False
+
+
+def _document_handoffs(module: _Module) -> list[ast.Call]:
+    """Every call in `module` handed the manifest document (`_handoffs_in`), each once."""
+    seen: dict[int, ast.Call] = {}
+    for scope in [module.tree, *(function for bodies in module.funcs.values() for function in bodies)]:
+        for node in _handoffs_in(scope, module):
+            seen.setdefault(id(node), node)
+    return list(seen.values())
+
+
 @functools.lru_cache(maxsize=None)
 def _document_entries() -> tuple[tuple[str, str], ...]:
     """Every function the kernel hands the manifest DOCUMENT to, read off the call sites.
@@ -1759,15 +1977,7 @@ def _document_entries() -> tuple[tuple[str, str], ...]:
     found: set[tuple[str, str]] = set()
     for dotted in _kernel_modules():
         module = _module(dotted)
-        for node in ast.walk(module.tree):
-            if not isinstance(node, ast.Call):
-                continue
-            handed = [*node.args, *(kw.value for kw in node.keywords)]
-            if not any(isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute)
-                       and arg.func.attr == DOCUMENT_ACCESSOR for arg in handed):
-                continue
-            if _is_the_section_walk(node.func, module):
-                continue
+        for node in _document_handoffs(module):
             called = node.func
             if isinstance(called, ast.Name):
                 found.add((dotted, called.id))
@@ -1782,27 +1992,25 @@ def _document_entries() -> tuple[tuple[str, str], ...]:
 
 @functools.lru_cache(maxsize=None)
 def _inline_readers() -> tuple[str, ...]:
-    """Modules that touch the manifest document without handing it to a function of their own."""
-    covered = {dotted for dotted, _ in _document_entries()}
+    """Modules with a function that fetches the manifest document and then reads it ITSELF, or hands it to
+    nobody - the reads the walk cannot follow, because it enters only functions the document is handed to.
+
+    Asked per FUNCTION since si#928. It used to be asked per module - a module that handed the document to
+    any function at all, or that held an entry point anywhere, was "covered" - and that let a task body read
+    a section inline beside a reader it did hand the document to: `tasks.env.environments` handed it to
+    `matrix_section` and then read `env_var` off it in the same body.
+    """
     out: set[str] = set()
     for dotted in _kernel_modules():
         module = _module(dotted)
-        reads = any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == DOCUMENT_ACCESSOR for node in ast.walk(module.tree))
-        if not reads or dotted in covered:
-            continue
-        # A module may FETCH the document and hand it straight to somebody else's function
-        # (`tasks/workflows.py` -> `workflowgen.parse`); that one is covered by the callee, not here.
-        hands_off = False
-        for node in ast.walk(module.tree):
-            if not isinstance(node, ast.Call) or _is_the_section_walk(node.func, module):
-                continue
-            handed = [*node.args, *(kw.value for kw in node.keywords)]
-            if any(isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute)
-                   and arg.func.attr == DOCUMENT_ACCESSOR for arg in handed):
-                hands_off = True
-        if not hands_off:
-            out.add(dotted)
+        for bodies in module.funcs.values():
+            for function in bodies:
+                if not _calls_the_accessor(function):
+                    continue
+                # A function may FETCH the document and hand it straight to somebody else's function
+                # (`tasks/workflows.py` -> `workflowgen.parse`); that one is covered by the callee.
+                if not _handoffs_in(function, module) or _reads_the_document_inline(function, module):
+                    out.add(dotted)
     return tuple(sorted(out))
 
 
@@ -2216,15 +2424,72 @@ def _with_nested(function):
     return out
 
 
+def _log_call(node: ast.AST, level: str) -> bool:
+    """Is this statement `log.<level>(message)` - the kernel's own `simplon.kernel.log`?"""
+    call = node.value if isinstance(node, ast.Expr) else node
+    return (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name) and call.func.value.id == "log"
+            and call.func.attr == level and bool(call.args))
+
+
+def _refuses_by_return(block: list, at: int) -> bool:
+    """Does the `log.error` at `block[at]` end in a return that is not success - the next `return` or
+    `raise` of the same block, `return 0` excepted? A `raise` after it is its own site (or no refusal at
+    all), so only a return makes the log line the refusal."""
+    for statement in block[at + 1:]:
+        if isinstance(statement, ast.Raise):
+            return False
+        if isinstance(statement, ast.Return):
+            return not (isinstance(statement.value, ast.Constant) and statement.value.value in (0, False)
+                        and statement.value.value is not None)
+    return False
+
+
+@functools.lru_cache(maxsize=None)
+def _refusal_types() -> frozenset[str]:
+    """`ValueError` and every kernel class that IS one, by name - computed, not listed (si#928).
+
+    `TaskRefused` (si#544) is a ValueError so every caller that catches a body's refusal keeps catching it,
+    and a refusal moves to it one raise site at a time. A walk that matched the name `ValueError` alone lost
+    each site the day it moved, with no refusal changed: the count shrinking on a refactor, the si#61 shape.
+    """
+    found = {"ValueError"}
+    grew = True
+    while grew:
+        grew = False
+        for dotted in _kernel_modules():
+            for name, klass in _module(dotted).classes.items():
+                if name not in found and any(getattr(base, "id", getattr(base, "attr", None)) in found
+                                             for base in klass.bases):
+                    found.add(name)
+                    grew = True
+    return frozenset(found)
+
+
 def _own_raises(function):
-    """The ValueError raises written in THIS function, not in one nested inside it."""
+    """The refusals written in THIS function, not in one nested inside it, as the source of each message.
+
+    Three shapes (si#928): `raise ValueError(message)`; `log.die(message)`, which prints and exits 1; and
+    `log.error(message)` followed in its own block by a return that is not `return 0` - the gate shape, rc
+    or None. A raise-only walk saw none of the last two, so a reader that refuses the way its module does
+    was outside the count whatever the walk reached."""
     nested = {id(node) for outer in _with_nested(function)[1:] for node in ast.walk(outer)}
     for node in ast.walk(function):
         if id(node) in nested:
             continue
         if (isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call)
-                and getattr(node.exc.func, "id", None) == "ValueError" and node.exc.args):
+                and getattr(node.exc.func, "id", getattr(node.exc.func, "attr", None)) in _refusal_types()
+                and node.exc.args):
             yield ast.unparse(node.exc.args[0])
+        elif isinstance(node, ast.Call) and _log_call(node, "die"):
+            yield ast.unparse(node.args[0])
+        for field in ("body", "orelse", "finalbody"):
+            block = getattr(node, field, None)
+            if not isinstance(block, list):
+                continue
+            for at, statement in enumerate(block):
+                if _log_call(statement, "error") and _refuses_by_return(block, at):
+                    yield ast.unparse(statement.value.args[0])
 
 
 def _raise_sites(bodies) -> list[tuple[str, str, str]]:
@@ -2245,6 +2510,186 @@ def _all_refusals() -> tuple[tuple[str, str, str], ...]:
     if not found:
         raise ValueError("the walk found no refusals at all - it is broken, not the kernel")
     return tuple(found)
+
+
+# --- class B: refusals decided on a `with:`/param value, OUTSIDE the population by rule (si#928) -------------
+#
+# A catalogue task's body takes its `with:` and `params:` values as ARGUMENTS. A refusal decided on one of
+# them - `which artifact? pin one with ...`, a `timeout:` of 0, `inside:` not absolute - is decided on the
+# command's own declaration, and it refuses the moment the command runs, before a tool. It is NOT in the
+# population, by the rule stated in the module docstring, and it is not left uncounted quietly either: the
+# set is COMPUTED here and its size printed by `test_refusals_decided_on_a_with_value_are_excluded_by_rule`.
+#
+# The rule the computation applies, and its reach, said rather than discovered:
+#   - the bodies are the ones the catalogue's generated task classes import (`from ... import f as _body`);
+#   - a value is HANDED IN when it is one of the body's parameters, or the parameter of a module-local
+#     helper the body (or such a helper) passes a handed-in value to BY NAME - followed transitively. A call
+#     into ANOTHER module is not followed (`docker`, `toolchain` and the adapters rule on their own arguments
+#     for every caller), and a local computed from a parameter is not followed either: measured, following
+#     locals took the set from 49 sites to 229 (measured before the condition test below existed), nearly all
+#     of them run-time verdicts on a tool's answer;
+#   - a refusal (any of `_own_raises`' three shapes) is class B when the test of an `if` around it names a
+#     handed-in value, and the walk from the two seams does not reach it. A refusal inside a reader the walk
+#     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`);
+#   - the NEAREST enclosing condition decides (an `except` around the refusal makes it a run-time one), and
+#     that test must read NOTHING BUT handed-in values (`_reads_only_handed`): every name in it is a handed-in
+#     value, a module-level constant or a builtin; every call a pure builtin, a pure `str`/mapping method or
+#     one into `_KERNEL_TABLES`; and nothing is taken off a host module (`os`, `shutil`, ...). An `if` comparing a tool's answer WITH a parameter
+#     (`result.rc != rc`), asking the environment (`os.environ`, `shutil.which`) or the disk (`path.is_file()`)
+#     is a run-time verdict, not a `with:` value's: it is in neither half - it was never in the population,
+#     and it is not class B either, so the printed count is the with:-decided set and nothing else.
+
+
+@functools.lru_cache(maxsize=None)
+def _task_bodies() -> tuple[tuple[str, str], ...]:
+    """(module, function) of every body a catalogue task class imports as `_body`, read off the generated files."""
+    found: set[tuple[str, str]] = set()
+    for dotted in _generated_task_classes():
+        for node in ast.walk(_module(dotted).tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("simplon."):
+                for alias in node.names:
+                    if alias.asname == "_body":
+                        found.add((node.module[len("simplon."):], alias.name))
+    if not found:
+        raise ValueError("no generated task class imports a `_body` - the derivation is broken, not the kernel")
+    return tuple(sorted(found))
+
+
+def _names_in(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _refusal_statements(function: ast.AST) -> list[tuple[ast.AST, str]]:
+    """(statement, the source of its message) for each refusal written in `function` itself, in the three
+    shapes `_own_raises` collects, so the two agree on what a refusal is."""
+    nested = {id(node) for outer in _with_nested(function)[1:] for node in ast.walk(outer)}
+    messages = list(_own_raises(function))
+    out: list[tuple[ast.AST, str]] = []
+    for node in ast.walk(function):
+        if id(node) in nested or not isinstance(node, (ast.Raise, ast.Expr)):
+            continue
+        call = node.exc if isinstance(node, ast.Raise) else node.value
+        if isinstance(call, ast.Call) and call.args and ast.unparse(call.args[0]) in messages:
+            out.append((node, ast.unparse(call.args[0])))
+    return out
+
+
+#: Calls a condition may make and still be decided on its inputs alone: no tool, no environment, no disk.
+_PURE_BUILTINS = frozenset({"isinstance", "len", "str", "int", "float", "bool", "type", "sorted", "set", "list",
+                            "tuple", "dict", "any", "all", "min", "max", "repr", "frozenset"})
+_PURE_METHODS = frozenset({"startswith", "endswith", "strip", "lstrip", "rstrip", "lower", "upper", "split",
+                           "partition", "rpartition", "isdigit", "isdecimal", "isalnum", "isidentifier", "get",
+                           "keys", "values", "items", "count", "fullmatch", "match", "removeprefix",
+                           "removesuffix"})
+
+#: Kernel modules a with:-decided condition may consult: tables of the kernel's own, no host behind them.
+#: Every other simplon module counts as the host (`kernel.secrets` reads the environment, adapters run tools),
+#: so a module missing here errs toward NOT listing a site as class B, never toward listing a run-time one.
+_KERNEL_TABLES = frozenset({"tasks.profiles"})
+
+
+def _module_level_names(module: _Module) -> set[str]:
+    names = set(module.funcs) | set(module.classes) | set(module.imports)
+    for node in module.tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names |= {t.id for t in targets if isinstance(t, ast.Name)}
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names |= {(alias.asname or alias.name).split(".")[0] for alias in node.names}
+    return names
+
+
+def _host_modules(module: _Module) -> set[str]:
+    """The names `module` binds to a module that is not simplon's (`os`, `shutil`, `subprocess`, ...), `re` and
+    friends excepted: asking one of them is asking the host."""
+    pure = {"re", "string", "posixpath", "typing", "collections", "dataclasses"}
+    out: set[str] = set()
+    for node in module.tree.body:
+        if isinstance(node, ast.Import):
+            out |= {(alias.asname or alias.name).split(".")[0] for alias in node.names
+                    if not alias.name.startswith("simplon") and alias.name.split(".")[0] not in pure}
+    return out
+
+
+def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> bool:
+    """Is `test` decided on handed-in values alone - no local computed at run time, no tool's answer, no
+    environment, no disk? The second half of class B (comment above).
+
+    Allowed: a handed-in value, a name a comprehension in the test binds, a module-level name, a builtin; a
+    call to a pure builtin, to a pure `str`/mapping method, or into one of `_KERNEL_TABLES`
+    (`profiles.known_toolchains()` is the kernel's data; `secrets.read` is the environment). Refused: any other local, any other call (a
+    `Path.is_file()`, a module-local helper), and anything taken off a host module (`os.environ`)."""
+    bound_here = {n.id for comp in ast.walk(test) if isinstance(comp, ast.comprehension)
+                  for n in ast.walk(comp.target) if isinstance(n, ast.Name)}
+    allowed = tainted | bound_here | _module_level_names(module) | set(dir(builtins))
+    host = _host_modules(module) - tainted
+
+    def kernel_data(node: ast.AST) -> bool:
+        return (isinstance(node, ast.Name) and node.id not in tainted
+                and module.imports.get(node.id) in _KERNEL_TABLES)
+
+    for node in ast.walk(test):
+        if isinstance(node, ast.Name) and node.id not in allowed:
+            return False
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in host:
+            return False
+        if isinstance(node, ast.Call):
+            called = node.func
+            if isinstance(called, ast.Name) and called.id not in _PURE_BUILTINS:
+                return False
+            if (isinstance(called, ast.Attribute) and called.attr not in _PURE_METHODS
+                    and not kernel_data(called.value)):
+                return False
+    return True
+
+
+@functools.lru_cache(maxsize=None)
+def _decided_on_a_with_value() -> tuple[tuple[str, str, str], ...]:
+    """Class B, computed: the refusals in the task bodies and their module-local helpers that are decided on a
+    value handed in as an argument, and that the walk from the two seams does not reach."""
+    population = set(_all_refusals())
+    queue = [(dotted, name, None) for dotted, name in _task_bodies()]
+    seen: set = set()
+    found: set[tuple[str, str, str]] = set()
+    while queue:
+        dotted, name, handed = queue.pop()
+        if (dotted, name, handed) in seen:
+            continue
+        seen.add((dotted, name, handed))
+        module = _module(dotted)
+        for function in module.funcs.get(name, []):
+            params = {a.arg for a in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)}
+            tainted = set(params if handed is None else handed)
+            parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
+            for statement, message in _refusal_statements(function):
+                # The NEAREST condition decides: an `if` on a handed-in value around a check of the disk
+                # (`if binary:` ... `if not on_host.is_file():`) is a run-time verdict, and so is an `except`.
+                at = parents.get(id(statement))
+                while at is not None and at is not function:
+                    if isinstance(at, ast.ExceptHandler):
+                        break
+                    if isinstance(at, (ast.If, ast.While)):
+                        site = (dotted.rsplit(".", 1)[-1], function.name, message)
+                        if (_names_in(at.test) & tainted and site not in population
+                                and _reads_only_handed(at.test, tainted, module)):
+                            found.add(site)
+                        break
+                    at = parents.get(id(at))
+            for call in ast.walk(function):
+                if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                        and call.func.id in module.funcs):
+                    continue
+                for callee in module.funcs[call.func.id]:
+                    positional = _positional(callee)
+                    marked = {positional[i] for i, arg in enumerate(call.args)
+                              if i < len(positional) and isinstance(arg, ast.Name) and arg.id in tainted}
+                    marked |= {kw.arg for kw in call.keywords
+                               if kw.arg and isinstance(kw.value, ast.Name) and kw.value.id in tainted}
+                    if marked:
+                        queue.append((dotted, call.func.id, frozenset(marked)))
+    if not found:
+        raise ValueError("no task body refuses on a value handed in - the derivation is broken, not the kernel")
+    return tuple(sorted(found))
 
 
 def _per_module() -> dict[str, int]:
@@ -2352,6 +2797,11 @@ def test_every_module_that_reads_the_manifest_is_accounted_for():
         "document to a function of its own - then the walk finds its refusals and they need a kind - or "
         "say in READS_INLINE why it cannot be walked. This is the check si#61 asked for: a manifest "
         f"reader must not be able to join quietly. {unaccounted}")
+
+    # assert: and READS_INLINE names no module that no longer reads inline - an excuse that outlived its
+    # reading is how `manifest.environments` stayed listed after it was walked (si#928)
+    stale = sorted(module for module in READS_INLINE if module not in _inline_readers())
+    assert stale == [], f"READS_INLINE excuses modules that no longer read the document inline: {stale}"
 
     # assert: and it ruled on something rather than on an empty set - a walk that found no reader at all
     # would satisfy the line above perfectly
@@ -3191,6 +3641,41 @@ def test_the_chapters_existing_anchors_still_resolve():
     # assert
     assert linked, "no page links into this chapter any more - the assertion below would hold vacuously"
     assert linked <= available, f"a link into this chapter no longer resolves: {sorted(linked - available)}"
+
+
+def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
+    """si#928, class B: a refusal decided on a `with:`/param value handed into a task body is outside the
+    population BY RULE (module docstring), and the excluded set is computed and printed rather than typed.
+
+    Red when it computes nothing (`_decided_on_a_with_value` raises), and red if an excluded site is also
+    counted - one site cannot be both outside the population by rule and inside it by the walk. Red too when
+    the set names more than it says: a run-time verdict whose `if` merely mentions a parameter (a container's
+    exit code against the expected `rc`, a token read from the environment, a file looked for on disk) is
+    not decided on a `with:` value, and a printed count that included it would be a number about the wrong
+    set (si#928 review).
+    """
+    # act
+    excluded = _decided_on_a_with_value()
+    print(f"\nclass B, refusals whose nearest condition reads only with:/param values, excluded by rule: "
+          f"{len(excluded)} site(s)")
+    for module, function, message in excluded:
+        print(f"  {module}.{function}: {message[:100]}")
+
+    # assert: disjoint from the population, and every one sits in a module a task body lives in
+    assert not set(excluded) & set(_all_refusals())
+    body_modules = {dotted.rsplit(".", 1)[-1] for dotted, _ in _task_bodies()}
+    assert {module for module, _, _ in excluded} <= body_modules
+
+    # assert: a with:-decided site is in, and the run-time verdicts beside it are not
+    by_function = {(module, function) for module, function, _ in excluded}
+    assert ("imagefile", "extract") in by_function            # `inside:` not absolute
+    for run_time in [("image", "_run_once"),                   # `result.rc != rc`
+                     ("imagefile", "_run_file"),               # the same, for a copied file
+                     ("firngen", "_run"),                      # `if binary:` around `on_host.is_file()`
+                     ("ciprivileges", "grant")]:               # a user looked up on the host
+        assert run_time not in by_function, run_time
+    assert not [m for module, function, m in excluded if (module, function) == ("vsix", "publish")
+                and "TOKEN_VAR" in m], "an unset token is the environment's, not a with: value's"
 
 
 def test_refusals_decided_on_disk_are_outside_the_population():

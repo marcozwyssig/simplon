@@ -94,14 +94,15 @@ PULL_TIMEOUT = 300
 MOUNTED = "/run/file"
 
 
-def file_entry(name: str, coordinate: str) -> tuple[artifactschema.FileEntry, Path]:
+def file_entry(document: Mapping[str, object], name: str, coordinate: str) -> tuple[artifactschema.FileEntry, Path]:
     """The `kind: file` entry `name` (bound through the `file` param of `coordinate`) with its `path`
-    validated, and the product root; a ValueError names a missing entry, a wrong kind or a bad path."""
+    validated, and the product root; a ValueError names a missing entry, a wrong kind or a bad path. Handed
+    the DOCUMENT, so the refusal census walks it (si#928)."""
     if not name:
         raise ValueError(f"which file? bind one with `produces: {{ file: ... }}` from the `{SECTION}:` "
                          f"section, or pass --file")
     ctx = context.current()
-    section = ctx.manifest_data().get(SECTION)
+    section = document.get(SECTION)
     section = section if isinstance(section, Mapping) else {}
     source = ctx.manifest_path.name
     if name not in section:
@@ -123,27 +124,10 @@ def extract(name: str = "", file: str = "", inside: str = "", tag: str = "") -> 
     command cannot write one platform's bytes under another platform's entry.
     """
     cfg, root = image._declared_for(name, COORDINATE)
-    entry, _ = file_entry(file, COORDINATE)
-    platform = entry.platform or ""
-    # Every refusal below is answered before docker is asked: each one is about the manifest.
-    if not platform:
-        choices = ", ".join(cfg.platforms) or f"the `platforms:` image '{name}' declares"
-        log.error(f"file '{file}' declares no `platform:`, and {COORDINATE} copies one platform's file. Add "
-                  f"`platform:` to `{SECTION}.{file}` - one of {choices} - and declare one file entry per "
-                  f"platform")
+    planned = _platform_of(context.current().manifest_data(), cfg, name, file)
+    if planned is None:
         return 1
-    # Not `_platform_declared`: its first message tells a command to "drop `platform:`", which a file entry
-    # cannot, and its second names neither the file entry at fault nor a way out.
-    if not cfg.platforms:
-        log.error(f"image '{name}' declares no `platforms:`, so it has no per-platform build to copy "
-                  f"{platform}'s file out of. Declare `platforms:` on `{SECTION}.{name}`, with {platform} "
-                  f"among them")
-        return 1
-    if platform not in cfg.platforms:
-        log.error(f"`{SECTION}.{file}.platform` is {platform}, and image '{name}' is not built for it; its "
-                  f"declared platforms are {', '.join(cfg.platforms)}. Change the file entry's `platform:` "
-                  f"to one of them, or add {platform} to `platforms:` on `{SECTION}.{name}`")
-        return 1
+    entry, platform = planned
     if not inside.startswith("/"):
         log.error(f"`inside:` is {inside!r}; give the file's absolute path inside the image, e.g. /usr/bin/firn")
         return 1
@@ -154,6 +138,34 @@ def extract(name: str = "", file: str = "", inside: str = "", tag: str = "") -> 
     if source is None:
         return 1
     return _copy(source, inside, str(entry.path), root)
+
+
+def _platform_of(document: Mapping[str, object], cfg: image.Image, name: str,
+                 file: str) -> tuple[artifactschema.FileEntry, str] | None:
+    """The file entry `file` and the platform it copies out of image `name`, or None after saying why -
+    `build:image-file`'s manifest half, decided with nothing running (si#928)."""
+    entry, _ = file_entry(document, file, COORDINATE)
+    platform = entry.platform or ""
+    # Every refusal below is answered before docker is asked: each one is about the manifest.
+    if not platform:
+        choices = ", ".join(cfg.platforms) or f"the `platforms:` image '{name}' declares"
+        log.error(f"file '{file}' declares no `platform:`, and {COORDINATE} copies one platform's file. Add "
+                  f"`platform:` to `{SECTION}.{file}` - one of {choices} - and declare one file entry per "
+                  f"platform")
+        return None
+    # Not `_platform_declared`: its first message tells a command to "drop `platform:`", which a file entry
+    # cannot, and its second names neither the file entry at fault nor a way out.
+    if not cfg.platforms:
+        log.error(f"image '{name}' declares no `platforms:`, so it has no per-platform build to copy "
+                  f"{platform}'s file out of. Declare `platforms:` on `{SECTION}.{name}`, with {platform} "
+                  f"among them")
+        return None
+    if platform not in cfg.platforms:
+        log.error(f"`{SECTION}.{file}.platform` is {platform}, and image '{name}' is not built for it; its "
+                  f"declared platforms are {', '.join(cfg.platforms)}. Change the file entry's `platform:` "
+                  f"to one of them, or add {platform} to `platforms:` on `{SECTION}.{name}`")
+        return None
+    return entry, platform
 
 
 def _copy(source: str, inside: str, path: str, root: Path) -> int:
@@ -349,7 +361,7 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
         log.error(f"{CHECK_COORDINATE} has no `timeout`, and a run without a limit has no verdict; give "
                   f"`timeout:` in seconds, greater than 0, e.g. `with: {{ timeout: 30 }}`")
         return 1
-    entry, root = file_entry(file, CHECK_COORDINATE)
+    entry, root = file_entry(context.current().manifest_data(), file, CHECK_COORDINATE)
     path = str(entry.path)
     platform = entry.platform or ""
     stdin_text = ""

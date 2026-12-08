@@ -82,6 +82,14 @@ Port typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#938: an evidence port (accepting `test-result`) whose task's body holds every reference it publishes against
+  // what the bound evidence ran (`results.untested`), and refuses with nothing bound. Only such a port must be bound
+  // under `ci: release:` even when the command consumes nothing else (`ports._check_release`); written only where
+  // true, and a test holds it equal to the bodies that call `results.untested`.
+  property compares_evidence typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // A task's `key` is its coordinate, and a task without one is firn's E004 (si#400 part 4, decision 4): two
@@ -152,6 +160,31 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.Task {
   property after_all typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
+  }
+  // si#916: the token scopes the task's step needs beyond the `contents: read` every derived job has. A derived
+  // promotion job carries them as its own `permissions:`; generated as `artifactschema.PERMISSIONS`.
+  property permission typeOf firn.core.Composition {
+    range = simplon.pipeline.TaskPermission
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One token scope of a catalogue task (si#916): `packages`, `write`, and why the task needs it. Its own class and
+// not `simplon.workflow.Permission`: this package is loaded without the workflow package (the manifest check and
+// the firn pipeline fixtures read it alone).
+TaskPermission typeOf firn.core.Class extends firn.core.NamedResource {
+  property scope typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property access typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property reason typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
   }
 }
 

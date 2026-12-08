@@ -22,7 +22,9 @@ import json
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 from simplon.adapters import checksum, docker, openvsx
@@ -67,20 +69,20 @@ def version_for(tag: str, committed: str) -> str:
     return ".".join(matched.groups())
 
 
-def entry(name: str, coordinate: str, param: str = "file") -> artifactschema.VsixEntry:
+def entry(document: Mapping[str, Any], name: str, coordinate: str, param: str = "file") -> artifactschema.VsixEntry:
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
     `param` is the body parameter the coordinate's port binds: `file` for `test:vsix`, `name` for the
     tasks that write or upload the file.
 
     The wording is `tasks.nuget._declared`'s, deliberately: a product reading refusals from two tasks
-    should read the same sentence twice.
+    should read the same sentence twice. Handed the DOCUMENT, so the refusal census walks it (si#928).
     """
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ {param}: ... }}` from the `{SECTION}:` "
                          f"section, or pass --{param}")
     ctx = context.current()
-    section = (ctx.manifest_data().get(SECTION) or {})
+    section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no artifact '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
@@ -186,7 +188,7 @@ def check(file: str = "", tag: str = "", results: str = "") -> int:
         record_path.unlink(missing_ok=True)
     ctx = context.current()
     try:
-        spec = entry(file, CHECK_COORDINATE)
+        spec = entry(ctx.manifest_data(), file, CHECK_COORDINATE)
         reference = validate_relative_dir(spec.path or "", f"{ctx.manifest_path.name}: '{SECTION}.{file}': 'path'",
                                           "give the file's path under the product root, e.g. 'build/ext.vsix'",
                                           inside="the product root")
@@ -341,7 +343,7 @@ def pack(name: str = "", tag: str = "") -> int:
     """
     ctx = context.current()
     try:
-        spec = entry(name, PACK_COORDINATE, param="name")
+        spec = entry(ctx.manifest_data(), name, PACK_COORDINATE, param="name")
         reference = validate_relative_dir(spec.path or "", f"{ctx.manifest_path.name}: '{SECTION}.{name}': 'path'",
                                           "give the file's path under the product root, e.g. 'build/ext.vsix'",
                                           inside="the product root")
@@ -520,25 +522,10 @@ def publish_argv(vsix_in_container: str) -> list[str]:
 
 def _checked(reference: str, digest: str) -> bool:
     """True when the bound evidence names `reference` with `digest` and with no other digest, else False after
-    saying why (the rule `release:github-attach` applies to every file it attaches, here for one)."""
-    subjects = results_mod.tested()
-    if subjects is None:
-        log.error(f"refused: {PUBLISH_COORDINATE} has no evidence bound, so nothing says the .vsix was checked. "
-                  f"Bind the test:vsix result to `evidence` with `consumes:`")
-        return False
-    named = [s for s in subjects if s.reference == reference]
-    if not named:
-        ran = ", ".join(s.reference for s in subjects) or "nothing"
-        log.error(f"refused, so nothing was published: no test names {reference} (the evidence tested {ran}); "
-                  f"run test:vsix on it with its result bound to `evidence`")
-        return False
-    if stale := [s for s in named if s.id != digest]:
-        # ANY record naming the file with another digest refuses: a current record does not excuse a stale one
-        log.error(f"refused, so nothing was published: {reference} is {digest}, and the evidence tested "
-                  f"{', '.join(sorted({s.id for s in stale}))}: the file changed after that test; re-run "
-                  f"test:vsix on it, then publish")
-        return False
-    return True
+    saying why (`results.untested`, the one rule every release applies)."""
+    return not results_mod.refused_untested(
+        PUBLISH_COORDINATE, [(reference, {digest})],
+        "run test:vsix on it with its result bound to `evidence`, then publish")
 
 
 def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
@@ -590,7 +577,7 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     """
     ctx = context.current()
     try:
-        spec = entry(name, PUBLISH_COORDINATE, param="name")
+        spec = entry(ctx.manifest_data(), name, PUBLISH_COORDINATE, param="name")
         if not tag:
             raise ValueError("no tag given, and no development build reaches a registry: pass the release tag "
                              "vX.Y.Z the package was stamped with")

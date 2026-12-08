@@ -34,8 +34,9 @@ import hashlib
 import json
 import re
 import shlex
+from collections.abc import Mapping
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from urllib.parse import unquote, urlparse
 
 from simplon.adapters import docker, pypi, repofile
@@ -130,8 +131,8 @@ def check(formula: str = "", wheel: str = "", results: str = "", online: str = "
         raise TaskRefused(f"online must be 'true' (a real run, after the PyPI upload) or 'false' (a dry run), got "
                           f"{given!r}; bind it with `params:` on each of the two steps")
     ctx = context.current()
-    formula_rel = Path(str(_entry(formula, "formula", artifactschema.Homebrew_formulaEntry).path))
-    wheel_dir = ctx.root / str(_entry(wheel, "wheel", artifactschema.DirectoryEntry).path)
+    formula_rel = Path(str(_entry(ctx.manifest_data(), formula, "formula", artifactschema.Homebrew_formulaEntry).path))
+    wheel_dir = ctx.root / str(_entry(ctx.manifest_data(), wheel, "wheel", artifactschema.DirectoryEntry).path)
     path = ctx.root / formula_rel
     if not path.is_file():
         raise TaskRefused(f"{formula_rel} does not exist; render it first with build:homebrew-formula")
@@ -297,7 +298,7 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
         raise TaskRefused("which tap? bind `repository` as <owner>/<repo> with `with:` on the command, or pass "
                           "--repository")
     ctx = context.current()
-    formula_rel = Path(str(_entry(formula, "formula", artifactschema.Homebrew_formulaEntry,
+    formula_rel = Path(str(_entry(ctx.manifest_data(), formula, "formula", artifactschema.Homebrew_formulaEntry,
                                   coordinate=TAP_COORDINATE).path))
     path = ctx.root / formula_rel
     if not path.is_file():
@@ -312,15 +313,9 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
                   f"that may write to {repository}")
         return 1
     digest = "sha256:" + hashlib.sha256(raw).hexdigest()
-    subjects = results_mod.tested()
-    if subjects is None:
-        log.error(f"refused: {formula_rel} has no evidence bound, so nothing says it was tested. Bind the "
-                  f"test:homebrew-formula result to `evidence` with `consumes:`")
-        return 1
-    if all(s.id != digest for s in subjects):
-        ran = ", ".join(f"{s.reference} as {s.id}" for s in subjects)
-        log.error(f"refused: {formula_rel} is {digest}, and the evidence tested {ran}: the formula changed "
-                  f"after its test. Run test:homebrew-formula on it again, then release")
+    if results_mod.refused_untested(TAP_COORDINATE, [(formula_rel.as_posix(), {digest})],
+                                    "run test:homebrew-formula on it with its result bound to `evidence`, "
+                                    "then release"):
         return 1
     found = _digests(raw.decode("utf-8"))
     if found.url.startswith(homebrewformula.PLACEHOLDER):
@@ -374,17 +369,19 @@ def _not_served(found: Digests, name: str, version: str, wheel: str) -> str:
 
 def _results_path(name: str) -> Path:
     """The absolute path of the `test-result` artifact `name`."""
-    return context.current().root / str(_entry(name, "results", artifactschema.Test_resultEntry).path)
+    ctx = context.current()
+    return ctx.root / str(_entry(ctx.manifest_data(), name, "results", artifactschema.Test_resultEntry).path)
 
 
-def _entry(name: str, param: str, wanted: type[artifactsection.Entry],
+def _entry(document: Mapping[str, Any], name: str, param: str, wanted: type[artifactsection.Entry],
            coordinate: str = COORDINATE) -> artifactsection.Entry:
-    """The `artifacts:` entry the port binding `param` names, validated as `wanted`'s kind."""
+    """The `artifacts:` entry the port binding `param` names, validated as `wanted`'s kind. Handed the
+    DOCUMENT, so the refusal census walks it (si#928)."""
     if not name:
         raise TaskRefused(f"which artifact? bind `{param}` with `consumes:` or `produces:` from the "
                           f"`{ARTIFACTS}:` section, or pass --{param}")
     ctx = context.current()
-    section = ctx.manifest_data().get(ARTIFACTS) or {}
+    section = document.get(ARTIFACTS) or {}
     if name not in section:
         raise TaskRefused(f"no artifact '{name}' in {ctx.manifest_path.name}'s `{ARTIFACTS}:` section; "
                           f"declared are: {', '.join(sorted(section)) or '(none)'}")
