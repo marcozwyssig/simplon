@@ -344,3 +344,80 @@ def test_a_declared_job_taking_the_promotions_name_is_refused():
     # act / assert
     with pytest.raises(ValueError, match=r"derives a job 'open-vsx' for it \(si#916\), and release.yml already has"):
         _jobs(_product(tail=tail))
+
+
+# --- si#986: a release with both promotions and a rollout -----------------------------------------------------
+
+#: A rollout beside the release (si#786): the release derives a `rollout` job that dispatches it.
+_ROLLOUT = """carriers:
+  hausportainer: { portainer: { url_from: PORTAINER } }
+cd:
+  default: test
+  deploy:
+    commands:
+      up: { task: "deploy:up" }
+  environments:
+    test: { backend: portainer, carrier: hausportainer, stack: app-test, repository: { url: github.com/me/app },
+            deploys: latest }
+workflows:
+  rollout:
+    path: .github/workflows/deploy.yml
+    runner: { kind: github-ubuntu }
+    flow: [{ to: test }]
+"""
+
+
+def _release_entry(text: str) -> workflowgen.Workflow:
+    return {w.key: w for w in cipipeline.workflows(_load(text), yaml.safe_load(text), product="app")}["release"]
+
+
+def test_a_release_with_a_promotion_and_a_rollout_lists_each_job_once():
+    """si#786 and si#916 met first in the merge of #982: the `rollout` job is derived, and is no promotion."""
+    # act
+    entry = _release_entry(_product(tail=_ROLLOUT))
+    jobs = _jobs(_product(tail=_ROLLOUT))
+
+    # assert: the converter's list, where a duplicate would show (the rendered mapping keeps one of two)
+    assert [job.name for job in entry.jobs] == ["release", "open-vsx", releasepipeline.ROLLOUT_JOB]
+    assert list(jobs) == ["release", "open-vsx", releasepipeline.ROLLOUT_JOB]
+    assert jobs["open-vsx"]["needs"] == "release"
+    assert jobs[releasepipeline.ROLLOUT_JOB]["needs"] == "release"
+    rollout = next(job for job in entry.jobs if job.name == releasepipeline.ROLLOUT_JOB)
+    assert "si#786" in rollout.note and "si#916" not in rollout.note
+
+
+def _named_like(name: str) -> str:
+    """The firn shape with `open-vsx` renamed `name`: a promotion whose job would take that key."""
+    return _product().replace("      open-vsx: {", f"      {name}: {{")
+
+
+@pytest.mark.parametrize(("name", "tail", "what"), [
+    (releasepipeline.ROLLOUT_JOB, _ROLLOUT, "dispatches the rollout"),
+    (workflowgen.RELEASE_JOB, "", "cuts the release"),
+], ids=["rollout", "release"])
+def test_a_promotion_named_like_a_derived_job_is_refused(name, tail, what):
+    """GitHub keeps one of two jobs of one name, so one of them would silently not run. The way out is the
+    product's: rename the command, or run it in a job declared under `workflows: release:`."""
+    # act / assert
+    with pytest.raises(ValueError, match=rf"derives a job '{name}' for it \(si#916\), and '{name}' is the "
+                                         rf"derived job that {what} - rename the command"):
+        _jobs(_named_like(name) + tail)
+
+
+@pytest.mark.parametrize("name", [releasepipeline.ROLLOUT_JOB, releasepipeline.ARTIFACTS_JOB,
+                                  releasepipeline.DOCS_JOB, releasepipeline.PAGES_JOB])
+def test_a_promotion_named_like_a_job_not_derived_here_is_kept_as_a_promotion(name):
+    """Only a derived job of that name collides; where the kernel derives none, the name is free - and the job is
+    a promotion all the way: its secret checked before the cut, its note the promotion's (si#986 review: a
+    name-based reading gave it an empty secrets check and the rollout's, website's or artifacts' note)."""
+    # act
+    rendered = _rendered(_named_like(name))
+    jobs = yaml.safe_load(rendered)["jobs"]
+
+    # assert
+    assert list(jobs) == ["release", name]
+    assert f"release {name}" in str(jobs[name]["steps"])
+    check = next(step for step in jobs["release"]["steps"] if step.get("name") == releasepipeline.PASS_SECRETS_CHECK_NAME)
+    assert "SET_OVSX_PAT" in check["env"]
+    assert f"si#916: `release {name}` promotes what this run built" in rendered
+    assert rendered.count("si#916, on a REHEARSAL only: the release job's own cut") == 1
