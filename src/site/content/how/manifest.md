@@ -1608,15 +1608,14 @@ last: it does not need to be, as the next paragraph says.
 **One red leaf hides none of the others.** A GitHub job stops at its first red step, so every leaf after
 the first runs `if: ${{ !cancelled() && ... }}` and the job is red if any leaf was. The `...` is the
 preparation: the docker probe and the disk preflight where the machine's disk persists and the product
-places them, and `support install` where it declares `toolchains:`. They run first, carry the ids
+places them, and the commands it names in `ci: prepare:` (below). They run first, carry the ids
 `prepare_docker`, `prepare_disk` and `prepare_install`, and every later leaf also asks that each one
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
-**`ci: prepare:` names the preparation yourself** (si#992). `support install` is found by its body, the
-catalogue's `support:install`, so a product whose `support install` runs a body of its own (`override:
-true`) gets no install step, only a note saying so. Beside the phase groups under `ci:`, `prepare:` lists
-the commands every derived job runs instead, in the order written, as you type them after the launcher:
+**`ci: prepare:` names the preparation yourself** (si#992). A derived job installs nothing on its own:
+beside the phase groups under `ci:`, `prepare:` lists the commands every derived job runs before its
+leaves, in the order written, as you type them after the launcher:
 
 ```yaml
 ci:
@@ -1627,11 +1626,19 @@ ci:
 ```
 
 Each runs as a preparation step (`prepare_install`, then `prepare_install_2`, ...) in the main job, a
-cadence or gate job and every cell job, whether or not the product declares `toolchains:`, and every later
-leaf waits for each one's success. A command the merged tree does not hold is refused at load, naming it,
-and so is a value that is not a non-empty list. Without the key nothing changes: the preparation is
-`support install` where the product declares `toolchains:` and places the catalogue's body. The release
+cadence or gate job and every cell job, whatever body the command runs (the catalogue's `support:install`
+or one of the product's own, `override: true`), and every later leaf waits for each one's success. A
+command the merged tree does not hold is refused at load, naming it, and so is a value that is not a
+non-empty list. Without the key no derived job prepares, and the file says nothing about it. The release
 job does not read it.
+
+Declaring `toolchains:` no longer adds a `support install` step (si#1003, reversing si#858's "install
+where `toolchains:` is declared"). Under `CI=true`, `support install` provisions only oras and skips
+every other gate, and oras is provisioned on demand where a command needs it, so the derived step
+provisioned nothing a leaf needed; this was measured on a scratch product and on simplon's own CI run
+48138606075. **Reopen** when a host gate of `support install` stops skipping in CI, or when a leaf is
+measured red on a runner for want of a toolchain; until then a product that wants a preparation names it
+in `ci: prepare:`.
 
 **A consumer waits for its producer.** A leaf that consumes what another leaf produces would go red on
 the missing file if its producer went red, so one cause would show as two red steps. The producer

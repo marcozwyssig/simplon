@@ -1,8 +1,8 @@
 """si#992: `ci: prepare:` names the command(s) every derived job runs before its leaves.
 
-Without the key the preparation stays the catalogue's `support:install` where the product declares `toolchains:`
-and places it (si#858). With it, the product's list is the preparation, whatever body the command runs - which is
-what a product overriding `support install` with its own body (netctl) needs.
+Without the key no derived job prepares: si#1003 deleted the install step `toolchains:` used to derive (si#858).
+With it, the product's list is the preparation, whatever body the command runs - which is also what a product
+overriding `support install` with its own body (netctl) needs.
 """
 from __future__ import annotations
 
@@ -95,13 +95,21 @@ def test_a_value_that_is_not_a_non_empty_list_of_command_words_is_refused(value)
 # --- the derived job ----------------------------------------------------------------------------------------
 
 
-def test_without_the_key_an_overridden_install_still_gets_no_step_and_the_note():
-    """Behaviour unchanged: the override is not the catalogue's body, so no step, and the note says why - and
-    names the key as the way out for an overridden install."""
-    jobs, out = _jobs(_text())
-    assert _prepared(jobs["ci"]) == []
-    assert "places no command that instantiates" in out
-    assert "#     ci: { prepare: [support install] }" in out
+def _catalogue_install(text: str) -> str:
+    """`text` with the product's override of `support install` removed, so the catalogue's own body is placed."""
+    return text.replace('    install: { task: substrate, override: true, help: "Install the host prerequisites." }\n',
+                        "")
+
+
+@pytest.mark.parametrize("text", [_text(), _catalogue_install(_text())], ids=["overridden", "catalogue"])
+def test_without_the_key_no_job_prepares_even_where_toolchains_are_declared(text):
+    """si#1003: `toolchains:` and a placed `support:install` no longer derive a step, and nothing in the file says
+    one is missing: preparation is only what `ci: prepare:` names."""
+    assert yaml.safe_load(text)["toolchains"] == ["python"]
+    jobs, out = _jobs(text)
+    assert all(_prepared(job) == [] for job in jobs.values())
+    assert not any(step.get("run", "").endswith(" support install") for job in jobs.values() for step in job["steps"])
+    assert "toolchains:" not in out and "places no command that instantiates" not in out
 
 
 def test_the_named_command_runs_first_in_the_main_job_and_every_leaf_waits_for_it():
