@@ -83,7 +83,10 @@ def test_the_catalogue_gives_each_release_task_its_scopes():
     # assert: Marco's decision - release:image packages, the github-* tasks contents; none for open-vsx and the tap
     assert scopes["release:image"] == {"packages": "write"}
     assert all(scopes[f"release:github-{name}"] == {"contents": "write"}
-               for name in ("unpublished", "draft", "attach", "publish"))
+               for name in ("draft", "attach", "publish"))
+    # `release:github-unpublished` only reads a published release (GET /releases/tags/{tag}, a 404 is "draft or
+    # none"), which the `contents: read` every derived job has already covers; it writes nothing.
+    assert "release:github-unpublished" not in scopes
     assert "release:open-vsx" not in scopes
     assert "release:homebrew-tap" not in scopes
 

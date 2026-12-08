@@ -1754,11 +1754,6 @@ release_github_unpublished typeOf simplon.pipeline.CatalogueTask {
   help = "Answer whether a tag's GitHub Release is still unpublished (a draft or none); red when it is published or GitHub does not answer."
   unattended = true
   token = "github"
-  permission contents typeOf simplon.pipeline.TaskPermission {
-    scope = "contents"
-    access = "write"
-    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
-  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"
