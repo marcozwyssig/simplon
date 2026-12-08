@@ -181,4 +181,7 @@ def install(firn_runtime: str = "") -> int:
         failed.append("claude")
     if not firneditor.editor(container, firn_runtime, declared):
         failed.append("firn editor")
+    if failed:
+        # si#923: the last gate's line may be green; the run says its own verdict last.
+        log.error(f"support install: {len(failed)} gate(s) failed: {', '.join(failed)}")
     return 1 if failed else 0

@@ -1005,3 +1005,49 @@ def test_on_the_container_route_system_packages_are_skipped_and_say_so(monkeypat
     assert rc == 0, said
     assert asked == []
     assert f"system packages skipped: {hostinstall.CONTAINER_ROUTE_SKIP}" in said
+
+
+# --- si#923: a failed run says which gates failed, last ------------------------------------------------------
+
+def test_a_failed_run_ends_on_one_error_naming_the_failed_gate(firn, tmp_path, capsys):
+    # arrange: the measured case - the extension fails early, the later firn gates are fine
+    _, answers, _ = firn
+    answers["firn extension"] = Outcome(State.FAILED, "`code` is not on PATH")
+    _declare_firn(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="docker")
+
+    # assert: the last thing said is the verdict, on stderr, not the last gate's green line
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.splitlines()[-1].endswith("support install: 1 gate(s) failed: firn editor"), err
+
+
+def test_the_closing_error_counts_and_names_every_failed_gate_in_run_order(gates, tmp_path, capsys):
+    # arrange
+    _, answers = gates
+    answers["brew"] = Outcome(State.FAILED, "install.sh exited 1")
+    answers["gh"] = Outcome(State.NO_ROUTE, "no brew, winget or apt")
+    _declare(tmp_path, "brew", "gh")
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.splitlines()[-1].endswith("support install: 2 gate(s) failed: brew, gh"), err
+
+
+def test_a_green_run_says_no_closing_verdict(gates, tmp_path, capsys):
+    # arrange
+    _declare(tmp_path, "brew", "gh")
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0
+    assert "gate(s) failed" not in said.out + said.err
