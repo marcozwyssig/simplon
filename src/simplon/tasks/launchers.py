@@ -132,6 +132,38 @@ USERBASE_CHECK = (
 )
 
 
+#: IS THIS VENV WHOLE, ASKED THE ONLY WAY A WINDOWS VENV CAN BE ASKED (si#847, the `.cmd` half of si#844).
+#: The `.sh` reads the interpreter out of pip's shebang. On Windows there is none to read: it is embedded in
+#: `pip.exe`, and `Scripts\\python.exe` is a redirector that finds its base python through `pyvenv.cfg`. A
+#: venv whose base Python was uninstalled or moved keeps both files, so `if not exist "%VPIP%"` passed it.
+#: So the launcher's host python STARTS the venv's python, with a time limit, and asks it to import pip and
+#: name its prefix. Presence is not capability; this is the smallest real instance.
+#:
+#: Three values, one meaning each: 0 whole (silent), 3 broken (one line naming the venv and why; the
+#: launcher rebuilds), 2 no verdict (it did not answer in time; a slow venv is not thrown away on a guess).
+#: Any other value is the probe itself failing, and the launcher treats it as no verdict too. The prefix is
+#: compared with `samefile`, the rule `simplon.adapters.pyvenv._pip_is_this_venvs` applies, so a venv
+#: reached through a link is not rebuilt every run.
+#:
+#: Same constraints as USERBASE_CHECK: one line, nothing cmd.exe touches inside double quotes. argv: venv,
+#: its python, product (for the sentence), seconds. `test_launch_cmd_venv_check` runs it against real venvs.
+VENV_CHECK = (
+    "import os,subprocess,sys,threading; venv,py,prod,secs=sys.argv[1:5]; "
+    "say=lambda what,rc: sys.exit(print(prod+': the venv at '+venv+' '+what,file=sys.stderr) or rc); "
+    "os.path.isfile(py) or say('has no python at '+py,3); "
+    "p=subprocess.Popen([py,'-c','import sys,pip; print(sys.prefix)'],stdin=subprocess.DEVNULL,"
+    "stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True); "
+    "t=threading.Timer(float(secs),p.kill); t.start(); out,err=p.communicate(); late=not t.is_alive(); "
+    "t.cancel(); "
+    "late and say('did not answer within '+secs+' s when its python was started; it is left as it is',2); "
+    "p.returncode and say('has a python that does not run with pip ('+([l.strip() for l in err.splitlines() "
+    "if l.strip()] or ['exit code '+str(p.returncode)])[-1]+')',3); "
+    "here=out.strip(); "
+    "os.path.isdir(here) and os.path.samefile(here,venv) or say('has a python that runs as '+(here or 'nothing')"
+    "+', not as this venv',3)"
+)
+
+
 def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
                      templated: bool = True) -> str:
     """Read a launcher template from package data and fill in the product name + the block dir.
@@ -173,6 +205,7 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
     # the templates directory is not a package and has no __init__.py.
     raw = files("simplon").joinpath("templates", template).read_text(encoding="utf-8")
     return (raw.replace("{{ userbase_check }}", USERBASE_CHECK)
+               .replace("{{ venv_check }}", VENV_CHECK)
                .replace("{{ product }}", name)
                .replace("{{ product_env_prefix }}", env_var_name(name).removesuffix("_ENV"))
                .replace("{{ env_pass }}", " ".join(env_pass))

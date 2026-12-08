@@ -85,6 +85,7 @@ from simplon.tasks import gitops
 # si#690: the launchers' renderer lives one layer down, so `support launchers` can reach it; the
 # scaffold and `--launchers-only` use it from there, under the names they always had.
 from simplon.tasks.launchers import (DEFAULT_ORCH_DIR, LF, TEMPLATE_ORCH_DIR, USERBASE_CHECK,  # noqa: F401
+                                     VENV_CHECK,  # noqa: F401
                                      _render_launcher, env_var_name, launcher_bytes, launcher_env_pass,
                                      launcher_left_out, launcher_orch_dir, launcher_templated, newline_for,
                                      pkg_dir_for, python_root, shim_relpath, validate_orch_dir,

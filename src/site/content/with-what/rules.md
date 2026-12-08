@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 375 | nothing - the declaration had no working meaning |
+| diagnosis | 389 | nothing - the declaration had no working meaning |
 | expression rule | 58 | something it could otherwise have said |
-| **all load-time refusals** | **433** | |
+| **all load-time refusals** | **447** | |
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -172,6 +172,14 @@ value to keep out of the output. **Rejected: a name pattern** (`*_TOKEN`, `*_SEC
 secret. Over the eight reachable manifests it missed three of the seven measured secrets (`VSCE_PAT` and
 two `*_CLIENT_SECRET`) and hit a flag (`COCKPIT_REQUIRE_SECRET: "0"`), and a product could only change
 the answer by renaming a variable. It reopens if every real secret comes to follow the readers' suffixes.
+
+si#877 narrowed a refusal and added none: `required:`/`optional:` with no `stack:` is refused only on a
+backend the kernel ships (`portainer`, `devcontainer`), which hands such values to a stack and nothing
+else. It was counted as a diagnosis, and for a backend the product registers it was an expression rule: a
+product backend is itself the deployment the values are given to, and agile-cockpit had to keep
+`SECRET_KEY` in its own code, without the redaction, to get past it. Over the ten reachable manifests only
+biz-cockpit declares such values, on two `portainer` environments that both have a `stack:`, and no
+product registers a backend under a name the kernel ships.
 
 si#820 added two diagnoses and no expression rule, on the carrier name and on the prefixes si#815 left
 open. The name reached `inventory.ini`, a `bash -c` line in the Pulumi container and a path unquoted:
@@ -390,7 +398,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **81** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **83** coordinates and its own tree places
 **19** of them; those 19 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 19 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

@@ -362,6 +362,7 @@ PLAIN: dict[str, str] = {
     "GITHUB_REF": _ACTIONS,
     "GITHUB_REPOSITORY": _ACTIONS,
     "GITHUB_SERVER_URL": _ACTIONS,
+    "GITHUB_STEP_SUMMARY": "set by GitHub Actions: the path of the step summary file the list is appended to",
     "GITHUB_USERNAME": "the account name a registry login is made as",
     "GIT_CONFIG_COUNT": "git's count of `GIT_CONFIG_*` pairs",
     "HOME": _PATH,
@@ -599,10 +600,13 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.image", "_write_built"): _RECORD,
     ("simplon.tasks.image", "record"): _RECORD,
     ("simplon.tasks.image", "smoke"): _RECORD,
+    # si#964: the Dockerfile copy and its .dockerignore, from the product's files and the declared outputs
+    ("simplon.tasks.image", "stage"): _GENERATED,
     # si#900: the runtime file (a record), the docker wrapper and the code-workspace (generated), one writer
     ("simplon.tasks.firneditor", "_replace"): f"{_RECORD}, or {_GENERATED}",
     ("simplon.tasks.image", "write_bake"): _GENERATED,
     ("simplon.tasks.imagefile", "check"): _RECORD,
+    ("simplon.tasks.junitsummary", "summary"): _RECORD,
     ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
     ("simplon.tasks.manifestmodel", "_write"): _GENERATED,

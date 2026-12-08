@@ -1,0 +1,217 @@
+"""si#847: the `.cmd` launcher's venv check, the Windows half of si#844.
+
+`launch.cmd.j2` used to gate its rebuild on `if not exist "%VPIP%"` alone, so a venv whose base Python
+was uninstalled or moved passed it: `Scripts\\pip.exe` and `Scripts\\python.exe` are both still there, and
+the run then failed later, about something else. On Windows the interpreter is not in a readable shebang
+(it is embedded in `pip.exe`, and `Scripts\\python.exe` is a redirector that reads `home` from
+`pyvenv.cfg`), so the `.sh`'s two `read`s have no batch counterpart. The `.cmd` instead ASKS the venv's
+own python, through the host python it already requires, with a time limit: `bootstrap.VENV_CHECK`.
+
+WHAT IS MEASURED HERE AND WHAT IS NOT. There is no Windows and no cmd.exe on the host this was written on.
+
+  - MEASURED: `VENV_CHECK` itself, the exact string the launcher carries, run by a real python against
+    real venvs - healthy, reached through a symlink, its base python removed, built without pip - and
+    against two staged interpreters (one that hangs, one that answers as another prefix). Its three
+    outcomes, and that it survives cmd.exe's quoting rules.
+  - READ, NOT RUN: the batch control flow around it (which errorlevel goes where, that the rebuild runs
+    once, that the install runs under the checked python). These tests hold the rendered text to that
+    shape; whether cmd.exe executes it as read is the open half of si#847's "Done when", which needs a
+    Windows host.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from simplon.cli import bootstrap
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("python3") is None,
+                                reason="the probe is run with a host python3 against POSIX venvs")
+
+WHOLE, NO_VERDICT, BROKEN = 0, 2, 3
+
+
+def _check(venv: Path, python: Path, seconds: str = "120") -> subprocess.CompletedProcess:
+    """The probe as the launcher runs it: `python -c "<VENV_CHECK>" venv python product seconds`."""
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
+    return subprocess.run(["python3", "-c", bootstrap.VENV_CHECK, str(venv), str(python), "demo", seconds],
+                          capture_output=True, text=True, env=env, timeout=300)
+
+
+def _venv(path: Path, *extra: str, python: str | None = None) -> Path:
+    subprocess.run([python or os.path.realpath(shutil.which("python3")), "-m", "venv", *extra, str(path)],
+                   check=True, timeout=300)
+    return path
+
+
+def test_a_whole_venv_is_whole_and_nothing_is_said(tmp_path):
+    # arrange
+    venv = _venv(tmp_path / ".venv")
+    # act
+    result = _check(venv, venv / "bin" / "python")
+    # assert: nothing to do is silent and 0
+    assert (result.returncode, result.stderr) == (WHOLE, "")
+
+
+def test_a_whole_venv_spelled_differently_from_its_prefix_is_whole(tmp_path):
+    # arrange: the launcher names the venv through a link and the prefix python reports does not (here
+    # the python is started by its real path; on Windows, a junction or a drive letter's case). The
+    # same directory is not rebuilt for being spelled two ways
+    venv = _venv(tmp_path / "real" / ".venv")
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    linked = tmp_path / "link" / ".venv"
+    # act
+    result = _check(linked, venv / "bin" / "python")
+    # assert
+    assert (result.returncode, result.stderr) == (WHOLE, "")
+
+
+def test_a_venv_whose_base_python_was_removed_is_broken_and_named(tmp_path):
+    # arrange: the way it happens - the venv is built from a python that is then uninstalled
+    home = tmp_path / "pybin"
+    home.mkdir()
+    python = home / "python3"
+    shutil.copy2(os.path.realpath(shutil.which("python3")), python)
+    venv = _venv(tmp_path / ".venv", python=str(python))
+    python.unlink()
+    assert (venv / "bin" / "pip").exists()                  # what the old gate looked at, and passed
+    # act
+    result = _check(venv, venv / "bin" / "python")
+    # assert
+    assert result.returncode == BROKEN, result.stderr
+    assert f"demo: the venv at {venv} " in result.stderr
+
+
+def test_a_venv_whose_python_runs_but_has_no_pip_is_broken(tmp_path):
+    # arrange: the install runs as `<venv python> -m pip`, so a python without pip is not a whole venv
+    venv = _venv(tmp_path / ".venv", "--without-pip")
+    # act
+    result = _check(venv, venv / "bin" / "python")
+    # assert
+    assert result.returncode == BROKEN, result.stderr
+    assert "pip" in result.stderr
+
+
+def test_a_redirector_whose_base_python_is_gone_is_broken_and_says_why(tmp_path):
+    # arrange: STAGED, in the shape Windows has it - `Scripts\\python.exe` stays when the base python is
+    # uninstalled, starts, and fails. The real redirector's text and exit code are not measured here (no
+    # Windows); the probe only relies on "starts, exits non-zero", and passes on its last stderr line
+    venv = tmp_path / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    python.write_text("#!/bin/sh\necho 'No Python at C:/gone/python.exe' >&2\nexit 101\n")
+    python.chmod(0o755)
+    # act
+    result = _check(venv, python)
+    # assert
+    assert result.returncode == BROKEN, result.stderr
+    assert "No Python at C:/gone/python.exe" in result.stderr
+
+
+def test_an_interpreter_that_answers_as_another_prefix_is_broken(tmp_path):
+    # arrange: STAGED - a stand-in for a venv python that runs as some other environment (a copied tree)
+    venv = tmp_path / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    python = venv / "bin" / "python"
+    python.write_text(f"#!/bin/sh\necho {other}\n")
+    python.chmod(0o755)
+    # act
+    result = _check(venv, python)
+    # assert
+    assert result.returncode == BROKEN, result.stderr
+    assert str(other) in result.stderr
+
+
+def test_an_interpreter_that_does_not_answer_in_time_is_no_verdict_and_not_broken(tmp_path):
+    # arrange: STAGED - a python that hangs. A hang is neither whole nor broken: rebuilding on it would
+    # throw away a venv that may only be slow, so it gets its own value
+    venv = tmp_path / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    python.write_text("#!/bin/sh\nexec sleep 30\n")
+    python.chmod(0o755)
+    # act
+    result = _check(venv, python, seconds="1")
+    # assert
+    assert result.returncode == NO_VERDICT, result.stderr
+    assert "1 s" in result.stderr
+
+
+def test_a_missing_interpreter_is_broken(tmp_path):
+    # arrange: a venv directory with no python at all
+    venv = tmp_path / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    # act
+    result = _check(venv, venv / "bin" / "python")
+    # assert
+    assert result.returncode == BROKEN, result.stderr
+
+
+def test_the_probe_survives_cmd_exes_quoting():
+    # arrange: pasted inside double quotes into a cmd.exe line, exactly as USERBASE_CHECK is
+    check = bootstrap.VENV_CHECK
+    # assert: nothing cmd.exe expands or splits on, no double quote, one line
+    assert not set(check) & set('"%^&|<>\n')
+
+
+# --- the batch around the probe: read, not run (no cmd.exe on this host) --------------------------------
+
+
+def _cmd(tmp_path: Path) -> list[str]:
+    text = bootstrap._render_launcher("demo", "launch.cmd.j2", "deploy/orchestrator")
+    return [line.strip() for line in text.splitlines()]
+
+
+def _route(lines: list[str]) -> list[str]:
+    return lines[lines.index(":venv_route"):]
+
+
+def test_the_cmd_launcher_runs_the_probe_on_an_existing_venv_with_a_time_limit(tmp_path):
+    # arrange
+    lines = _route(_cmd(tmp_path))
+    probe = f'python -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%'
+    # assert: the probe is the rendered constant, it runs twice (before and after the one rebuild),
+    # and the first-run gate (no pip.exe yet) still goes straight to the silent build
+    assert lines.count(probe) == 2
+    assert lines.index('if not exist "%VPIP%" goto :venv_build') < lines.index(probe)
+    assert any(line.startswith('set "VENV_CHECK_SECONDS=') for line in _cmd(tmp_path))
+
+
+def test_the_cmd_launcher_maps_the_probes_values_without_merging_them(tmp_path):
+    # arrange: `if errorlevel N` is "N or more", so the order is the meaning
+    lines = _route(_cmd(tmp_path))
+    first = lines.index(f'python -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%')
+    # assert: 3 (broken) rebuilds; 4 and up, and 1-2 (no verdict, or the probe itself failed) do not
+    assert lines[first + 1:first + 5] == ["if errorlevel 4 goto :venv_undecided",
+                                          "if errorlevel 3 goto :venv_broken",
+                                          "if errorlevel 1 goto :venv_undecided",
+                                          "goto :venv_ready"]
+
+
+def test_the_cmd_launcher_stops_after_one_rebuild_that_did_not_help(tmp_path):
+    # arrange
+    lines = _route(_cmd(tmp_path))
+    probe = f'python -c "{bootstrap.VENV_CHECK}" "%VENV%" "%VPY%" "demo" %VENV_CHECK_SECONDS%'
+    second = [i for i, line in enumerate(lines) if line == probe][1]
+    # assert: after the rebuild there is no way back to the build, only out
+    assert lines[second + 1] == "if errorlevel 1 ("
+    block = lines[second + 1:lines.index(")", second)]
+    assert any("Remove %VENV% by hand" in line for line in block)
+    assert block[-1] == "exit /b 1"
+    assert not any("goto :venv_build" in line for line in lines[second:])
+
+
+def test_the_cmd_launcher_installs_under_the_python_it_checked(tmp_path):
+    # arrange: pip.exe names its interpreter inside the binary, which the probe does not read
+    lines = _route(_cmd(tmp_path))
+    # assert
+    assert '"%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1' in lines
+    assert not any(line.startswith('"%VPIP%"') for line in lines)

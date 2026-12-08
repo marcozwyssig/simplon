@@ -328,21 +328,6 @@ def tags(registry: str, repository: str) -> list:
 # different, which is the argument this module was created with.
 
 
-def newest_tag(registry: str, repository: str) -> str:
-    """The most recently published tag of a package.
-
-    `oras repo tags` lists OLDEST FIRST, so the answer is the last line - a fact about someone else's
-    tool that was living in a shell pipeline in a workflow, where nothing tests it.
-    """
-    published = tags(registry, repository)
-    if not published:
-        raise PackageError(
-            f"{repository} has no tags in {registry}: there is nothing published to fetch. Publish one "
-            f"first, or check the name - a package that does not exist and one that is empty look the "
-            f"same from here.")
-    return published[-1]
-
-
 def push_directory(reference_: str, directory: Path | str, media_type: str,
                    *, archive_dir: Path | None = None, archive_name: str = "") -> Path:
     """Zip `directory` and push the archive as an OCI artifact; returns the archive that was pushed.

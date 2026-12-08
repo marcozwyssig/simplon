@@ -129,7 +129,7 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
                 extra: list[str], network: str | None = None,
                 build_root: str = "", home: str = "", name: str = "",
                 passes: tuple[str, ...] = (), entrypoint: str = "",
-                cache_dirs: Mapping[str, Path] | None = None) -> list[str]:
+                cache_dirs: Mapping[str, Path] | None = None, uv_environment: str = "") -> list[str]:
     """The full docker argv for one toolchain invocation. PURE: it assembles, it runs nothing.
 
     NAMED `docker_argv` SINCE si#105, and the rename is the loader's doing rather than taste: `argv:` is
@@ -166,6 +166,10 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
     what `prepare_caches` handed back - the RESOLVED path it checked, by `dir:` name - and that path is
     the one mounted. A name it does not carry falls back to the lexical path under `cachedir.root()`,
     which is unchecked: a caller that skips `prepare_caches` gets no guarantee about it.
+
+    `uv_environment` (si#933) is `UV_PROJECT_ENVIRONMENT`, right after `HOME` and on the same footing: a
+    default the manifest's `env:` overrides by coming later. `run_toolchain` names one per command; an
+    empty one adds nothing, so `firngen` and a product calling this itself get the line they had.
     """
     volumes = cache_argv(cfg.caches, product, instance, cache_dirs)
     # si#511: AFTER the caches and, like every flag, before the image - after it docker would hand the
@@ -188,6 +192,7 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
             "-w", _start_in(cfg, build_root),
             *volumes,
             *(["-e", f"HOME={home}"] if home else []),
+            *(["-e", f"UV_PROJECT_ENVIRONMENT={uv_environment}"] if uv_environment else []),
             *[arg for passed in passes for arg in ("-e", passed)], *env,
             *(["--entrypoint", entrypoint] if entrypoint else []),
             cfg.image, *cfg.argv, *extra]
@@ -256,7 +261,8 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
     """
     where = ctx.command_path or "toolchain:run"
     got = invocation(where, image=image, argv=argv, workdir=workdir, env=env, caches=caches,
-                     network=network, cwd=cwd, mounts=mounts, extra=list(extra or []))
+                     network=network, cwd=cwd, mounts=mounts, extra=list(extra or []),
+                     uv_environment=_uv_environment(where))
     if got is None:
         return 1
     return docker.run_container(*got).rc
@@ -264,7 +270,8 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
 
 def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, env: object, caches: object,
                network: str | None, cwd: str | None, extra: list[str],
-               mounts: object = None, entrypoint: str = "") -> tuple[list[str], str] | None:
+               mounts: object = None, entrypoint: str = "",
+               uv_environment: str = "") -> tuple[list[str], str] | None:
     """The `docker run` line for one toolchain invocation and its container's name, or None when the
     output tree is not the caller's (the fault is logged). Shared by `run_toolchain` and `firngen.generate`
     (si#400 4b), which needs the same line and firn's stdout back."""
@@ -313,8 +320,38 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
                        home=outputs.home_in_container(cfg.workdir),
                        build_root=layout.declared(context.current().manifest_data()).build_root,
                        extra=list(extra or []), network=network, name=name,
-                       passes=launcherenv.running(), entrypoint=entrypoint, cache_dirs=cache_dirs)
+                       passes=launcherenv.running(), entrypoint=entrypoint, cache_dirs=cache_dirs,
+                       uv_environment=outputs.in_container(cfg.workdir, *outputs.UV_ENVIRONMENTS, uv_environment)
+                       if uv_environment else "")
     return line, name
+
+
+def _uv_environment(where: str) -> str:
+    """The command's own name for its uv project environment: `test backend` -> `test-backend` (si#933).
+
+    WHY THE KERNEL SETS ONE AT ALL. uv keeps a project's environment in `<project>/.venv` by default, and
+    a host dev server (`deploy:dev-servers`) uses that same directory. The image's interpreter is not the
+    host's, so each uv found the other's environment "linked to non-existent Python interpreter",
+    removed it and rebuilt it, on every run (biz-cockpit#393). Pointing the image's uv under the build
+    cache ends that for every product, in every container this task starts; where uv does not run, the
+    variable is inert, and a manifest that sets its own still wins.
+
+    WHY ONE PER COMMAND AND NOT ONE PER PRODUCT. Measured with uv 0.13.13: an absolute value is taken as
+    is, so one shared path puts every `--project` tree in one venv. `uv sync --project b` then uninstalls
+    a's packages, and two projects pinning one package differently swap it on every `uv run`. A RELATIVE
+    value does not help either: uv resolves it against the project root (`src/a/build/...`), back in the
+    source tree. The kernel does not parse argv for `--project` (uv reached through `sh -c` would escape
+    it), so the command is the unit: two commands never share a venv, and a command that runs two
+    projects in one container is the one case left to set its own value.
+
+    THE SAME NAME FROM A GATE AND FROM THE COMMAND LINE. The CLI's path starts with the launcher word
+    (`./netctl.sh test backend`), a gate's does not (`testrun.GateContext`); the word is dropped so both
+    reach one venv rather than build two.
+    """
+    words = where.split()
+    if words and words[0] == context.launcher(context.current().name):
+        words = words[1:]
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", "-".join(words)).strip("-.") or "toolchain-run"
 
 
 def _pinned(image: str, where: str) -> str:
