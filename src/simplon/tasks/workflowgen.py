@@ -2105,11 +2105,25 @@ def _support_commands(text: str, product: str) -> "tuple[str, ...] | None":
     return tuple(dict.fromkeys(found))
 
 
-def _kernel_written(manifest: Manifest) -> tuple[str, ...]:
-    """The command paths of `KERNEL_SUPPORT`: each coordinate's own words, and wherever the product placed it."""
-    paths = [coordinate.replace(":", " ") for coordinate in KERNEL_SUPPORT]
-    paths += [_placed(manifest, task.class_ref(coordinate)) for coordinate in KERNEL_SUPPORT]
-    return tuple(path for path in paths if path)
+def _kernel_written(command: str, manifest: Manifest) -> bool:
+    """Whether `command` runs one of `KERNEL_SUPPORT`'s bodies, so the derived job writes it itself.
+
+    Decided by the body the manifest places at the command's path, not by the path's words: a product may put its
+    own body under `support install` (`override: true`), and that command is the product's, which a match on the
+    coordinate's words would hide. Only a command the manifest places nowhere (a step an older kernel wrote, under a
+    name the tree no longer carries) falls back to the coordinate's own words.
+    """
+    def under(path: str) -> bool:
+        return command == path or command.startswith(path + " ")
+
+    kernel = {task.body_identity(task.class_ref(coordinate)) for coordinate in KERNEL_SUPPORT}
+    placed = [(f"{group.replace('.', ' ')} {name}", spec)
+              for group, members in manifest.commands.items() for name, spec in members.items()]
+    matches = [(path, spec) for path, spec in placed if under(path)]
+    if matches:
+        _, spec = max(matches, key=lambda match: len(match[0]))
+        return isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in kernel
+    return any(under(coordinate.replace(":", " ")) for coordinate in KERNEL_SUPPORT)
 
 
 def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str) -> "Lost | None":
@@ -2118,9 +2132,7 @@ def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str
     if old is None:
         return Lost(path=path, commands=None)
     carried = set(_support_commands(new, product) or ())
-    kernel = _kernel_written(manifest)
-    lost = tuple(command for command in old if command not in carried
-                 and not any(command == k or command.startswith(k + " ") for k in kernel))
+    lost = tuple(command for command in old if command not in carried and not _kernel_written(command, manifest))
     return Lost(path=path, commands=lost) if lost else None
 
 

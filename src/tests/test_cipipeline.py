@@ -1181,6 +1181,41 @@ def test_a_generated_ci_that_does_not_parse_says_it_was_not_compared(tmp_path, m
     assert _CI_PATH in said and "not compared" in said
 
 
+@pytest.mark.parametrize("check", [False, True])
+def test_a_product_command_at_a_kernel_coordinates_words_is_still_named(tmp_path, monkeypatch, capsys, check):
+    """The product's own `support install` (its own task, not the catalogue's) is no kernel step: dropping it is named."""
+    _product(tmp_path, monkeypatch, _THREE + """
+        support:
+          commands:
+            install: { task: ship, unattended: true, override: true }
+        """)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support install"), encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    said = "\n".join(line for line in _said(capsys).splitlines() if "si#996" in line)
+    assert "./demo.sh support install" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path, monkeypatch, capsys, check):
+    """The kernel's preflight placed as `support disk-check` is still the kernel's step: its name is the product's."""
+    _product(tmp_path, monkeypatch, _THREE + """
+        support:
+          commands:
+            disk-check: { task: "support:ci-disk-preflight" }
+        """)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support disk-check"), encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    assert "si#996" not in _said(capsys)
+
+
 def test_platform_cells_are_the_measured_five() -> None:
     # act: the cells cleon ci.yml and asbundle build-matrix.yml carry (si#860, measured 2026-11-23)
     cells = workflowschema.PLATFORMS
