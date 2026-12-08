@@ -778,6 +778,107 @@ def test_the_derived_jobs_note_announces_no_setup_python_it_does_not_run():
     assert "runner's own python3" in said, said
 
 
+#: si#997 (Marco, 2026-12-08, option 1): the product runner's interpreter, agile-cockpit's pin (si#896).
+_PINNED = """
+runner: { kind: github-ubuntu, python: "3.14" }
+"""
+
+
+def _setup_python(job: dict) -> list[dict]:
+    return [step for step in job["steps"] if "setup-python" in str(step.get("uses", ""))]
+
+
+def test_the_product_runners_python_puts_a_setup_python_step_in_the_derived_job():
+    # arrange: si#997 - agile-cockpit pins 3.14 with `setup-python`; the derived job ran the runner's python3
+    doc, out = _rendered(_THREE, _PINNED)
+
+    # act
+    setup = _setup_python(doc["jobs"]["ci"])
+
+    # assert: the step, the version as written, and a note that reads against it
+    assert setup == [{"uses": workflowgen.SETUP_PYTHON_ACTION, "with": {"python-version": "3.14"}}]
+    lines = out.splitlines()
+    at = lines.index("  ci:")
+    note = []
+    while lines[at - 1].startswith("  #"):
+        at -= 1
+        note.insert(0, lines[at].removeprefix("  #").strip())
+    assert "puts Python 3.14 here" in " ".join(note), note
+
+
+def test_the_product_runners_python_reaches_a_gated_job_and_not_its_decide_job():
+    # arrange: a gate's job runs the launcher on the product runner; its decide job runs a bash script only
+    text = _text(_THREE.replace("three: { task: ship, unattended: true }",
+                                "three: { task: ship, unattended: true }\n"
+                                "              all: { depends_on: [three], help: \"All.\", "
+                                "ci: { gate: { label: lab } } }"))
+    text += textwrap.dedent(_PINNED)
+    loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    data = yaml.safe_load(text)
+    (run,) = cipipeline.gates(loaded)
+
+    # act
+    workflow = cipipeline.to_workflow(cipipeline.derive_gate(loaded, data, run), loaded, data, product="demo")
+    doc = yaml.safe_load(workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
+                                            artifacts={}, reports="tests/reports"))
+
+    # assert
+    jobs = {key: _setup_python(job) for key, job in doc["jobs"].items()}
+    assert jobs.pop(cipipeline.DECIDE_JOB) == []
+    assert [len(setup) for setup in jobs.values()] == [1], jobs
+
+
+def test_a_python_cell_keeps_its_own_version_beside_the_product_runners():
+    # arrange: matrix cells keep their own `ci: python:` (the decision)
+    doc, _ = _rendered(_THREE.replace("two: { task: ship, unattended: true }",
+                                      'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }'), _PINNED)
+
+    # act
+    cells = {key: job for key, job in doc["jobs"].items() if key != "ci"}
+
+    # assert
+    assert [_setup_python(job) for job in cells.values()] == [
+        [{"uses": workflowgen.SETUP_PYTHON_ACTION, "with": {"python-version": "${{ matrix.python }}"}}]]
+    assert _setup_python(doc["jobs"]["ci"])[0]["with"]["python-version"] == "3.14"
+
+
+def test_a_python_pin_on_a_runner_without_setup_python_is_refused_as_a_declared_jobs_is():
+    # arrange: the existing refusal, reused (the decision): setup-python carries no Debian archive
+    data = yaml.safe_load('runner: { kind: self-hosted-debian, labels: ghr-8, python: "3.14" }')
+
+    # act / assert
+    with pytest.raises(ValueError, match="'self-hosted-debian' cannot be handed an interpreter by"):
+        cipipeline.runner_of(data)
+
+
+@pytest.mark.parametrize("version", ["3.10", "3"], ids=["float", "int"])
+def test_an_unquoted_python_version_on_the_product_runner_is_refused(version):
+    # arrange: 3.10 unquoted reads as 3.1
+    data = yaml.safe_load(f"runner: {{ kind: github-ubuntu, python: {version} }}")
+
+    # act / assert
+    with pytest.raises(ValueError, match="quote the version"):
+        cipipeline.runner_of(data)
+
+
+def test_an_unknown_key_in_the_product_runner_names_python_among_what_it_takes():
+    # arrange: a typo of the new key
+    data = {"runner": {"kind": "github-ubuntu", "pyhton": "3.14"}}
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"takes `kind:`, `labels:` and `python:`, not 'pyhton'"):
+        cipipeline.runner_of(data)
+
+
+def test_a_declared_jobs_runner_takes_no_python_of_its_own():
+    # arrange: a declared job pins with its own `python:` beside `runner:`, so one spelling per job
+    from simplon.manifest import runners
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"takes `kind:` and `labels:`, not 'python'"):
+        runners.resolve({"kind": "github-ubuntu", "python": "3.14"}, "job:")
+
+
 def test_the_model_carries_the_steps_and_no_conditions():
     text = _text(_THREE)
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")

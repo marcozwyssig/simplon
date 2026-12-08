@@ -127,6 +127,33 @@ def test_without_a_product_runner_the_release_runs_on_github_ubuntu():
     assert doc["jobs"]["release"]["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES
 
 
+def _python_versions(job: dict) -> list[str]:
+    return [step["with"]["python-version"] for step in job["steps"] if "setup-python" in str(step.get("uses", ""))]
+
+
+def test_the_product_runners_python_reaches_the_release_job_on_it():
+    # arrange: si#997 (Marco, 2026-12-08, option 1) - every derived job on the product runner
+    product = PRODUCT + 'runner: { kind: github-ubuntu, python: "3.14" }\n'
+
+    # act
+    doc = _rendered(product)
+
+    # assert
+    assert _python_versions(doc["jobs"]["release"]) == ["3.14"]
+
+
+def test_a_release_on_its_own_machine_takes_no_python_from_the_product_runner():
+    # arrange: `ci: { runner: }` names another machine, which the product runner's pin does not describe
+    product = _with_ci(PRODUCT + 'runner: { kind: github-ubuntu, python: "3.14" }\n',
+                       "{ runner: { kind: self-hosted-container, labels: firn } }")
+
+    # act
+    doc = _rendered(product)
+
+    # assert
+    assert _python_versions(doc["jobs"]["release"]) == []
+
+
 def test_the_release_aggregates_ci_names_the_machine_and_the_time_limit():
     # arrange
     product = _with_ci(PRODUCT + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n",
