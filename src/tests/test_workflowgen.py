@@ -70,9 +70,9 @@ def _section(body: str) -> dict:
 
 
 def _reaps(step: dict) -> bool:
-    """si#756's step, which every generated job starts with; `test_workflow_reap.py` holds it, so a test
-    about the product's own steps looks past it."""
-    return step.get("name") == workflowgen.REAP_NAME
+    """si#756's and si#991's steps, which every generated job starts with; `test_workflow_reap.py` and
+    `test_workflow_reclaim.py` hold them, so a test about the product's own steps looks past them."""
+    return step.get("name") in workflowgen.PRE_CHECKOUT_NAMES
 
 
 def _render(manifest, body: str, key: str = "ci") -> str:
@@ -320,7 +320,7 @@ def test_every_job_gets_the_full_history_without_asking_for_it(manifest):
     doc = yaml.safe_load(_render(manifest, _MINIMAL))
 
     # Assert
-    checkout = doc["jobs"]["build"]["steps"][1]
+    checkout = doc["jobs"]["build"]["steps"][len(workflowgen.PRE_CHECKOUT_NAMES)]
     assert checkout["uses"].startswith("actions/checkout")
     assert checkout["with"]["fetch-depth"] == 0
 
@@ -334,7 +334,7 @@ def test_every_job_checks_out_without_leaving_the_token_in_git_config(manifest):
     doc = yaml.safe_load(text)
 
     # Assert
-    checkout = doc["jobs"]["build"]["steps"][1]
+    checkout = doc["jobs"]["build"]["steps"][len(workflowgen.PRE_CHECKOUT_NAMES)]
     assert checkout["uses"].startswith("actions/checkout")
     assert checkout["with"]["persist-credentials"] is False
     assert "# si#622: the job's token is not left in .git/config" in text
@@ -412,7 +412,7 @@ def test_the_interpreter_version_stays_a_string(manifest):
     """)
 
     # Assert
-    assert yaml.safe_load(text)["jobs"]["build"]["steps"][2]["with"]["python-version"] == "3.12"
+    assert yaml.safe_load(text)["jobs"]["build"]["steps"][len(workflowgen.PRE_CHECKOUT_NAMES) + 1]["with"]["python-version"] == "3.12"
     assert "python-version: '3.12'" in text
 
 

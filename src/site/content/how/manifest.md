@@ -1510,7 +1510,8 @@ an expression, at the step, job or workflow level) keeps the plain line.
 
 Three things are the kernel's, and all are settings you should not have to remember. Every job starts
 with a step that removes the containers a cancelled job left running on a self-hosted machine, ahead of
-the checkout it would otherwise write into ([CI hosts](../ci-hosts/), si#756). The checkout is
+the checkout it would otherwise write into ([CI hosts](../ci-hosts/), si#756), and then gives back to the
+runner's user the files such a container left as root, which the checkout could not clean (si#991). The checkout is
 emitted with `fetch-depth: 0`, because `actions/checkout` defaults to a shallow clone that carries no
 tags - so anything deriving a version from one gets a wrong answer *silently* rather than an error - and
 with `persist-credentials: false`, so the job's token is not left in `.git/config` for every step to
