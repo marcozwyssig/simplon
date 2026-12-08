@@ -48,7 +48,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      packages: write
       actions: read
     timeout-minutes: 120
     env:

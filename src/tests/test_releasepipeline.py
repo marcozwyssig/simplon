@@ -49,7 +49,7 @@ def test_the_release_is_a_model_instance():
     assert (inputs["dry_run"].input_type, inputs["dry_run"].required,
             inputs["dry_run"].default_value) == ("boolean", True, "true")
     (job,) = [job for job in model.job if job.key == "release"]
-    assert {p.scope: p.access for p in job.permission} == {"contents": "write", "packages": "write", "actions": "read"}
+    assert {p.scope: p.access for p in job.permission} == {"contents": "write", "actions": "read"}
     assert job.timeout_minutes == workflowgen.RELEASE_TIMEOUT_MINUTES
 
 
@@ -159,7 +159,7 @@ def test_a_declared_release_entry_adds_its_jobs_after_the_derived_one():
     # assert
     assert list(doc["jobs"]) == ["release", "extra"]
     assert doc["permissions"] == {"contents": "read", "id-token": "write"}
-    assert doc["jobs"]["release"]["permissions"] == {"contents": "write", "id-token": "write", "packages": "write", "actions": "read"}
+    assert doc["jobs"]["release"]["permissions"] == {"contents": "write", "id-token": "write", "actions": "read"}
     assert list(doc[True]) == ["workflow_dispatch"]
 
 
@@ -317,8 +317,8 @@ def test_a_release_command_whose_plan_does_not_start_with_the_check_is_refused_a
 
 
 @pytest.mark.parametrize("entry, expected", [
-    ("    permissions: { id-token: write }\n", {"id-token": "write", "contents": "write", "packages": "write", "actions": "read"}),
-    ("    note: the release\n", {"contents": "write", "packages": "write", "actions": "read"}),
+    ("    permissions: { id-token: write }\n", {"id-token": "write", "contents": "write", "actions": "read"}),
+    ("    note: the release\n", {"contents": "write", "actions": "read"}),
 ], ids=["permissions", "note"])
 def test_a_release_entry_without_jobs_shapes_the_derived_release(entry, expected):
     """Review of si#862 task 3: an entry that adds no job but a scope (PyPI's Trusted Publishing needs
@@ -1166,3 +1166,38 @@ def test_a_declared_release_job_named_like_the_dispatch_is_kept_without_a_rollou
 
     # assert
     assert list(jobs) == ["release", releasepipeline.ROLLOUT_JOB]
+
+
+def test_the_release_jobs_scopes_are_the_union_of_its_tasks_scopes():
+    """si#984: the release job carries `contents: read` and the scopes the catalogue gives the tasks it runs
+    (`artifactschema.PERMISSIONS`), no constant set. This aggregate pushes no image, so no `packages:`."""
+    # act
+    doc = _rendered()
+
+    # assert
+    assert doc["jobs"]["release"]["permissions"] == {"contents": "write", "actions": "read"}
+
+
+def test_a_release_without_a_task_that_writes_keeps_contents_read():
+    """si#984: the kernel's own steps (checkout, cut, stamp) need no write; only a task's scope raises one."""
+    # arrange
+    product = (PRODUCT.replace('      tag: { task: "release:tag", consumes: { release-notes: app-notes }, '
+                               'produces: { tag: app-tag } }\n', "")
+               .replace("depends_on: [check, notes, tag]", "depends_on: [check, notes]")
+               .replace("  app-tag: { kind: tag }\n", ""))
+
+    # act
+    doc = _rendered(product)
+
+    # assert
+    assert doc["jobs"]["release"]["permissions"] == {"contents": "read", "actions": "read"}
+
+
+def test_a_workflow_scope_never_lowers_a_scope_a_task_needs():
+    """si#984: the job's block is the workflow's default raised by its tasks' scopes; a higher level wins either
+    way, so a workflow-level `actions: write` is not lowered to `release:check`'s `actions: read`."""
+    # act
+    doc = _rendered(extra="workflows:\n  release:\n    permissions: { actions: write, contents: read }\n")
+
+    # assert
+    assert doc["jobs"]["release"]["permissions"] == {"actions": "write", "contents": "write"}

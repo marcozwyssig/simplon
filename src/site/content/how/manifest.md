@@ -1260,11 +1260,13 @@ What the kernel writes:
 
 - **The trigger.** `on: workflow_dispatch` with `version` (required) and `dry_run` (default **true**).
   There is no tag trigger: a release is started by a person who types the version.
-- **`permissions:`** `contents: write` and `packages: write` on the `release` job's own block, and only
-  there (si#719). The workflow-level `permissions:` is the default of every other job without its own
+- **`permissions:`** The `release` job's own block is `contents: read` raised by the scopes the
+  catalogue gives the tasks it runs (si#984): `release:tag` brings `contents: write`, `release:image`
+  `packages: write`, `release:check` `actions: read`. A write scope sits there and only there (si#719).
+  The workflow-level `permissions:` is the default of every other job without its own
   block: the product's `permissions:` under `workflows: release:` as written, or `contents: read` when it declares
   none. A scope the product declares there, such as `id-token: write`, also reaches the `release` job,
-  whose block replaces the workflow's.
+  whose block replaces the workflow's; a task's scope raises it, never lowers it.
 - **`concurrency:`** One release per version, never cancelled in progress.
 - **One job, `release`.** It cuts the tag in the checkout, checks that `git describe` is the version, runs
   the aggregate's leaves **in the plan's own order**, and ends with a dry-run step that prints the notes.
