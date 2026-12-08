@@ -756,6 +756,12 @@ The question goes through `oras` - the tool the kernel provisions anyway - and n
 client, because `docker manifest inspect` answers out of `~/.docker/manifests/` and will confirm a tag
 that only ever existed on your machine.
 
+Two tags of the same bytes are one publish (si#994): `with: { also: [latest] }` sets each further tag in
+the registry on the digest the primary tag was read back with, after the evidence check, and reads every
+one back against that digest. Nothing is built or tested a second time, so `latest` and `sha-<7>` name one
+index; a second build under the other tag would not, because a multi-platform bake changes the platform
+digests (si#789).
+
 If `registry:` does not name `ghcr.io`, no GitHub token is minted for it. The push then uses whatever
 credential your own `docker login <host>` stored, and a rejection says so instead of pointing at
 `gh auth refresh`, which would mean nothing on someone else's registry.

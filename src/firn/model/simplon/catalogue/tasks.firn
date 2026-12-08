@@ -1776,6 +1776,10 @@ release_image typeOf simplon.pipeline.CatalogueTask {
     help = "Check everything a push needs and push nothing."
     short = "-n"
   }
+  params p_also typeOf simplon.pipeline.TaskParam {
+    key = "also"
+    help = "further tags set on the digest just published, after its read-back (e.g. latest beside sha-<7>): the same bytes, not a second build"
+  }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.image
     param = "name"
