@@ -10,6 +10,13 @@
 # The venv is the entry that matters: deploy/orchestrator/.venv holds an installed toolchain and dwarfs
 # everything else in the repository.
 deploy/orchestrator/.venv
+#
+# The agent worktrees are the entry that matters on a maintainer's machine (si#915): each one under
+# .claude/worktrees is a full checkout with its own venv and build output, and together they dwarf the
+# venv above. CI never sees them, because a fresh checkout has none. Only `worktrees/` goes and not
+# `.claude/` whole: `.claude/settings.json` is tracked, and a context missing a tracked file is a dirty
+# tree to `git describe`, so setuptools-scm would label the wheel with a local version nobody chose.
+.claude/worktrees/
 build/
 dist/
 .pytest_cache/

@@ -312,15 +312,9 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
                   f"that may write to {repository}")
         return 1
     digest = "sha256:" + hashlib.sha256(raw).hexdigest()
-    subjects = results_mod.tested()
-    if subjects is None:
-        log.error(f"refused: {formula_rel} has no evidence bound, so nothing says it was tested. Bind the "
-                  f"test:homebrew-formula result to `evidence` with `consumes:`")
-        return 1
-    if all(s.id != digest for s in subjects):
-        ran = ", ".join(f"{s.reference} as {s.id}" for s in subjects)
-        log.error(f"refused: {formula_rel} is {digest}, and the evidence tested {ran}: the formula changed "
-                  f"after its test. Run test:homebrew-formula on it again, then release")
+    if results_mod.refused_untested(TAP_COORDINATE, [(formula_rel.as_posix(), {digest})],
+                                    "run test:homebrew-formula on it with its result bound to `evidence`, "
+                                    "then release"):
         return 1
     found = _digests(raw.decode("utf-8"))
     if found.url.startswith(homebrewformula.PLACEHOLDER):
