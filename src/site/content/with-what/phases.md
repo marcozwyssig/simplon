@@ -479,7 +479,8 @@ deploy:
   naming the server and the program.
 - **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
   on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
-  the tool; the kernel does not switch it off.
+  the tool; the kernel does not switch it off. The same project's gates in an image do not touch that
+  `.venv`: `toolchain:run` points their uv under the build cache (si#933, see `toolchain:run` below).
 - **One group:** the first server to end, or a signal to the run, ends the others (SIGTERM to the whole
   process group, then SIGKILL), so a reloader's child does not keep the port. The rc is the ending
   server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
@@ -825,6 +826,25 @@ option, so a command that leaves `env:` out grows a real `--env` - and no profil
 those is refused by the same gate that reads the manifest, naming the command, rather than crashing
 inside the body. What the caller types after the command name is APPENDED to the manifest's argv, and an
 empty tail changes the line by not one byte.
+
+**uv in an image keeps its own environment: `UV_PROJECT_ENVIRONMENT` (si#933).** Every container
+`toolchain:run` starts gets `UV_PROJECT_ENVIRONMENT=<workdir>/<output>/cache/venv/<command>`, the command's
+words joined by `-`: `test backend` runs its uv in `/work/build/cache/venv/test-backend`. Without it uv
+uses the project's `.venv`, and so does a host dev server (`deploy:dev-servers`). The image's interpreter is
+not the host's, so each found the other's environment "linked to non-existent Python interpreter" and
+rebuilt it, on every run. Where uv does not run, the variable changes nothing.
+
+- **One per command, not one per product.** An absolute value is taken as is, so one shared path puts
+  every `--project` tree in one venv. Measured with uv 0.13.13: `uv sync --project b` then uninstalls a's
+  packages, and two projects pinning one package differently swap it on every `uv run`. A relative value
+  is no way out: uv resolves it against the project root, back in the source tree.
+- **The manifest's value wins.** Set `UV_PROJECT_ENVIRONMENT` in `env:` to share one venv between commands
+  of one project, or to give each project its own when one command runs two of them in one container,
+  which the per-command default does not separate.
+- **A gate and the typed command share one venv:** the launcher word is not part of the name.
+- **`test:image` sets no such default.** It runs the product's own image, whose environment is part of
+  what is under test, and it mounts no tree and hands over no `HOME` to put one under. A smoke run that
+  needs one says so in its `env:`.
 
 **A path in the tree over a path in the container: `mounts:` (si#511).** npm, and every tool like it,
 fetches platform-specific packages for the machine it runs on. So a `node_modules` installed on a macOS
