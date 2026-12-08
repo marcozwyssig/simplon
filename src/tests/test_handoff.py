@@ -216,36 +216,121 @@ def _two_builds(text: str, *order: str) -> dict[str, handoff.Handoff]:
     return handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(text)))
 
 
-def test_an_image_crosses_as_the_archive_its_last_producer_wrote_beside_it():
-    # act: the bare build first, the archiving build last - the job leaves the archived (and tested) image behind
-    out = _two_builds(TWO_BUILDS, "build bare", "build image", "test image")
-
-    # assert (si#1004: refused while the hand-off read the first producer)
-    assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci",), 2: ("app-checked",)})
-    assert out["image"] == handoff.Handoff(needs=("artifacts",), downloads={0: ("app-oci", "app-checked")})
+#: si#1004, Marco's exact rule: the image crosses only when the last build of it before the evidence's producer
+#: (`test image`) is the last producer of the archive in the job. Every order of the two builds with the test after
+#: at least one of them, archive on the `image` build only (TWO_BUILDS) and on both (BOTH_ARCHIVED). Rows marked
+#: "main" / "first PR" were answered wrongly there, and each test below was seen red against that code.
 
 
-def test_an_image_whose_last_producer_writes_no_archive_is_refused_naming_that_producer():
-    # act: the archiving build first, the bare one last - the test sees the bare build's image, and the archive
-    # that would be pushed is the first build's (si#1004: planned while the hand-off read the first producer)
+def test_an_image_with_no_archive_is_refused_naming_the_build_the_test_saw():
+    # arrange: neither build writes an archive, and the push binds none
+    runs = [_run("artifacts", "build image", "test image"), _run("image", "release push-image")]
+
+    # act
     with pytest.raises(ValueError) as refused:
-        _two_builds(TWO_BUILDS, "build image", "build bare", "test image")
+        handoff.plan("release", runs, ARTIFACTS)
 
     # assert: the whole text, pinned against the real message (si#997, si#1004)
     assert str(refused.value) == (
         "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts', and 'app' "
         "declares no `path:`, so there is no file to hand over - bind a `directory` artifact with a `path:` as "
-        "`archive:` on 'build bare', the last command in job 'artifacts' that produces 'app', and on "
-        "'release push-image', and it crosses as that archive; or run its producer and 'release push-image' in "
-        "one job")
+        "`archive:` on 'build image', the last command in job 'artifacts' that produces 'app' before 'test image', "
+        "and on 'release push-image', and it crosses as that archive; or run its producer and 'release push-image' "
+        "in one job")
 
 
-def test_an_image_both_producers_archive_crosses_as_the_last_ones_archive():
-    # act
+def test_archive_on_the_later_build_tested_last_crosses():
+    # act: bare, image (archive), test - the test saw the archived build (main: refused)
+    out = _two_builds(TWO_BUILDS, "build bare", "build image", "test image")
+
+    # assert: the archive is uploaded after the build that wrote it, the one the test saw
+    assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci",), 2: ("app-checked",)})
+    assert out["image"] == handoff.Handoff(needs=("artifacts",), downloads={0: ("app-oci", "app-checked")})
+
+
+def test_archive_on_a_build_after_the_test_is_refused_naming_both_builds():
+    # act: bare, test, image (archive) - the test saw the bare build, the archive holds the later one (first PR:
+    # planned)
+    with pytest.raises(ValueError) as refused:
+        _two_builds(TWO_BUILDS, "build bare", "test image", "build image")
+
+    # assert: the whole text, pinned against the real message
+    assert str(refused.value) == (
+        "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts' as the archive "
+        "'app-oci', and that archive holds a build that was not tested - 'test image' (step 2) tested the 'app' "
+        "'build bare' (step 1) built, and 'app-oci' holds the one 'build image' (step 3) built; produce 'app-oci' "
+        "on 'build bare' and on no command after it in job 'artifacts', or run 'test image' after 'build image' "
+        "with no other build of 'app' between")
+
+
+def test_archive_on_a_build_before_another_build_and_the_test_is_refused_naming_both_builds():
+    # act: image (archive), bare, test - the test saw the bare build, the archive holds the first one (main:
+    # planned)
+    with pytest.raises(ValueError) as refused:
+        _two_builds(TWO_BUILDS, "build image", "build bare", "test image")
+
+    # assert: the whole text, pinned against the real message
+    assert str(refused.value) == (
+        "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts' as the archive "
+        "'app-oci', and that archive holds a build that was not tested - 'test image' (step 3) tested the 'app' "
+        "'build bare' (step 2) built, and 'app-oci' holds the one 'build image' (step 1) built; produce 'app-oci' "
+        "on 'build bare' and on no command after it in job 'artifacts', or run 'test image' after 'build image' "
+        "with no other build of 'app' between")
+
+
+def test_archive_on_the_tested_build_crosses_though_a_later_build_follows_the_test():
+    # act: image (archive), test, bare - the test saw the archived build; the later bare build is not pushed
+    # (first PR: refused)
+    out = _two_builds(TWO_BUILDS, "build image", "test image", "build bare")
+
+    # assert
+    assert out["artifacts"] == handoff.Handoff(uploads={0: ("app-oci",), 1: ("app-checked",)})
+
+
+def test_archive_on_both_builds_tested_last_crosses_as_the_last_ones():
+    # act: bare (archive), image (archive), test
     out = _two_builds(BOTH_ARCHIVED, "build bare", "build image", "test image")
 
     # assert: the archive is uploaded after the last build, the one the test saw
     assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci",), 2: ("app-checked",)})
+
+
+def test_archive_on_both_builds_with_the_test_between_them_is_refused():
+    # act: bare (archive), test, image (archive) - the test saw the first build, the archive is overwritten by the
+    # second (main and first PR: planned)
+    with pytest.raises(ValueError) as refused:
+        _two_builds(BOTH_ARCHIVED, "build bare", "test image", "build image")
+
+    # assert
+    assert str(refused.value) == (
+        "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts' as the archive "
+        "'app-oci', and that archive holds a build that was not tested - 'test image' (step 2) tested the 'app' "
+        "'build bare' (step 1) built, and 'app-oci' holds the one 'build image' (step 3) built; produce 'app-oci' "
+        "on 'build bare' and on no command after it in job 'artifacts', or run 'test image' after 'build image' "
+        "with no other build of 'app' between")
+
+
+def test_archive_on_both_builds_crosses_as_the_last_ones_when_the_bare_build_is_tested():
+    # act: image (archive), bare (archive), test - the archive holds the bare build, the one the test saw
+    out = _two_builds(BOTH_ARCHIVED, "build image", "build bare", "test image")
+
+    # assert: uploaded after the bare build, the last that writes it
+    assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci",), 2: ("app-checked",)})
+
+
+def test_archive_on_both_builds_with_the_test_after_the_first_is_refused():
+    # act: image (archive), test, bare (archive) - the test saw the first build, the bare build overwrites the
+    # archive (main and first PR: planned)
+    with pytest.raises(ValueError) as refused:
+        _two_builds(BOTH_ARCHIVED, "build image", "test image", "build bare")
+
+    # assert
+    assert str(refused.value) == (
+        "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts' as the archive "
+        "'app-oci', and that archive holds a build that was not tested - 'test image' (step 2) tested the 'app' "
+        "'build image' (step 1) built, and 'app-oci' holds the one 'build bare' (step 3) built; produce 'app-oci' "
+        "on 'build image' and on no command after it in job 'artifacts', or run 'test image' after 'build bare' "
+        "with no other build of 'app' between")
 
 
 #: A product task that takes the image and its archive on ports the catalogue does not declare
