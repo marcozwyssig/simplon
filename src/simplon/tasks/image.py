@@ -1300,6 +1300,16 @@ def _also_said(cfg: Image, aliases: Sequence[str]) -> str:
     return f", and {', '.join(reference(cfg, alias) for alias in aliases)} would name the same digest"
 
 
+def _read_back_digest(ref: str) -> str:
+    """The digest the registry serves for `ref`, asked with oras (provisioned before the push); "" when it could
+    not be read. Spelled as si#916 slice 2 spells it (branch si916-slice2), so the two meet as one function."""
+    fetched = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
+    try:
+        return str(json.loads(fetched.out).get("digest") or "") if fetched.ok else ""
+    except (ValueError, AttributeError):
+        return ""
+
+
 def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
     """si#994: tag the digest `ref` serves, as read back from the registry, under each alias, and read every
     alias back against that digest. Run inside the push's credential scope, after its read-back, so an alias
@@ -1310,11 +1320,7 @@ def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
     that sets the alias by hand."""
     if not aliases:
         return 0
-    fetched = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
-    try:
-        digest = str(json.loads(fetched.out).get("digest") or "") if fetched.ok else ""
-    except (ValueError, AttributeError):
-        digest = ""
+    digest = _read_back_digest(ref)
     if not digest:
         log.error(f"{ref} is published, but its digest could not be read back, so {', '.join(aliases)} was not "
                   f"set - an alias set by tag could name other bytes")
@@ -1329,11 +1335,7 @@ def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
         return 1
     for alias in aliases:
         aliased = reference(cfg, alias)
-        read = run(["oras", "manifest", "fetch", "--descriptor", aliased], timeout=limits.ORAS, terminal=False)
-        try:
-            there = json.loads(read.out).get("digest") if read.ok else None
-        except (ValueError, AttributeError):
-            there = None
+        there = _read_back_digest(aliased)
         if there != digest:
             log.error(f"`oras tag` exited 0, but {aliased} names {there or 'nothing readable'}, not {digest} - the "
                       f"alias does not serve what was published under {ref}")
