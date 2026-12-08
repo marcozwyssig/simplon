@@ -69,7 +69,7 @@ import yaml
 
 from simplon.manifest import artifactsection, context, runners, signatures, sources
 from simplon.model import task, workflowschema
-from simplon.adapters import disk, docker, tools
+from simplon.adapters import disk, docker, estates, tools
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import handoff
@@ -1656,11 +1656,12 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         # registered ProductContext to render.
         artifacts = artifactsection.declared(context.current().manifest_data())
     handoffs = handoff.plan(workflow.key, runs, artifacts or {})
+    estate = _CiEstate(environments)
     for job in jobs:
         lines += _render_job(job, expanded=expanded[job.name], crossing=handoffs[job.name],
                              artifacts=artifacts or {}, manifest=manifest, product=product, workflow=workflow.key,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
-                             declared_sources=workflow.sources)
+                             declared_sources=workflow.sources, estate=estate)
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -1857,7 +1858,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 artifacts: "Mapping[str, artifactsection.Declared]", manifest: Manifest, product: str,
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
                 workflow_extras: "Mapping[str, object]",
-                declared_sources: "Sequence[sources.Source]" = ()) -> list[str]:
+                declared_sources: "Sequence[sources.Source]" = (),
+                estate: "_CiEstate | None" = None) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     steps: list[Step] = []
     for at, step in enumerate(expanded):
@@ -1955,8 +1957,10 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             # bash, which waits out its foreground child on SIGINT and dies alone on SIGTERM, orphaning
             # the kernel and its pytest with no junit. Safe because this `run:` is one command with
             # nothing after it; an `if: always()` follow-up is a step of its own, in a shell of its own.
+            option = (estate or _CiEstate(None)).option(manifest, group, step,
+                                                         where=f"{where}, step {index + 1}")
             line = (f"{'exec ' if _execs(_shell(step.modifiers, job.extras, workflow_extras)) else ''}"
-                    f"{job.entry or launcher(product)} {group.replace('.', ' ')} {name}")
+                    f"{job.entry or launcher(product)} {group.replace('.', ' ')}{option} {name}")
             body = {**step.modifiers,
                     "run": line + _parameters(manifest, group, name, step.params,
                                               where=f"{where}, step {index + 1}",
@@ -1966,6 +1970,44 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         else:
             lines += _dumped_step(step.verbatim or {}, "      ")
     return lines
+
+
+class _CiEstate:
+    """The `--estate <name>` a derived run line carries after an env-first group (si#883 c).
+
+    THE NAME IS A LITERAL, the `estate:` of the environment the step targets, next to the `deploys:` the
+    rollout writes for the same reason: a value nobody outside the repository chose, never a dispatch input
+    interpolated into a job holding deployment credentials. The environment is the one the step's own
+    `env:` names (a rollout stage's), else the matrix's `cd: default:`, which is what a line without an env
+    token selects. An environment that names no estate gets no option, and there is no default estate: a
+    deploy that reads one refuses on the runner (`estates.ci_estate` says why that is not refused here). A
+    manifest without `cd: estates:` gets no option either, and its run lines are what they were.
+
+    Read lazily, once, and only for a step in an env-first group: `_rollout`'s reason, an ordinary workflow
+    must not need a registered ProductContext to render.
+    """
+
+    def __init__(self, registry: "Mapping[str, object] | None") -> None:
+        self._registry = registry
+        self._spec: "estates.EstateSpec | None" = None
+        self._read = False
+
+    def option(self, manifest: Manifest, group: str, step: Step, *, where: str) -> str:
+        if not manifest.taxonomy().group_requires_env(group):
+            return ""
+        data = self._registry if self._registry is not None else context.current().manifest_data()
+        self._registry = data
+        if not self._read:
+            self._spec, self._read = estates.declared(data), True
+        if self._spec is None:
+            return ""
+        env = step.modifiers.get("env")
+        named = env.get(context.ENVIRONMENT_ENV) if isinstance(env, Mapping) else None
+        try:
+            name = estates.ci_estate(data, self._spec, str(named) if named else None)
+        except ValueError as refused:
+            raise ValueError(f"{where}: `{step.command}`: {refused}") from None
+        return f" {estates.FLAG} {shlex.quote(name)}" if name else ""
 
 
 def _shell(*levels: Mapping[str, object]) -> object:

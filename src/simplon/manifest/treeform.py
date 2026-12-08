@@ -140,8 +140,9 @@ def elide_transparent(tree: dict) -> tuple[dict, dict[str, str]]:
 AREAS = ("ci", "cd", "support")
 
 #: Keys under `cd:` that are product DATA rather than groups: the environment matrix (`default`,
-#: `environments`, read by `simplon.manifest.environments`) and the location axis (`site`, reserved, si#344).
-CD_DATA_KEYS = ("default", "environments", "site")
+#: `environments`, read by `simplon.manifest.environments`), the estates it is deployed to (`estates`, read by
+#: `simplon.adapters.estates`, si#883) and the location axis (`site`, reserved, si#344).
+CD_DATA_KEYS = ("default", "environments", "estates", "site")
 
 #: Keys under `ci:` that are product DATA rather than groups (si#992): `prepare`, the commands every derived job
 #: runs before its leaves, read by `simplon.manifest.load`.
