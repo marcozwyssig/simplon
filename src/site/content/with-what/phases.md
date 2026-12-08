@@ -145,7 +145,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 15 |
-| `test` | phase, agnostic | 17 |
+| `test` | phase, agnostic | 18 |
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-four coordinates: seventy-one carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-five coordinates: seventy-two carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -235,7 +235,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify them.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 17 tasks.**
+**In the catalogue today: 18 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -251,6 +251,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:report`
 - `test:release-notes`
 - `test:kernel-pins`
+- `test:stale-branch`
 - `test:typecheck-python`
 - `test:unit`
 - `test:walk`
@@ -272,6 +273,12 @@ through a `releases:` section, in [The manifest](../../how/manifest/#releases---
 orchestrator's `requirements.txt` pins with the `:vX.Y.Z` tag `image.pin` names, the two routes a
 launcher reaches the kernel by, and is red naming both when they disagree. A product places it only
 when it carries both pins; placed with one, it has nothing to compare and says so in red.
+
+`test:stale-branch` reads the repository too, and asks it two questions of history: does HEAD delete a
+file the default branch origin names changed after the fork, and does it point a submodule at an
+ancestor of the default branch's commit? Its verdict has three values rather than two: stale, fresh, and
+*could not tell* - a shallow clone, no fork point, a fetch that failed - which is red, because a guard
+that could not run has found nothing only in the sense that it did not look.
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so
