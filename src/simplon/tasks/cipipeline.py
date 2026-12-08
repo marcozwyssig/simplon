@@ -501,7 +501,7 @@ _TRIGGERS: Mapping[str, tuple[str, object]] = {
 }
 
 #: The coordinate `support install` instantiates; found in the product's tree by impl, as `runners.PREFLIGHT` is.
-INSTALL_TASK = "support:install"
+INSTALL_TASK = workflowgen.INSTALL_TASK
 
 INSTALL_NOTE = """si#858: the product declares `toolchains:`, so the job provisions them before any leaf runs.
 Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red."""

@@ -1037,6 +1037,205 @@ def test_check_before_any_generate_reports_the_absent_derived_file(tmp_path, mon
     assert f"{_CI_PATH} disagrees with demo.yaml" in captured.out + captured.err
 
 
+# --- a `support` command the file at the derived path runs, and the derived file does not (si#996) ----------
+#
+# The three shapes are the measured population: firn's generated ci.yml (`exec ./firn.sh support
+# workflows-check` in job `build`, beside the kernel's own support steps), swi's generated ci.yml (a bare
+# `- run: ./swi.sh support completion-check`) and asbundle's hand-written ci.yml (`./asbundle.sh support tasks
+# generate --check` after `./asbundle.sh help`). The product is `demo` here, so the launcher is `./demo.sh`.
+
+_FIRN_LIKE = """\
+# GENERATED from demo.yaml by `demo support github workflows`. Do not edit.
+#
+# and names `./demo.sh support only-in-a-comment`.
+name: ci
+on:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: [self-hosted, ghr-7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: support ci-disk-preflight
+        run: exec ./demo.sh support ci-disk-preflight
+      - name: support install
+        run: exec ./demo.sh support install
+      - name: build one
+        run: exec ./demo.sh build one
+      - name: support workflows-check
+        if: ${{ !cancelled() }}
+        run: exec ./demo.sh support workflows-check
+      - name: support ci-disk-cleanup
+        if: always()
+        continue-on-error: true
+        run: exec ./demo.sh support ci-disk-cleanup
+"""
+
+_SWI_LIKE = """\
+# GENERATED from demo.yaml by `demo support workflows`. Do not edit.
+#
+name: ci
+on: [push]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./demo.sh test two
+      - run: ./demo.sh support completion-check
+"""
+
+_ASBUNDLE_LIKE = """\
+# demo CI - VERIFICATION ONLY.
+name: ci
+on: [push]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Launcher provisions itself
+        run: ./demo.sh help
+      - name: Install
+        run: ./demo.sh support install
+      - name: Generated tasks are in sync
+        run: ./demo.sh support tasks generate --check
+"""
+
+
+def _said(capsys) -> str:
+    captured = capsys.readouterr()
+    return captured.out + captured.err
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_generated_ci_that_ran_a_support_command_names_it_on_overwrite(tmp_path, monkeypatch, capsys, check):
+    """firn's shape: the kernel's own support steps are not reported, the product's check is, with the way out."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_FIRN_LIKE, encoding="utf-8")
+
+    rc = workflows_task.generate(check=check)
+
+    # The diagnosis lines only: `--check` also prints the diff, which quotes every old step.
+    said = "\n".join(line for line in _said(capsys).splitlines() if "si#996" in line)
+    assert rc == (1 if check else 0)
+    assert "./demo.sh support workflows-check" in said
+    assert "`generated:`" in said and "`test:generated`" in said
+    for kernel_written in ("support install", "support ci-disk-preflight", "support ci-disk-cleanup"):
+        assert f"./demo.sh {kernel_written}" not in said, kernel_written
+    assert "only-in-a-comment" not in said, "a comment is not a step"
+    assert (target.read_text(encoding="utf-8") == _FIRN_LIKE) is check
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_bare_run_step_is_read_like_a_named_one(tmp_path, monkeypatch, capsys, check):
+    """swi's shape: `- run: ./swi.sh support completion-check`, no `exec`, no `name:`."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE, encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    said = _said(capsys)
+    assert "./demo.sh support completion-check" in said
+    assert "`test:generated`" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_foreign_ci_refusal_lists_the_support_commands_it_runs(tmp_path, monkeypatch, check):
+    """asbundle's shape: the refusal that keeps the file also names what deleting it would drop."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_ASBUNDLE_LIKE, encoding="utf-8")
+
+    with pytest.raises(ValueError) as refused:
+        workflows_task.generate(check=check)
+
+    said = str(refused.value)
+    assert "./demo.sh support tasks generate --check" in said
+    assert "`generated:`" in said and "`test:generated`" in said
+    assert "./demo.sh support install" not in said
+    assert "./demo.sh help" not in said
+    assert target.read_text(encoding="utf-8") == _ASBUNDLE_LIKE
+
+
+def test_a_foreign_ci_with_no_support_command_is_refused_without_a_list(tmp_path, monkeypatch):
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text("name: mine\non: [push]\njobs: {}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError) as refused:
+        workflows_task.generate()
+
+    assert "test:generated" not in str(refused.value)
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_run_that_loses_nothing_says_nothing_about_it(tmp_path, monkeypatch, capsys, check):
+    """The kernel's own file, overwritten or checked again: no support command is lost, so no line says one is."""
+    _product(tmp_path, monkeypatch, _THREE)
+    assert workflows_task.generate() == 0
+    capsys.readouterr()
+
+    assert workflows_task.generate(check=check) == 0
+
+    assert "test:generated" not in _said(capsys)
+
+
+def test_a_generated_ci_that_does_not_parse_says_it_was_not_compared(tmp_path, monkeypatch, capsys):
+    """An unreadable file is no file that ran nothing: the run says it could not look."""
+    _product(tmp_path, monkeypatch, _THREE)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text("# GENERATED from demo.yaml\njobs: [unclosed\n", encoding="utf-8")
+
+    workflows_task.generate()
+
+    said = _said(capsys)
+    assert _CI_PATH in said and "not compared" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_product_command_at_a_kernel_coordinates_words_is_still_named(tmp_path, monkeypatch, capsys, check):
+    """The product's own `support install` (its own task, not the catalogue's) is no kernel step: dropping it is named."""
+    _product(tmp_path, monkeypatch, _THREE + """
+        support:
+          commands:
+            install: { task: ship, unattended: true, override: true }
+        """)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support install"), encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    said = "\n".join(line for line in _said(capsys).splitlines() if "si#996" in line)
+    assert "./demo.sh support install" in said
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path, monkeypatch, capsys, check):
+    """The kernel's preflight placed as `support disk-check` is still the kernel's step: its name is the product's."""
+    _product(tmp_path, monkeypatch, _THREE + """
+        support:
+          commands:
+            disk-check: { task: "support:ci-disk-preflight" }
+        """)
+    target = tmp_path / _CI_PATH
+    target.parent.mkdir(parents=True)
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support disk-check"), encoding="utf-8")
+
+    workflows_task.generate(check=check)
+
+    assert "si#996" not in _said(capsys)
+
+
 def test_platform_cells_are_the_measured_five() -> None:
     # act: the cells cleon ci.yml and asbundle build-matrix.yml carry (si#860, measured 2026-11-23)
     cells = workflowschema.PLATFORMS
