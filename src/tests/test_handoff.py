@@ -333,6 +333,21 @@ def test_archive_on_both_builds_with_the_test_after_the_first_is_refused():
         "with no other build of 'app' between")
 
 
+def test_a_build_and_its_test_in_one_aggregate_step_are_ordered_by_their_place_in_the_plan():
+    # arrange: step 1 builds bare; step 2 is an aggregate whose plan runs `build image` (archive) and then
+    # `test image` - the test saw the archived build, though both sit in one step
+    loaded = manifest.load(TWO_BUILDS, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    leaf = lambda path: (path, loaded.spec_for(*path.rsplit(" ", 1)))
+    runs = [handoff.Run("artifacts", ((leaf("build bare"),), (leaf("build image"), leaf("test image")))),
+            handoff.Run("image", ((leaf("release push-image"),),))]
+
+    # act
+    out = handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(TWO_BUILDS)))
+
+    # assert: judged by step alone, the test would seem to have seen the bare build and the push be refused
+    assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci", "app-checked")})
+
+
 #: A product task that takes the image and its archive on ports the catalogue does not declare
 #: `verifies_against_evidence`: nothing says its body holds the archive against anything.
 UNVERIFIED = ARCHIVED.replace("tasks:\n", """tasks:
