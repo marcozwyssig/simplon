@@ -199,29 +199,53 @@ def test_an_image_whose_consumer_does_not_take_its_archive_is_still_refused():
 
 
 #: si#997: firn's shape (si#893) - two commands build the one image in one job, and only the later one writes the
-#: archive beside it. The hand-off reads the image's first producer, so the archive one alone does not carry it.
+#: archive beside it. si#1004: the job leaves the later build's image behind, so that is the build the hand-off reads.
 TWO_BUILDS = ARCHIVED.replace("      image: { task: \"build:image\"",
                               "      bare: { task: \"build:image\", produces: { image: app } }\n"
                               "      image: { task: \"build:image\"", 1)
+#: si#1004: both builds write the archive.
+BOTH_ARCHIVED = TWO_BUILDS.replace('bare: { task: "build:image", produces: { image: app } }',
+                                   'bare: { task: "build:image", produces: { image: app, archive: app-oci } }', 1)
 
 
-def test_an_image_refused_across_a_job_boundary_names_the_archive_every_producer_must_write():
-    # arrange
-    loaded = manifest.load(TWO_BUILDS, catalogue=catalogue.load(), manifest_path="demo.yaml")
+def _two_builds(text: str, *order: str) -> dict[str, handoff.Handoff]:
+    loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
     leaf = lambda path: (path, loaded.spec_for(*path.rsplit(" ", 1)))
-    runs = [handoff.Run("artifacts", ((leaf("build bare"),), (leaf("build image"),))),
+    runs = [handoff.Run("artifacts", tuple((leaf(path),) for path in order)),
             handoff.Run("image", ((leaf("release push-image"),),))]
+    return handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(text)))
 
-    # act
+
+def test_an_image_crosses_as_the_archive_its_last_producer_wrote_beside_it():
+    # act: the bare build first, the archiving build last - the job leaves the archived (and tested) image behind
+    out = _two_builds(TWO_BUILDS, "build bare", "build image", "test image")
+
+    # assert (si#1004: refused while the hand-off read the first producer)
+    assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci",), 2: ("app-checked",)})
+    assert out["image"] == handoff.Handoff(needs=("artifacts",), downloads={0: ("app-oci", "app-checked")})
+
+
+def test_an_image_whose_last_producer_writes_no_archive_is_refused_naming_that_producer():
+    # act: the archiving build first, the bare one last - the test sees the bare build's image, and the archive
+    # that would be pushed is the first build's (si#1004: planned while the hand-off read the first producer)
     with pytest.raises(ValueError) as refused:
-        handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(TWO_BUILDS)))
+        _two_builds(TWO_BUILDS, "build image", "build bare", "test image")
 
-    # assert: the whole text, pinned against the real message (si#997: it named only the one-job way out)
+    # assert: the whole text, pinned against the real message (si#997, si#1004)
     assert str(refused.value) == (
         "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts', and 'app' "
         "declares no `path:`, so there is no file to hand over - bind a `directory` artifact with a `path:` as "
-        "`archive:` on every command that produces 'app' and on 'release push-image', and it crosses as that "
-        "archive; or run its producer and 'release push-image' in one job")
+        "`archive:` on 'build bare', the last command in job 'artifacts' that produces 'app', and on "
+        "'release push-image', and it crosses as that archive; or run its producer and 'release push-image' in "
+        "one job")
+
+
+def test_an_image_both_producers_archive_crosses_as_the_last_ones_archive():
+    # act
+    out = _two_builds(BOTH_ARCHIVED, "build bare", "build image", "test image")
+
+    # assert: the archive is uploaded after the last build, the one the test saw
+    assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci",), 2: ("app-checked",)})
 
 
 #: A product task that takes the image and its archive on ports the catalogue does not declare

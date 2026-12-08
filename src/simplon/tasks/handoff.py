@@ -23,10 +23,11 @@ accident.
   it: GitHub refuses a second upload under one name in one run, and which one to take would be a guess.
 - An artifact with no `path:` that crosses: there is no file to hand over. An image lives in one job's docker
   daemon, and the next job's daemon has it only when the runner happens to be shared. Unless the consuming step
-  also takes an artifact WITH a path that the same producing step wrote beside it, on a port that verifies it
-  against the evidence (`artifactschema.VERIFIED_AGAINST_EVIDENCE`, rule 6's single source) (si#789): that one
-  crosses and carries it - `build image` writes the image's OCI archive in the same bake, and `release push-image`
-  reads the image's declaration and pushes the archive. On any other port the image is refused as before.
+  also takes an artifact WITH a path that the same producing step wrote beside it - the image's last producer in
+  its job, whose image the job leaves behind (si#1004) - on a port that verifies it against the evidence
+  (`artifactschema.VERIFIED_AGAINST_EVIDENCE`, rule 6's single source) (si#789): that one crosses and carries it -
+  `build image` writes the image's OCI archive in the same bake, and `release push-image` reads the image's
+  declaration and pushes the archive. On any other port the image is refused as before.
 - An artifact whose name cannot be written safely, or whose `path:` tar would store somewhere else.
 - A producer job that runs only under an `if:` its consumer does not share: a skipped job is not red.
 - Jobs that need each other: GitHub refuses the file, far from the cause.
@@ -81,19 +82,20 @@ def _verified(spec: "TaskCommand") -> set[str]:
             if (spec.task, port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
 
 
-def _carrier(spec: "TaskCommand", artifact: str, path: str) -> str:
+def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str) -> str:
     """The way out a pathless artifact has when `spec`'s task reads a port that verifies against the evidence
-    (si#997): the artifact on that port, written beside it by EVERY producer - the hand-off reads the producer
-    that runs first in its job, so one producer writing it alone is still refused (firn, si#893). "" for a task
-    with no such port, where running producer and consumer in one job is the only way out."""
+    (si#997): the artifact on that port, written beside it by `maker`, the LAST producer in `job` - its image is
+    the one the job leaves behind, so the one a test there saw last (si#1004: the hand-off had read the first,
+    refusing an archive the last build wrote and passing one an earlier build wrote). "" for a task with no such
+    port, where running producer and consumer in one job is the only way out."""
     ports = [port for port in artifactschema.PORTS.get(spec.task, ())
              if (spec.task, port.name) in artifactschema.VERIFIED_AGAINST_EVIDENCE]
     if not ports:
         return ""
     bound = " or ".join(f"`{port.name}:`" for port in ports)
     kinds = " or ".join(dict.fromkeys(f"`{port.accepts}`" for port in ports))
-    return (f"bind a {kinds} artifact with a `path:` as {bound} on every command that produces '{artifact}' and on "
-            f"'{path}', and it crosses as that archive; or ")
+    return (f"bind a {kinds} artifact with a `path:` as {bound} on '{maker}', the last command in job '{job}' that "
+            f"produces '{artifact}', and on '{path}', and it crosses as that archive; or ")
 
 
 #: What an artifact name that crosses may be made of. The name lands in a shell line and in upload-artifact's
@@ -112,6 +114,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
     """Every job's hand-off, or a ValueError naming the workflow, the job and the artifact."""
     first: dict[str, dict[str, tuple[int, str]]] = {}
     last: dict[str, dict[str, int]] = {}
+    final: dict[str, dict[str, tuple[int, str]]] = {}
     beside: dict[tuple[str, int, str], set[str]] = {}
     for run in runs:
         for at, leaves in enumerate(run.steps):
@@ -119,6 +122,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                 for artifact in _bound(spec.produces):
                     first.setdefault(artifact, {}).setdefault(run.job, (at, path))
                     last.setdefault(artifact, {})[run.job] = at
+                    final.setdefault(artifact, {})[run.job] = (at, path)
                     beside.setdefault((run.job, at, path), set()).add(artifact)
     matrix = {run.job: run.matrix for run in runs}
     condition = {run.job: run.condition for run in runs}
@@ -159,14 +163,15 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"runs once per matrix entry - one run uploads an artifact once, so produce it in a "
                             f"job without `strategy:`, or run '{path}' in '{source}'")
                     if declared is None or not declared.path:
-                        made_at, maker = first[artifact][source]
+                        # si#1004: the producer whose image the job leaves behind - the last one - not the first.
+                        made_at, maker = final[artifact][source]
                         carried = (beside.get((source, made_at, maker), set()) - {artifact}) & _verified(spec)
                         if any(artifacts.get(other) is not None and artifacts[other].path for other in carried):
                             continue
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and '{artifact}' declares "
-                            f"no `path:`, so there is no file to hand over - {_carrier(spec, artifact, path)}run its "
-                            f"producer and '{path}' in one job")
+                            f"no `path:`, so there is no file to hand over - "
+                            f"{_carrier(spec, artifact, path, source, maker)}run its producer and '{path}' in one job")
                     if not _SAFE_NAME.fullmatch(artifact):
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and an artifact can be "
