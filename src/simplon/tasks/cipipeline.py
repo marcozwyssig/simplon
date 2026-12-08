@@ -1284,6 +1284,39 @@ def _producers(leaves: Sequence[Leaf]) -> dict[str, list[str]]:
     return out
 
 
+#: si#1013: what a job says where a `stop_on_failure` aggregate binds some of its leaves.
+STOP_NOTE = ("si#1013: {members} each wait for the success of the member before them in a `stop_on_failure: "
+             "true` aggregate, so a red member skips the rest of its aggregate here as it does in a local run.")
+
+
+def _stopping(manifest: Manifest) -> list[set[str]]:
+    """The plan leaves, by command words, of every `stop_on_failure: true` aggregate under `ci build` or `ci test`
+    (si#1013). Locally a red leaf skips the rest of the OUTERMOST flagged aggregate it sits in
+    (`steps.abort_after`, netctl#1317), so two leaves sharing any flagged aggregate are bound: the later one does
+    not run after the earlier one went red. An aggregate elsewhere plans no derived job's leaves."""
+    return [{node.path.replace(".", " ") for node in manifest.plan_tree_for(name, group=group).leaves()}
+            for group in _ci_groups(manifest) for name, spec in manifest.commands[group].items()
+            if isinstance(spec, AggregateCommand) and spec.stop_on_failure]
+
+
+def _stops(leaves: Sequence[Leaf], stopping: Sequence[Set[str]]) -> dict[str, list[str]]:
+    """For each leaf of a job, the leaves before it that it waits for because a `stop_on_failure` aggregate holds
+    both (si#1013): in each such aggregate, the nearest member before it in job order. That member ran only on the
+    success of the one before it, so waiting for the nearest one waits for them all. An `after_all` leaf is in no
+    chain: it runs last and always, as a report must."""
+    out: dict[str, list[str]] = {}
+    ordered = [leaf.words for leaf in leaves if not leaf.spec.after_all]
+    for at, words in enumerate(ordered):
+        for members in stopping:
+            if words in members:
+                before = next((w for w in reversed(ordered[:at]) if w in members), None)
+                if before is not None:
+                    out.setdefault(words, [])
+                    if before not in out[words]:
+                        out[words].append(before)
+    return out
+
+
 def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, object], *,
                 product: str) -> workflowgen.Workflow:
     """The model as the `workflowgen.Workflow` the renderer writes (si#858).
@@ -1293,7 +1326,9 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     leaf runs `!cancelled()` and the success of each preparation step present, so one red leaf hides none of
     the others while a red preflight skips every leaf after it. A leaf that consumes what another leaf produces
     also waits for that producer's success (the producer carries an id for it): a consumer whose producer went
-    red is skipped rather than red on the missing file, so one cause shows as one red step. An `after_all` leaf
+    red is skipped rather than red on the missing file, so one cause shows as one red step. A member of a
+    `stop_on_failure: true` aggregate waits for the member before it the same way (si#1013, `_stops`), so CI skips
+    what the plan runner skips. An `after_all` leaf
     and the upload run `always()`, so the report still says what it found; the cleanup keeps `_disk_steps`'s
     `always()` and `continue-on-error`. `on:` is the model's triggers, written through `_TRIGGERS`.
 
@@ -1395,13 +1430,17 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     leaves = [leaf for leaf in selection.leaves if id(leaf.spec) in mine]
     ids = [_PREPARES[step.kernel_step] for step in job.step if step.kernel_step in _PREPARES]
     producers = _producers(leaves)
+    # si#1013: a member of a `stop_on_failure` aggregate waits for the member before it, as the plan runner skips it.
+    stops = _stops(leaves, _stopping(manifest))
     # si#861 decision 6, in a gated job only: the loader's `Deploy` is the command of an env-first group.
     deploys = {leaf.words for leaf in leaves if job.needs and isinstance(leaf.spec, Deploy) and not leaf.spec.after_all}
     leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.words in deploys),
-                                             *(maker for makers in producers.values() for maker in makers)])))
+                                             *(maker for makers in producers.values() for maker in makers),
+                                             *(member for members in stops.values() for member in members)])))
 
     def gate(line: str) -> str:
-        waits = [*ids, *(leaf_ids[maker] for maker in producers.get(line, ()))]
+        waits = list(dict.fromkeys([*ids, *(leaf_ids[maker] for maker in producers.get(line, ())),
+                                    *(leaf_ids[member] for member in stops.get(line, ()))]))
         return "${{ " + " && ".join(["!cancelled()", *(f"steps.{i}.outcome == 'success'" for i in waits)]) + " }}"
 
     by_spec = {id(leaf.spec): leaf for leaf in leaves}
@@ -1500,6 +1539,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         said += _left_out(selection, "")
     else:
         said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
+    if stops:
+        said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{words}`" for words in stops)), width=95)
     python = job.runner.python
     note = "\n\n".join(part for part in (workflowgen._note_of({"python": python} if python else {}, runner),
                                          *unplaced, gap, said) if part)
