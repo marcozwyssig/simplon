@@ -2108,10 +2108,12 @@ def _job_note(out: str, job: str) -> str:
     return " ".join(note)
 
 
-@pytest.mark.parametrize("pin", ["", '"3.14"'], ids=["unpinned", "pinned"])
+@pytest.mark.parametrize("pin", ["", '""', '"3.14"'], ids=["unpinned", "empty", "pinned"])
 def test_a_github_hosted_jobs_note_names_setup_python_only_where_a_step_runs_it(disk_manifest, pin):
-    # arrange: si#997 - the kind's note announced `actions/setup-python` above jobs that have no such step
+    # arrange: si#997 - the kind's note announced `actions/setup-python` above jobs that have no such step.
+    # `python: ""` renders no step either, so it reads as unpinned.
     python = f"\n            python: {pin}" if pin else ""
+    pinned = pin not in ("", '""')
     out = _render(disk_manifest, f"""
     workflows:
       ci:
@@ -2129,7 +2131,7 @@ def test_a_github_hosted_jobs_note_names_setup_python_only_where_a_step_runs_it(
 
     # assert: the note reads against the steps
     assert ("setup-python" in note) == bool(steps), note
-    assert ("puts Python 3.14 here" in note) if pin else ("runner's own python3" in note), note
+    assert ("puts Python 3.14 here" in note) if pinned else ("runner's own python3" in note), note
 
 
 def test_a_job_that_names_its_own_machine_gets_no_disk_steps(disk_manifest):
