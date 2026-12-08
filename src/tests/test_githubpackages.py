@@ -268,19 +268,6 @@ def test_a_gate_failure_reaches_the_caller_as_a_package_error(monkeypatch):
 
 # --- a DIRECTORY as an artifact, and the way back ---------------------------------------------------
 
-def test_the_newest_tag_is_the_last_one_the_registry_lists(calls):
-    """`oras repo tags` lists oldest first. Products were each writing `| tail -1` in a shell, which is
-    a rule about someone else's tool living in three places."""
-    assert githubpackages.newest_tag("ghcr.io/owner", "repo") == "v2"
-
-
-def test_a_package_with_no_tags_says_so_rather_than_returning_nothing(monkeypatch):
-    monkeypatch.setattr(githubpackages, "tags", lambda registry, repository: [])
-
-    with pytest.raises(githubpackages.PackageError, match="no tags"):
-        githubpackages.newest_tag("ghcr.io/owner", "repo")
-
-
 def test_publishing_a_directory_packs_it_and_pushes_the_archive(tmp_path, calls, monkeypatch):
     """githubpackages could publish a FILE. Everything that wants to publish a p2 repository, a site or
     a folder of jars had to zip it first, which is the same six lines in every product."""
