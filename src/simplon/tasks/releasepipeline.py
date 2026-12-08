@@ -24,7 +24,11 @@ THE PROMOTIONS (si#916, Marco 2026-12-08, option 1). A command of the release gr
 aggregate does not plan and no declared job runs, gets a job of its own named after it (`promotions`): `needs:` from
 the artefact edges, `permissions:` from the catalogue (`artifactschema.PERMISSIONS`), a rehearsal with `--dry-run`
 where the body takes it. Its `env: pass:` secrets are checked in the `release` job, before the tag is cut. One that
-declares `unattended: false` gets no job; the `release` job's note names it (`left_to_a_person`).
+declares `unattended: false` gets no job; the `release` job's note names it (`left_to_a_person`). Slice 2 (Marco,
+2026-12-08): a producer that consumes a promotion's output runs in the job of the promotion that consumes it, before
+its step (`placed`); the parameters a rehearsal and a real run bind differently are the kernel's (`BRANCHED`);
+`release:pypi` gets the upload step and the `pypi` environment (`UPLOADS`, `ENVIRONMENTS`); and `docs` waits for
+every job that writes a `published` artefact.
 
 THE WEBSITE, WHEN `website: { pages: release, by: <command> }` SAYS SO (si#862). Two more jobs, `docs` and `pages`,
 carry si#851's boundary: `docs` builds the site with the named command and uploads it as its LAST step, and `pages`
@@ -67,6 +71,32 @@ ARTIFACTS_JOB = "artifacts"
 
 #: si#916: the parameter a promotion job's rehearsal step sets, where the task's body takes it.
 DRY_RUN_PARAM = "dry_run"
+
+#: si#916 (Marco, 2026-12-08, decision 3): the parameters a promotion job binds per branch, a generalisation of
+#: `DRY_RUN_PARAM`: task -> parameter -> (the rehearsal's value, the real run's). Bound where the body takes the
+#: parameter and `with:` does not pin it; the step then runs twice, once under each switch. The catalogue's
+#: interface stays as it is: `source` and `online` have no default there because the two runs are two checks.
+BRANCHED: Mapping[str, Mapping[str, tuple[str, str]]] = {
+    "build:homebrew-formula": {"source": ("local", "pypi")},
+    "test:homebrew-formula": {"online": ("false", "true")},
+}
+
+#: si#916 (Marco, 2026-12-08, decision 1): a promotion whose upload is a kernel step after its body, on a real run
+#: only, and the GitHub environment its job runs in. PyPI's Trusted Publishing binds the publisher to the
+#: workflow file, the environment and an OIDC token, so the upload is the pypa action and the environment a
+#: kernel constant, never a manifest key.
+PYPI_UPLOAD = "pypi-upload"
+UPLOADS: Mapping[str, str] = {"release:pypi": PYPI_UPLOAD}
+PYPI_ENVIRONMENT = "pypi"
+ENVIRONMENTS: Mapping[str, str] = {"release:pypi": PYPI_ENVIRONMENT}
+#: The action the old hand-written `publish` job used, at the same ref.
+PYPI_PUBLISH_ACTION = "pypa/gh-action-pypi-publish@release/v1"
+#: The upload step's one parameter: the directory the consumed `wheel` artifact declares.
+PACKAGES_PARAM = "packages-dir"
+#: The port of `release:pypi` whose artifact's path the upload publishes.
+WHEEL_PORT = "wheel"
+#: si#916 (decision 6): the kind whose producers the `docs` job waits for.
+PUBLISHED_KIND = "published"
 
 #: si#862: the two jobs `website: { pages: release }` derives, and the deploy's environment and queue.
 DOCS_JOB = "docs"
@@ -130,6 +160,17 @@ DOCS_AFTER = ("It waits for `release` and for {jobs} (`website: after:`), so the
               "they have not published.")
 DOCS_ALONE = ("It waits for `release` alone (`website: after:` names none), so a job declared beside it that fails "
               "for its own reason does not skip the site.")
+#: si#916 (Marco, 2026-12-08, decision 6): the docs job's order where a job writes a `published` artefact.
+DOCS_PUBLISHED = ("It waits for `release` and for {jobs}, the jobs that write a `published` artefact (si#916){after}, "
+                  "so the site never documents a version they have not published, and a job that publishes "
+                  "nothing the site describes cannot skip it by failing.")
+
+PYPI_UPLOAD_NOTE = """si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
+PyPI's publisher is bound to this file's name and the `{environment}` environment, which is why neither moves.
+On a real run only; the body before it checked the version and wrote the record. `skip-existing` (si#537):
+"rerun the failed job, never a second tag" must reach the jobs after this one, and without it a rerun stops
+here on the file the first attempt uploaded; different bytes under an existing name are still refused by the
+formula's comparison with PyPI's sha256 before the tap."""
 
 PAGES_NOTE = """The deploy of what `docs` uploaded, in a job of its own (si#851). In one job with the
 upload, `deploy-pages` listed the run's artifacts one second after the upload, found no `github-pages`
@@ -170,6 +211,9 @@ PROMOTION_ON_ORIGIN_NOTE = """On a REAL run nothing is cut here: the tag must be
 fetched by the checkout, so a tag deleted from origin after a failed publish is not published from here - the
 rule of the `docs` job (si#491, final review, Important 2)."""
 PROMOTION_REHEARSED ="A rehearsal runs it with `--dry-run` and no secret."
+#: si#916 (decision 2): added to `PROMOTION_NOTE` where producers run in the job before the promotion.
+PROMOTION_PLACED = """{producers} run{s} here first, before the promotion: {they} consume{s2} what a promotion of this
+run published, so {it_they} cannot run in `artifacts`, which comes before every promotion."""
 PROMOTION_SKIPPED = "A rehearsal skips it: its task takes no `dry_run`."
 
 ON_ORIGIN_NOTE = """On a REAL run nothing is cut here: the tag must be the one the release job pushed,
@@ -442,9 +486,9 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, spec, job)
+    promoted = _promotion_jobs(manifest, data, entry, job, leaves, built, rollouts)
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *built, *_promotion_jobs(manifest, data, entry, job, leaves, built, rollouts),
-                                        *_website(manifest, data, entry, job),
+                                   job=(job, *built, *promoted, *_website(manifest, data, entry, job, promoted),
                                         *_rollout_dispatch(entry, job, rollouts)),
                                    permission=_permissions(workflow_scopes))
 
@@ -508,9 +552,12 @@ def _release_steps(manifest: Manifest, data: Mapping[str, object]) -> tuple[work
     if entry is not None and not entry.generated:
         return ()
     words, _ = found[0]
+    promoted = _promotions(manifest, found[0], entry)
     steps = [workflowgen.Step(command=words), *(step for job in (entry.jobs if entry is not None else ())
                                                 for step in job.steps),
-             *(workflowgen.Step(command=leaf.words) for leaf in _promotions(manifest, found[0], entry))]
+             *(workflowgen.Step(command=leaf.words) for leaf in promoted),
+             *(workflowgen.Step(command=producer.words)
+               for producers in _placed(manifest, found[0], entry, promoted).values() for producer in producers)]
     pages = site.pages(data)
     if pages is not None:
         steps.append(workflowgen.Step(command=pages.by))
@@ -758,28 +805,133 @@ def _job_key(leaf: cipipeline.Leaf) -> str:
     return leaf.words.rsplit(" ", 1)[-1]
 
 
+def placed(manifest: Manifest, data: Mapping[str, object]) -> dict[str, tuple[cipipeline.Leaf, ...]]:
+    """si#916 (Marco, 2026-12-08, decision 2): the producers each promotion job runs before its own step, by the
+    promotion's command words. {} where no release.yml is derived or no promotion needs one (`_placed`)."""
+    found = _derived_release(manifest, data)
+    if found is None:
+        return {}
+    return _placed(manifest, found[0], found[1], _promotions(manifest, *found))
+
+
+def _placed(manifest: Manifest, release: tuple[str, ReleaseCommand], entry: workflowgen.Workflow | None,
+            promoted: Sequence[cipipeline.Leaf]) -> dict[str, tuple[cipipeline.Leaf, ...]]:
+    """`placed` for a ReleaseCommand, its entry and its promotions, already found.
+
+    A producer is a `TaskCommand` of a build or test group of `ci:`, as for `producers_on_tag`, and here its
+    `ci: { skip: }` does not leave it out: what consumes a promotion's output cannot run in ci.yml, where no
+    promotion runs, so such a producer says `skip:` there by necessity. For each promotion, the producers of what
+    it consumes are followed back to what the release plan, a declared job or a promotion makes; of those, the
+    ones that consume a promotion's output - or what such a producer makes - run in the promotion's job, in
+    `cipipeline.order`, and only in the first promotion that needs them. The rest are `artifacts`' as before.
+    A placed producer must run unattended: `workflowgen.require_unattended` refuses one that has not ruled, and
+    one that declares `unattended: false` is refused here, a DIAGNOSIS - the promotion would consume what nothing
+    in the run makes."""
+    words, spec = release
+    where = f"workflow '{workflowgen.RELEASE_KEY}'"
+    made = [pair for pair in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)]
+    made += [pair for job in (entry.jobs if entry is not None else ()) for step in job.steps
+             for pair in workflowgen._leaves(manifest, step, f"{where}, job '{job.name}'")]
+    own = {artifact for _, made_by in made for names in made_by.produces.values() for artifact in names}
+    out = {artifact for leaf in promoted for names in leaf.spec.produces.values() for artifact in names}
+    producers = [cipipeline.Leaf(cipipeline._words(group, name), member)
+                 for group, members in manifest.commands.items()
+                 if group.split(".", 1)[0] in cipipeline.CI_PHASES and manifest.area_of(group) == "ci"
+                 for name, member in members.items() if isinstance(member, TaskCommand)]
+
+    def consumed(leaf: cipipeline.Leaf) -> set[str]:
+        return {artifact for names in leaf.spec.consumes.values() for artifact in names}
+
+    def produced(leaf: cipipeline.Leaf) -> set[str]:
+        return {artifact for names in leaf.spec.produces.values() for artifact in names}
+
+    taken: set[str] = set()
+    placed: dict[str, tuple[cipipeline.Leaf, ...]] = {}
+    for leaf in promoted:
+        wanted = consumed(leaf) - own - out
+        needed: list[cipipeline.Leaf] = []
+        while True:
+            more = [p for p in producers if p not in needed and produced(p) & wanted]
+            if not more:
+                break
+            needed += more
+            wanted |= {artifact for p in more for artifact in consumed(p)} - own - out
+        downstream: list[cipipeline.Leaf] = []
+        while True:
+            reach = out | {artifact for p in downstream for artifact in produced(p)}
+            more = [p for p in needed if p not in downstream and consumed(p) & reach]
+            if not more:
+                break
+            downstream += more
+        mine = [p for p in downstream if p.words not in taken]
+        for producer in mine:
+            at = f"release job '{_job_key(leaf)}'"
+            workflowgen.require_unattended(producer.spec, producer.words, at)
+            if producer.spec.unattended is False:
+                raise ValueError(
+                    f"{at}: '{producer.words}' makes what '{leaf.words}' consumes from a promotion's output, so it "
+                    f"runs in that job before it (si#916), and it declares `unattended: false` - the promotion would "
+                    f"consume what nothing in the run makes. Declare `unattended: true`, or stop consuming its output")
+        taken |= {p.words for p in mine}
+        if mine:
+            placed[leaf.words] = cipipeline.order(mine)
+    return placed
+
+
+def _branch_params(spec: TaskCommand, takes: set[str]
+                   ) -> tuple[tuple[workflowschema.StepParam, ...], tuple[workflowschema.StepParam, ...]]:
+    """si#916 (decision 3): the parameters a rehearsal and a real run bind for one leaf: `dry_run` on the rehearsal
+    alone, and each `BRANCHED` parameter of its task, where the body takes it and `with:` does not pin it."""
+    rehearsal: list[workflowschema.StepParam] = []
+    real: list[workflowschema.StepParam] = []
+    if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in spec.with_:
+        rehearsal.append(workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))
+    for name, (dry, wet) in BRANCHED.get(spec.task, {}).items():
+        if name in takes and name not in spec.with_:
+            rehearsal.append(workflowschema.StepParam(param_name=name, param_value=dry))
+            real.append(workflowschema.StepParam(param_name=name, param_value=wet))
+    return tuple(rehearsal), tuple(real)
+
+
+def _branched(step: workflowschema.Step, spec: TaskCommand, where: str, words: str) -> list[workflowschema.Step]:
+    """One leaf of a promotion job as its steps: the step as it is where nothing is bound per branch; else a
+    rehearsal under `inputs.dry_run` with no token and no secret, and the real run under its negation."""
+    takes = {p.name for p in signatures.bindable(task.body_of(spec, where=f"{where}, '{words}'"))}
+    rehearsal, real = _branch_params(spec, takes)
+    if not rehearsal:
+        return [step]
+    return [replace(step, condition=_DRY_RUN, env=(), params=(*step.params, *rehearsal)),
+            replace(step, condition=_NOT_DRY_RUN, params=(*step.params, *real))]
+
+
 def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
                     release: workflowschema.Job, planned: Sequence[tuple[str, TaskCommand]],
                     built: Sequence[workflowschema.Job], rollouts: Sequence[str] = ()
                     ) -> tuple[workflowschema.Job, ...]:
-    """si#916: one job per `promotions` leaf, named after its command, on the release job's machine and time limit.
+    """si#916: one job per `promotions` leaf, named after its command, on the release job's machine and time limit,
+    in `cipipeline.order`, so a promotion comes after the one whose output it consumes.
 
-    It `needs:` the jobs that produce what the leaf consumes - `release` for what its plan (`planned`) makes,
-    `artifacts` (`built`) for the producers on the tag, an earlier promotion job, a declared job by name - and
-    `release` where none of those is a derived job, because a promotion comes after the tag. Its `permissions:`
-    are `contents: read` and the scopes the catalogue gives its task (`artifactschema.PERMISSIONS`). Its steps:
-    the launcher provisioned with no token, the tag cut on a rehearsal and required on origin on a real run,
-    then the leaf, as `_leaf_step` makes it, skipped on a rehearsal - preceded, where the body takes `dry_run`
-    and `with:` does not pin it, by the same leaf with `--dry-run`, no token and no secret, run on a rehearsal
-    only. The secrets check of its `env: pass:` (si#836) is the `release` job's, before the cut (`derive`).
+    It `needs:` the jobs that produce what its steps consume and the job does not make itself - `release` for what
+    its plan (`planned`) makes, `artifacts` (`built`) for the producers on the tag, another promotion job, a
+    declared job by name - and `release` where none of those is a derived job, because a promotion comes after the
+    tag. Its `permissions:` are `contents: read` and the scopes the catalogue gives its tasks
+    (`artifactschema.PERMISSIONS`); its `environment:` is `ENVIRONMENTS`' for its task. Its steps: the launcher
+    provisioned with no token, the tag cut on a rehearsal and required on origin on a real run, the producers
+    `placed` puts here, then the leaf, as `_leaf_step` makes it, skipped on a rehearsal - each with a rehearsal
+    step before it where `_branch_params` binds anything (`--dry-run` and no token or secret for the leaf) - and
+    last the task's `UPLOADS` step, on a real run. The secrets check of its `env: pass:` (si#836) is the `release`
+    job's, before the cut (`derive`).
 
     The refusals are DIAGNOSES: a job of that name already declared, or derived by the kernel itself (si#986:
-    `release`, `artifacts`, the website's, `rollout` beside a rollout), where GitHub would keep one of the two. The
-    way out is said for each: the declared job is the product's to rename; a derived one's name is not. A leaf that has not ruled on `unattended:` is refused by `workflowgen.require_unattended`."""
+    `release`, `artifacts`, the website's, `rollout` beside a rollout), where GitHub would keep one of the two; and
+    an upload whose `wheel` port binds no artifact with a path. The way out is said for each: the declared job is
+    the product's to rename; a derived one's name is not. A leaf that has not ruled on `unattended:` is refused by
+    `workflowgen.require_unattended`."""
     found = release_commands(manifest)
-    leaves = _promotions(manifest, found[0], entry)
+    leaves = cipipeline.order(_promotions(manifest, found[0], entry))
     if not leaves:
         return ()
+    inside = _placed(manifest, found[0], entry, leaves)
     declared = {written.name: written for written in (entry.jobs if entry is not None else ())}
     fixed = {workflowgen.RELEASE_JOB: "cuts the release",
              **{derived.key: "runs the release's producers on the tag" for derived in built},
@@ -799,6 +951,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
             for _, spec in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}', job '{name}'"):
                 for artifact in (a for names in spec.produces.values() for a in names):
                     made_declared.setdefault(artifact, []).append(name)
+    artifacts = artifactsection.declared(data)
     jobs: list[workflowschema.Job] = []
     for leaf in leaves:
         key = _job_key(leaf)
@@ -815,43 +968,69 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                 f"the declared job, or run '{leaf.words}' in it")
         workflowgen.require_unattended(leaf.spec, leaf.words, where)
         taken.add(key)
-        real = _leaf_step(leaf.spec, leaf.words, where)
-        _refuse_unbound_on_tag(leaf, real, where)
-        takes = {p.name for p in signatures.bindable(task.body_of(leaf.spec, where=f"{where}, '{leaf.words}'"))}
         steps = [workflowschema.Step(kernel_step=PROVISION),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
-        if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in leaf.spec.with_:
-            steps.append(replace(real, condition=_DRY_RUN, env=(), params=(
-                *real.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))))
-        steps.append(real)
-        consumed = [artifact for names in leaf.spec.consumes.values() for artifact in names]
+        runs = [*inside.get(leaf.words, ()), leaf]
+        for each in runs:
+            step = _leaf_step(each.spec, each.words, where)
+            rehearsal, real = _branch_params(each.spec, {p.name for p in signatures.bindable(
+                task.body_of(each.spec, where=f"{where}, '{each.words}'"))})
+            _refuse_unbound_on_tag(each, replace(step, params=(*step.params, *real, *rehearsal)), where)
+            steps += _branched(step, each.spec, where, each.words)
+        upload = UPLOADS.get(leaf.spec.task)
+        if upload:
+            steps.append(workflowschema.Step(kernel_step=upload, condition=_NOT_DRY_RUN, params=(
+                workflowschema.StepParam(param_name=PACKAGES_PARAM, param_value=_wheel_path(leaf, artifacts)),)))
+        mine = {artifact for each in runs for names in each.spec.produces.values() for artifact in names}
+        consumed = [artifact for each in runs for names in each.spec.consumes.values() for artifact in names
+                    if artifact not in mine]
         needs = list({job.key: job for artifact in consumed for job in made.get(artifact, ())}.values())
         if not needs:
             needs = [release]
+        environment = ENVIRONMENTS.get(leaf.spec.task)
         job = workflowschema.Job(
             key=key, runner=release.runner, needs=tuple(needs),
             needs_declared=tuple(dict.fromkeys(name for artifact in consumed
                                                for name in made_declared.get(artifact, ()))),
             step=tuple(steps), timeout_minutes=release.timeout_minutes,
-            permission=_permissions({"contents": "read", **artifactschema.PERMISSIONS.get(leaf.spec.task, {})}),
+            permission=_permissions(_raised({"contents": "read"},
+                                            *(artifactschema.PERMISSIONS.get(each.spec.task, {}) for each in runs))),
+            environment=(workflowschema.DeployEnvironment(environment_name=environment)
+                         if environment else None),
             env=(_VERSION_ENV,))
         jobs.append(job)
-        for names in leaf.spec.produces.values():
-            for artifact in names:
-                made.setdefault(artifact, []).append(job)
+        for artifact in mine:
+            made.setdefault(artifact, []).append(job)
     return tuple(jobs)
+
+
+def _wheel_path(leaf: cipipeline.Leaf, artifacts: Mapping[str, artifactsection.Declared]) -> str:
+    """The path of the directory `leaf`'s `wheel` port consumes, which the upload step publishes."""
+    names = leaf.spec.consumes.get(WHEEL_PORT, ())
+    path = artifacts[names[0]].path if names and names[0] in artifacts else ""
+    if not path:
+        raise ValueError(
+            f"release job '{_job_key(leaf)}': '{leaf.words}' is uploaded by the kernel's step after it, from the "
+            f"directory its `{WHEEL_PORT}` port consumes, and it binds {f'{names[0]!r}, which has no `path:`' if names else 'none'} "
+            f"- bind `consumes: {{ {WHEEL_PORT}: <a directory artifact with a path> }}`")
+    return path
 
 
 def _promotion_note(job: workflowschema.Job, release: str) -> str:
     """The promotion job's note: the command it runs, what it waits for and what a rehearsal does."""
-    words = next(step.command_words for step in job.step if step.command is not None)
+    commands = list(dict.fromkeys(step.command_words for step in job.step if step.command is not None))
+    words, before = commands[-1], commands[:-1]
     waits = " and ".join(f"`{name}`" for name in (*(need.key for need in job.needs), *job.needs_declared))
-    rehearsal = (PROMOTION_REHEARSED if any(step.command is not None and step.condition == _DRY_RUN
+    rehearsal = (PROMOTION_REHEARSED if any(step.command_words == words and step.condition == _DRY_RUN
                                             for step in job.step) else PROMOTION_SKIPPED)
-    return "\n".join(textwrap.wrap(PROMOTION_NOTE.format(words=words, release=release, waits=waits,
-                                                         rehearsal=rehearsal).replace("\n", " "),
-                                   104, break_on_hyphens=False))
+    text = PROMOTION_NOTE.format(words=words, release=release, waits=waits, rehearsal=rehearsal)
+    if before:
+        many = len(before) > 1
+        text += " " + PROMOTION_PLACED.format(producers=" and ".join(f"`{w}`" for w in before),
+                                              s="" if many else "s", they="they" if many else "it",
+                                              s2="" if many else "s", it_they="they" if many else "it")
+    return "\n".join(textwrap.wrap(text.replace("\n", " "), 104, break_on_hyphens=False))
 
 
 def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
@@ -867,13 +1046,14 @@ def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
 
 
 def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
-             release: workflowschema.Job) -> tuple[workflowschema.Job, ...]:
+             release: workflowschema.Job, promoted: Sequence[workflowschema.Job] = ()
+             ) -> tuple[workflowschema.Job, ...]:
     """si#862: the `docs` and `pages` jobs `website: { pages: release, by: }` switches on, or none.
 
-    `docs` runs on the release job's machine and needs `release` and the jobs `website: after:` names, in its order
-    (Marco, 2026-11-26): a product says which declared job the site must not get ahead of (simplon: `publish`, so
-    it never documents a version nobody can install), and a job it does not name cannot skip the site by failing
-    for its own reason (si#638's missing tap secret). The declared jobs are the entry's, not the model's, so they
+    `docs` runs on the release job's machine and needs `release`, every promotion job (`promoted`) that writes a
+    `published` artefact (si#916, Marco 2026-12-08, decision 6: simplon's `pypi`, so the site never documents a
+    version nobody can install), and the jobs `website: after:` names, in its order (Marco, 2026-11-26). A job
+    neither names cannot skip the site by failing for its own reason (si#638's missing tap secret). The declared jobs are the entry's, not the model's, so they
     are named by key in `needs_declared`. `pages` runs on GitHub-hosted Ubuntu whatever the
     release's machine (plan decision 2): it takes no checkout and starts no container, so it needs none of a
     self-hosted kind's steps and gets no reap step beside its `pages: write`.
@@ -913,8 +1093,13 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
                 f"'{site.SECTION}: after:' names '{after}', which is no job declared beside the release - declared: "
                 f"{', '.join(declared) or '(none)'}; name a job under `{workflowgen.SECTION}: "
                 f"{workflowgen.RELEASE_KEY}: jobs:`, or take it out of `after:`")
+    kinds = artifactsection.declared(data)
+    publishing = {_job_key(leaf) for leaf in promotions(manifest, data)
+                  if any(kinds[a].kind == PUBLISHED_KIND for names in leaf.spec.produces.values() for a in names
+                         if a in kinds)}
     docs = workflowschema.Job(
-        key=DOCS_JOB, runner=release.runner, needs=(release,), needs_declared=pages.after,
+        key=DOCS_JOB, runner=release.runner, needs=(release, *(job for job in promoted if job.key in publishing)),
+        needs_declared=pages.after,
         # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
         timeout_minutes=release.timeout_minutes,
         permission=_permissions({"contents": "read"}), env=(_VERSION_ENV,),
@@ -1083,6 +1268,13 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "run": tail}))
         elif step.kernel_step == REPORT:
             steps.extend(archive)
+        elif step.kernel_step == PYPI_UPLOAD:
+            path = next(p.param_value for p in step.params if p.param_name == PACKAGES_PARAM)
+            steps.append(workflowgen.Step(verbatim={"name": "Upload to PyPI by Trusted Publishing",
+                                                    "if": step.condition, "uses": PYPI_PUBLISH_ACTION,
+                                                    "with": {PACKAGES_PARAM: path, "skip-existing": True}},
+                                          note=PYPI_UPLOAD_NOTE.format(environment=job.environment.environment_name
+                                                                       if job.environment else PYPI_ENVIRONMENT)))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         else:
@@ -1143,8 +1335,13 @@ def _dispatch_step(workflow: str) -> workflowgen.Step:
 def _docs_note(job: workflowschema.Job) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
     by = next((step.command_words for step in job.step if step.command is not None), "")
-    jobs = ", ".join(f"`{name}`" for name in job.needs_declared)
-    waits = DOCS_AFTER.format(jobs=jobs) if jobs else DOCS_ALONE
+    published = [need.key for need in job.needs[1:]]
+    jobs = ", ".join(f"`{name}`" for name in (*published, *job.needs_declared))
+    if published:
+        waits = DOCS_PUBLISHED.format(jobs=jobs, after=", and those `website: after:` names" if job.needs_declared
+                                      else "")
+    else:
+        waits = DOCS_AFTER.format(jobs=jobs) if jobs else DOCS_ALONE
     return "\n".join(textwrap.wrap(DOCS_NOTE.format(by=by, waits=waits).replace("\n", " "), 104,
                                    break_on_hyphens=False))
 

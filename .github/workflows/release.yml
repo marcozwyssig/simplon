@@ -9,12 +9,12 @@
 # green `ci.yml` run on `main`, then the notes, then the tag - so a commit without green main CI
 # gets no tag. The derived `artifacts` job then builds on the tag what the release consumes
 # (si#789): the wheel, the image and the image's test, whose arm64 half runs only here, after the
-# tag is pushed. What follows publishes: the wheel to PyPI, then the site and the image, each of which
-# describes the version PyPI now serves. The release job, `artifacts`, `docs` and `pages` are
-# derived; `publish`, `homebrew-tap` and `image` are added by this entry. `publish` and `image`
-# take what `artifacts` built - the wheel, the image's OCI archive and its test record - by the
-# hand-off, so nothing is built twice and what goes out is what was tested; `homebrew-tap` takes
-# the formula `publish` wrote. A missing artifact is a red job that names it, never a second build.
+# tag is pushed. What follows publishes, each in a job the kernel derives (si#916): the wheel to
+# PyPI (`pypi`), then the site and the image, each of which describes the version PyPI now serves,
+# the pin pull request after the image, and the Homebrew formula, rendered and tested against
+# PyPI and committed to the tap. Each takes what `artifacts` built by the hand-off, so nothing is
+# built twice and what goes out is what was tested. A missing artifact is a red job that names it,
+# never a second build.
 #
 # A run that goes red after the tag is FINISHED, not repeated: the tag stays, and if the tag
 # run's own tests go red nothing is published. Rerun the failed job, or cut the next patch version
@@ -482,20 +482,23 @@ jobs:
           retention-days: 30
           overwrite: true
 
-  # The wheel `artifacts` built from the tagged commit (si#789: handed over as `dist`, not built
-  # again), published to PyPI by Trusted Publishing - an OIDC token, no API token in the repository. PyPI's publisher is bound to this file's name and the
-  # `pypi` environment, which is why neither moves.
-  # D12: an exception because promotion is not derived yet (#916); #864 makes it a counted `exception:`.
-  publish:
+  # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
+  # release group that `release all` does not plan. It waits for `artifacts`, so its checkout is one no
+  # build ran in, what it publishes is handed over, and a rerun publishes the same bytes. Its token scopes
+  # are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it with `--dry-run` and no
+  # secret. A real run requires the tag on origin at this commit. A red publish is rerun with "Re-run failed
+  # jobs", which reruns this job alone on what was handed over; a whole rerun would rebuild what it
+  # publishes.
+  pypi:
     runs-on: ubuntu-latest
-    needs:
-      - release
-      - artifacts
-    env:
-      RELEASE_VERSION: ${{ inputs.version }}
+    needs: artifacts
     environment: pypi
     permissions:
+      contents: read
       id-token: write
+    timeout-minutes: 120
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -625,9 +628,6 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
@@ -643,10 +643,14 @@ jobs:
           name: dist
           path: ${{ runner.temp }}
       - run: tar -xf "${{ runner.temp }}/simplon-handoff-dist.tar"
-      # si#491 decision 5, on a REHEARSAL only: the release job's own cut, copied verbatim (a test
-      # holds it equal). A dry run pushes no tag, so the cut puts this checkout where a real run stands:
-      # on the version `artifacts` built (si#789: this job builds nothing, so it is no longer about a
-      # `.devN` wheel, only about rehearsing at the real version).
+      # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
+      # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
+      # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
+      # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      - name: Provision the launcher before any step holds a token
+        run: ./simplon.sh help
+      # si#916, on a REHEARSAL only: the release job's own cut. A dry run pushes no tag, and the
+      # rehearsal below stands where a real run stands: on the version it would publish.
       - name: Cut the tag in this checkout
         if: ${{ inputs.dry_run }}
         run: |
@@ -657,10 +661,9 @@ jobs:
           fi
           git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
           git tag "$RELEASE_VERSION"
-      # On a REAL run nothing is cut here: the tag must be the one the release job pushed, fetched by
-      # the checkout. A tag deleted from origin after a failed publish, then "Re-run failed jobs",
-      # would otherwise be re-created locally and publish a version origin does not carry - the
-      # final review of si#491 (Important 2).
+      # On a REAL run nothing is cut here: the tag must be the one the release job pushed,
+      # fetched by the checkout, so a tag deleted from origin after a failed publish is not published from here - the
+      # rule of the `docs` job (si#491, final review, Important 2).
       - name: The tag is on origin at this commit
         if: ${{ !inputs.dry_run }}
         run: |
@@ -669,295 +672,59 @@ jobs:
             echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
             exit 1
           fi
-      # si#3. The version is derived from git by setuptools-scm, so comparing the tag with it would
-      # be a tautology. What is not tautological is whether the derivation saw the inputs it needs:
-      # a shallow clone, an unclean tree (a `+local` segment) or a tag that is not where the build
-      # stands all show in ONE place - the filename of the wheel actually built - so that is what
-      # is read. It cannot catch a mistyped version: one number cannot falsify itself.
-      - name: The wheel that was built must be the tag
-        run: |
-          version="${RELEASE_VERSION#v}"
-          built="$(ls dist/simplon-*.whl | sed -E 's|.*/simplon-([^-]+)-.*|\1|')"
-          test "$built" = "$version" || {
-            echo "tag ${RELEASE_VERSION} was built as ${built}, not ${version}."
-            echo "The version is derived from git by setuptools-scm, so a mismatch means the derivation"
-            echo "saw something other than a clean checkout standing exactly on the tag: a shallow"
-            echo "clone (fetch-depth), an unclean working tree (a '+local' segment), or a tag that does"
-            echo "not point at this commit."
-            exit 1
-          }
-      # `skip-existing` (si#537): "rerun the failed job, never a second tag" must reach the formula
-      # steps below, and without it a rerun stops here on the file the first attempt uploaded. A
-      # rerun rebuilds byte-identical bytes only with the same build toolchain (`build wheel` sets
-      # SOURCE_DATE_EPOCH to HEAD's commit time, but pyproject.toml's build requirements are
-      # unpinned and the wheel's WHEEL file names the setuptools version). With it, this step passes
-      # the upload it already made; without it, different bytes under an existing name are still
-      # refused: `build homebrew-formula --source pypi` refuses unless PyPI's sha256 equals the
-      # local wheel's, before the tap. The way out by hand is in how/releasing.md.
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        if: ${{ !inputs.dry_run }}
+      - if: ${{ inputs.dry_run }}
+        run: exec ./simplon.sh release pypi --tag "$RELEASE_VERSION" --dry-run
+      - if: ${{ !inputs.dry_run }}
+        run: exec ./simplon.sh release pypi --tag "$RELEASE_VERSION"
+      # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - run: tar -cf "${{ runner.temp }}/simplon-handoff-pypi-published.tar" build/release/pypi.json
+      - uses: actions/upload-artifact@v4
         with:
+          name: pypi-published
+          path: ${{ runner.temp }}/simplon-handoff-pypi-published.tar
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+      # si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
+      # PyPI's publisher is bound to this file's name and the `pypi` environment, which is why neither moves.
+      # On a real run only; the body before it checked the version and wrote the record. `skip-existing` (si#537):
+      # "rerun the failed job, never a second tag" must reach the jobs after this one, and without it a rerun stops
+      # here on the file the first attempt uploaded; different bytes under an existing name are still refused by the
+      # formula's comparison with PyPI's sha256 before the tap.
+      - name: Upload to PyPI by Trusted Publishing
+        if: ${{ !inputs.dry_run }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
           skip-existing: true
-      - if: ${{ inputs.dry_run }}
-        run: exec ./simplon.sh build homebrew-formula --source local
-      - if: ${{ !inputs.dry_run }}
-        run: exec ./simplon.sh build homebrew-formula --source pypi
-      # si#344 C.4: 'simplon-formula' is produced in one job of this workflow and consumed in another, and every
-      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
-      #
-      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
-      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
-      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
-      #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - run: tar -cf "${{ runner.temp }}/simplon-handoff-simplon-formula.tar" build/homebrew/simplon.rb
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simplon-formula
-          path: ${{ runner.temp }}/simplon-handoff-simplon-formula.tar
-          if-no-files-found: error
-          retention-days: 30
-          overwrite: true
-      - if: ${{ inputs.dry_run }}
-        run: exec ./simplon.sh test homebrew-formula --online false
-      - if: ${{ !inputs.dry_run }}
-        run: exec ./simplon.sh test homebrew-formula --online true
-      # si#344 C.4: 'simplon-formula-checked' is produced in one job of this workflow and consumed in another, and every
-      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
-      #
-      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
-      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
-      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
-      #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - run: tar -cf "${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar" build/test/homebrew-formula.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simplon-formula-checked
-          path: ${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar
-          if-no-files-found: error
-          retention-days: 30
-          overwrite: true
 
-  # The tap commit, in a job of its own after `publish` (si#638). It needs the formula and its
-  # test result, which `publish` renders and checks after the PyPI upload and the kernel hands over
-  # (si#344 C.4), and the App token it mints from two secrets. Nothing else in this run needs the tap:
-  # while it sat in `publish`, a missing App secret (si#574) turned `publish` red after PyPI and
-  # skipped `docs` and `image` with it (run 42514180931, v0.43.0). Here it fails red and alone. No tag
-  # steps: the commit reads the handed-over formula and PyPI, not the checkout's version. A dry run
-  # still rehearses the hand-off and skips the commit. The run's own token only reads: the tap is
-  # written with the App's, and `contents: write` is the release job's own block (si#719), not this one's.
-  # D12: an exception because promotion is not derived yet (#916); #864 makes it a counted `exception:`.
-  homebrew-tap:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    needs: publish
-    steps:
-      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
-      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
-      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
-      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
-      #
-      # It removes a container only when BOTH hold: it carries `simplon.run=simplon`, the label the kernel puts on
-      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
-      # runner runs one job at a time and this step runs before this job has started anything, so such a
-      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
-      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
-      #
-      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
-      # look - no docker client yet, or a daemon `docker ps` cannot reach - which is a warning, because the job's
-      # own first docker step meets the same daemon and says why. An orphan that is still there after
-      # `rm --force` fails the step: it would be writing into this job's checkout.
-      - name: Remove the containers a cancelled job left running
-        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:?}"
-          if command -v docker >/dev/null 2>&1; then
-            d=docker
-          elif [ -x "$ws/build/tools/bin/docker" ]; then
-            d="$ws/build/tools/bin/docker"
-          else
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH and none at $ws/build/tools/bin/docker"
-            exit 0
-          fi
-          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
-          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
-            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
-            rm -f "$err"
-            exit 0
-          fi
-          rm -f "$err"
-          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
-          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
-          removed=0
-          left=0
-          for id in $ids; do
-            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
-              gone "$id" && continue
-              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
-              left=$((left + 1))
-              continue
-            fi
-            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
-            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
-            "$d" rm --force "$id" >/dev/null 2>&1 || true
-            waited=0
-            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
-            if gone "$id"; then
-              echo "  removed"
-              removed=$((removed + 1))
-            else
-              echo "::error::orphan $id is still there 10 s after docker rm --force"
-              left=$((left + 1))
-            fi
-          done
-          echo "$removed orphaned container(s) removed"
-          if [ "$left" -ne 0 ]; then
-            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
-            exit 1
-          fi
-      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
-      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
-      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
-      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
-      # runs, and the product writes nothing.
-      #
-      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
-      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
-      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
-      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
-      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
-      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
-      - name: Reclaim the workspace from files another user left
-        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
-        timeout-minutes: 5
-        shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:?}"
-          me="$(id -u):$(id -g)"
-          uid="$(id -u)"
-          if [ ! -e "$ws" ]; then
-            echo "nothing to reclaim: $ws does not exist yet"
-            exit 0
-          fi
-          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
-          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
-          # A `find` that fails before it names anything is not an empty answer.
-          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
-            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
-            rm -f "$err"
-            exit 1
-          fi
-          if [ -z "$first" ]; then
-            rm -f "$err"
-            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
-            exit 0
-          fi
-          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
-          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
-            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
-            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
-            rm -f "$err"
-            exit 1
-          fi
-          rm -f "$err"
-          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
-            echo "reclaimed: every path in $ws now belongs to $me"
-            exit 0
-          fi
-          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
-          exit 1
-      # The full history, and it is a precondition rather than an optimisation.
-      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
-      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
-      # by the generator rather than declared per job, so a workflow written later inherits the
-      # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          # si#622: the job's token is not left in .git/config for every step, build and tests
-          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      # si#344 C.4: 'simplon-formula' is produced in one job of this workflow and consumed in another, and every
-      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
-      #
-      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
-      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
-      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
-      #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
-        with:
-          name: simplon-formula
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-simplon-formula.tar"
-      # si#344 C.4: 'simplon-formula-checked' is produced in one job of this workflow and consumed in another, and every
-      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
-      #
-      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
-      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
-      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
-      #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
-        with:
-          name: simplon-formula-checked
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar"
-      # v3.2.0: si#534 - 'release homebrew-tap' declares `token: app`, so this step mints a GitHub App
-      # token for marcozwyssig/homebrew-tap and nothing else, with contents: write, from the secrets HOMEBREW_TAP_CLIENT_ID
-      # and HOMEBREW_TAP_APP_KEY. The leaf below reads it as $GH_APP_TOKEN from its own `env:`; no `run:` line
-      # carries the token or a secret.
-      # This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
-      # neither secret.
-      - id: app-token-0
-        if: ${{ !inputs.dry_run }}
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
-        with:
-          client-id: ${{ secrets.HOMEBREW_TAP_CLIENT_ID }}
-          private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
-          owner: marcozwyssig
-          repositories: homebrew-tap
-          permission-contents: write
-      - if: ${{ !inputs.dry_run }}
-        env:
-          GH_APP_TOKEN: ${{ steps.app-token-0.outputs.token }}
-        run: exec ./simplon.sh release homebrew-tap
-
-  # The kernel image goes out with every release (Marco, 2026-10-10), for amd64 and arm64, with the
-  # run's own GITHUB_TOKEN. PUBLISH FIRST, PIN AFTERWARDS: the pin moves in a pull request a person
-  # merges, and CI is dispatched on it because nothing a GITHUB_TOKEN pushes starts a workflow
-  # (si#365). After `publish`, so the image carries the version PyPI serves. Since si#789 it builds
-  # nothing and needs no emulator: `release push-image` pushes the OCI archive `artifacts` built and
-  # tested, handed over with its test record. A rehearsal checks the archive offline and pushes nothing.
-  # D12: an exception because promotion is not derived yet (#916); #864 makes it a counted `exception:`.
-  image:
+  # si#916: `release push-image` promotes what this run built, in a job of its own: a publishing command of
+  # the release group that `release all` does not plan. It waits for `artifacts` and `pypi`, so its checkout
+  # is one no build ran in, what it publishes is handed over, and a rerun publishes the same bytes. Its
+  # token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it with
+  # `--dry-run` and no secret. A real run requires the tag on origin at this commit. A red publish is rerun
+  # with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun would
+  # rebuild what it publishes.
+  push-image:
     runs-on: ubuntu-latest
     needs:
-      - publish
       - artifacts
+      - pypi
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 120
     env:
       RELEASE_VERSION: ${{ inputs.version }}
-    permissions:
-      contents: write
-      packages: write
-      pull-requests: write
-      actions: write
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1087,9 +854,6 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
@@ -1120,10 +884,29 @@ jobs:
           name: kernel-checked
           path: ${{ runner.temp }}
       - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-checked.tar"
-      # si#491 decision 5, on a REHEARSAL only: the release job's own cut, copied verbatim (a test
-      # holds it equal). A dry run pushes no tag, so the cut puts this checkout where a real run stands:
-      # on the version `artifacts` built (si#789: this job builds nothing, so it is no longer about a
-      # `.devN` wheel, only about rehearsing at the real version).
+      # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-published
+          path: ${{ runner.temp }}
+      - run: tar -xf "${{ runner.temp }}/simplon-handoff-pypi-published.tar"
+      # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
+      # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
+      # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
+      # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      - name: Provision the launcher before any step holds a token
+        run: ./simplon.sh help
+      # si#916, on a REHEARSAL only: the release job's own cut. A dry run pushes no tag, and the
+      # rehearsal below stands where a real run stands: on the version it would publish.
       - name: Cut the tag in this checkout
         if: ${{ inputs.dry_run }}
         run: |
@@ -1134,10 +917,9 @@ jobs:
           fi
           git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
           git tag "$RELEASE_VERSION"
-      # On a REAL run nothing is cut here: the tag must be the one the release job pushed, fetched by
-      # the checkout. A tag deleted from origin after a failed publish, then "Re-run failed jobs",
-      # would otherwise be re-created locally and publish a version origin does not carry - the
-      # final review of si#491 (Important 2).
+      # On a REAL run nothing is cut here: the tag must be the one the release job pushed,
+      # fetched by the checkout, so a tag deleted from origin after a failed publish is not published from here - the
+      # rule of the `docs` job (si#491, final review, Important 2).
       - name: The tag is on origin at this commit
         if: ${{ !inputs.dry_run }}
         run: |
@@ -1146,75 +928,475 @@ jobs:
             echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
             exit 1
           fi
-      # The rehearsal of the push - the archive, its record and the evidence checked, nothing pushed.
       - if: ${{ inputs.dry_run }}
         run: exec ./simplon.sh release push-image --tag "$RELEASE_VERSION" --dry-run
       - if: ${{ !inputs.dry_run }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./simplon.sh release push-image --tag "$RELEASE_VERSION"
-      # The pin moves in three steps since si#622, because the push between them is a command: no
-      # generated checkout keeps the job's token in .git/config, so `release push-pin` hands git this
-      # step's GITHUB_TOKEN for that one push. This step needs none: the fetch reads a public repository.
-      # What the steps after it need is handed on through $GITHUB_ENV, and PIN_BRANCH only when there
-      # is a commit to push.
-      - name: Commit the pin of the published image on its own branch
-        if: ${{ !inputs.dry_run }}
+      # si#344 C.4: 'kernel-published' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-published.tar" build/release/kernel-image.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-published
+          path: ${{ runner.temp }}/simplon-handoff-kernel-published.tar
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  # si#916: `release pin-pr` promotes what this run built, in a job of its own: a publishing command of the
+  # release group that `release all` does not plan. It waits for `push-image`, so its checkout is one no
+  # build ran in, what it publishes is handed over, and a rerun publishes the same bytes. Its token scopes
+  # are its task's (the catalogue's) beside `contents: read`. A rehearsal runs it with `--dry-run` and no
+  # secret. A real run requires the tag on origin at this commit. A red publish is rerun with "Re-run failed
+  # jobs", which reruns this job alone on what was handed over; a whole rerun would rebuild what it
+  # publishes.
+  pin-pr:
+    runs-on: ubuntu-latest
+    needs: push-image
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    timeout-minutes: 120
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=simplon`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client yet, or a daemon `docker ps` cannot reach - which is a warning, because the job's
+      # own first docker step meets the same daemon and says why. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
         run: |
-          ref="ghcr.io/marcozwyssig/simplon:${RELEASE_VERSION}"
-          # The digest of the INDEX the tag names (si#368: one manifest list for two platforms), read from
-          # the registry rather than from a local image, which holds one platform at most.
-          digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' \
-                    | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')"
-          test -n "$digest" || { echo "::error::$ref was published but its digest could not be read"; exit 1; }
-          branch="pin/kernel-image-${RELEASE_VERSION}"
-          git fetch --quiet origin main
-          git switch --quiet -c "$branch" origin/main
-          rc=0; deploy/image/repin.sh "$ref" "$digest" || rc=$?
-          if [ "$rc" = 3 ]; then
-            echo "- **image**: \`$ref\` published; \`main\` already pins it, so no pull request." >> "$GITHUB_STEP_SUMMARY"
+          ws="${GITHUB_WORKSPACE:?}"
+          if command -v docker >/dev/null 2>&1; then
+            d=docker
+          elif [ -x "$ws/build/tools/bin/docker" ]; then
+            d="$ws/build/tools/bin/docker"
+          else
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH and none at $ws/build/tools/bin/docker"
             exit 0
           fi
-          test "$rc" = 0
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit --quiet -am "chore: pin the kernel image to ${RELEASE_VERSION}" \
-              -m "Published and read back by release run ${GITHUB_RUN_ID}: ${digest}."
-          { echo "PIN_BRANCH=$branch"; echo "PIN_REF=$ref"; echo "PIN_DIGEST=$digest"; } >> "$GITHUB_ENV"
-      - if: ${{ !inputs.dry_run && env.PIN_BRANCH != '' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: exec ./simplon.sh release push-pin --tag "$RELEASE_VERSION"
-      - name: Open the pull request that pins the published image
-        if: ${{ !inputs.dry_run && env.PIN_BRANCH != '' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # A push or pull request made with this run's GITHUB_TOKEN starts no workflow (GitHub's rule
-          # against one run triggering another without end), so the pin would reach its pull request
-          # with no test result at all - green-looking and unexamined (si#365). `workflow_dispatch` is
-          # the documented exception, and a check belongs to the COMMIT, so the run shows on the PR.
-          gh workflow run ci.yml --ref "$PIN_BRANCH" || {
-            echo "::error::branch $PIN_BRANCH is pushed, but ci.yml could not be dispatched on it, so its pull request would carry no test result"
-            exit 1
-          }
-          if ! gh pr create --base main --head "$PIN_BRANCH" --title "Pin the kernel image to ${RELEASE_VERSION}" \
-                 --body "Published and read back by release run ${GITHUB_RUN_ID}: \`${PIN_REF}@${PIN_DIGEST}\`. This moves \`deploy/image/image.pin\` to it (publish first, pin afterwards)."; then
-            echo "::error::$PIN_REF is published and branch $PIN_BRANCH is pushed, but the pull request could not be opened. Allow it under Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests', or open it by hand: https://github.com/${GITHUB_REPOSITORY}/compare/main...${PIN_BRANCH}"
-            echo "- **image**: \`$PIN_REF\` published; pin branch \`$PIN_BRANCH\` pushed; **pull request NOT opened**." >> "$GITHUB_STEP_SUMMARY"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
             exit 1
           fi
-          echo "- **image**: \`$PIN_REF@${PIN_DIGEST}\` published; pin pull request opened from \`$PIN_BRANCH\`, ci.yml dispatched on it." >> "$GITHUB_STEP_SUMMARY"
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      # si#344 C.4: 'kernel-published' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-published
+          path: ${{ runner.temp }}
+      - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-published.tar"
+      # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
+      # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
+      # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
+      # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      - name: Provision the launcher before any step holds a token
+        run: ./simplon.sh help
+      # si#916, on a REHEARSAL only: the release job's own cut. A dry run pushes no tag, and the
+      # rehearsal below stands where a real run stands: on the version it would publish.
+      - name: Cut the tag in this checkout
+        if: ${{ inputs.dry_run }}
+        run: |
+          there="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          if [ -n "$there" ] && [ "$there" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$RELEASE_VERSION already exists at $there, not at this commit; choose the next version"
+            exit 1
+          fi
+          git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
+          git tag "$RELEASE_VERSION"
+      # On a REAL run nothing is cut here: the tag must be the one the release job pushed,
+      # fetched by the checkout, so a tag deleted from origin after a failed publish is not published from here - the
+      # rule of the `docs` job (si#491, final review, Important 2).
+      - name: The tag is on origin at this commit
+        if: ${{ !inputs.dry_run }}
+        run: |
+          tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          if [ "$tagged" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
+            exit 1
+          fi
+      - if: ${{ inputs.dry_run }}
+        run: exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION" --dry-run
+      - if: ${{ !inputs.dry_run }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"
+
+  # si#916: `release homebrew-tap` promotes what this run built, in a job of its own: a publishing command
+  # of the release group that `release all` does not plan. It waits for `artifacts` and `pypi`, so its
+  # checkout is one no build ran in, what it publishes is handed over, and a rerun publishes the same bytes.
+  # Its token scopes are its task's (the catalogue's) beside `contents: read`. A rehearsal skips it: its
+  # task takes no `dry_run`. A real run requires the tag on origin at this commit. A red publish is rerun
+  # with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun would
+  # rebuild what it publishes. `build homebrew-formula` and `test homebrew-formula` run here first, before
+  # the promotion: they consume what a promotion of this run published, so they cannot run in `artifacts`,
+  # which comes before every promotion.
+  homebrew-tap:
+    runs-on: ubuntu-latest
+    needs:
+      - artifacts
+      - pypi
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=simplon`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client yet, or a daemon `docker ps` cannot reach - which is a warning, because the job's
+      # own first docker step meets the same daemon and says why. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          if command -v docker >/dev/null 2>&1; then
+            d=docker
+          elif [ -x "$ws/build/tools/bin/docker" ]; then
+            d="$ws/build/tools/bin/docker"
+          else
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH and none at $ws/build/tools/bin/docker"
+            exit 0
+          fi
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
+            exit 1
+          fi
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}
+      - run: tar -xf "${{ runner.temp }}/simplon-handoff-dist.tar"
+      # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-published
+          path: ${{ runner.temp }}
+      - run: tar -xf "${{ runner.temp }}/simplon-handoff-pypi-published.tar"
+      # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
+      # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
+      # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
+      # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      - name: Provision the launcher before any step holds a token
+        run: ./simplon.sh help
+      # si#916, on a REHEARSAL only: the release job's own cut. A dry run pushes no tag, and the
+      # rehearsal below stands where a real run stands: on the version it would publish.
+      - name: Cut the tag in this checkout
+        if: ${{ inputs.dry_run }}
+        run: |
+          there="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          if [ -n "$there" ] && [ "$there" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$RELEASE_VERSION already exists at $there, not at this commit; choose the next version"
+            exit 1
+          fi
+          git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
+          git tag "$RELEASE_VERSION"
+      # On a REAL run nothing is cut here: the tag must be the one the release job pushed,
+      # fetched by the checkout, so a tag deleted from origin after a failed publish is not published from here - the
+      # rule of the `docs` job (si#491, final review, Important 2).
+      - name: The tag is on origin at this commit
+        if: ${{ !inputs.dry_run }}
+        run: |
+          tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          if [ "$tagged" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
+            exit 1
+          fi
+      - if: ${{ inputs.dry_run }}
+        run: exec ./simplon.sh build homebrew-formula --source local
+      - if: ${{ !inputs.dry_run }}
+        run: exec ./simplon.sh build homebrew-formula --source pypi
+      - if: ${{ inputs.dry_run }}
+        run: exec ./simplon.sh test homebrew-formula --online false
+      - if: ${{ !inputs.dry_run }}
+        run: exec ./simplon.sh test homebrew-formula --online true
+      # v3.2.0: si#534 - 'release homebrew-tap' declares `token: app`, so this step mints a GitHub App
+      # token for marcozwyssig/homebrew-tap and nothing else, with contents: write, from the secrets HOMEBREW_TAP_CLIENT_ID
+      # and HOMEBREW_TAP_APP_KEY. The leaf below reads it as $GH_APP_TOKEN from its own `env:`; no `run:` line
+      # carries the token or a secret.
+      # This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
+      # neither secret.
+      - id: app-token-7
+        if: ${{ !inputs.dry_run }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ secrets.HOMEBREW_TAP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
+          owner: marcozwyssig
+          repositories: homebrew-tap
+          permission-contents: write
+      - if: ${{ !inputs.dry_run }}
+        env:
+          GH_APP_TOKEN: ${{ steps.app-token-7.outputs.token }}
+        run: exec ./simplon.sh release homebrew-tap
 
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It
-  # waits for `release` and for `publish` (`website: after:`), so the site never documents a version they
-  # have not published. The upload is the LAST step (si#851): no step after it can turn this job red with
-  # the artifact already made, so a rerun of this job never meets an upload of its own. It reads the
-  # checkout and writes nothing outside the run; the Pages rights are the `pages` job's.
+  # waits for `release` and for `pypi`, `push-image`, the jobs that write a `published` artefact (si#916),
+  # so the site never documents a version they have not published, and a job that publishes nothing the site
+  # describes cannot skip it by failing. The upload is the LAST step (si#851): no step after it can turn
+  # this job red with the artifact already made, so a rerun of this job never meets an upload of its own. It
+  # reads the checkout and writes nothing outside the run; the Pages rights are the `pages` job's.
   docs:
     runs-on: ubuntu-latest
     needs:
       - release
-      - publish
+      - pypi
+      - push-image
     permissions:
       contents: read
     timeout-minutes: 120

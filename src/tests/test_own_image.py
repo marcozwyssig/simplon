@@ -452,15 +452,17 @@ def test_repin_moves_the_reference_and_appends_the_digest_record(tmp_path):
     assert not lines[record + 1].startswith("#     ")
 
 
-def test_repin_onto_what_is_already_pinned_writes_nothing_and_says_so_with_its_own_code(tmp_path):
+def test_repin_onto_what_is_already_pinned_writes_nothing_and_says_so(tmp_path):
     # arrange
     current = _reference(PIN.read_text(encoding="utf-8"))
 
     # act
     result, text = _repin(tmp_path, current, "sha256:" + "b" * 64)
 
-    # assert: "nothing to do" is not "done" - 3, not 0, and the file is untouched
-    assert result.returncode == 3
+    # assert: si#916 - "nothing to do" is told by the untouched file, which `release:pin-pr` reads off the
+    # tree, and the exit is 0, because nothing failed
+    assert result.returncode == 0
+    assert "already pins" in result.stdout
     assert text == PIN.read_text(encoding="utf-8")
 
 

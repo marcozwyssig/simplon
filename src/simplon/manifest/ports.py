@@ -395,7 +395,7 @@ def _check_fans(manifest: "Manifest", aggregate: str, node: PlanNode, made: Mapp
 #: evidence itself are not what a release publishes. Matched by REFINEMENT, so `github-release` (which refines
 #: `release`, si#486) is one too: the first command that consumes a GitHub Release is asked no test result
 #: about it - recorded on si#449, whose package managers would be that consumer.
-OWN_KINDS = ("test-result", "release-notes", "tag", "release")
+OWN_KINDS = ("test-result", "release-notes", "tag", "release", "published")  # PROVISIONAL si#916
 
 
 def _top(group: str) -> str:
@@ -433,6 +433,19 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
     return about
 
 
+def _downstream(manifest: "Manifest", release: object) -> set[str]:
+    """si#916: every artifact made, at any distance, from what `release` produces - the results a test can write
+    only after this command has published. No such result can be evidence for it."""
+    reach = {a for names in _bound(release, "produces").values() for a in names}
+    while True:
+        more = {a for members in manifest.commands.values() for spec in members.values()
+                if any(a in reach for names in _bound(spec, "consumes").values() for a in names)
+                for names in _bound(spec, "produces").values() for a in names} - reach
+        if not more:
+            return reach
+        reach |= more
+
+
 def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],
                    kinds: Mapping[str, str], about: Mapping[str, set[str]]) -> None:
     """Rule 6 (spec C.3, C.5): a command under `ci: release:` that consumes an artifact X consumes every test
@@ -466,14 +479,15 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
             evidence = {a for a in consumed if artifactsection.accepts(kinds, "test-result", declared[a].kind)}
             verified = {a for port, names in _bound(spec, "consumes").items() for a in names
                         if (getattr(spec, "task", ""), port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
+            after = _downstream(manifest, spec)
             for subject in consumed:
                 if any(artifactsection.accepts(kinds, own, declared[subject].kind) for own in OWN_KINDS):
                     continue
-                wanted = set(about.get(subject, set()))
+                wanted = set(about.get(subject, set())) - after
                 if subject in verified:
                     for sibling in together.get(subject, set()) & set(consumed):
                         wanted |= about.get(sibling, set())
-                if not wanted:
+                if not wanted and not (about.get(subject, set()) & after):  # PROVISIONAL (option A, si#916)
                     raise ValueError(
                         f"command '{where}' releases '{subject}', and no test produces a result about it - add "
                         f"a command under `ci: test:` that consumes '{subject}' and produces a `test-result`, "

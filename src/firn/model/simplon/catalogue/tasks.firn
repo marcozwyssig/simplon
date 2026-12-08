@@ -1622,6 +1622,12 @@ build_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
     param = "formula"
     needs = simplon.vocabulary.artifact.f_path
   }
+  // si#916 (Marco, 2026-12-08): the record `release:pypi` writes. Order only, no parameter: the formula's
+  // `source: pypi` must find the wheel on PyPI, so in release.yml it runs after the upload, in the job of
+  // the promotion that consumes it.
+  input published typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.published
+  }
 }
 // si#536 (part D of si#449): the formula `build:homebrew-formula` rendered, checked before a tap gets it.
 // `brew audit` and `brew style` run in the pinned brew image; audit does not catch a wrong sha256 (measured),
@@ -1730,6 +1736,10 @@ release_image typeOf simplon.pipeline.CatalogueTask {
     help = "Check everything a push needs and push nothing."
     short = "-n"
   }
+  params p_record typeOf simplon.pipeline.TaskParam {
+    key = "record"
+    help = "the published artifact to write the published reference and its digest to (normally bound with `produces:`)"
+  }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.image
     param = "name"
@@ -1752,6 +1762,129 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
     compares_evidence = true
+  }
+  // si#916 (Marco, 2026-12-08): what an earlier promotion published, so the image goes out after it (simplon:
+  // after PyPI, so the image carries the version PyPI serves). Order only, no parameter.
+  input published typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.published
+  }
+  // si#916: the reference and the index digest the registry holds after the push, read back, written on a
+  // rehearsal too (without a digest), so `release:pin-pr` can move a pin to exactly what was published.
+  output record typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.published
+    param = "record"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+// si#916 (Marco, 2026-12-08, decisions 1 and 5): the wheel and sdist a build wrote, handed to PyPI by Trusted
+// Publishing. The body checks that every distribution carries the tag's version (si#3: setuptools-scm derives
+// the number from git, so a shallow clone, an unclean tree or a tag not at HEAD shows only in the file name),
+// and writes the `published` record, on a rehearsal too, so the hand-off holds on a dry run. It uploads
+// NOTHING itself: the derived promotion job runs `pypa/gh-action-pypi-publish` after it on a real run, in the
+// GitHub environment `pypi` (a kernel constant), with `id-token: write`, because PyPI's publisher is bound to
+// the workflow file, the environment and an OIDC token, and no API token is kept. Typed in a checkout it is
+// the check alone.
+release_pypi typeOf simplon.pipeline.CatalogueTask {
+  key = "release:pypi"
+  body = "simplon.tasks.pypi:release"
+  help = "Check that the distributions carry the tag's version and record them; release.yml then uploads them to PyPI by Trusted Publishing."
+  unattended = true
+  publishes = true
+  permission id_token typeOf simplon.pipeline.TaskPermission {
+    scope = "id-token"
+    access = "write"
+    reason = "PyPI's Trusted Publishing exchanges the run's OIDC token for an upload token"
+  }
+  params p_wheel typeOf simplon.pipeline.TaskParam {
+    key = "wheel"
+    required = true
+    help = "the directory artifact holding the distributions to publish (normally bound with `consumes:`)"
+  }
+  params p_published typeOf simplon.pipeline.TaskParam {
+    key = "published"
+    required = true
+    help = "the published artifact to write the record to (normally bound with `produces:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z every distribution must carry"
+    metavar = "TAG"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "check and record as a rehearsal; release.yml uploads nothing on a dry run"
+  }
+  input wheel typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
+    param = "wheel"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output published typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.published
+    param = "published"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+// si#916 (Marco, 2026-12-08, decision 4): the pull request that moves a product's pin to the image
+// `release:image` just published (publish first, pin afterwards). It reads the reference and digest from the
+// push's record, runs the product's own repin command with both appended in a worktree of origin's base
+// branch, and opens the pull request only when that changed the tree: an unchanged tree is "already pinned",
+// said, and green. The branch is named here, `pin/<image>-<tag>`, so the one force-push it makes cannot be
+// pointed at a branch somebody works on. A push made with the run's GITHUB_TOKEN starts no workflow, so the
+// CI workflow is dispatched on the branch first, and its check shows on the pull request (si#365).
+release_pin_pr typeOf simplon.pipeline.CatalogueTask {
+  key = "release:pin-pr"
+  body = "simplon.tasks.pinpr:open_pr"
+  help = "Move the product's pin to the image just published, on a branch, and open the pull request with CI dispatched on it."
+  unattended = true
+  publishes = true
+  token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it pushes the pin branch with the run's GITHUB_TOKEN"
+  }
+  permission pull_requests typeOf simplon.pipeline.TaskPermission {
+    scope = "pull-requests"
+    access = "write"
+    reason = "it opens the pin's pull request"
+  }
+  permission actions typeOf simplon.pipeline.TaskPermission {
+    scope = "actions"
+    access = "write"
+    reason = "it dispatches the CI workflow on the pin branch, which a push with this token does not start"
+  }
+  params p_record typeOf simplon.pipeline.TaskParam {
+    key = "record"
+    required = true
+    help = "the record `release:image` wrote of the published image (normally bound with `consumes:`)"
+  }
+  params p_repin typeOf simplon.pipeline.TaskParam {
+    key = "repin"
+    required = true
+    help = "the product's repin command as a list, run with the reference and the digest appended (normally pinned per command with `with:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z the image was published under"
+    metavar = "TAG"
+  }
+  params p_workflow typeOf simplon.pipeline.TaskParam {
+    key = "workflow"
+    help = "the CI workflow file dispatched on the pin branch (default ci.yml)"
+  }
+  params p_base typeOf simplon.pipeline.TaskParam {
+    key = "base"
+    help = "the branch the pin branch is made from and the pull request targets (default main)"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "read the record and say what would be pinned; change, push and open nothing"
+  }
+  input record typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.published
+    param = "record"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 // The release NOTES (si#344 C.3, spec decision 16), generated from the merges since the previous tag and
