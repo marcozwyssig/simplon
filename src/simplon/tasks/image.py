@@ -1174,37 +1174,12 @@ def _credentialed(cfg: Image, ref: str, login: Callable[..., None], push: Callab
 
 def _untested(name: str, refs: Sequence[str]) -> bool:
     """True, after saying which, when a reference about to be pushed is not what the bound evidence ran
-    (si#439).
-
-    `results.tested()` is None when this command is bound to no evidence: there is no record to compare,
-    and whether there should be is rule 6's question at load, not this one's. Otherwise every reference
-    needs a run that names it with the daemon id it has NOW. Two answers are kept apart: never tested (the
-    record is about another tag - a release run by hand with a different `--tag`) and rebuilt since (the
-    same tag over new bytes). Both are compared in one daemon, so the id means the same on either image
-    store.
-    """
-    subjects = results_mod.tested()
-    if subjects is None:
-        return False
-    reasons: list[str] = []
-    for ref in refs:
-        now = local_id(ref)
-        ran = [s for s in subjects if s.reference == ref]
-        if not ran:
-            named = ", ".join(sorted({s.reference for s in subjects}))
-            reasons.append(f"{ref} was never tested: the evidence ran {named}")
-        elif not now:
-            reasons.append(f"{ref}: the daemon's id for it cannot be read, so it cannot be compared with "
-                           f"what was tested")
-        elif all(s.id != now for s in ran):
-            reasons.append(f"{ref} was rebuilt after it was tested: the test ran {ran[0].id}, and it is "
-                           f"{now} now")
-    if reasons:
-        log.error(f"nothing was published: {name}'s evidence is green, but not about what this release "
-                  f"would push\n  " + "\n  ".join(reasons)
-                  + "\n  run `test image` with the same --tag, then release again")
-        return True
-    return False
+    (si#439), by the one rule every release applies (`results.untested`, si#938): no evidence bound refuses,
+    and every run naming a reference must carry the daemon id it has NOW. Both are compared in one daemon, so
+    the id means the same on either image store."""
+    return results_mod.refused_untested(
+        f"release:image '{name}'", [(ref, {local_id(ref)} - {""}) for ref in refs],
+        "run `test image` with the same --tag, then release again")
 
 
 def _push(cfg: Image, name: str, root: Path, ref: str, derived: Mapping[str, str]) -> int:
@@ -1874,29 +1849,13 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
 def _untested_in_archive(name: str, ref: str, platforms: Sequence[str],
                          children: Mapping[str, tuple[str, str]]) -> bool:
     """True, after saying which, when the bound evidence did not run the images the archive holds (si#439 for the
-    archive): every platform's reference under this tag, with the daemon id of the archive's image for it."""
-    subjects = results_mod.tested()
-    if subjects is None:
-        return False
-    reasons: list[str] = []
-    for platform in platforms:
-        wanted = platform_reference(ref, platform)
-        ran = [s for s in subjects if s.reference == wanted]
-        held = {digest for digest in children.get(platform, ()) if digest}
-        if not ran:
-            named = ", ".join(sorted({s.reference for s in subjects}))
-            reasons.append(f"{wanted} was never tested: the evidence ran {named}")
-        elif all(s.id not in held for s in ran):
-            manifest, config = children.get(platform, ("", ""))
-            reasons.append(f"{wanted}: the test ran {ran[0].id}, and the archive's {platform} image is {manifest} "
-                           f"(config {config or 'not readable'})")
-    if reasons:
-        log.error(f"nothing was published: {name}'s evidence is green, but not about the archive this release "
-                  f"would push\n  " + "\n  ".join(reasons)
-                  + "\n  run `build image` (without `platform:`) and `test image` with the same --tag, then "
-                    "release again")
-        return True
-    return False
+    archive): every platform's reference under this tag, with the archive's manifest or config digest for it -
+    the daemon id a run records is one or the other, by image store (`results.untested`, si#938)."""
+    return results_mod.refused_untested(
+        f"release:image '{name}'",
+        [(platform_reference(ref, platform), {digest for digest in children.get(platform, ()) if digest})
+         for platform in platforms],
+        "run `build image` (without `platform:`) and `test image` with the same --tag, then release again")
 
 
 def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Path, dry_run: bool) -> int:

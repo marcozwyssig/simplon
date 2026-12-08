@@ -37,7 +37,7 @@ from simplon.adapters import backend, devcontainer, githubpackages, portainer
 from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
-from simplon.tasks import carrier, image
+from simplon.tasks import carrier, image, release
 
 
 def drivable_backends() -> dict[str, backend.Backend]:
@@ -108,9 +108,29 @@ def _refuse_a_local_client(version: deployment.Version) -> None:
 
 
 def _newest(source: deployment.Source) -> str:
-    """The newest published tag. Its own module records the fact this rests on - `oras repo tags` lists
-    oldest first - so that fact stays in one place."""
-    return githubpackages.newest_tag(source.registry, source.repository)
+    """The tag `latest` resolves to (si#878, Marco 2026-12-07): the registry's own `latest` tag when it
+    exists; otherwise the highest release version among the tags; otherwise a refusal naming both absences.
+
+    THE REGISTRY'S `latest` COMES FIRST because a product whose CI moves it has already said what its
+    newest version is, and that tag wins even over a release tag that sorts higher. Before this,
+    `latest` took the last tag `oras repo tags` listed, which on agile-cockpit (`latest` plus 26 `sha-*`
+    tags) was an arbitrary sha tag, and on firn was `v0.21.0` by list order rather than by version.
+
+    A RELEASE VERSION is `release.VERSION`'s, the one rule (si#660), with the `v` optional because an
+    image tag is often spelled without it; the highest by number wins, never the last listed.
+    """
+    published = githubpackages.tags(source.registry, source.repository)
+    if deployment.LATEST in published:
+        return deployment.LATEST
+    releases = {tag: tuple(int(part) for part in match.groups()) for tag in published
+                if (match := release.VERSION.fullmatch(tag if tag.startswith("v") else "v" + tag))}
+    if releases:
+        return max(releases, key=lambda tag: releases[tag])
+    listed = f"it lists {len(published)} tags, none of them either" if published else "it lists no tags at all"
+    raise context.TaskRefused(
+        f"{source.reference} has no `{deployment.LATEST}` tag and no release version (`1.4.0` or `v1.4.0`), "
+        f"so `{deployment.LATEST}` names nothing and nothing was deployed: {listed}. Name a published tag, "
+        f"or `{deployment.LOCAL}` to deploy the current code base")
 
 
 def _serves(source: deployment.Source, tag: str) -> bool:
@@ -135,7 +155,9 @@ def up(version: str = "") -> int:
         log.ok(f"{resolved.tag} is installed in {target}")
         return 0
     env = _environment()
-    log.info(f"deploying {resolved.tag} to {env.name} ({env.backend})")
+    # si#879: `local` resolves to no tag, so the line names the selector instead of printing nothing
+    what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
+    log.info(f"deploying {what} to {env.name} ({env.backend})")
     return backend.resolve(env, drivable_backends()).deploy(env, resolved)
 
 

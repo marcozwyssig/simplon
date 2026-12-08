@@ -361,13 +361,14 @@ def test_attach_refuses_when_no_evidence_is_bound(built, api, capsys):
 def test_attach_refuses_a_file_no_subject_names(built, api, capsys):
     _record(built, [{"reference": "build/tool-linux", "id": _sha(LINUX)}])
     assert _attach() == 1
-    _refused(api, capsys, "build/tool-mac", "no test names it")
+    _refused(api, capsys, "build/tool-mac was never tested: the evidence ran build/tool-linux")
 
 
 def test_attach_refuses_a_file_changed_after_its_test(built, api, capsys):
     (built / "build" / "tool-mac").write_bytes(b"changed")
     assert _attach() == 1
-    _refused(api, capsys, "build/tool-mac", _sha(MAC), _sha(b"changed"), "changed after that test")
+    _refused(api, capsys, f"build/tool-mac changed after it was tested: the evidence ran {_sha(MAC)}, and it is "
+                           f"{_sha(b'changed')} now")
 
 
 def test_attach_refuses_a_file_one_record_names_with_another_digest(built, api, capsys):
@@ -377,8 +378,30 @@ def test_attach_refuses_a_file_one_record_names_with_another_digest(built, api, 
                     {"reference": "build/tool-linux", "id": _sha(b"old bytes")},
                     {"reference": "build/tool-mac", "id": _sha(MAC)}])
     assert _attach() == 1
-    _refused(api, capsys, "build/tool-linux", _sha(LINUX), _sha(b"old bytes"), "changed after that test",
-             "re-run it")
+    _refused(api, capsys, f"build/tool-linux changed after it was tested: the evidence ran {_sha(b'old bytes')}, "
+                           f"and it is {_sha(LINUX)} now", "run test:file")
+
+
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows, here through attach.
+@pytest.mark.parametrize("row, runs, said", [
+    ("A", None, "no evidence bound: nothing says what this release publishes was tested"),
+    ("B", [{"reference": "build/tool-linux", "id": _sha(b"old bytes")},
+           {"reference": "build/tool-linux", "id": _sha(LINUX)}, {"reference": "build/tool-mac", "id": _sha(MAC)}],
+     f"build/tool-linux changed after it was tested: the evidence ran {_sha(b'old bytes')}"),
+    ("C", [{"reference": "build/elsewhere/tool-linux", "id": _sha(LINUX)}, {"reference": "build/tool-mac", "id": _sha(MAC)}],
+     "build/tool-linux was never tested: the evidence ran build/elsewhere/tool-linux, build/tool-mac"),
+], ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_attach_applies_the_one_tested_bytes_rule(built, api, capsys, row, runs, said):
+    # arrange / act
+    if runs is None:
+        rc = bound.within({"files": ("linux", "mac")}, lambda: githubrelease.attach("v1.0.0", "shipped"))
+    else:
+        _record(built, runs)
+        rc = _attach()
+
+    # assert
+    assert rc == 1
+    _refused(api, capsys, said, "nothing was published: the evidence bound to release:github-attach")
 
 
 def test_attach_says_a_missing_repository_as_a_sentence(built, api, capsys, monkeypatch):

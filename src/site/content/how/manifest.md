@@ -243,7 +243,13 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   port the rule is as strict as without the widening. With no such test the load refuses: "... and no
   test produces a result about it - add a command under `ci: test:` ...". With one left unbound it refuses:
   "... so no release goes past a test that ran". The four kinds a release produces about itself
-  (`test-result`, `release-notes`, `tag`, `release`) need no evidence.
+  (`test-result`, `release-notes`, `tag`, `release`) need no evidence. A release command whose task's body
+  compares the evidence with what it publishes (the evidence ports that declare `compares_evidence`, listed
+  on [the kinds page](../../with-what/kinds/)) binds a test result to its evidence port even when it binds
+  nothing else (si#938): the load refuses
+  "... which publishes only what a test ran, and binds no test result to its ...", naming the port. At run
+  time each of those bodies applies one rule to what it publishes: no evidence bound refuses, a reference no run names refuses, and so does ANY run that
+  names the reference with other bytes, even beside a run with the current ones.
 - **Rule 8.** Only an aggregate under `ci: release:` names an output, and it names exactly one, a
   `kind: release` artifact. The load refuses "... only an aggregate under `ci: release:` does" and "... a
   release aggregate names exactly one output", and it refuses a plan that lists `release:tag` before a publish
@@ -1352,7 +1358,8 @@ command in another job of the same workflow `consumes:`, the generated file says
 
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
-kept a day. A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
+kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
 runner the `tar` lines are not measured.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
@@ -2531,6 +2538,11 @@ one, and a version the registry does not serve is refused *before* anything star
 
 > ghcr.io/acme/demo-app does not serve '9.9.9', so nothing was deployed. Published versions are what
 > `latest` resolves against; `local` deploys the current code base without needing one
+
+**`latest` is the registry's own `latest` tag** when the package has one, so a product whose CI moves
+that tag decides what `latest` means. Without it, `latest` is the highest release version among the
+package's tags (`1.4.0` or `v1.4.0`, compared by number, not by the order the registry lists them). With
+neither, it is refused, and the message says both are missing and how many tags the package does list.
 
 Asking for nothing is refused too. "Whatever is newest" is a choice somebody makes, and a deployment that
 made it silently would be exactly the accident this section exists to remove.
