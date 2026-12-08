@@ -558,7 +558,7 @@ def test_the_docs_job_cuts_on_a_rehearsal_and_requires_the_pushed_tag_on_a_real_
     steps = _rendered(WEB)["jobs"]["docs"]["steps"]
 
     # assert
-    opening = [s for s in steps if s.get("name") != _REAP and not str(s.get("uses", "")).startswith("actions/")]
+    opening = [s for s in steps if s.get("name") not in workflowgen.PRE_CHECKOUT_NAMES and not str(s.get("uses", "")).startswith("actions/")]
     cut, origin, build = opening[:3]
     assert (cut["run"], cut["if"]) == (workflowgen.RELEASE_CUT, "${{ inputs.dry_run }}")
     assert (origin["run"], origin["if"]) == (workflowgen.RELEASE_ON_ORIGIN, "${{ !inputs.dry_run }}")

@@ -256,6 +256,72 @@ if [ "$left" -ne 0 ]; then
 fi"""
 
 
+#: si#991: the step after the reap and before the checkout. Named for what the Actions UI should say it does.
+RECLAIM_NAME = "Reclaim the workspace from files another user left"
+
+#: A `chown -R` over a large workspace is the slow part; a sudo that waits for a password would be the hung
+#: part, which `-n` already rules out. Neither is a verdict without a bound.
+RECLAIM_TIMEOUT_MINUTES = 5
+
+RECLAIM_NOTE = """si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+runs, and the product writes nothing.
+
+It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+path still foreign after the chown - which fails here, naming the way out, rather than three steps
+later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too."""
+
+RECLAIM_SCRIPT = """ws="${GITHUB_WORKSPACE:?}"
+me="$(id -u):$(id -g)"
+uid="$(id -u)"
+if [ ! -e "$ws" ]; then
+  echo "nothing to reclaim: $ws does not exist yet"
+  exit 0
+fi
+err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+# A `find` that fails before it names anything is not an empty answer.
+if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+  echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+  rm -f "$err"
+  exit 1
+fi
+if [ -z "$first" ]; then
+  rm -f "$err"
+  echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+  exit 0
+fi
+echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+  echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+  echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+  rm -f "$err"
+  exit 1
+fi
+rm -f "$err"
+if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+  echo "reclaimed: every path in $ws now belongs to $me"
+  exit 0
+fi
+echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+exit 1"""
+
+
+#: The kernel's own steps ahead of the checkout, in the order they are emitted (si#756, si#991).
+PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
+
+
+def _reclaim_step() -> Step:
+    """The step after the reap and before the checkout (si#991): gives the workspace back to the runner's user."""
+    return Step(verbatim={"name": RECLAIM_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
+                          "shell": "bash", "run": RECLAIM_SCRIPT + "\n"},
+                note=RECLAIM_NOTE)
+
+
 def _reap_step(product: str) -> Step:
     """The step every generated job starts with (si#756), valued with the product its label names."""
     label = f"{docker.RUN_LABEL}={product}"
@@ -1799,6 +1865,11 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reap = _reap_step(product)
         lines += _comment(reap.note, "      ")
         lines += _dumped_step(reap.verbatim or {}, "      ")
+        # si#991: right after the reap, under the same condition and on the same jobs: a job that starts no
+        # container checks nothing out either (the pages and auto-merge jobs), so nothing it does meets the litter.
+        reclaim = _reclaim_step()
+        lines += _comment(reclaim.note, "      ")
+        lines += _dumped_step(reclaim.verbatim or {}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest

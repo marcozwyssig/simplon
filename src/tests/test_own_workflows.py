@@ -190,7 +190,7 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
         # nor does si#756's reap, which runs before the checkout the launcher lives in
         runs = [step["run"] for job in doc["jobs"].values() for step in job["steps"]
                 if "run" in step and HANDOFF_PREFIX not in step["run"]
-                and step.get("name") != workflowgen.REAP_NAME]
+                and step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
 
         # Assert
         assert runs, f"{name} runs no product command at all"
