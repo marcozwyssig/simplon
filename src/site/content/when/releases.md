@@ -28,8 +28,9 @@ it is the one section held only to existing.
 **What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
 generated` reports drift: the derived `ci.yml` cancels a superseded pull-request run (si#990), the release
 job's permissions are derived from its tasks (si#984), every hand-off is kept 30 days (si#944), a derived
-release can carry promotion jobs (si#916) and a `rollout` job (si#786), and a bool `false` renders the way the
-CLI reads it (si#681). Beyond that, check these where a product relies on the old behaviour:
+release can carry promotion jobs (si#916) and a `rollout` job (si#786), a bool `false` renders the way the
+CLI reads it (si#681), and every job with a reap step reclaims its workspace before the checkout (si#991).
+Beyond that, check these where a product relies on the old behaviour:
 
 - **`release push-image` refuses a stale test record beside a current one** (si#938). Until now one current
   `test:image` run beside a stale one pushed. Now any record that names the reference with other bytes
@@ -42,6 +43,10 @@ CLI reads it (si#681). Beyond that, check these where a product relies on the ol
 - **`deploy up --version latest` resolves to the registry's own `latest` tag** (si#878), else the highest
   release-shaped tag by number, else a refusal naming both absences. It used to take the last tag listed.
 - **`support launchers` and `support layout` are placed for every product** (si#690, si#936).
+- **An image archive may cross a job boundary only when it holds the build that was tested** (si#1004): the
+  last build of the image before `test image` must also be the archive's last producer in the source job.
+  The hand-off used to judge the archive by the image's first producer and upload the last one's. Any other
+  order is refused at generation, naming which build the test saw and which the archive holds.
 
 ### Promotion jobs and a rollout, derived (si#916, si#786)
 
@@ -78,6 +83,25 @@ else is refused at load. `deploy:dev-servers` takes an optional `ready: { http: 
 for each once after the start, within 60 s (si#934): a reload parent outliving a worker that died at import
 was counted as up.
 
+### The derived jobs' preparation, named by the product (si#992)
+
+`ci: prepare:` lists the commands every derived job runs before its leaves, as command words resolved against
+the merged tree (`ci: { prepare: [support install] }`), one step each, in the order written, in the main,
+cadence, gate and cell jobs. It runs whether or not `toolchains:` is declared. Without the key nothing
+changes: `support install` runs where `toolchains:` is declared and the catalogue's body is placed, and the
+note for an overridden install now names `ci: prepare:` as the way out. A value that is not a non-empty list
+of command words, or a word the merged tree does not hold, is refused at load. The release job does not read
+the key.
+
+### The firn editor runs the product binary of an aggregate project (si#930)
+
+When a project of the firn workspace carries Java functions, the stock firn holds none of them and the editor
+showed false `E181`s. `support firn editor` writes an aggregate project in `editor/` over every
+function-bearing project (rendered by firn itself, so a hand-edited file is kept; `--check` writes nothing),
+`build:editor-binary` builds its binary in the command's firn-builder image, and `support install`'s
+workspace gate then points the editor at `editor/build/firn/firn` and skips the runtime gate. The gate stays
+red, naming the build command, until the binary exists.
+
 ### New tasks
 
 - **`test:stale-branch`** (si#678): does HEAD delete a file origin's default branch changed after the fork,
@@ -92,6 +116,7 @@ was counted as up.
   a derived name the launcher cannot forward, as `simplon init --launchers-only` does (si#824).
 - **`build:model-decorate`** (si#940) runs `firn decorate` with the project's own firn binary and names the
   outcome from its JSON report: nothing to decorate, changed, or would change under `--check`.
+- **`support:firn-editor`** and **`build:editor-binary`** (si#930), above.
 - **`test:image` takes `caches:`** (si#866), with `toolchain:run`'s shape and its guarantee that a `dir:`
   cache is made as the caller.
 
@@ -123,7 +148,13 @@ firn release closing firn#1478 is pinned.
 - A `vsix` `beside:` file cannot bring a file from outside the product root into the extension (si#943).
 - `release.yml` names an artifact fetched from a registry whose producer is not built on the tag (si#920).
 - The image hand-off refusal names the OCI archive as the other way out, and a hosted job's note says which
-  Python it gets (si#997, in part; the derived job's interpreter pin is still open).
+  Python it gets (si#997), and the product's top-level `runner: { python: }` pins the interpreter of every
+  derived job on the product runner that runs the launcher, as an `actions/setup-python` step.
+- `support github workflows` names a `support` command the previous generated workflow ran and the derived
+  one drops, with the way out (`generated:` plus `test:generated`), and the foreign-file refusal says the
+  same before telling a product to delete its file (si#996).
+- `test release-notes` no longer counts a merge of the base into a branch, made to resolve a conflict, as
+  a silent merge; the pull request that carried the branch is still held to its ticket (si#1011).
 - A backend a product registers may declare `required:`/`optional:` without `stack:` (si#877).
 - `environments.Provider` gains `require_backend(name=)`, and `is_local` resolves through the backend
   registry (si#845).
