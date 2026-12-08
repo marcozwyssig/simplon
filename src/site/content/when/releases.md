@@ -23,6 +23,116 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.54.0
+
+**What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
+generated` reports drift: the derived `ci.yml` cancels a superseded pull-request run (si#990), the release
+job's permissions are derived from its tasks (si#984), every hand-off is kept 30 days (si#944), a derived
+release can carry promotion jobs (si#916) and a `rollout` job (si#786), and a bool `false` renders the way the
+CLI reads it (si#681). Beyond that, check these where a product relies on the old behaviour:
+
+- **`release push-image` refuses a stale test record beside a current one** (si#938). Until now one current
+  `test:image` run beside a stale one pushed. Now any record that names the reference with other bytes
+  refuses the push; re-run `test image` with the same `--tag`. A release command whose task has an evidence
+  port must bind a test result to it even without `consumes:` (a new expression rule; none of the reachable
+  manifests violated it when it was measured).
+- **`toolchain:run` sets `UV_PROJECT_ENVIRONMENT`** (si#933) to `<workdir>/<output>/cache/venv/<command>`, so
+  a uv gate in an image no longer shares `<project>/.venv` with a host dev server. A manifest `env:` value
+  still wins.
+- **`deploy up --version latest` resolves to the registry's own `latest` tag** (si#878), else the highest
+  release-shaped tag by number, else a refusal naming both absences. It used to take the last tag listed.
+- **`support launchers` and `support layout` are placed for every product** (si#690, si#936).
+
+### Promotion jobs and a rollout, derived (si#916, si#786)
+
+`release.yml` derives one promotion job per publishing command of the release group that the aggregate
+does not plan and no declared job runs (the first slice of si#916; simplon's own `publish`, `image` and
+`homebrew-tap` jobs are later slices). The catalogue carries each release task's permission scopes, and a
+promotion job gets `contents: read` plus its task's. Its secrets are checked by the `release` job before
+the cut. A publishing command with `unattended: false` gets no job, and the `release` job's note names it.
+A declared job that takes a promotion job's name is refused. The `release` job's own permissions are now
+`contents: read` raised by the scopes of every leaf the aggregate runs (si#984), not a constant. A release
+with both a promotion and a rollout crashed the derivation with `StopIteration`, and a promotion named
+`rollout` beside a rollout derived two jobs of one key; both are fixed, and a clash with a derived job's
+name says so (si#986).
+
+A rollout (`flow:`) is started by a derived last job `rollout` in `release.yml` (si#786): `gh workflow run
+<file> --ref <version>` per rollout, skipped on a dry run. The rollout gains `on: workflow_dispatch`, so
+`flow:` no longer needs an `on:` of its own; one a product wrote is kept and the dispatch is added after it.
+
+### A directory template (si#936)
+
+`simplon init` writes `layout: template: 1` and scaffolds `src/<technology>/<project>/`, `build/...`,
+`tests/acceptance/` and `tests/system/`, with the orchestrator at `src/python/orchestrator/orchestrator/`.
+`layout:` gains `projects`, `project_tests` and `outputs`; a deviation is declared path by path, and nothing
+refuses a tree. Without `template: 1` every path is byte-identical. `support layout` reports each path as
+conformant, declared or undeclared, and always exits 0.
+
+### System packages, one list for the host and the image (si#935)
+
+An optional `system_packages:` section lists packages per manager (`apt:`, `apk:`, `brew:`). `support
+install` meets the list on the host (apt after `apt-get update` and only for exact names, brew on macOS; an
+Alpine host is given the `apk add` line to run), and `build:image` and `release:image` pass
+`SYSTEM_PACKAGES_APT`, `_APK` and `_BREW` as build arguments. A name the manager would read as something
+else is refused at load. `deploy:dev-servers` takes an optional `ready: { http: <url> }` per server and waits
+for each once after the start, within 60 s (si#934): a reload parent outliving a worker that died at import
+was counted as up.
+
+### New tasks
+
+- **`test:stale-branch`** (si#678): does HEAD delete a file origin's default branch changed after the fork,
+  or point a submodule at an ancestor of the default branch's commit. A shallow clone or an uninitialised
+  submodule is no verdict, not green. Declared, not placed.
+- **`test:failures`** (si#679) lists the failing tests per suite from the JUnit reports: PASSED, FAILED,
+  INCOMPLETE, or NO VERDICT for a missing or empty report, which is the only exit 1.
+- **`test:kernel-pins`** (si#682) compares the kernel pin in the orchestrator's `requirements.txt` with
+  `image.pin`'s tag. Declared, not placed.
+- **`support:launchers`** (si#690) re-renders `<product>.sh` and `<product>.cmd`; `--check` writes nothing
+  and exits 1 on drift, a missing launcher, other line endings, or a launcher it cannot re-render. It names
+  a derived name the launcher cannot forward, as `simplon init --launchers-only` does (si#824).
+- **`build:model-decorate`** (si#940) runs `firn decorate` with the project's own firn binary and names the
+  outcome from its JSON report: nothing to decorate, changed, or would change under `--check`.
+- **`test:image` takes `caches:`** (si#866), with `toolchain:run`'s shape and its guarantee that a `dir:`
+  cache is made as the caller.
+
+### firn: pinned to v0.21.0, bounded, and its cache bridged (si#926, si#976, si#918)
+
+simplon's `build model`, `test model` and `test manifest-model` pin `firn:v0.21.0`, which carries the editor
+assets (si#926); every generated task class changes only in its region markers. Every firn run now has a
+time limit (a `timeout:` with a kernel default), and a run past it says so by name (si#976). `build:model`
+deletes firn's `.firn-cache/` before every `firn gen` (si#918): a checkout that put back an older generated
+file met a cache record of a newer one, and firn called it a hand edit (W303). The bridge goes when the
+firn release closing firn#1478 is pinned.
+
+### Refusals that print a diagnosis, not a traceback
+
+- A name a generated `simplon.model` module lacks, read before `build model` ran, is named with its module
+  and the bootstrap order (si#919).
+- A manifest that cannot be read, read raw at import, prints the diagnosis alone (si#927).
+- A body's `TaskRefused` inside a step is recorded as a refusal with rc 1, not a crash (si#912).
+- A missing or unserved deploy version is a `TaskRefused` (si#876).
+- `deploy up local` names "the current build" instead of an empty tag (si#879).
+- A failed `support install` ends on one line naming the gates that failed (si#923).
+
+### Also in this release
+
+- `build:image` derives the image context's exclusions from the declared test outputs, in a generated
+  `.dockerignore` beside a copy of the Dockerfile (si#964); simplon's own `.dockerignore` leaves out
+  `.claude/worktrees/` (si#915).
+- `release:artifact` logs in with the GitHub token only to GitHub Packages (si#983).
+- A `vsix` `beside:` file cannot bring a file from outside the product root into the extension (si#943).
+- `release.yml` names an artifact fetched from a registry whose producer is not built on the tag (si#920).
+- The image hand-off refusal names the OCI archive as the other way out, and a hosted job's note says which
+  Python it gets (si#997, in part; the derived job's interpreter pin is still open).
+- A backend a product registers may declare `required:`/`optional:` without `stack:` (si#877).
+- `environments.Provider` gains `require_backend(name=)`, and `is_local` resolves through the backend
+  registry (si#845).
+- The `.cmd` launcher asks the venv's python before trusting the venv (si#847; not measured on Windows).
+- The refusal census walks a task body's manifest reads (si#928).
+- Two tests no longer depend on timing: the hanging-file bound is derived from the kernel's limits (si#914),
+  and the prefixed-output test asserts per-server order (si#954).
+- The kernel image is pinned to v0.53.0 (#942).
+
 ## 0.53.0
 
 **What a product has to do:** nothing, unless it ships a VS Code extension or sets `template: 1`. A product
