@@ -404,11 +404,20 @@ def test_a_promotion_named_like_a_derived_job_is_refused(name, tail, what):
         _jobs(_named_like(name) + tail)
 
 
-def test_a_promotion_named_rollout_is_kept_without_a_rollout():
-    """Only a derived job of that name collides; without a rollout the name is free."""
+@pytest.mark.parametrize("name", [releasepipeline.ROLLOUT_JOB, releasepipeline.ARTIFACTS_JOB,
+                                  releasepipeline.DOCS_JOB, releasepipeline.PAGES_JOB])
+def test_a_promotion_named_like_a_job_not_derived_here_is_kept_as_a_promotion(name):
+    """Only a derived job of that name collides; where the kernel derives none, the name is free - and the job is
+    a promotion all the way: its secret checked before the cut, its note the promotion's (si#986 review: a
+    name-based reading gave it an empty secrets check and the rollout's, website's or artifacts' note)."""
     # act
-    jobs = _jobs(_named_like(releasepipeline.ROLLOUT_JOB))
+    rendered = _rendered(_named_like(name))
+    jobs = yaml.safe_load(rendered)["jobs"]
 
     # assert
-    assert list(jobs) == ["release", releasepipeline.ROLLOUT_JOB]
-    assert "release rollout" in str(jobs[releasepipeline.ROLLOUT_JOB]["steps"])
+    assert list(jobs) == ["release", name]
+    assert f"release {name}" in str(jobs[name]["steps"])
+    check = next(step for step in jobs["release"]["steps"] if step.get("name") == releasepipeline.PASS_SECRETS_CHECK_NAME)
+    assert "SET_OVSX_PAT" in check["env"]
+    assert f"si#916: `release {name}` promotes what this run built" in rendered
+    assert rendered.count("si#916, on a REHEARSAL only: the release job's own cut") == 1

@@ -840,11 +840,6 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     return tuple(jobs)
 
 
-def _is_promotion(key: str) -> bool:
-    """si#916: a derived job that is none of the fixed ones is a promotion job (`_promotion_jobs`)."""
-    return key not in (workflowgen.RELEASE_JOB, ARTIFACTS_JOB, DOCS_JOB, PAGES_JOB, ROLLOUT_JOB)
-
-
 def _promotion_note(job: workflowschema.Job, release: str) -> str:
     """The promotion job's note: the command it runs, what it waits for and what a rehearsal does."""
     words = next(step.command_words for step in job.step if step.command is not None)
@@ -979,14 +974,19 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     extras = {"permissions": {p.scope: p.access for p in model.permission}, "concurrency": dict(_RELEASE_CONCURRENCY),
               **own}
     # si#916: the release job checks the promotion jobs' secrets beside its own, before the cut.
-    promoted = tuple(job for job in model.job[1:] if _is_promotion(job.key))
+    # si#986 review: a promotion is known by its leaf, not by a name the fixed jobs do not use - where no rollout,
+    # website or `artifacts` job is derived, a promotion may bear that name (`_promotion_jobs`).
+    promotions = {_job_key(leaf) for leaf in _promotions(manifest, (words, spec), entry)}
+    promoted = tuple(job for job in model.job[1:] if job.key in promotions)
     release = _to_job(model.job[0], manifest, data, spec, product=product, checked=promoted)
-    rest = [_to_job(job, manifest, data, spec, product=product) for job in model.job[1:]]
-    artifacts = tuple(job for job in rest if job.name == ARTIFACTS_JOB)
+    rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions)
+            for job in model.job[1:]]
+    fixed = [job for job in rest if job.name not in promotions]
+    artifacts = tuple(job for job in fixed if job.name == ARTIFACTS_JOB)
     promoting = tuple(replace(job, note=_promotion_note(derived, words)) for job, derived in zip(rest, model.job[1:])
-                      if _is_promotion(job.name))
-    website = tuple(job for job in rest if job.name in (DOCS_JOB, PAGES_JOB))
-    rollout = tuple(job for job in rest if job.name == ROLLOUT_JOB)
+                      if job.name in promotions)
+    website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB))
+    rollout = tuple(job for job in fixed if job.name == ROLLOUT_JOB)
     # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
     # no `artifacts` job is derived, so "nothing to build" and "cannot build" do not look alike.
     left = _left_out_note(left_off_the_tag(manifest, data))
@@ -1003,12 +1003,13 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
 
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand, *,
-            product: str, checked: Sequence[workflowschema.Job] = ()) -> workflowgen.Job:
+            product: str, checked: Sequence[workflowschema.Job] = (), promotion: bool = False) -> workflowgen.Job:
     """One model job as the renderer's job. The kernel steps are written here, and the command steps carry the
     model's `if:`, `env:` and `id:` in the order GitHub's own documentation writes them. The machine is the
     model's runner: its labels, and the kind's own `env:` beside the job's. `spec` is the release aggregate
     `to_workflow` derived from, whose `ci: emulates:` the emulation step registers. The secrets check also
-    covers the command steps of the `checked` jobs (si#916: the promotions, checked in `release`)."""
+    covers the command steps of the `checked` jobs (si#916: the promotions, checked in `release`). `promotion`
+    says the job is one of those, whatever its name."""
     reporting = any(step.kernel_step == REPORT for step in job.step)
     # The test archive is the release job's alone (si#509); `docs` and `pages` ask nothing of it.
     archive, unarchived = (workflowgen._release_archive(manifest, workflowgen.report_dir(data) if reporting else "")
@@ -1034,8 +1035,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                           note=PROVISION_NOTE))
         elif step.kernel_step == RELEASE_CUT:
             # The release job cuts on every run; the docs job only on a rehearsal (si#862), with the note.
-            cut_note = (ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB
-                        else PROMOTION_CUT_NOTE if _is_promotion(job.key) else CUT_NOTE)
+            cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB
+                        else CUT_NOTE)
             steps.append(workflowgen.Step(verbatim={"name": "Cut the tag in this checkout",
                                                     **({"if": step.condition} if step.condition else {}),
                                                     "run": workflowgen.RELEASE_CUT},
@@ -1043,8 +1044,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         elif step.kernel_step == RELEASE_ON_ORIGIN:
             steps.append(workflowgen.Step(verbatim={"name": "The tag is on origin at this commit",
                                                     "if": step.condition, "run": workflowgen.RELEASE_ON_ORIGIN},
-                                          note=ARTIFACTS_ON_ORIGIN_NOTE if job.key == ARTIFACTS_JOB
-                                          else PROMOTION_ON_ORIGIN_NOTE if _is_promotion(job.key)
+                                          note=PROMOTION_ON_ORIGIN_NOTE if promotion
+                                          else ARTIFACTS_ON_ORIGIN_NOTE if job.key == ARTIFACTS_JOB
                                           else ON_ORIGIN_NOTE))
         elif step.kernel_step == PAGES_UPLOAD:
             path = next(p.param_value for p in step.params if p.param_name == PATH_PARAM)
