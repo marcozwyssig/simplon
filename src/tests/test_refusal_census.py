@@ -1456,6 +1456,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "_refuse_chain_member", "the skip would not keep it out of the matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the aggregate's matrix job decides when and where it runs"): DIAGNOSIS,
     ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
+    # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
+    # matrix jobs, and the outer axis would not be the one it names.
+    ("cipipeline", "_refuse_nested_axis", "a member of an aggregate with a matrix axis carries none"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_crossings", "an artifact does not cross into a matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_crossings", "once per cell - one run hands an artifact over once"): DIAGNOSIS,
     ("cipipeline", "_refuse_chains_nobody_derives", "so the key would shape nothing and its members would run"):

@@ -32,6 +32,7 @@ from simplon.tasks import handoff, workflowgen
 if TYPE_CHECKING:
     from simplon.tasks import automerge
     from simplon.manifest.artifactsection import Declared
+    from simplon.kernel.plan import PlanNode
 
 
 def runner_of(data: Mapping[str, object]) -> tuple[runners.Runner, tuple[str, ...]]:
@@ -156,7 +157,7 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
         _refuse_members_consuming_from_outside(manifest, run, gated, artifacts)
     matrices = chains(manifest)
     for chain in matrices:
-        _refuse_chain_crossings(manifest, chain, artifacts)
+        _refuse_chain_crossings(manifest, chain, artifacts, matrices)
     chained = _chained(matrices)
     chosen: list[Leaf] = []
     skipped: list[Skipped] = []
@@ -456,7 +457,9 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
                 continue
             words = _words(group, name)
             members: dict[str, Leaf] = {}
-            for node in manifest.plan_tree_for(name, group=group).leaves():
+            tree = manifest.plan_tree_for(name, group=group)
+            _refuse_nested_axis(tree, words, _axis(spec.matrix))
+            for node in tree.leaves():
                 assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
                 _refuse_chain_member(member, words, _axis(spec.matrix))
@@ -475,6 +478,24 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
 def _axis(matrix: CiMatrix) -> str:
     """The `ci:` key an aggregate's matrix is written under (decision F1: one axis per command)."""
     return "platforms" if matrix.platforms else "python"
+
+
+def _refuse_nested_axis(tree: "PlanNode", chain: str, axis: str) -> None:
+    """Decision F1 for an aggregate member: a member of a matrix aggregate carries no axis, an aggregate among its
+    members neither (review of si#993). Its leaves would run in both matrix jobs, and the outer axis would not be
+    the one the inner aggregate names. A DIAGNOSIS, as for a leaf member (`_refuse_chain_member`)."""
+    stack = list(tree.children)
+    while stack:
+        node = stack.pop()
+        if isinstance(node.spec, AggregateCommand) and node.spec.matrix is not None:
+            words = node.path.replace(".", " ")
+            inner = _axis(node.spec.matrix)
+            raise ValueError(
+                f"derived CI: '{words}' is a member of `{chain}`, which declares `ci: {axis}:`, and declares "
+                f"`ci: {inner}:` - a member of an aggregate with a matrix axis carries none of its own, or its "
+                f"leaves would run in both matrix jobs. Take `ci: {inner}:` off '{words}', or take it out of "
+                f"`{chain}`")
+        stack.extend(node.children)
 
 
 def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
@@ -513,13 +534,17 @@ def _in_chain(run: ChainRun) -> str:
     return f"it runs in {_key_of(_path_of(run.matrix.cadence))}.yml, in the matrix job of `{run.words}`"
 
 
-def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mapping[str, Declared]") -> None:
+def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mapping[str, Declared]",
+                            matrices: Sequence[ChainRun] = ()) -> None:
     """An artifact handed between a member of an aggregate's matrix job and a command outside it is refused (si#993
     decision A), unless it has a `registry:`, which is fetched rather than handed over. Into the job: each cell
     would have to fetch it from another job, which the chain was written to keep in one tree. Out of it: the job
     runs once per cell and would produce it once each, and one run hands an artifact over once
-    (`_refuse_cell_producers`' reason). Both DIAGNOSES."""
+    (`_refuse_cell_producers`' reason). Both DIAGNOSES. A consumer that is a member of another aggregate's matrix
+    (`matrices`) is that matrix's to rule on: a sibling chain that runs the producer too takes the artifact from
+    its own cell, and one that does not is refused there, as an artifact crossing into it."""
     inside = {member.words for member in run.members}
+    elsewhere = set(_chained(matrices)) - inside
     made = {artifact for member in run.members for artifact in handoff._bound(member.spec.produces)}
 
     def fetched(artifact: str) -> bool:
@@ -544,7 +569,8 @@ def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mappi
         for name, spec in manifest.commands[group].items():
             consumer = _words(group, name)
             # Only a leaf a derived run would run hands anything over: a skipped or attended one runs nowhere here.
-            if consumer in inside or not isinstance(spec, TaskCommand) or spec.ci_skip or spec.unattended is False:
+            if (consumer in inside or consumer in elsewhere or not isinstance(spec, TaskCommand) or spec.ci_skip
+                    or spec.unattended is False):
                 continue
             for artifact in handoff._bound(spec.consumes):
                 if artifact not in made or fetched(artifact):

@@ -303,6 +303,48 @@ def test_a_registry_artifact_crosses_the_chain():
     assert "test unit" in [leaf.words for leaf in selection.leaves]
 
 
+_SIBLINGS = _HEAD + """
+ci:
+  build:
+    commands:
+      fetch: { task: "toolchain:run", unattended: true, produces: { out: tree } }
+      compile: { task: "toolchain:run", unattended: true, consumes: { source: tree } }
+      build: { depends_on: [fetch, compile], help: "x", ci: { platforms: [linux-x64] } }
+  test:
+    commands:
+      unit: { task: "toolchain:run", unattended: true, consumes: { source: tree } }
+      check: { depends_on: [%(members)s], help: "y", ci: { python: ["3.14"] } }
+      other: { task: ship, unattended: true }
+"""
+
+
+def test_a_sibling_chain_that_runs_the_producer_itself_takes_its_artifact():
+    """Review finding: two chains that share a producer each run it in their own cells, so neither hands the
+    artifact to the other - the consumer's own chain rules on what crosses into it."""
+    loaded = _load(_SIBLINGS % {"members": "fetch, unit"})
+    assert [run.words for run in cipipeline.chains(loaded)] == ["build build", "test check"]
+    cipipeline.select(loaded, artifacts={}, data={})
+
+
+def test_a_sibling_chain_without_the_producer_is_still_refused():
+    """The consumer's own chain refuses what crosses into it: the review fix must not let it through."""
+    with pytest.raises(ValueError, match=r"'test unit' runs in the matrix job of `test check` and consumes 'tree', "
+                                         r"which 'build fetch' produces outside it"):
+        cipipeline.select(_load(_SIBLINGS % {"members": "unit"}), artifacts={}, data={})
+
+
+def test_an_aggregate_with_its_own_axis_as_a_member_is_refused():
+    """Decision F1: a member of a matrix aggregate carries no axis - an aggregate member neither, or its leaves
+    would run in both matrix jobs and the outer axis would not be the one they run on."""
+    text = _text(_CELLS).replace(
+        "      build: { depends_on: [fetch, compile, package]",
+        "      inner: { depends_on: [fetch, compile], help: \"Inner.\", ci: { python: [\"3.14\"] } }\n"
+        "      build: { depends_on: [inner, package]")
+    with pytest.raises(ValueError, match=r"'build inner' is a member of `build build`, which declares "
+                                         r"`ci: platforms:`, and declares `ci: python:`"):
+        cipipeline.chains(_load(text))
+
+
 def _declared(text: str):
     from simplon.manifest import artifactsection
     return artifactsection.declared(yaml.safe_load(text))
