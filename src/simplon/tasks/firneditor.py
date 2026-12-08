@@ -489,7 +489,7 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> bool:
     workspace_toml: Path | None = None
     try:
         folders, workspace_toml = listed(root, _model_folders(data))
-        found = firnaggregate.members(root, folders)
+        found = firnaggregate.members(root, folders, listed=workspace_toml is not None)
     except ValueError as e:
         unknown = f"could not tell which projects carry Java functions: {e}"
     release_of = _once(lambda: firnrelease.read(tag))

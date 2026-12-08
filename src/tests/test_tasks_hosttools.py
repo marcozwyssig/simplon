@@ -413,9 +413,9 @@ def _declare_firn(tmp_path, toolchains=("firn",), image=f"ghcr.io/marcozwyssig/f
     manifest = {"product": "sample", "toolchains": list(toolchains),
                 "ci": {"build": {"commands": {"model": {"task": "build:model", "with": {"image": image}}}}}}
     (tmp_path / "sample.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
-    # si#930: the model command's folder is a firn project, read for a `[java] registry`; this one has none
+    # si#930: no firn-workspace.toml, so the model command's folder is read for a `[java] registry`; it holds
+    # no firn.toml at all here, as simplon's own root does not, and that is "no project", not "could not tell"
     (tmp_path / "repo").mkdir(exist_ok=True)
-    (tmp_path / "repo" / "firn.toml").write_text('name = "sample"\n', encoding="utf-8")
 
 
 @pytest.fixture
