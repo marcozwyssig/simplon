@@ -1481,6 +1481,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_refuse_unbound_on_tag", "so its step would be red on every release"): DIAGNOSIS,
     # si#916: a promotion job's name taken by a declared job (GitHub would keep one of two jobs of one name).
     ("releasepipeline", "_promotion_jobs", "and release.yml already has a job of that name"): DIAGNOSIS,
+    # si#986: ... or by a job the kernel derives itself (`release`, `artifacts`, the website's, `rollout`). Measured
+    # over the reachable manifests (2026-12-08): no release-group member bears one of those names.
+    ("releasepipeline", "_promotion_jobs", "is the derived job that"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two

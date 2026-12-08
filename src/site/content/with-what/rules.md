@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 466 | nothing - the declaration had no working meaning |
+| diagnosis | 467 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **529** | |
+| **all load-time refusals** | **530** | |
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was

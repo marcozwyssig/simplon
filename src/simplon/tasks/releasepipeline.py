@@ -440,7 +440,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, spec, job)
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *built, *_promotion_jobs(manifest, data, entry, job, leaves, built),
+                                   job=(job, *built, *_promotion_jobs(manifest, data, entry, job, leaves, built, rollouts),
                                         *_website(manifest, data, entry, job),
                                         *_rollout_dispatch(entry, job, rollouts)),
                                    permission=_permissions(workflow_scopes))
@@ -757,7 +757,8 @@ def _job_key(leaf: cipipeline.Leaf) -> str:
 
 def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
                     release: workflowschema.Job, planned: Sequence[tuple[str, TaskCommand]],
-                    built: Sequence[workflowschema.Job]) -> tuple[workflowschema.Job, ...]:
+                    built: Sequence[workflowschema.Job], rollouts: Sequence[str] = ()
+                    ) -> tuple[workflowschema.Job, ...]:
     """si#916: one job per `promotions` leaf, named after its command, on the release job's machine and time limit.
 
     It `needs:` the jobs that produce what the leaf consumes - `release` for what its plan (`planned`) makes,
@@ -769,15 +770,20 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     and `with:` does not pin it, by the same leaf with `--dry-run`, no token and no secret, run on a rehearsal
     only. The secrets check of its `env: pass:` (si#836) is the `release` job's, before the cut (`derive`).
 
-    The refusal is a DIAGNOSIS: a job of that name already declared or derived (GitHub would keep one of the
-    two). A leaf that has not ruled on `unattended:` is refused by `workflowgen.require_unattended`."""
+    The refusals are DIAGNOSES: a job of that name already declared, or derived by the kernel itself (si#986:
+    `release`, `artifacts`, the website's, `rollout` beside a rollout), where GitHub would keep one of the two. The
+    way out is said for each: the declared job is the product's to rename; a derived one's name is not. A leaf that has not ruled on `unattended:` is refused by `workflowgen.require_unattended`."""
     found = release_commands(manifest)
     leaves = _promotions(manifest, found[0], entry)
     if not leaves:
         return ()
     declared = {written.name: written for written in (entry.jobs if entry is not None else ())}
-    taken = {workflowgen.RELEASE_JOB, *(derived.key for derived in built), *declared,
-             *((DOCS_JOB, PAGES_JOB) if site.pages(data) is not None else ())}
+    fixed = {workflowgen.RELEASE_JOB: "cuts the release",
+             **{derived.key: "runs the release's producers on the tag" for derived in built},
+             **({DOCS_JOB: "builds the website", PAGES_JOB: "deploys the website"} if site.pages(data) is not None
+                else {}),
+             **({ROLLOUT_JOB: "dispatches the rollout"} if rollouts else {})}
+    taken = set(declared)
     made: dict[str, list[workflowschema.Job]] = {}
     for artifact in (a for _, spec in planned for names in spec.produces.values() for a in names):
         made.setdefault(artifact, []).append(release)
@@ -794,6 +800,11 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     for leaf in leaves:
         key = _job_key(leaf)
         where = f"release job '{key}'"
+        if key in fixed:
+            raise ValueError(
+                f"workflow '{workflowgen.RELEASE_KEY}': '{leaf.words}' publishes and runs in no job, so the kernel "
+                f"derives a job '{key}' for it (si#916), and '{key}' is the derived job that {fixed[key]} - rename "
+                f"the command, or run '{leaf.words}' in a job declared under `workflows: {workflowgen.RELEASE_KEY}:`")
         if key in taken:
             raise ValueError(
                 f"workflow '{workflowgen.RELEASE_KEY}': '{leaf.words}' publishes and runs in no job, so the kernel "
