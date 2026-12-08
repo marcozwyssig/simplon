@@ -2146,8 +2146,10 @@ def trigger_of(doc: Mapping[object, object]) -> object:
 GENERATED_PREFIX = "# GENERATED from "
 
 
-#: The coordinate `support install` instantiates; the derived job writes it where the product declares
-#: `toolchains:` (`cipipeline._install`).
+#: The coordinate `support install` instantiates. The derived job wrote it where the product declared
+#: `toolchains:` (si#858) until si#1003; now only where `ci: prepare:` names it (`cipipeline._install`). It stays in
+#: `KERNEL_SUPPORT`: a generated file's install step was the kernel's, so regenerating without it loses nothing
+#: the product wrote.
 INSTALL_TASK = "support:install"
 
 #: si#996: the support coordinates the derived job writes ITSELF, around the leaves: the install, the disk and

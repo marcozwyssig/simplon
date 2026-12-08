@@ -545,22 +545,6 @@ _TRIGGERS: Mapping[str, tuple[str, object]] = {
     "workflow_run": ("workflow_run", None),
 }
 
-#: The coordinate `support install` instantiates; found in the product's tree by impl, as `runners.PREFLIGHT` is.
-INSTALL_TASK = workflowgen.INSTALL_TASK
-
-INSTALL_NOTE = """si#858: the product declares `toolchains:`, so the job provisions them before any leaf runs.
-Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red."""
-
-INSTALL_UNPLACED = """si#858: this product declares `toolchains:`, and places no command that instantiates
-`support:install`, so this job provisions none of them and a leaf needing one fails for want of it. To get
-it, place the coordinate and regenerate:
-
-    install: { task: "support:install" }
-
-A product whose `support install` runs a body of its own (`override: true`) names it instead (si#992):
-
-    ci: { prepare: [support install] }"""
-
 PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
 before any leaf. Every later leaf waits for their success: a failed preparation would otherwise turn every
 leaf red."""
@@ -578,20 +562,12 @@ class Derivation(NamedTuple):
     gate: "GateRun | None" = None
 
 
-def _install(manifest: Manifest, data: Mapping[str, object]) -> "tuple[tuple[workflowgen.Step, ...], str]":
-    """`(the install steps, the note for the file)`. Where the product writes `ci: prepare:` (si#992), one step
-    per command it names, in that order, whatever body each runs and whether or not it declares `toolchains:`.
-    Otherwise a step only where the product declares `toolchains:` AND places `support:install`; declared and
-    unplaced is a sentence in the job's note, never a guessed command."""
-    if manifest.prepare:
-        return tuple(workflowgen.Step(command=words, note=PREPARE_NOTE if at == 0 else "")
-                     for at, words in enumerate(manifest.prepare)), ""
-    if data.get("toolchains") is None:
-        return (), ""
-    placed = workflowgen._placed(manifest, class_ref(INSTALL_TASK))
-    if not placed:
-        return (), INSTALL_UNPLACED
-    return (workflowgen.Step(command=placed, note=INSTALL_NOTE),), ""
+def _install(manifest: Manifest) -> "tuple[workflowgen.Step, ...]":
+    """The install steps: one per command `ci: prepare:` names (si#992), in that order, whatever body each runs.
+    Nothing else derives one: si#1003 deleted the step `toolchains:` with a placed `support:install` derived
+    (si#858), so a product that writes no `ci: prepare:` gets no preparation and no note about one."""
+    return tuple(workflowgen.Step(command=words, note=PREPARE_NOTE if at == 0 else "")
+                 for at, words in enumerate(manifest.prepare))
 
 
 def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
@@ -602,13 +578,13 @@ def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
     machine = workflowgen.Job(name=JOB, runs_on="", steps=(), runner=runner)
     probe, probe_unplaced = workflowgen._docker_step(machine, manifest)
     pre, post, disk_unplaced = workflowgen._disk_steps(machine, manifest)
-    installs, install_unplaced = _install(manifest, data)
+    installs = _install(manifest)
     # si#873: on every machine, hosted or not, so a cell job gets it too.
     fetch, fetch_unplaced = workflowgen._sources_step(manifest, sources.declared(data))
     steps = {name: step for name, step in ((SOURCES, fetch), (DOCKER_PREFLIGHT, probe), (DISK_PREFLIGHT, pre),
                                            *zip(_installs(len(installs)), installs), (DISK_CLEANUP, post))
              if step is not None}
-    return steps, tuple(note for note in (fetch_unplaced, probe_unplaced, disk_unplaced, install_unplaced) if note)
+    return steps, tuple(note for note in (fetch_unplaced, probe_unplaced, disk_unplaced) if note)
 
 
 def _ci_groups(manifest: Manifest) -> list[str]:
@@ -724,8 +700,8 @@ def derive(manifest: Manifest, data: Mapping[str, object]) -> Derivation:
     `ci.yml`. The cadence workflows are `derive_all`'s (si#860).
 
     One job on the product's machine (`runner:`), its steps in this order: the docker probe and the disk
-    preflight where the machine's disk persists and the product placed them; `support install` where the
-    product declares `toolchains:`; the leaves `select` chose, in its order; the `after_all` leaves (the
+    preflight where the machine's disk persists and the product placed them; the commands `ci: prepare:`
+    names (si#992, si#1003); the leaves `select` chose, in its order; the `after_all` leaves (the
     report), in their own order, so a verdict over the run comes after the run; the report's
     upload; the disk cleanup. A job with no leaf to run is refused (Review Focus 2): its file would be a green tick over
     nothing. The conditions of the steps are not here: they are GitHub's spelling of the order, and
@@ -1169,8 +1145,8 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     """One leaf's matrix job (si#860): a cell per `ci: python:` version on `github-ubuntu` whatever the product's
     `runner:` is (decision 5), or a cell per `ci: platforms:` name on that cell's hosted machine. Every cell is a
     hosted machine, so it gets no disk preflight and no docker probe (the kind's `disk_persists` decides it, as
-    for any job), `support sources` where the product declares `sources:` (si#873) and `support install` where
-    it declares `toolchains:`. A platform cell checks its architecture first. No report: a cell's result is its
+    for any job), `support sources` where the product declares `sources:` (si#873) and the commands
+    `ci: prepare:` names (si#992). A platform cell checks its architecture first. No report: a cell's result is its
     job's colour."""
     hosted, labels = runner_of({})
     kernel, _ = _kernel_steps(manifest, data, hosted)
