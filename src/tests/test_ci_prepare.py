@@ -121,6 +121,19 @@ def test_two_named_commands_run_in_the_order_written_and_each_gates_the_leaves()
                          "steps.prepare_install_2.outcome == 'success' }}")
 
 
+def test_a_failed_preparation_fails_the_job_and_skips_every_leaf():
+    """No step after a preparation step outlives its failure: the preparation carries neither `if:` nor
+    `continue-on-error`, so it fails the job; the first leaf keeps GitHub's implicit `success()`, every later one
+    the gate on its outcome."""
+    jobs, _ = _jobs(_text("prepare: [support warm, support install]"))
+    steps = jobs["ci"]["steps"]
+    for step in steps:
+        if str(step.get("id", "")).startswith("prepare_"):
+            assert "continue-on-error" not in step and "if" not in step, step
+    first = next(step for step in steps if step.get("run") == "exec ./demo.sh build one")
+    assert "if" not in first and "continue-on-error" not in first
+
+
 def test_a_cell_job_runs_the_named_commands_too():
     jobs, _ = _jobs(_text("prepare: [support install]"))
     cell = next(job for key, job in jobs.items() if key != "ci")
@@ -139,6 +152,24 @@ def test_a_cadence_job_runs_the_named_commands_too():
                                                 reports="tests/reports"))
     (job,) = nightly["jobs"].values()
     assert _prepared(job) == [("prepare_install", "support install")]
+
+
+def test_a_gate_job_runs_the_named_commands_too_and_its_later_members_wait_for_them():
+    """A gate's file (si#861): the gated job runs the preparation before its members, the decide job does not."""
+    text = _text("prepare: [support install]").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "x: { task: ship, unattended: true }\n      y: { task: ship, unattended: true }\n"
+        '      lab: { depends_on: [x, y], help: "Lab.", ci: { gate: { label: lab } } }')
+    loaded = _load(text)
+    data = yaml.safe_load(text)
+    files = {wf.path: wf for wf in cipipeline.workflows(loaded, data, product="demo")}
+    gated = yaml.safe_load(workflowgen.render(files[".github/workflows/ci-test-lab.yml"], manifest=loaded,
+                                              product="demo", source="demo.yaml", artifacts={},
+                                              reports="tests/reports"))["jobs"]
+    assert _prepared(gated["test-lab"]) == [("prepare_install", "support install")]
+    assert _prepared(gated["decide"]) == []
+    y = next(step for step in gated["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y")
+    assert y["if"] == "${{ !cancelled() && steps.prepare_install.outcome == 'success' }}"
 
 
 def test_the_key_prepares_without_toolchains():
