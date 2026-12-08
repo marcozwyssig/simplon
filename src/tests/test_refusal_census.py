@@ -813,6 +813,23 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #     `ci:` on a command, so zero. What reopens either: a product asking for that combination.
     ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): EXPRESSION,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): EXPRESSION,
+    # si#1018: a third on the same ground, the executor's call: a route cell runs on the product's machine and a
+    # `platforms:` or `python:` cell on a hosted one, so both on one leaf is a cross product nobody asked for. What
+    # it costs: measured 2026-12-09 over the ten reachable manifests, none writes `routes:` (it is new here), so
+    # zero. Reopens when a product asks for routes crossed with platforms or interpreters.
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): EXPRESSION,
+    # si#1018: DELIVERY_ROUTE in the leaf's env beside `routes:` puts every cell on one route (a step's env wins
+    # over its job's): the cells would all verify the same thing under different names - a diagnosis.
+    ("load", "_ci_variant", "and the leaf's own env wins over its cell's"): DIAGNOSIS,
+    # si#1018: a route list of no reading, or a route no cell can name (`auto` and `inside` are the launcher's own).
+    ("load", "_ci_routes", "`ci: routes:` is a non-empty list of distinct launcher routes"): DIAGNOSIS,
+    ("load", "_ci_routes", "which is no route a cell can name"): DIAGNOSIS,
+    # si#1018 (F4, Marco 2026-12-08): one env form. `ci: gate: env:` is retired, and with nothing reading it the
+    # key would otherwise fall to the unknown-gate-key refusal with no word of where the mapping went - so this is
+    # si#862's `_refuse_retired_keys` reasoning, a diagnosis that names `ci: env:`. The retirement itself is
+    # Marco's decision; what it costs, measured 2026-12-09: none of the ten reachable manifests declares a
+    # `ci: gate:` at all, so nobody migrates.
+    ("load", "_ci_gate", "which is retired (si#1018)"): DIAGNOSIS,
     # si#861: a gate sits on an aggregate only (Marco, 2026-11-23, #861): an EXPRESSION rule, since a gate on a
     # single leaf could have been rendered, as a gated job of one member. What it costs: zero: #860's 2026-11-23
     # measurement found no `ci:` on any command in the reachable manifests, and `gate:` is new in #861. The way
@@ -824,13 +841,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_gate", "The keys this kernel reads under a gate"): DIAGNOSIS,
     ("load", "_ci_gate", "`paths:` is a non-empty list of non-empty globs"): DIAGNOSIS,
     ("load", "_ci_gate", "`label:` is the name of a pull request label"): DIAGNOSIS,
-    ("load", "_ci_gate", "`env:` is a mapping of variable names"): DIAGNOSIS,
-    ("load", "_ci_gate", "which is no environment variable name"): DIAGNOSIS,
-    ("load", "_ci_gate", "An env value is a scalar"): DIAGNOSIS,
+    # si#1018: the env literals moved into `_ci_env`, one reader for an aggregate's `ci: env:` and a leaf's.
+    ("load", "_ci_env", "`env:` is a mapping of variable names"): DIAGNOSIS,
+    ("load", "_ci_env", "which is no environment variable name"): DIAGNOSIS,
+    ("load", "_ci_env", "An env value is a scalar"): DIAGNOSIS,
     # YAML 1.1 coerces silently (3.10 -> 3.1, a key `on` -> True): quote it, as si#860's unquoted python.
-    ("load", "_ci_gate", "which YAML read as a number"): DIAGNOSIS,
-    ("load", "_ci_gate", "which YAML read as a {type(name).__name__}"): DIAGNOSIS,
-    ("load", "_ci_gate", "secrets reach a job through the secrets module (si#833)"): DIAGNOSIS,
+    ("load", "_ci_env", "which YAML read as a number"): DIAGNOSIS,
+    ("load", "_ci_env", "which YAML read as a {type(name).__name__}"): DIAGNOSIS,
+    ("load", "_ci_env", "secrets reach a job through the secrets module (si#833)"): DIAGNOSIS,
     ("load", "_ci_gate", "GitHub would evaluate it in the decide job"): DIAGNOSIS,
     ("load", "_ci_gate", "never runs on a pull request"): DIAGNOSIS,
     # si#861 final review: `!`, `?`, `+` and `[...]` mean something in GitHub's filter syntax the decide step
@@ -1680,6 +1698,8 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#860: MERGED by the same path - `_ci_variant` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): REACH_MERGED,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): REACH_MERGED,
+    # si#1018: MERGED by the same path - `_ci_variant` is handed every placed command's spec.
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): REACH_MERGED,
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.

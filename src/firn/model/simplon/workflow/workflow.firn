@@ -186,13 +186,18 @@ Permission typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// The cells of a job: platforms and Python versions (spec D8).
+// The cells of a job: platforms and Python versions (spec D8), and since si#1018 the launcher routes
+// (`venv`, `container`) a leaf runs on, each cell on the product's own machine with its DELIVERY_ROUTE.
 Matrix typeOf firn.core.Class extends firn.core.NamedResource {
   property platform typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
   property python typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property route typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }

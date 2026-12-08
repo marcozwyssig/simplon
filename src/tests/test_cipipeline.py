@@ -2279,3 +2279,189 @@ def test_the_model_step_carries_the_params():
     assert step.params == (workflowschema.StepParam(param_name="mode", param_value="slow"),
                            workflowschema.StepParam(param_name="target", param_env="GITHUB_SHA"))
 
+
+
+# --- route cells and a leaf's literal env: `ci: { routes: }`, `ci: { env: }` (si#1018) --------------------------
+
+_ROUTES = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              suite: { task: ship, unattended: true, ci: { routes: [venv, container] } }
+        """
+
+
+def test_route_cells_replace_the_main_run_on_the_product_machine(tmp_path, monkeypatch):
+    """firn's `container-route` job, measured 2026-12-08: the leaf runs once per route, each cell on the product's own
+    machine with its DELIVERY_ROUTE, and not once more in the main job, where the launcher's `auto` would pick venv."""
+    files = _generated(tmp_path, monkeypatch, _ROUTES + _top(_SELF_HOSTED, _TOOLCHAINS))
+
+    push, text = files[_CI_PATH]
+    assert list(push["jobs"]) == ["ci", "test-suite-routes"]
+    assert "test suite" not in _job_runs(push, "ci")
+    cell = push["jobs"]["test-suite-routes"]
+    assert cell["runs-on"] == "ghr-8"
+    assert cell["strategy"] == {"fail-fast": False, "matrix": {"route": ["venv", "container"]}}
+    assert cell["env"] == {"DELIVERY_ROUTE": "${{ matrix.route }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
+    # prepared as the main job is: the product's machine keeps its disk, so the preflight and cleanup are there
+    assert _job_runs(push, "test-suite-routes") == [
+        'echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config-anonymous" >> "$GITHUB_ENV"',
+        "support ci-docker-preflight", "support ci-disk-preflight", "support install", "test suite",
+        "support ci-disk-cleanup"]
+    assert "once on each launcher route its `ci: routes:` names" in _comments(text)
+
+
+def test_the_container_cell_alone_points_docker_config_at_an_empty_directory(tmp_path, monkeypatch):
+    """firn#1039: a stale login the runner holds makes ghcr.io deny the public kernel image. The container cell pulls
+    it with no login; the venv cell keeps the runner's, which its toolchain containers may need."""
+    files = _generated(tmp_path, monkeypatch, _ROUTES)
+
+    push, _ = files[_CI_PATH]
+    steps = _cell_steps(push, "test-suite-routes")
+    (anonymous,) = [step for step in steps if "DOCKER_CONFIG" in step.get("run", "")]
+    assert anonymous["if"] == "matrix.route == 'container'"
+    assert "$RUNNER_TEMP" in anonymous["run"] and "$GITHUB_ENV" in anonymous["run"]
+    launched = [step for step in steps if "./demo.sh" in step.get("run", "")]
+    assert launched and all(steps.index(anonymous) < steps.index(step) for step in launched)
+
+
+def test_a_venv_only_route_cell_pulls_with_the_runners_login(tmp_path, monkeypatch):
+    files = _generated(tmp_path, monkeypatch, _ROUTES.replace("[venv, container]", "[venv]"))
+
+    push, _ = files[_CI_PATH]
+    assert not [step for step in _cell_steps(push, "test-suite-routes") if "DOCKER_CONFIG" in str(step)]
+    assert push["jobs"]["test-suite-routes"]["strategy"]["matrix"] == {"route": ["venv"]}
+
+
+def test_the_model_carries_the_route_matrix():
+    loaded = _load(_ROUTES)
+    jobs = {job.key: job for job in cipipeline.derive(loaded, {}).model.job}
+    assert jobs["test-suite-routes"].matrix == workflowschema.Matrix(route=("venv", "container"))
+    assert [step.kernel_step for step in jobs["test-suite-routes"].step if step.kernel_step] == [
+        cipipeline.ANONYMOUS_PULL]
+
+
+def test_a_route_cell_producing_for_another_leaf_is_refused():
+    """Once per cell, so once per route: one run hands an artifact over once (si#860's rule, now naming `routes`)."""
+    loaded = _load("""
+        ci:
+          test:
+            commands:
+              make: { task: "toolchain:run", unattended: true, produces: { out: doc }, ci: { routes: [venv, container] } }
+              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+        """)
+    with pytest.raises(ValueError, match=r"declares `ci: routes:`, so it runs once per cell"):
+        cipipeline.derive(loaded, {})
+
+
+_ENV = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true, ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+              two: { task: ship, unattended: true }
+        """
+
+
+def test_a_leaf_env_is_its_own_steps_env(tmp_path, monkeypatch):
+    files = _generated(tmp_path, monkeypatch, _ENV)
+
+    push, _ = files[_CI_PATH]
+    steps = {step["run"].removeprefix("exec ./demo.sh "): step for step in _cell_steps(push, "ci") if "run" in step}
+    assert steps["test one"]["env"] == {"COCKPIT_TESTLAB_READY_MINUTES": "35"}
+    assert "env" not in steps["test two"]
+    assert "COCKPIT_TESTLAB_READY_MINUTES" not in str(push["jobs"]["ci"].get("env", {}))
+
+
+def test_a_nightly_leafs_env_reaches_the_nightly_file(tmp_path, monkeypatch):
+    """agile-cockpit's `systemtests-nightly.yml`, measured 2026-12-08: `test system` with
+    `COCKPIT_TESTLAB_READY_MINUTES: "35"`."""
+    body = _ENV.replace("ci: { env:", "ci: { cadence: nightly, env:")
+
+    files = _generated(tmp_path, monkeypatch, body)
+
+    nightly, _ = files[_NIGHTLY_PATH]
+    (one,) = [step for step in _cell_steps(nightly, "ci") if step.get("run", "").endswith("test one")]
+    assert one["env"] == {"COCKPIT_TESTLAB_READY_MINUTES": "35"}
+
+
+def test_a_leaf_env_reaches_its_cells_too(tmp_path, monkeypatch):
+    body = _ROUTES.replace("ci: { routes: [venv, container] }", 'ci: { routes: [venv, container], env: { K: "v" } }')
+
+    files = _generated(tmp_path, monkeypatch, body)
+
+    push, _ = files[_CI_PATH]
+    (suite,) = [step for step in _cell_steps(push, "test-suite-routes") if step.get("run", "").endswith("test suite")]
+    assert suite["env"] == {"K": "v"}
+
+
+def test_a_leaf_env_reaches_its_own_env_param():
+    """The leaf's env is its step's, and `_parameters` asks per step: a `{ env: }` param may read it."""
+    doc, _ = _rendered_with_pick("""
+        ci:
+          test:
+            commands:
+              pick: { task: pick, unattended: true, ci: { env: { WHICH: "a" }, params: { target: { env: WHICH } } } }
+        """)
+    assert _runs(doc) == ['test pick -- "$WHICH"']
+
+
+def _ci_leaf(ci: str):
+    return _load(f"""
+        ci:
+          test:
+            commands:
+              one: {{ task: ship, unattended: true, ci: {ci} }}
+        """)
+
+
+@pytest.mark.parametrize("ci, match", [
+    ("{ routes: [] }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
+    ("{ routes: venv }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
+    ("{ routes: [venv, venv] }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
+    ("{ routes: [auto] }", r"auto, which is no route a cell can name"),
+    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one leaf"),
+    ('{ routes: [venv], python: ["3.13"] }', r"`ci: routes:` and `ci: python:` on one leaf"),
+    ("{ routes: [venv, container], env: { DELIVERY_ROUTE: venv } }",
+     r"sets DELIVERY_ROUTE in `ci: env:`, .* so every cell would run on `venv`"),
+    ("{ env: [K] }", r"declares `ci: env: \[\"K\"\]`. `env:` is a mapping"),
+    ('{ env: { "1K": v } }', r"`ci: env:` name \"1K\", which is no environment variable name"),
+    ("{ env: { K: 3.10 } }", r"`ci: env: K: 3.1`, which YAML read as a number"),
+    ("{ env: { K: [a] } }", r"An env value is a scalar"),
+    ('{ env: { K: "${{ secrets.K }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
+    ("{ envs: { K: v } }", r"`ci:` key envs\..* routes, env -"),
+])
+def test_a_routes_or_env_value_with_no_reading_is_refused(ci, match):
+    with pytest.raises(ValueError, match=match):
+        _ci_leaf(ci)
+
+
+def test_a_leaf_env_reads_scalars_as_github_does():
+    loaded = _ci_leaf('{ env: { A: "35", B: 3, C: true } }')
+    assert loaded.commands["test"]["one"].ci.env == {"A": "35", "B": "3", "C": "true"}
+
+
+def test_a_gate_member_with_routes_is_refused():
+    loaded = _load("""
+        ci:
+          test:
+            commands:
+              lab: { task: ship, unattended: true, ci: { routes: [container] } }
+              gated: { depends_on: [lab], help: "Gated.", ci: { gate: { label: lab } } }
+        """)
+    with pytest.raises(ValueError, match=r"declares `ci: routes:` - the gate's file decides when and where it runs"):
+        cipipeline.gates(loaded)
+
+
+@pytest.mark.parametrize("key", ['routes: [venv]', 'env: { K: "v" }'])
+def test_routes_or_env_on_a_push_leaf_of_a_handwritten_ci_is_refused(tmp_path, monkeypatch, key):
+    body = f"""
+        ci:
+          build:
+            commands:
+              one: {{ task: ship, unattended: true, ci: {{ {key} }} }}
+        """ + _DECLARED_CI
+    _product(tmp_path, monkeypatch, body)
+    with pytest.raises(ValueError, match=r"`ci: (routes|env):` and has no `cadence:`.*the key would do nothing"):
+        workflows_task.generate()

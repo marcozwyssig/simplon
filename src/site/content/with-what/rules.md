@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 470 | nothing - the declaration had no working meaning |
-| expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **533** | |
+| diagnosis | 474 | nothing - the declaration had no working meaning |
+| expression rule | 64 | something it could otherwise have said |
+| **all load-time refusals** | **538** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -108,11 +108,12 @@ si#858 added a command's `ci: { skip: "<reason>" }`, the opt-out from the derive
 a boolean `ci:` (`ci: false`) and a skip with no reason (missing, empty or not a string). Both would have worked, and both say nowhere why
 a leaf is not verified, which is the one thing a reader of the opt-out needs. **Diagnoses:** a `ci:` that is
 some other non-mapping, a key under it other than the ones it reads (`skip` and si#860's `cadence`,
-`platforms`, `python`, `timeout_minutes`, `emulates`, and si#863's `params`: a typo would be ignored and the
+`platforms`, `python`, `timeout_minutes`, `emulates`, si#863's `params` and si#1018's `routes` and `env`: a
+typo would be ignored and the
 leaf would run as if it
 were not written), and any of them on a command no derived CI selects (outside `ci build`
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
-reads `gate:`, `cadence:` and `timeout_minutes:`, and any other key does nothing.
+reads `gate:`, `cadence:` and `timeout_minutes:`, and since si#1018 `env:`; any other key does nothing.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -128,13 +129,37 @@ kernel's catalogue too. What they cost, measured 2026-11-23 over the eight reach
 none writes `ci:` on a command. **Rejected: a cross product, and emulation in a platform cell.** Each reopens
 when a product asks for that combination on one leaf.
 
-si#861 added `ci: { gate: { paths, label, env } }` on an aggregate. **Diagnoses:** a gate that is not a mapping,
-a key under it other than `paths`, `label` and `env`, a `paths:` that is not a non-empty list of non-empty
+si#1018 added two leaf keys: `routes:`, the launcher routes (`venv`, `container`) a leaf runs on, a cell each on
+the product's own machine with its `DELIVERY_ROUTE`, and `env:`, literals for the leaf's own step. The three
+matrix axes, and what each does to the leaf's run in the main job:
+
+| axis | a cell per | where a cell runs | the main job's run |
+| --- | --- | --- | --- |
+| `platforms:` | platform cell | that cell's hosted machine | replaced |
+| `python:` | Python version | GitHub-hosted Ubuntu | kept, one cell more |
+| `routes:` | launcher route | the product's own machine | replaced |
+
+**Diagnoses:** a `routes:` that is not a non-empty list of distinct names, a route no cell can name (`auto` is
+the launcher's default and resolves to one of the two, `inside` is the container route's own), `DELIVERY_ROUTE`
+in `env:` beside `routes:`, which would put every cell on one route since a step's env wins over its job's, and
+an `env:` refused as a gate's was (one reader, `_ci_env`). **Expression rule:** `routes:` with `platforms:` or
+`python:` on one leaf, a cross product of the product's machine and hosted ones nobody asked for. It binds the
+kernel's catalogue too. What it costs, measured 2026-12-09 over the ten reachable manifests: nothing, since none
+writes `routes:`. It reopens when a product asks for that combination. The container cell also points
+`DOCKER_CONFIG` at an empty directory before anything runs, because on that route the host's docker only pulls
+the public kernel image and a stale runner login makes ghcr.io deny it (firn#1039); that reopens when a product
+pins a kernel image that needs a login. An axis on an aggregate is si#993's.
+
+si#861 added `ci: { gate: { paths, label, env } }` on an aggregate; si#1018 moved the env beside the gate, as
+`ci: { gate: { paths, label }, env }`, the one env form an aggregate and a leaf share, and `ci: gate: env:` is
+refused naming it (a retired key nothing reads, measured 2026-12-09: no reachable manifest declares a gate).
+**Diagnoses:** a gate that is not a mapping,
+a key under it other than `paths` and `label`, a `paths:` that is not a non-empty list of non-empty
 globs or a glob outside the `*`/`**` subset (`!`, `?`, `+`, `[...]` mean something in GitHub's filter syntax the
 decide step does not implement, so the gate would never match), a `label:` that is not a non-empty string, an `env:` name that is no variable name or a value that is no
 scalar (a float, which YAML would have rounded, or a non-string name is refused with "quote it") or carries a `${{` expression (secrets reach a job through the secrets module, si#833), a gate with
 neither `paths:` nor `label:`, which no event could start, and on an aggregate any `ci:` key but `gate:`,
-`cadence:` and `timeout_minutes:`. **Expression rule:** `gate:` on a leaf, which could have been rendered as a
+`cadence:`, `timeout_minutes:` and `env:`. **Expression rule:** `gate:` on a leaf, which could have been rendered as a
 gated job of one member; the way out is `depends_on: [<leaf>]`. It binds the kernel's catalogue too. What it
 costs: zero: #860's 2026-11-23 measurement found no `ci:` on any command in the reachable manifests, and `gate:`
 is new in #861. It reopens when a product asks to gate a single leaf without wrapping it.
@@ -390,7 +415,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 55 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 56 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
