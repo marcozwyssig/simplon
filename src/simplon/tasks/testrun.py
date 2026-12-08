@@ -305,6 +305,15 @@ class Suites:
     parent_suite: str
     precondition: str = ""
 
+    @property
+    def outputs(self) -> tuple[str, ...]:
+        """Every directory a test run writes, relative to the product root, in declaration order and once
+        each: the reports dir, the quarantined results under it, each gate's `results_from:` and what the
+        report step merges. si#964: `build:image` keeps them out of an image's build context."""
+        named = [self.reports, posixpath.join(self.reports, self.filtered_results),
+                 *(gate.results_from for gate in self.gates), *self.merge]
+        return tuple(dict.fromkeys(path for path in named if path))
+
     def gate(self, name: str) -> Gate:
         """The gate a command name addresses, or a loud error naming the section - a command bound to this
         module with no matching gate is a manifest typo, not a runtime condition to limp along with."""
@@ -499,6 +508,13 @@ def config() -> Suites:
     """The registered product's suite taxonomy."""
     ctx = context.current()
     return declared(ctx.manifest_data(), source=str(ctx.manifest_path))
+
+
+def declared_outputs(data: Mapping[str, object], source: str = "manifest") -> tuple[str, ...]:
+    """`Suites.outputs` of the manifest `data`, or none for a product that declares no `suites:` - a product
+    without tests writes no test output, which is not a manifest fault here (si#964)."""
+    _, absent, _ = context.section(data, SECTION)
+    return () if absent else declared(data, source).outputs
 
 
 def _verdict(value: object) -> int:
