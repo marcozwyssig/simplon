@@ -249,6 +249,33 @@ def test_the_context_keeps_the_git_directory_the_version_is_derived_from():
     assert not any(line.strip("/*") == ".git" for line in lines)
 
 
+def _ignored_paths() -> list[str]:
+    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+    return [line.strip().strip("/") for line in ignored.splitlines()
+            if line.strip() and not line.strip().startswith("#")]
+
+
+def test_the_context_leaves_out_the_agent_worktrees():
+    # arrange: si#915. A local `build image` on a checkout with agent worktrees streamed about 12 GB,
+    # because every `.claude/worktrees/*` is a full checkout with its own venv. CI cannot see this: a
+    # fresh checkout has no worktrees, so this file is the only place the exclusion is held
+    lines = _ignored_paths()
+
+    # act / assert
+    assert ".claude/worktrees" in lines, lines
+
+
+def test_the_context_keeps_the_tracked_claude_settings():
+    # arrange: why the exclusion above is `.claude/worktrees` and not `.claude`. settings.json is tracked,
+    # and a context without a tracked file is a dirty tree to `git describe` - measured: the same commit
+    # reads `-dirty` once the file is gone, and setuptools-scm turns that into a local version
+    assert (ROOT / ".claude" / "settings.json").is_file()
+    lines = _ignored_paths()
+
+    # act / assert
+    assert not any(line.rstrip("/*") in {".claude", ".claude/settings.json"} for line in lines), lines
+
+
 def test_the_image_carries_the_kernel_from_this_tree_rather_than_from_a_release():
     # arrange: a Dockerfile installing `simplon==<version>` off PyPI could only be built after a release,
     # so the ci.yml step that keeps it from rotting could not exist
