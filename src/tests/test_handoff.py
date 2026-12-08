@@ -198,6 +198,32 @@ def test_an_image_whose_consumer_does_not_take_its_archive_is_still_refused():
         handoff.plan("ci", runs, artifactsection.declared(yaml.safe_load(ARCHIVED)))
 
 
+#: si#997: firn's shape (si#893) - two commands build the one image in one job, and only the later one writes the
+#: archive beside it. The hand-off reads the image's first producer, so the archive one alone does not carry it.
+TWO_BUILDS = ARCHIVED.replace("      image: { task: \"build:image\"",
+                              "      bare: { task: \"build:image\", produces: { image: app } }\n"
+                              "      image: { task: \"build:image\"", 1)
+
+
+def test_an_image_refused_across_a_job_boundary_names_the_archive_every_producer_must_write():
+    # arrange
+    loaded = manifest.load(TWO_BUILDS, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    leaf = lambda path: (path, loaded.spec_for(*path.rsplit(" ", 1)))
+    runs = [handoff.Run("artifacts", ((leaf("build bare"),), (leaf("build image"),))),
+            handoff.Run("image", ((leaf("release push-image"),),))]
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(TWO_BUILDS)))
+
+    # assert: the whole text, pinned against the real message (si#997: it named only the one-job way out)
+    assert str(refused.value) == (
+        "workflow 'release', job 'image': 'release push-image' consumes 'app' from job 'artifacts', and 'app' "
+        "declares no `path:`, so there is no file to hand over - bind a `directory` artifact with a `path:` as "
+        "`archive:` on every command that produces 'app' and on 'release push-image', and it crosses as that "
+        "archive; or run its producer and 'release push-image' in one job")
+
+
 #: A product task that takes the image and its archive on ports the catalogue does not declare
 #: `verifies_against_evidence`: nothing says its body holds the archive against anything.
 UNVERIFIED = ARCHIVED.replace("tasks:\n", """tasks:

@@ -2097,6 +2097,41 @@ def test_a_github_hosted_job_gets_no_disk_steps(disk_manifest):
     assert runs == ["exec ./sample.sh test all"]
 
 
+def _job_note(out: str, job: str) -> str:
+    """The comment block the renderer writes right above `job:`, as one line of prose."""
+    lines = out.splitlines()
+    at = lines.index(f"  {job}:")
+    note = []
+    while lines[at - 1].startswith("  #"):
+        at -= 1
+        note.insert(0, lines[at].removeprefix("  #").strip())
+    return " ".join(note)
+
+
+@pytest.mark.parametrize("pin", ["", '"3.14"'], ids=["unpinned", "pinned"])
+def test_a_github_hosted_jobs_note_names_setup_python_only_where_a_step_runs_it(disk_manifest, pin):
+    # arrange: si#997 - the kind's note announced `actions/setup-python` above jobs that have no such step
+    python = f"\n            python: {pin}" if pin else ""
+    out = _render(disk_manifest, f"""
+    workflows:
+      ci:
+        on: [push]
+        jobs:
+          build:
+            runner: github-ubuntu{python}
+            steps:
+              - command: test all
+    """)
+
+    # act
+    note = _job_note(out, "build")
+    steps = [s for s in yaml.safe_load(out)["jobs"]["build"]["steps"] if "setup-python" in str(s.get("uses", ""))]
+
+    # assert: the note reads against the steps
+    assert ("setup-python" in note) == bool(steps), note
+    assert ("puts Python 3.14 here" in note) if pin else ("runner's own python3" in note), note
+
+
 def test_a_job_that_names_its_own_machine_gets_no_disk_steps(disk_manifest):
     # arrange: `runs-on:` is the spelling that says "the machine is mine". There is no kind, so there is
     # no table entry, so the kernel has nothing to reason from - and this is the documented way out for a
