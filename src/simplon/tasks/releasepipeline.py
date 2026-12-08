@@ -653,10 +653,17 @@ def _publishing_outside(manifest: Manifest, release: tuple[str, ReleaseCommand],
 
 def _runs_verbatim(script: str, words: str) -> bool:
     """True when a verbatim `run:` script invokes a launcher (`./<product>.sh`, `workflowgen.launcher`) with the
-    command `words`, followed by its arguments or the end of the command."""
+    command `words`, followed by its arguments or the end of the command.
+
+    A false yes drops the promotion with nothing publishing it, so the launcher must stand where the shell runs
+    it: at the start of a line or after a separator (`;`, `&&`, `||`, `|`, `(`, `then`, `do`, `else`), optionally
+    behind `exec`. A mention (`echo ./app.sh ...`), a comment, and an invocation that always passes `--dry-run`
+    do not count."""
     command = r"\s+".join(re.escape(word) for word in words.split())
-    return re.search(rf"(?:^|[\s;&|(])\./[^\s/;&|()]+\.sh\s+{command}(?=$|[\s;&|)])", script,
-                     re.MULTILINE) is not None
+    position = r"(?:^|[;&|(]|\b(?:then|do|else)\b)\s*(?:exec\s+)?"
+    rest = r"(?=$|[\s;&|)])(?![^;&|\n]*\s--dry-run(?=$|[\s;&|)]))"
+    code = "\n".join(re.sub(r"(?:^|\s)#.*", "", line) for line in script.splitlines())
+    return re.search(rf"{position}\./[^\s/;&|()]+\.sh\s+{command}{rest}", code, re.MULTILINE) is not None
 
 
 def _job_key(leaf: cipipeline.Leaf) -> str:

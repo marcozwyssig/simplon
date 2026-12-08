@@ -7,6 +7,8 @@ is firn's: `release open-vsx` outside `release all`, publishing the .vsix and it
 
 AAA throughout.
 """
+import json
+
 import pytest
 import yaml
 
@@ -259,16 +261,22 @@ def test_a_declared_job_running_the_command_as_a_run_line_gets_no_derived_job():
 
 
 @pytest.mark.parametrize("script", ["echo ./app.sh release open-vsx-mirror", "./app.sh release notes",
-                                    "app.sh release open-vsx", "echo 'release open-vsx'"])
+                                    "app.sh release open-vsx", "echo 'release open-vsx'",
+                                    "echo ./app.sh release open-vsx", "# ./app.sh release open-vsx",
+                                    "true  # ./app.sh release open-vsx",
+                                    'echo "run ./app.sh release open-vsx by hand"',
+                                    "exec ./app.sh release open-vsx --tag v1 --dry-run",
+                                    "set -e\n./app.sh release open-vsx --dry-run || exit 1"])
 def test_a_run_line_that_does_not_invoke_the_command_does_not_claim_it(script):
-    # arrange: another command, a longer name, no launcher, or no launcher path
+    # arrange: another command, a longer name, no launcher, no launcher path, the command only mentioned (an
+    # argument, a comment), or a rehearsal only - each would drop the promotion with nothing publishing it
     tail = f"""workflows:
   release:
     jobs:
       other:
         runs-on: ubuntu-latest
         steps:
-          - run: {script}
+          - run: {json.dumps(script)}
 """
     text = _product(tail=tail)
 
@@ -277,6 +285,28 @@ def test_a_run_line_that_does_not_invoke_the_command_does_not_claim_it(script):
 
     # assert
     assert [leaf.words for leaf in promoted] == ["release open-vsx"]
+
+
+@pytest.mark.parametrize("script", ["./app.sh release open-vsx", "cd ext && ./app.sh release open-vsx",
+                                    "set -e\n  ./app.sh release open-vsx --tag v1 || exit 1",
+                                    "if [ -n \"$X\" ]; then exec ./app.sh release open-vsx; fi"])
+def test_a_run_line_that_invokes_the_command_claims_it(script):
+    # arrange: the launcher in command position, at the start of a line or after a shell separator
+    tail = f"""workflows:
+  release:
+    jobs:
+      other:
+        runs-on: ubuntu-latest
+        steps:
+          - run: {json.dumps(script)}
+"""
+    text = _product(tail=tail)
+
+    # act
+    promoted = releasepipeline.promotions(_load(text), yaml.safe_load(text))
+
+    # assert
+    assert promoted == ()
 
 
 def test_a_publishing_command_that_needs_a_person_gets_no_job_and_a_note():
