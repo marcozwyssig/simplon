@@ -758,6 +758,26 @@ def test_the_job_is_keyed_ci_and_runs_on_the_product_runner():
     assert doc["jobs"]["ci"]["env"]["DELIVERY_DOCKER_BOOTSTRAP"] == "1"
 
 
+def test_the_derived_jobs_note_announces_no_setup_python_it_does_not_run():
+    # arrange: si#997 - every derived ci.yml on github-ubuntu announced `actions/setup-python` and ran none
+    doc, out = _rendered(_THREE)
+    lines = out.splitlines()
+    at = lines.index("  ci:")
+    note = []
+    while lines[at - 1].startswith("  #"):
+        at -= 1
+        note.insert(0, lines[at].removeprefix("  #").strip())
+    said = " ".join(note)
+
+    # act
+    setup = [step for step in _steps(doc) if "setup-python" in str(step.get("uses", ""))]
+
+    # assert: no step, so the note says what runs instead
+    assert setup == []
+    assert "setup-python" not in said, said
+    assert "runner's own python3" in said, said
+
+
 def test_the_model_carries_the_steps_and_no_conditions():
     text = _text(_THREE)
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")

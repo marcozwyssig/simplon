@@ -834,9 +834,17 @@ def _note_of(spec: Mapping[str, object], runner: "runners.Runner | None") -> str
     own = str(spec.get("note") or "")
     if runner is None:
         return own
+    said = runner.why
+    if runner.setup_python:
+        # si#997: which interpreter the job gets is the job's `python:`, so the note says it per job. The kind's
+        # line used to announce `setup-python` above every derived ci.yml, none of which ran it.
+        python = spec.get("python")
+        said += (f" `{SETUP_PYTHON_ACTION}` puts Python {python} here, and the launcher builds its venv with it."
+                 if python is not None else
+                 " This job pins no Python, so the launcher builds its venv with the runner's own python3.")
     # WRAPPED, because the table's line is one sentence of prose and every other note in these files is
     # hand-wrapped to about this width. A comment that runs to 300 columns is one nobody reads in a diff.
-    why = textwrap.fill(runner.why, width=95)
+    why = textwrap.fill(said, width=95)
     return f"{why}\n\n{own}" if own else why
 
 

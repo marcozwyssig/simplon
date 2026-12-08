@@ -81,6 +81,21 @@ def _verified(spec: "TaskCommand") -> set[str]:
             if (spec.task, port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
 
 
+def _carrier(spec: "TaskCommand", artifact: str, path: str) -> str:
+    """The way out a pathless artifact has when `spec`'s task reads a port that verifies against the evidence
+    (si#997): the artifact on that port, written beside it by EVERY producer - the hand-off reads the producer
+    that runs first in its job, so one producer writing it alone is still refused (firn, si#893). "" for a task
+    with no such port, where running producer and consumer in one job is the only way out."""
+    ports = [port for port in artifactschema.PORTS.get(spec.task, ())
+             if (spec.task, port.name) in artifactschema.VERIFIED_AGAINST_EVIDENCE]
+    if not ports:
+        return ""
+    bound = " or ".join(f"`{port.name}:`" for port in ports)
+    kinds = " or ".join(dict.fromkeys(f"`{port.accepts}`" for port in ports))
+    return (f"bind a {kinds} artifact with a `path:` as {bound} on every command that produces '{artifact}' and on "
+            f"'{path}', and it crosses as that archive; or ")
+
+
 #: What an artifact name that crosses may be made of. The name lands in a shell line and in upload-artifact's
 #: `name:`, which rejects `" : < > | * ? \\ /`.
 _SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -150,7 +165,8 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             continue
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and '{artifact}' declares "
-                            f"no `path:`, so there is no file to hand over - run its producer and '{path}' in one job")
+                            f"no `path:`, so there is no file to hand over - {_carrier(spec, artifact, path)}run its "
+                            f"producer and '{path}' in one job")
                     if not _SAFE_NAME.fullmatch(artifact):
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and an artifact can be "
