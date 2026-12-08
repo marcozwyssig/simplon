@@ -975,18 +975,25 @@ def _job(name: str, spec: object, where: str) -> Job:
     known = {"runs-on", "runs_on", "steps", "python", "checkout", "note", runners.KEY}
     extras = {str(k): v for k, v in spec.items() if str(k) not in known}
     if runner is not None:
-        if python is not None and not runner.setup_python:
-            raise ValueError(
-                f"{where}: '{runner.kind}' cannot be handed an interpreter by "
-                f"`{SETUP_PYTHON_ACTION}`, so `python: {python!r}` is a pin that cannot be honoured - "
-                f"and a pin that cannot be honoured reads as a guarantee and is a wish. {runner.why} "
-                f"Drop it, or put an interpreter where the runner can find it, which is a statement "
-                f"about a machine and not about this product")
+        if python is not None:
+            refuse_a_pin_it_cannot_honour(runner, python, where)
         extras = _with_runner_env(runner, extras, where)
     return Job(name=name, runs_on=runs_on, python=str(python) if python is not None else "",
                checkout=checkout, note=_note_of(spec, runner), runner=runner,
                steps=tuple(_step(item, f"{where}, step {i + 1}") for i, item in enumerate(steps)),
                extras=extras)
+
+
+def refuse_a_pin_it_cannot_honour(runner: "runners.Runner", python: object, where: str) -> None:
+    """A `python:` pin on a kind `actions/setup-python` cannot hand an interpreter to, refused: a declared job's
+    `python:`, and since si#997 the product runner's `runner: { python: }` (`cipipeline.runner_of`)."""
+    if not runner.setup_python:
+        raise ValueError(
+            f"{where}: '{runner.kind}' cannot be handed an interpreter by "
+            f"`{SETUP_PYTHON_ACTION}`, so `python: {python!r}` is a pin that cannot be honoured - "
+            f"and a pin that cannot be honoured reads as a guarantee and is a wish. {runner.why} "
+            f"Drop it, or put an interpreter where the runner can find it, which is a statement "
+            f"about a machine and not about this product")
 
 
 def _step(item: object, where: str) -> Step:

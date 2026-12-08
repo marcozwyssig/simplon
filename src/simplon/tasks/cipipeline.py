@@ -41,8 +41,34 @@ def runner_of(data: Mapping[str, object]) -> tuple[runners.Runner, tuple[str, ..
     refusal (an unknown kind, a self-hosted kind with no label), so this only reads and delegates.
     The key is the literal `"runner"` and not `runners.KEY`: the refusal census and the firn coverage
     test find a section by its literal key (si#435).
+
+    si#997: the section also takes `python:`, refused here where it cannot be honoured (`python_of`).
     """
-    return runners.resolve(data.get("runner"), "runner:")
+    declared = data.get("runner")
+    runner, labels = runners.resolve(declared, "runner", also=("python",))
+    _python(declared, runner)
+    return runner, labels
+
+
+def python_of(data: Mapping[str, object]) -> str:
+    """si#997 (Marco, 2026-12-08, option 1): the interpreter the product's `runner: { python: }` pins for every
+    derived job on the product runner that runs the launcher, "" when it pins none. A matrix cell keeps its own
+    `ci: python:`, and a job that runs no launcher (a gate's decide job, auto-merge) needs no interpreter."""
+    runner, _ = runner_of(data)
+    return _python(data.get("runner"), runner)
+
+
+def _python(declared: object, runner: runners.Runner) -> str:
+    """The `python:` of the product runner as written, "" when absent, or the refusal: a version that is no
+    string (3.10 unquoted reads as 3.1, as for `ci: python:`), or a kind with no `setup-python`."""
+    value = declared.get("python") if isinstance(declared, Mapping) else None
+    if value is None:
+        return ""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"runner: declares `python: {value!r}`, and a version is a non-empty string: 3.10 "
+                         f"unquoted reads as 3.1: quote the version, as `python: \"3.10\"`")
+    workflowgen.refuse_a_pin_it_cannot_honour(runner, value, "runner")
+    return value.strip()
 
 
 #: The phases whose leaves a derived CI runs; `release` is the CD half's business (si#858).
@@ -1018,7 +1044,7 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
     return workflowschema.Job(key=key, step=tuple(steps), condition=condition,
-                              runner=workflowschema.Runner(kind=kind, labels=labels))
+                              runner=workflowschema.Runner(kind=kind, labels=labels, python=python_of(data)))
 
 
 def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
@@ -1474,9 +1500,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         said += _left_out(selection, "")
     else:
         said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
-    note = "\n\n".join(part for part in (workflowgen._note_of({}, runner), *unplaced, gap, said) if part)
+    python = job.runner.python
+    note = "\n\n".join(part for part in (workflowgen._note_of({"python": python} if python else {}, runner),
+                                         *unplaced, gap, said) if part)
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
-                           note=note, runner=runner, prepared=True,
+                           note=note, runner=runner, prepared=True, python=python,
                            extras=workflowgen._with_runner_env(runner, gated, where))
 
 
