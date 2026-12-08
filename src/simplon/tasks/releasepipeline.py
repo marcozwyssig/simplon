@@ -68,6 +68,15 @@ DEPLOYMENT_ID = "deployment"
 #: The upload's one parameter: the directory `site.declared` builds the site into.
 PATH_PARAM = "path"
 
+#: si#786: the last job of a release beside a rollout, its kernel step and that step's one parameter, the rollout's
+#: workflow file.
+ROLLOUT_JOB = "rollout"
+ROLLOUT_DISPATCH = "rollout-dispatch"
+WORKFLOW_PARAM = "workflow"
+#: One API call per rollout; a dispatch that hangs is no verdict. The reap step's bound (`workflowgen`), for the
+#: same reason: a short step that must end.
+ROLLOUT_TIMEOUT_MINUTES = 5
+
 #: The dry-run tail's one parameter: the path of the notes the release would have published, if a leaf writes any.
 NOTES_PARAM = "notes"
 
@@ -146,6 +155,19 @@ fetched by the checkout. A tag deleted from origin after a failed publish, then 
 would otherwise be re-created locally and documented as a version origin does not carry - the final
 review of si#491 (Important 2)."""
 
+ROLLOUT_NOTE = """si#786: the rollout starts after the release has published. GitHub starts no workflow for an
+event this run's GITHUB_TOKEN created - the tag push, a GitHub Release - except `workflow_dispatch`
+(GitHub's documentation; si#365 measured a pushed branch starting nothing and a dispatch starting
+CI), so a rollout on `push: tags` or `release: published` would not be started by this release.
+This job dispatches each rollout on the tag instead, after `release` and every job declared beside
+it, so nothing is deployed while a publish is still running or after one failed. A rehearsal skips
+it. Its token may start workflows (`actions: write`) and nothing else; no checkout, no container.
+The rollout deploys what its environments' `deploys:` say, not this version."""
+
+#: si#786: said above the `on:` of a rollout the release dispatches.
+ROLLOUT_TRIGGER_NOTE = """si#786: `workflow_dispatch` is the kernel's: the `{job}` job of the derived release
+({release}) dispatches this workflow on the tag once the release has published."""
+
 PASS_SECRETS_NOTE = """si#836: a step below whose command declares `env: pass:` reads those names from this
 repository's Actions secrets, in its own `env:` and no other step's. A secret that is not set would reach
 the step as an empty string, and a dry run skips a publishing step, so without this check the real run
@@ -181,13 +203,47 @@ def _the_release(manifest: Manifest) -> tuple[str, ReleaseCommand]:
     return found[0]
 
 
-def _refuse_beside_the_release(entry: workflowgen.Workflow, words: str) -> None:
+def refuse_untriggered_rollouts(rollouts: Sequence[workflowgen.Workflow], why: str) -> None:
+    """A rollout that writes no `on:` where no release is derived (si#786). A DIAGNOSIS: GitHub refuses a workflow
+    without a trigger, and the one the kernel would give it, `workflow_dispatch` from the derived release, has no
+    release to come from. The CI default is not given: a rollout started by every pull request would deploy code
+    nobody reviewed. `why` names why no release is derived."""
+    for rollout in rollouts:
+        if rollout.on is None:
+            raise ValueError(
+                f"workflow '{rollout.key}': declares no `on:` trigger. The kernel starts a `{workflowgen.FLOW_KEY}:` "
+                f"by dispatch from the derived release (si#786), and {why} - write `on:` (a tag, a schedule, "
+                f"`workflow_dispatch`), or let the kernel derive release.yml from a ReleaseCommand")
+
+
+def started_by_the_release(rollout: workflowgen.Workflow, release: str) -> workflowgen.Workflow:
+    """si#786: the rollout with `workflow_dispatch` among its triggers, which the `rollout` job of the derived
+    release (the file `release`) fires. A product-written `on:` is kept as written, in its order, and the dispatch added after it where it is
+    missing; a `workflow_dispatch` the product wrote, inputs and all, is its own and is not touched."""
+    written = rollout.on
+    if written is None:
+        on: dict[object, object] = {}
+    elif isinstance(written, str):
+        on = {written: None}
+    elif isinstance(written, Mapping):
+        on = dict(written)
+    elif isinstance(written, Sequence):
+        on = {str(event): None for event in written}
+    else:
+        on = {str(written): None}
+    on.setdefault("workflow_dispatch", None)
+    note = ROLLOUT_TRIGGER_NOTE.format(job=ROLLOUT_JOB, release=release)
+    return replace(rollout, on=on, note="\n\n".join(p for p in (rollout.note, note) if p))
+
+
+def _refuse_beside_the_release(entry: workflowgen.Workflow, words: str, rollouts: Sequence[str] = ()) -> None:
     """What `workflows: release:` may not say beside the derived release, because the derivation says it.
 
     Two are EXPRESSION rules (si#490 decision 1, kept by si#862): a second trigger would start a release with no
     `version`, and its own concurrency would let two runs of one version cancel each other mid-release. The rest
     are DIAGNOSES: a rollout and a release would derive two triggers into one file, a job named `release` or
-    `artifacts` (si#789) is a derived job's name, a `RELEASE_VERSION` in `env:` would be shadowed by the dispatch input's, and a
+    `artifacts` (si#789) is a derived job's name, as is `rollout` where a rollout is dispatched (si#786), a
+    `RELEASE_VERSION` in `env:` would be shadowed by the dispatch input's, and a
     `permissions:` that is not a mapping is no default for any job."""
     where = f"workflow '{entry.key}'"
     if entry.declared_on and not entry.flow:
@@ -212,6 +268,11 @@ def _refuse_beside_the_release(entry: workflowgen.Workflow, words: str) -> None:
         raise ValueError(
             f"{where}: declares a job '{ARTIFACTS_JOB}', the name of the derived job that runs the release's "
             f"producers on the tag (si#789) - rename yours; it can still `needs: {ARTIFACTS_JOB}`")
+    if rollouts and any(job.name == ROLLOUT_JOB for job in entry.jobs):
+        # si#786: only where the job is derived, so the name stays free for a product without a rollout.
+        raise ValueError(
+            f"{where}: declares a job '{ROLLOUT_JOB}', the name of the derived job that dispatches "
+            f"{', '.join(rollouts)} once the release has published (si#786) - rename yours")
     env = entry.extras.get("env")
     if isinstance(env, Mapping) and workflowgen.RELEASE_ENV in env:
         raise ValueError(
@@ -253,10 +314,11 @@ def refuse_ci_where_handwritten(manifest: Manifest, entry: workflowgen.Workflow)
 
 
 def derive(manifest: Manifest, data: Mapping[str, object],
-           entry: workflowgen.Workflow | None) -> workflowschema.Workflow:
+           entry: workflowgen.Workflow | None, *, rollouts: Sequence[str] = ()) -> workflowschema.Workflow:
     """The release workflow of the manifest's ReleaseCommand as the model: one dispatch trigger, the workflow's
     token scopes and the job `release`: the cut, the stamp, the aggregate's plan, the dry-run tail and the
-    test archive; then `artifacts` (si#789, `producers_on_tag`) and the website's jobs, where they apply. `entry`
+    test archive; then `artifacts` (si#789, `producers_on_tag`) and the website's jobs, where they apply, and last
+    `rollout`, which dispatches the workflow files `rollouts` names (si#786, `_rollout_dispatch`). `entry`
     is the declared `workflows: release:` (its jobs are `to_workflow`'s), or None.
 
     The job's machine is the aggregate's `ci: { runner: }`, or else the product's top-level `runner:`
@@ -280,7 +342,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     (#722). `_the_release` and `_refuse_beside_the_release` say their own kinds."""
     words, spec = _the_release(manifest)
     if entry is not None:
-        _refuse_beside_the_release(entry, words)
+        _refuse_beside_the_release(entry, words, rollouts)
     where = f"release aggregate '{words}'"
     if "tag" not in spec.passes:
         raise ValueError(
@@ -340,8 +402,30 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
                                    job=(job, *_artifacts(manifest, data, spec, job),
-                                        *_website(manifest, data, entry, job)),
+                                        *_website(manifest, data, entry, job),
+                                        *_rollout_dispatch(entry, job, rollouts)),
                                    permission=_permissions(workflow_scopes))
+
+
+def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschema.Job,
+                      rollouts: Sequence[str]) -> tuple[workflowschema.Job, ...]:
+    """si#786 (Marco, 2026-12-07, option A): the `rollout` job, or none without a rollout.
+
+    It needs `release` and every job declared beside it, so a rollout starts only after everything the release
+    publishes is out, and not after a publish failed. Skipped on a rehearsal, which publishes nothing. On
+    GitHub-hosted Ubuntu whatever the release's machine, as `pages`: it takes no checkout and starts no container,
+    and its token's one scope, `actions: write`, is what `gh workflow run` needs."""
+    if not rollouts:
+        return ()
+    return (workflowschema.Job(
+        key=ROLLOUT_JOB, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS["github-ubuntu"],
+                                                      labels=tuple(runners.TABLE["github-ubuntu"].labels)),
+        needs=(release,), needs_declared=tuple(job.name for job in entry.jobs) if entry is not None else (),
+        condition=_NOT_DRY_RUN, timeout_minutes=ROLLOUT_TIMEOUT_MINUTES, no_checkout=True, starts_no_container=True,
+        permission=_permissions({"actions": "write"}), env=(_VERSION_ENV,),
+        step=tuple(workflowschema.Step(kernel_step=ROLLOUT_DISPATCH, params=(
+            workflowschema.StepParam(param_name=WORKFLOW_PARAM, param_value=path.rsplit("/", 1)[-1]),))
+            for path in rollouts)),)
 
 
 def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
@@ -667,7 +751,8 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
               **own}
     release, *rest = (_to_job(job, manifest, data, spec, product=product) for job in model.job)
     artifacts = tuple(job for job in rest if job.name == ARTIFACTS_JOB)
-    website = tuple(job for job in rest if job.name != ARTIFACTS_JOB)
+    website = tuple(job for job in rest if job.name not in (ARTIFACTS_JOB, ROLLOUT_JOB))
+    rollout = tuple(job for job in rest if job.name == ROLLOUT_JOB)
     # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
     # no `artifacts` job is derived, so "nothing to build" and "cannot build" do not look alike.
     left = _left_out_note(left_off_the_tag(manifest, data))
@@ -676,7 +761,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     elif left:
         release = replace(release, note="\n\n".join(p for p in (release.note, left) if p))
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
-                   jobs=(release, *artifacts, *base.jobs, *website), release=words, derived=True)
+                   jobs=(release, *artifacts, *base.jobs, *website, *rollout), release=words, derived=True)
 
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand, *,
@@ -740,6 +825,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "run": tail}))
         elif step.kernel_step == REPORT:
             steps.extend(archive)
+        elif step.kernel_step == ROLLOUT_DISPATCH:
+            steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         else:
             modifiers: dict[str, object] = {"id": step.step_id} if step.step_id else {}
             if step.condition:
@@ -756,6 +843,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     if job.needs or job.needs_declared:
         needs = [*(need.key for need in job.needs), *job.needs_declared]
         extras["needs"] = needs[0] if len(needs) == 1 else needs
+    if job.condition:
+        extras["if"] = job.condition
     if job.environment is not None:
         extras["environment"] = ({"name": job.environment.environment_name, "url": job.environment.url}
                                  if job.environment.url else job.environment.environment_name)
@@ -770,10 +859,25 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     if job_env:
         extras["env"] = job_env
     note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, DOCS_JOB: _docs_note(job),
-            PAGES_JOB: PAGES_NOTE}
+            PAGES_JOB: PAGES_NOTE, ROLLOUT_JOB: ROLLOUT_NOTE}
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
                            runner=runner, note=note.get(job.key, ""), checkout=not job.no_checkout, extras=extras,
                            reap=not job.starts_no_container)
+
+
+def _dispatch_step(workflow: str) -> workflowgen.Step:
+    """si#786: one rollout dispatched on the tag, si#365's mechanism - `gh workflow run` with the run's GITHUB_TOKEN,
+    red with the way out when the dispatch fails, because the release is then out and nothing deploys it. The
+    version reaches the shell through `env:` only (si#488)."""
+    quoted = shlex.quote(workflow)
+    script = (f'if ! gh workflow run {quoted} --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_VERSION"; then\n'
+              f'  echo "::error::$RELEASE_VERSION is released, but dispatching {workflow} on it failed, so nothing '
+              f'rolls it out. Run: gh workflow run {workflow} --ref $RELEASE_VERSION"\n'
+              f"  exit 1\n"
+              f"fi\n"
+              f'echo "- **rollout**: {workflow} dispatched on \\`$RELEASE_VERSION\\`." >> "$GITHUB_STEP_SUMMARY"\n')
+    return workflowgen.Step(verbatim={"name": f"Start the rollout {workflow} on the tag",
+                                      "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN)}, "run": script})
 
 
 def _docs_note(job: workflowschema.Job) -> str:

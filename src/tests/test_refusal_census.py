@@ -1335,9 +1335,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # the same call as `missing help` on a command - and made in the same place, over a merged surface
     # the kernel's own manifest goes through.
     ("workflowgen", "_workflow", "`handwritten:` must say why"): EXPRESSION,
-    # GitHub itself requires a trigger and a runner: a file without either is not a workflow that runs
-    # differently, it is a file that never runs.
-    ("workflowgen", "_workflow", "declares no `on:` trigger"): DIAGNOSIS,
+    # GitHub itself requires a runner: a file without one is not a workflow that runs differently, it is a
+    # file that never runs. (The trigger's refusal moved to `releasepipeline.refuse_untriggered_rollouts`, si#786.)
     ("workflowgen", "_workflow", "`jobs:` must be a non-empty mapping"): DIAGNOSIS,
     ("workflowgen", "_workflow", "so it cannot also declare"): DIAGNOSIS,
     # si#862 retired `release:`, `emulates:` and `timeout_minutes:` under `workflows:`, and a workflow-level machine
@@ -1472,6 +1471,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # declares a release job by that name (measured 2026-11-27).
     ("releasepipeline", "_refuse_beside_the_release", "the name of the derived job that runs the release's producers"):
         DIAGNOSIS,
+    # si#786: the derived `rollout` job's name, as `artifacts`' above, and only where a rollout derives that job.
+    ("releasepipeline", "_refuse_beside_the_release", "the name of the derived job that dispatches"): DIAGNOSIS,
+    # si#786: moved from `workflowgen._workflow`, where it refused every rollout without `on:`; only the derivation
+    # knows whether a derived release dispatches it. GitHub refuses a workflow without a trigger.
+    ("releasepipeline", "refuse_untriggered_rollouts", "declares no `on:` trigger"): DIAGNOSIS,
     # si#789 meets si#903: a producer on the tag whose required parameter only `ci: params:` binds; the
     # `artifacts` job does not apply them, so its step would be red on every release.
     ("releasepipeline", "_refuse_unbound_on_tag", "so its step would be red on every release"): DIAGNOSIS,

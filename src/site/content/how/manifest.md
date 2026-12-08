@@ -1143,13 +1143,21 @@ cd:
 
 workflows:
   rollout:
-    on: { release: { types: [published] } }
     runner: { kind: github-ubuntu }
     flow:
       - to: test
       - to: prod
         approval: true
 ```
+
+**A kernel-derived release starts it** (si#786). Beside a release.yml the kernel derives from a
+ReleaseCommand, the rollout gets `on: workflow_dispatch`, and release.yml ends with a job `rollout` that
+dispatches it on the tag with `gh workflow run`: after `release` and every job declared beside it, skipped
+on a dry run, with a token that may start workflows (`actions: write`) and nothing else. A dispatch,
+because GitHub starts no workflow for an event the run's own `GITHUB_TOKEN` created, the pushed tag or a
+GitHub Release included - a rollout on `push: tags` or `release: published` would never hear of this
+release. An `on:` you write is kept, and the dispatch is added beside it. Without a derived release there
+is nothing to dispatch from, so the rollout writes `on:` itself.
 
 **Two declarations, because they answer two questions.** The environment says **what** it receives, with
 `deploys:` — `latest` for the newest published version, or a pinned tag. The flow says in **which order**
@@ -1467,8 +1475,9 @@ all - a number, a bool, a list with something other than a label in it - is refu
 **A workflow of jobs that declares no `on:` runs as CI** (si#787): on a pull request, on a push to
 `main`, and by dispatch - not on a push to every branch, which beside `pull_request` runs the whole CI
 twice for every push to a pull request's branch. A product on another default branch, or with any other
-reason, writes `on:` and keeps what it wrote. **Whether a deployment starts is your statement**, so a
-`flow:` workflow that declares no `on:` is refused rather than given a default. A step the kernel has no business modelling - `pypa/gh-action-pypi-publish`, an
+reason, writes `on:` and keeps what it wrote. **A deployment never gets the CI default**: a `flow:`
+workflow that declares no `on:` is dispatched by the derived release (si#786), and where the kernel derives
+no release it is refused. A step the kernel has no business modelling - `pypa/gh-action-pypi-publish`, an
 upload, a shell script that reports something - is written out verbatim beside the resolved ones.
 
 A command step keeps its modifiers, which is what lets it stay a command step:
