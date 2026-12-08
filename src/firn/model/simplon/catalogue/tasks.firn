@@ -319,6 +319,21 @@ test_release_notes typeOf simplon.pipeline.CatalogueTask {
   help = "Check the product's releases page against the tags and merges its repository carries."
   unattended = true
 }
+// THE STALE-BRANCH GUARD (si#678), netctl's `staleguard.py` (netctl#1737, netctl#1760) moved into the kernel
+// because it needs no product knowledge. Two questions asked of HISTORY, which a branch cannot rewrite: does
+// HEAD delete a file origin's default branch changed after the fork, and does it point a submodule at an
+// ancestor of the default branch's commit? Decided by Marco on 2026-12-08: those two semantics rather than a
+// commit counter, the base is the default branch origin names (`gitops.remote_default_branch`), a shallow
+// clone, a missing fork point or a failed fetch is COULD NOT TELL and never green, and no manifest key.
+//
+// DECLARED, NOT PLACED: it compares against origin and fetches, so placed in a product without a reachable
+// origin (or in a shallow CI checkout) it is red by design. A product opts in.
+test_stale_branch typeOf simplon.pipeline.CatalogueTask {
+  key = "test:stale-branch"
+  body = "simplon.tasks.stalebranch:check"
+  help = "Fail if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
+  unattended = true
+}
 test_report typeOf simplon.pipeline.CatalogueTask {
   key = "test:report"
   body = "simplon.tasks.testrun:report_cmd"
