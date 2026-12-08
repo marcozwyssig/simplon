@@ -207,7 +207,12 @@ brings - `build:image` an `artifacts:` entry of `kind: image`, the two generator
 six are offered rather than placed: declared for everybody, `build:image` would die on its first
 line in a product with no Dockerfile, and a generator would write a CMake project for a product with
 no C++ in it. `build:model` (si#400 4b) is offered by the same bar: it runs `firn gen` over a product's
-firn project, and a product with no firn model has nothing for it to generate.
+firn project, and a product with no firn model has nothing for it to generate. Until the firn release
+that closes [firn#1478](https://github.com/marcozwyssig/firn/issues/1478) is pinned, it deletes firn's
+cache (`.firn-cache/` beside `firn.toml`) before every run (si#918): after a checkout, rebase or merge put
+an older generated file back, firn read the cache's newer record and called the file a hand edit (W303).
+Without the cache a real hand edit is still refused (W304), and a file a renamed task left behind is kept
+(W305) for you to delete rather than deleted.
 
 **The tree is the declaration, and the manifest is the exception.** A directory holding sources
 already says what it is - a library, or an executable when it holds a `main` - so the generators read
