@@ -61,22 +61,6 @@ def test_colima_start_argv_appends_rosetta_on_apple_silicon():
     assert argv[-1] == "--vz-rosetta"
 
 
-def test_parse_colima_resources_reads_cpu_mem_disk_from_jsonl():
-    # arrange: a captured `colima list --json` line; memory + disk are in BYTES
-    payload = ('{"name":"default","status":"Running","arch":"aarch64","cpus":14,'
-               '"memory":34359738368,"disk":64424509440,"runtime":"docker"}')
-    # act
-    got = labhost.parse_colima_resources(payload)
-    # assert: bytes -> GB (32 GB RAM, 60 GB disk)
-    assert got == (14, 32, 60)
-
-
-def test_parse_colima_resources_returns_none_on_empty_or_garbage():
-    # negative: no VM / unparsable payload must not raise, just yield None
-    assert labhost.parse_colima_resources("") is None
-    assert labhost.parse_colima_resources("not json\n{oops") is None
-
-
 def test_vm_underprovisioned_flags_every_short_dimension():
     # arrange: a 2 CPU / 2 GB / 10 GB VM against a 14 / 32 / 60 floor
     short = labhost.vm_underprovisioned(2, 2, 10, 14, 32, 60)
@@ -93,58 +77,6 @@ def test_vm_underprovisioned_reports_only_the_short_dimension():
 def test_vm_underprovisioned_is_empty_when_adequately_resourced():
     # a VM at the floor is NOT under-provisioned
     assert labhost.vm_underprovisioned(14, 32, 60, 14, 32, 60) == ()
-
-
-def _fake_run_factory(list_json: str, host_mem_bytes: int, host_cores: int):
-    """A run() double that answers the three calls warn_if_vm_underprovisioned makes."""
-    def fake_run(argv, **kwargs):
-        if argv[:3] == ["colima", "list", "--json"]:
-            return Result(rc=0, out=list_json, err="")
-        if argv == ["sysctl", "-n", "hw.memsize"]:
-            return Result(rc=0, out=str(host_mem_bytes), err="")
-        if argv == ["sysctl", "-n", "hw.logicalcpu"]:
-            return Result(rc=0, out=str(host_cores), err="")
-        return Result(rc=0, out="", err="")
-    return fake_run
-
-
-def test_under_resourced_vm_is_detected_and_warns(monkeypatch):
-    # arrange: a 16-core / 36 GB host (warrants 14 CPU / 32 GB) but an existing 2 CPU / 2 GB VM
-    monkeypatch.setattr(labhost, "IS_DARWIN", True)
-    payload = '{"cpus":2,"memory":2147483648,"disk":64424509440}'
-    monkeypatch.setattr(labhost, "run", _fake_run_factory(payload, 36 * 1024 ** 3, 16))
-    warnings: list[str] = []
-    monkeypatch.setattr(labhost.log, "warn", lambda m: warnings.append(m))
-    # act
-    short = labhost.warn_if_vm_underprovisioned()
-    # assert: cpu + memory reported short and a warning was emitted naming the resize path
-    assert short == ("cpu", "memory")
-    assert len(warnings) == 1
-    assert "under-resourced" in warnings[0] and "colima stop" in warnings[0]
-
-
-def test_adequately_resourced_vm_does_not_warn(monkeypatch):
-    # arrange: the same host, but the VM already matches the sizing (14 CPU / 32 GB / 60 GB)
-    monkeypatch.setattr(labhost, "IS_DARWIN", True)
-    payload = '{"cpus":14,"memory":34359738368,"disk":64424509440}'
-    monkeypatch.setattr(labhost, "run", _fake_run_factory(payload, 36 * 1024 ** 3, 16))
-    warnings: list[str] = []
-    monkeypatch.setattr(labhost.log, "warn", lambda m: warnings.append(m))
-    # act
-    short = labhost.warn_if_vm_underprovisioned()
-    assert short == ()
-    assert warnings == []
-
-
-def test_warn_if_vm_underprovisioned_is_a_noop_off_macos(monkeypatch):
-    # arrange: a Linux host has no Colima VM to size, so the check must not touch subprocesses
-    monkeypatch.setattr(labhost, "IS_DARWIN", False)
-
-    def boom(argv, **kwargs):
-        raise AssertionError(f"run() must not be called off macOS, got {argv}")
-
-    monkeypatch.setattr(labhost, "run", boom)
-    assert labhost.warn_if_vm_underprovisioned() == ()
 
 
 # --- ensure_colima_vm - the injected install-callback seam ------------------------------------------
@@ -178,7 +110,7 @@ def _stopped_vm(monkeypatch, *, socket_answers: bool) -> list[list[str]]:
     monkeypatch.setattr(labhost, "IS_DARWIN", True)
     monkeypatch.setattr(labhost, "_have", lambda tool: True)
     monkeypatch.setattr(labhost.os.path, "isdir", lambda p: True)
-    monkeypatch.setattr(labhost, "warn_if_vm_underprovisioned", lambda: ())
+    monkeypatch.setattr(labhost, "_size_vm_for_up", lambda install: None)
     monkeypatch.setattr(labhost.host_mod, "socket_answers",
                         lambda path, timeout=2.0: socket_answers)
     seen: list[list[str]] = []
@@ -212,6 +144,253 @@ def test_ensure_colima_vm_leaves_a_live_vm_alone_when_only_the_status_record_say
     # assert: no start (starting a running VM is the wrong move on the wrong diagnosis), no install
     assert ["colima", "start"] not in seen
     assert installed == []
+
+
+# --- si#889: install owns the VM size; read through `colima list --json` -----------------------------
+#
+# SECOND SOURCE for colima's output, pinned here: abiosoft/colima v0.10.3 (2026-06-04), read from its
+# source, not measured on a Mac (the machine that wrote this is Linux and cannot run colima):
+# - `colima list --json` (cmd/list.go) encodes one `limautil.InstanceInfo` per line
+#   (environment/vm/lima/limautil/instance.go): `name` is the profile's short name ("default" for the
+#   profile `colima start` uses without --profile, config/profile.go), `status` "Running" when up,
+#   `cpus` an int, `memory` bytes, `disk` the configured GiB times 1024**3 (config.Disk.Int). Every field
+#   is `omitempty`. No instance: empty output, rc 0. limactl failing: rc != 0.
+# - `colima start` on an active VM (cmd/start.go:58-60): `log.Warnln("already running, ignoring")`, then
+#   `return nil` - exit 0 with every flag discarded. This is the defect the ticket measured.
+# - Resize (README.md "modify an existing VM"): `colima stop`, then `colima start --cpu N --memory M`.
+_GIB = 1024 ** 3
+
+
+def _colima_list_line(name="default", status="Running", cpus=14, mem_gib=32, disk_gib=60) -> str:
+    return (f'{{"name":"{name}","status":"{status}","arch":"aarch64","cpus":{cpus},'
+            f'"memory":{mem_gib * _GIB},"disk":{disk_gib * _GIB},"runtime":"docker"}}')
+
+
+class FakeColima:
+    """A colima v0.10.3 double with a VM state, behaving as the source pinned above says: `start` on a
+    running VM ignores its flags and exits 0; on a stopped/absent VM it applies them (unless
+    `applies_flags` is False, the "still short after the restart" case)."""
+
+    def __init__(self, *, vm=None, running=True, containers=(), list_rc=0, list_out=None,
+                 ps_rc=0, applies_flags=True, host_gib=64, host_cores=16):
+        self.vm = dict(vm) if vm else None      # {"cpus": .., "mem": .., "disk": ..}
+        self.running = running and vm is not None
+        self.containers, self.list_rc, self.list_out = list(containers), list_rc, list_out
+        self.ps_rc, self.applies_flags = ps_rc, applies_flags
+        self.host_gib, self.host_cores = host_gib, host_cores
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append(list(argv))
+        if argv == ["sysctl", "-n", "hw.memsize"]:
+            return Result(0, str(self.host_gib * _GIB), "")
+        if argv == ["sysctl", "-n", "hw.logicalcpu"]:
+            return Result(0, str(self.host_cores), "")
+        if argv == ["colima", "list", "--json"]:
+            if self.list_rc:
+                return Result(self.list_rc, "", "error retrieving instances")
+            if self.list_out is not None:
+                return Result(0, self.list_out, "")
+            if self.vm is None:
+                return Result(0, "", "")
+            return Result(0, _colima_list_line(status="Running" if self.running else "Stopped",
+                                               cpus=self.vm["cpus"], mem_gib=self.vm["mem"],
+                                               disk_gib=self.vm["disk"]) + "\n", "")
+        if argv == ["colima", "stop"]:
+            self.running = False
+            return Result(0, "", "")
+        if argv[:2] == ["colima", "start"]:
+            if self.running:
+                return Result(0, "", 'level=warning msg="already running, ignoring"')
+            if self.applies_flags or self.vm is None:
+                self.vm = {"cpus": int(argv[argv.index("--cpu") + 1]),
+                           "mem": int(argv[argv.index("--memory") + 1]),
+                           "disk": max((self.vm or {}).get("disk", 0), int(argv[argv.index("--disk") + 1]))}
+            self.running = True
+            return Result(0, "", "")
+        if argv[:2] == ["colima", "ssh"] and "ps" in argv:
+            return Result(self.ps_rc, "".join(f"{c}\n" for c in self.containers), "")
+        return Result(0, "", "")
+
+
+def _died(monkeypatch) -> list[str]:
+    def die(msg):
+        raise SystemExit(msg)
+    monkeypatch.setattr(labhost.log, "die", die)
+    return []
+
+
+_WANT = (14, 32)   # vm_sizing(64, 16): 14 CPU / 32 GB
+
+
+def _size(fake):
+    return labhost.ensure_vm_size(labhost.colima_start_argv(*_WANT, rosetta=False), *_WANT)
+
+
+def test_parse_colima_resources_reads_the_default_profile_from_the_pinned_format():
+    payload = (_colima_list_line(name="other", cpus=2, mem_gib=2, disk_gib=20) + "\n"
+               + _colima_list_line() + "\n")
+    assert labhost.parse_colima_resources(payload) == labhost.VmSize(True, 14, 32, 60)
+
+
+def test_parse_colima_resources_says_none_only_when_no_default_vm_is_listed():
+    assert labhost.parse_colima_resources("") is None
+    assert labhost.parse_colima_resources(_colima_list_line(name="other") + "\n") is None
+
+
+@pytest.mark.parametrize("payload", [
+    "not json\n",
+    '{"name":"default","status":"Running","memory":34359738368,"disk":64424509440}\n',   # cpus omitted
+])
+def test_parse_colima_resources_refuses_what_it_cannot_read_instead_of_calling_it_no_vm(payload):
+    with pytest.raises(labhost.VmUnreadable):
+        labhost.parse_colima_resources(payload)
+
+
+def test_install_resizes_a_running_short_vm_with_stop_then_the_pinned_start(monkeypatch):
+    # arrange: the ticket's incident - colima's defaults (2 / 2 / 20) running, nothing in it
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20})
+    monkeypatch.setattr(labhost, "run", fake)
+    argv = labhost.colima_start_argv(*_WANT, rosetta=False)
+    # act
+    got = labhost.ensure_vm_size(argv, *_WANT)
+    # assert: stop, then the pinned argv, then the size read back
+    starts = [c for c in fake.calls if c[:2] in (["colima", "stop"], ["colima", "start"])]
+    assert starts == [["colima", "stop"], argv]
+    assert fake.calls[-1] == ["colima", "list", "--json"]
+    assert got == labhost.VmSize(True, 14, 32, 60)
+
+
+def test_install_refuses_to_resize_while_containers_run_and_names_them(monkeypatch):
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20}, containers=["clab-lab-ctrl1", "web"])
+    monkeypatch.setattr(labhost, "run", fake)
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        _size(fake)
+    msg = str(exc.value)
+    assert "clab-lab-ctrl1" in msg and "web" in msg
+    assert "2 CPU / 2 GB" in msg and "14 CPU / 32 GB" in msg
+    assert "rerun install" in msg
+    assert ["colima", "stop"] not in fake.calls
+
+
+def test_install_refuses_when_it_cannot_tell_whether_containers_run(monkeypatch):
+    # a failed probe is not "nothing runs": the stop would kill whatever it could not see
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20}, ps_rc=1)
+    monkeypatch.setattr(labhost, "run", fake)
+    _died(monkeypatch)
+    with pytest.raises(SystemExit):
+        _size(fake)
+    assert ["colima", "stop"] not in fake.calls
+
+
+def test_install_is_red_when_the_vm_is_still_short_after_the_restart(monkeypatch):
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20}, applies_flags=False)
+    monkeypatch.setattr(labhost, "run", fake)
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        _size(fake)
+    msg = str(exc.value)
+    assert "still" in msg and "colima delete" in msg and "--cpu 14 --memory 32 --disk 60" in msg
+
+
+@pytest.mark.parametrize("fake", [
+    FakeColima(vm={"cpus": 14, "mem": 32, "disk": 60}, list_rc=1),
+    FakeColima(vm={"cpus": 14, "mem": 32, "disk": 60}, list_out="garbage\n"),
+])
+def test_install_is_red_when_the_size_cannot_be_read(monkeypatch, fake):
+    monkeypatch.setattr(labhost, "run", fake)
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        _size(fake)
+    assert "could not read" in str(exc.value)
+
+
+def test_install_is_red_when_the_size_cannot_be_read_back_after_the_start(monkeypatch):
+    # absent before the start, and colima still lists no default VM after it: never "no VM, fine"
+    fake = FakeColima(vm=None)
+    monkeypatch.setattr(labhost, "run", fake)
+    _died(monkeypatch)
+    real_start = fake.__call__
+
+    def start_lists_nothing(argv, **kwargs):
+        res = real_start(argv, **kwargs)
+        if argv[:2] == ["colima", "start"]:
+            fake.list_out = ""
+        return res
+
+    monkeypatch.setattr(labhost, "run", start_lists_nothing)
+    with pytest.raises(SystemExit):
+        _size(fake)
+
+
+def test_install_leaves_a_big_enough_running_vm_alone_and_is_green(monkeypatch):
+    fake = FakeColima(vm={"cpus": 14, "mem": 32, "disk": 60}, containers=["clab-lab-ctrl1"])
+    monkeypatch.setattr(labhost, "run", fake)
+    got = _size(fake)
+    assert ["colima", "stop"] not in fake.calls
+    assert got == labhost.VmSize(True, 14, 32, 60)
+
+
+def test_install_creates_an_absent_vm_with_the_pinned_argv(monkeypatch):
+    fake = FakeColima(vm=None)
+    monkeypatch.setattr(labhost, "run", fake)
+    assert _size(fake) == labhost.VmSize(True, 14, 32, 60)
+    assert ["colima", "stop"] not in fake.calls
+
+
+def test_macos_install_reaches_the_size_gate_over_an_ignored_start(monkeypatch):
+    # acceptance: through _install_macos, a running 2/2/20 VM with "already running, ignoring" is resized
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20})
+    monkeypatch.setattr(labhost, "run", fake)
+    monkeypatch.setattr(labhost, "_have", lambda tool: True)
+    monkeypatch.setattr(labhost, "ARCH", "x86_64")
+    monkeypatch.setattr(labhost, "_fix_docker_credstore", lambda: None)
+    monkeypatch.setattr(labhost, "_install_containerlab_in_vm", lambda: None)
+    assert labhost._install_macos() == 0
+    assert ["colima", "stop"] in fake.calls
+    assert fake.vm == {"cpus": 14, "mem": 32, "disk": 60} and fake.running
+
+
+# --- si#889: `up` delegates the size to install only when nothing runs --------------------------------
+
+def _up_vm(monkeypatch, fake) -> list[str]:
+    monkeypatch.setattr(labhost, "IS_DARWIN", True)
+    monkeypatch.setattr(labhost, "_have", lambda tool: True)
+    monkeypatch.setattr(labhost.os.path, "isdir", lambda p: True)
+    monkeypatch.setattr(labhost, "run", fake)
+    return []
+
+
+def test_up_delegates_a_short_idle_vm_to_install(monkeypatch):
+    installed = _up_vm(monkeypatch, FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20}))
+    labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    assert installed == ["install"]
+
+
+def test_up_only_warns_over_a_short_vm_with_containers_running(monkeypatch):
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20}, containers=["clab-lab-ctrl1"])
+    installed = _up_vm(monkeypatch, fake)
+    warnings: list[str] = []
+    monkeypatch.setattr(labhost.log, "warn", warnings.append)
+    labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    assert installed == []
+    assert ["colima", "stop"] not in fake.calls
+    assert any("under-resourced" in w and "clab-lab-ctrl1" in w for w in warnings)
+
+
+def test_up_leaves_a_big_enough_vm_alone(monkeypatch):
+    installed = _up_vm(monkeypatch, FakeColima(vm={"cpus": 14, "mem": 32, "disk": 60}))
+    labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    assert installed == []
+
+
+def test_up_is_red_when_the_size_cannot_be_read(monkeypatch):
+    installed = _up_vm(monkeypatch, FakeColima(vm={"cpus": 14, "mem": 32, "disk": 60}, list_rc=1))
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    assert "could not read" in str(exc.value)
 
 
 # --- disk-guard toggle ------------------------------------------------------------------------------
