@@ -70,9 +70,9 @@ def _section(body: str) -> dict:
 
 
 def _reaps(step: dict) -> bool:
-    """si#756's step, which every generated job starts with; `test_workflow_reap.py` holds it, so a test
-    about the product's own steps looks past it."""
-    return step.get("name") == workflowgen.REAP_NAME
+    """si#756's and si#991's steps, which every generated job starts with; `test_workflow_reap.py` and
+    `test_workflow_reclaim.py` hold them, so a test about the product's own steps looks past them."""
+    return step.get("name") in workflowgen.PRE_CHECKOUT_NAMES
 
 
 def _render(manifest, body: str, key: str = "ci") -> str:
@@ -320,7 +320,7 @@ def test_every_job_gets_the_full_history_without_asking_for_it(manifest):
     doc = yaml.safe_load(_render(manifest, _MINIMAL))
 
     # Assert
-    checkout = doc["jobs"]["build"]["steps"][1]
+    checkout = doc["jobs"]["build"]["steps"][len(workflowgen.PRE_CHECKOUT_NAMES)]
     assert checkout["uses"].startswith("actions/checkout")
     assert checkout["with"]["fetch-depth"] == 0
 
@@ -334,7 +334,7 @@ def test_every_job_checks_out_without_leaving_the_token_in_git_config(manifest):
     doc = yaml.safe_load(text)
 
     # Assert
-    checkout = doc["jobs"]["build"]["steps"][1]
+    checkout = doc["jobs"]["build"]["steps"][len(workflowgen.PRE_CHECKOUT_NAMES)]
     assert checkout["uses"].startswith("actions/checkout")
     assert checkout["with"]["persist-credentials"] is False
     assert "# si#622: the job's token is not left in .git/config" in text
@@ -412,7 +412,7 @@ def test_the_interpreter_version_stays_a_string(manifest):
     """)
 
     # Assert
-    assert yaml.safe_load(text)["jobs"]["build"]["steps"][2]["with"]["python-version"] == "3.12"
+    assert yaml.safe_load(text)["jobs"]["build"]["steps"][len(workflowgen.PRE_CHECKOUT_NAMES) + 1]["with"]["python-version"] == "3.12"
     assert "python-version: '3.12'" in text
 
 
@@ -2095,6 +2095,41 @@ def test_a_github_hosted_job_gets_no_disk_steps(disk_manifest):
 
     # assert: exactly the product's own step and nothing added
     assert runs == ["exec ./sample.sh test all"]
+
+
+def _job_note(out: str, job: str) -> str:
+    """The comment block the renderer writes right above `job:`, as one line of prose."""
+    lines = out.splitlines()
+    at = lines.index(f"  {job}:")
+    note = []
+    while lines[at - 1].startswith("  #"):
+        at -= 1
+        note.insert(0, lines[at].removeprefix("  #").strip())
+    return " ".join(note)
+
+
+@pytest.mark.parametrize("pin", ["", '"3.14"'], ids=["unpinned", "pinned"])
+def test_a_github_hosted_jobs_note_names_setup_python_only_where_a_step_runs_it(disk_manifest, pin):
+    # arrange: si#997 - the kind's note announced `actions/setup-python` above jobs that have no such step
+    python = f"\n            python: {pin}" if pin else ""
+    out = _render(disk_manifest, f"""
+    workflows:
+      ci:
+        on: [push]
+        jobs:
+          build:
+            runner: github-ubuntu{python}
+            steps:
+              - command: test all
+    """)
+
+    # act
+    note = _job_note(out, "build")
+    steps = [s for s in yaml.safe_load(out)["jobs"]["build"]["steps"] if "setup-python" in str(s.get("uses", ""))]
+
+    # assert: the note reads against the steps
+    assert ("setup-python" in note) == bool(steps), note
+    assert ("puts Python 3.14 here" in note) if pin else ("runner's own python3" in note), note
 
 
 def test_a_job_that_names_its_own_machine_gets_no_disk_steps(disk_manifest):

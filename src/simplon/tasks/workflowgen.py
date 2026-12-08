@@ -256,6 +256,74 @@ if [ "$left" -ne 0 ]; then
 fi"""
 
 
+#: si#991: the step after the reap and before the checkout. Named for what the Actions UI should say it does.
+RECLAIM_NAME = "Reclaim the workspace from files another user left"
+
+#: A `chown -R` over a large workspace is the slow part; a sudo that waits for a password would be the hung
+#: part, which `-n` already rules out. Neither is a verdict without a bound.
+RECLAIM_TIMEOUT_MINUTES = 5
+
+RECLAIM_NOTE = """si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+runs, and the product writes nothing.
+
+It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+path still foreign after the chown - which fails here, naming the way out, rather than three steps
+later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too."""
+
+RECLAIM_SCRIPT = """ws="${GITHUB_WORKSPACE:?}"
+me="$(id -u):$(id -g)"
+uid="$(id -u)"
+if [ ! -e "$ws" ]; then
+  echo "nothing to reclaim: $ws does not exist yet"
+  exit 0
+fi
+# A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+ws="$(cd -P -- "$ws" && pwd)"
+err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+# A `find` that fails before it names anything is not an empty answer.
+if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+  echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+  rm -f "$err"
+  exit 1
+fi
+if [ -z "$first" ]; then
+  rm -f "$err"
+  echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+  exit 0
+fi
+echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+  echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+  echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+  rm -f "$err"
+  exit 1
+fi
+rm -f "$err"
+if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+  echo "reclaimed: every path in $ws now belongs to $me"
+  exit 0
+fi
+echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+exit 1"""
+
+
+#: The kernel's own steps ahead of the checkout, in the order they are emitted (si#756, si#991).
+PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
+
+
+def _reclaim_step() -> Step:
+    """The step after the reap and before the checkout (si#991): gives the workspace back to the runner's user."""
+    return Step(verbatim={"name": RECLAIM_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
+                          "shell": "bash", "run": RECLAIM_SCRIPT + "\n"},
+                note=RECLAIM_NOTE)
+
+
 def _reap_step(product: str) -> Step:
     """The step every generated job starts with (si#756), valued with the product its label names."""
     label = f"{docker.RUN_LABEL}={product}"
@@ -834,9 +902,17 @@ def _note_of(spec: Mapping[str, object], runner: "runners.Runner | None") -> str
     own = str(spec.get("note") or "")
     if runner is None:
         return own
+    said = runner.why
+    if runner.setup_python:
+        # si#997: which interpreter the job gets is the job's `python:`, so the note says it per job. The kind's
+        # line used to announce `setup-python` above every derived ci.yml, none of which ran it.
+        python = spec.get("python")
+        said += (f" `{SETUP_PYTHON_ACTION}` puts Python {python} here, and the launcher builds its venv with it."
+                 if python is not None else
+                 " This job pins no Python, so the launcher builds its venv with the runner's own python3.")
     # WRAPPED, because the table's line is one sentence of prose and every other note in these files is
     # hand-wrapped to about this width. A comment that runs to 300 columns is one nobody reads in a diff.
-    why = textwrap.fill(runner.why, width=95)
+    why = textwrap.fill(said, width=95)
     return f"{why}\n\n{own}" if own else why
 
 
@@ -899,18 +975,25 @@ def _job(name: str, spec: object, where: str) -> Job:
     known = {"runs-on", "runs_on", "steps", "python", "checkout", "note", runners.KEY}
     extras = {str(k): v for k, v in spec.items() if str(k) not in known}
     if runner is not None:
-        if python is not None and not runner.setup_python:
-            raise ValueError(
-                f"{where}: '{runner.kind}' cannot be handed an interpreter by "
-                f"`{SETUP_PYTHON_ACTION}`, so `python: {python!r}` is a pin that cannot be honoured - "
-                f"and a pin that cannot be honoured reads as a guarantee and is a wish. {runner.why} "
-                f"Drop it, or put an interpreter where the runner can find it, which is a statement "
-                f"about a machine and not about this product")
+        if python is not None:
+            refuse_a_pin_it_cannot_honour(runner, python, where)
         extras = _with_runner_env(runner, extras, where)
     return Job(name=name, runs_on=runs_on, python=str(python) if python is not None else "",
                checkout=checkout, note=_note_of(spec, runner), runner=runner,
                steps=tuple(_step(item, f"{where}, step {i + 1}") for i, item in enumerate(steps)),
                extras=extras)
+
+
+def refuse_a_pin_it_cannot_honour(runner: "runners.Runner", python: object, where: str) -> None:
+    """A `python:` pin on a kind `actions/setup-python` cannot hand an interpreter to, refused: a declared job's
+    `python:`, and since si#997 the product runner's `runner: { python: }` (`cipipeline.runner_of`)."""
+    if not runner.setup_python:
+        raise ValueError(
+            f"{where}: '{runner.kind}' cannot be handed an interpreter by "
+            f"`{SETUP_PYTHON_ACTION}`, so `python: {python!r}` is a pin that cannot be honoured - "
+            f"and a pin that cannot be honoured reads as a guarantee and is a wish. {runner.why} "
+            f"Drop it, or put an interpreter where the runner can find it, which is a statement "
+            f"about a machine and not about this product")
 
 
 def _step(item: object, where: str) -> Step:
@@ -1799,6 +1882,11 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reap = _reap_step(product)
         lines += _comment(reap.note, "      ")
         lines += _dumped_step(reap.verbatim or {}, "      ")
+        # si#991: right after the reap, under the same condition and on the same jobs: a job that starts no
+        # container checks nothing out either (the pages and auto-merge jobs), so nothing it does meets the litter.
+        reclaim = _reclaim_step()
+        lines += _comment(reclaim.note, "      ")
+        lines += _dumped_step(reclaim.verbatim or {}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest
@@ -2058,7 +2146,122 @@ def trigger_of(doc: Mapping[object, object]) -> object:
 GENERATED_PREFIX = "# GENERATED from "
 
 
-def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path) -> None:
+#: The coordinate `support install` instantiates; the derived job writes it where the product declares
+#: `toolchains:` (`cipipeline._install`).
+INSTALL_TASK = "support:install"
+
+#: si#996: the support coordinates the derived job writes ITSELF, around the leaves: the install, the disk and
+#: docker preflights, the disk cleanup and the sources checkout. A file that ran one of these lost nothing the
+#: product wrote when the derived file does not, so `lost_support` never names one.
+KERNEL_SUPPORT = (INSTALL_TASK, runners.PREFLIGHT[0], runners.CLEANUP[0], runners.DOCKER_PREFLIGHT[0],
+                  SOURCES_TASK)
+
+
+class Lost(NamedTuple):
+    """si#996: the `support` commands the file at a derived path runs and the derived file does not.
+
+    `commands` is None when the file could not be read as a workflow, so the comparison did not happen: that is
+    not the same thing as a file that ran nothing, and the caller says so.
+    """
+
+    path: str
+    commands: "tuple[str, ...] | None"
+
+
+def _support_commands(text: str, product: str) -> "tuple[str, ...] | None":
+    """Every `support ...` command line a workflow's `run:` steps hand the product's launcher, in file order.
+
+    Read off the parsed steps, not the text, so a launcher line in a comment (the derived file's notes carry
+    them) is not a step. `exec ` and launcher flags (`--no-tui`) are not part of the command; the arguments are.
+    None when the text is not a workflow mapping.
+    """
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    pattern = re.compile(rf"(?<![\w/.-])\./{re.escape(product)}\.sh(?:\s+--[\w-]+)*\s+(support(?:[ \t]+[^\s;&|#]+)*)")
+    found: list[str] = []
+    jobs = doc.get("jobs")
+    for job in (jobs.values() if isinstance(jobs, dict) else ()):
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in (steps if isinstance(steps, list) else ()):
+            run = step.get("run") if isinstance(step, dict) else None
+            if isinstance(run, str):
+                found += [" ".join(m.group(1).split()) for m in pattern.finditer(run)]
+    return tuple(dict.fromkeys(found))
+
+
+def _kernel_written(command: str, manifest: Manifest) -> bool:
+    """Whether `command` runs one of `KERNEL_SUPPORT`'s bodies, so the derived job writes it itself.
+
+    Decided by the body the manifest places at the command's path, not by the path's words: a product may put its
+    own body under `support install` (`override: true`), and that command is the product's, which a match on the
+    coordinate's words would hide. Only a command the manifest places nowhere (a step an older kernel wrote, under a
+    name the tree no longer carries) falls back to the coordinate's own words.
+    """
+    def under(path: str) -> bool:
+        return command == path or command.startswith(path + " ")
+
+    kernel = {task.body_identity(task.class_ref(coordinate)) for coordinate in KERNEL_SUPPORT}
+    placed = [(f"{group.replace('.', ' ')} {name}", spec)
+              for group, members in manifest.commands.items() for name, spec in members.items()]
+    matches = [(path, spec) for path, spec in placed if under(path)]
+    if matches:
+        _, spec = max(matches, key=lambda match: len(match[0]))
+        return isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in kernel
+    return any(under(coordinate.replace(":", " ")) for coordinate in KERNEL_SUPPORT)
+
+
+def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str) -> "Lost | None":
+    """The `support` commands `current` runs that `new` does not and the kernel does not write itself; None if none."""
+    old = _support_commands(current, product)
+    if old is None:
+        return Lost(path=path, commands=None)
+    carried = set(_support_commands(new, product) or ())
+    lost = tuple(command for command in old if command not in carried and not _kernel_written(command, manifest))
+    return Lost(path=path, commands=lost) if lost else None
+
+
+def lost_sentence(lost: Lost, product: str) -> str:
+    """What `lost` says, with the way out. One sentence for the overwrite, the check and the foreign-file refusal."""
+    if lost.commands is None:
+        return (f"the committed {lost.path} could not be read as a workflow, so the `support` commands it runs "
+                f"were not compared with the derived file's")
+    named = ", ".join(f"`./{product}.sh {command}`" for command in lost.commands)
+    return (f"the committed {lost.path} runs {named}, and the derived file does not: the derivation runs "
+            f"`ci build` and `ci test` leaves, and a `support` command is neither. To keep what it checks in CI, "
+            f"declare the generated output under `generated:` and place a `test:generated` command (si#996)")
+
+
+def lost_support(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, product: str, source: str,
+                 artifacts: "Mapping[str, artifactsection.Declared] | None" = None,
+                 reports: "str | None" = None) -> tuple[Lost, ...]:
+    """si#996: for every derived workflow whose file this kernel generated, what rendering it again drops.
+
+    Read BEFORE `write` overwrites the file: once it is overwritten, nothing is left to read the command from.
+    A file this kernel did not generate is `_refuse_foreign_files`'s, which names the same list in its refusal.
+    """
+    found = []
+    for workflow in workflows:
+        target = root / workflow.path
+        if not workflow.derived or not target.exists():
+            continue
+        current = target.read_text(encoding="utf-8")
+        if not current.startswith(GENERATED_PREFIX):
+            continue
+        new = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                     reports=reports)
+        lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
+        if lost is not None:
+            found.append(lost)
+    return tuple(found)
+
+
+def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, product: str,
+                          source: str, artifacts: "Mapping[str, artifactsection.Declared] | None" = None,
+                          reports: "str | None" = None) -> None:
     """Refuse to touch a file at a DERIVED workflow's path that this module did not write (si#858, Review Focus 3).
 
     A product that wrote its own ci.yml and never declared it would otherwise lose it to a kernel upgrade, and
@@ -2066,17 +2269,25 @@ def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path) -> None:
     file since si#40, by the product's own entry. Checked for every workflow before any is written, so a refusal
     leaves the directory as it was. The ownership test is a prefix match on `GENERATED_PREFIX`, which every
     generator of this kernel writes, so a file another kernel generator wrote at this path counts as owned.
+
+    si#996: the refusal also names every `support` command the file runs that the derived file would not, because
+    deleting the file is one of the two ways out it offers, and that way drops them without a word.
     """
     for workflow in workflows:
         if not workflow.derived:
             continue
         target = root / workflow.path
-        if target.exists() and not target.read_text(encoding="utf-8").startswith(GENERATED_PREFIX):
+        current = target.read_text(encoding="utf-8") if target.exists() else ""
+        if target.exists() and not current.startswith(GENERATED_PREFIX):
+            new = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                         reports=reports)
+            lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
             raise ValueError(
                 f"{workflow.path} exists and was not generated (it does not start with '{GENERATED_PREFIX}'), and "
                 f"the manifest does not declare `{SECTION}: {workflow.key}:` as `handwritten:`, so the kernel would "
                 f"derive this file over it. Keep it by declaring it under `{SECTION}: {workflow.key}:` as "
-                f"`handwritten: \"<why>\"`, or delete the file so the kernel derives it")
+                f"`handwritten: \"<why>\"`, or delete the file so the kernel derives it"
+                + (f". Before deleting it: {lost_sentence(lost, product)}" if lost is not None else ""))
 
 
 def write(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, product: str,
@@ -2088,7 +2299,8 @@ def write(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
     generator that wrote to it anyway would have made the declaration a lie. A hand-written file that is
     NOT declared, under a derived workflow's path, is refused (`_refuse_foreign_files`).
     """
-    _refuse_foreign_files(workflows, root)
+    _refuse_foreign_files(workflows, root, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                          reports=reports)
     changed = []
     for workflow in workflows:
         if not workflow.generated:
@@ -2113,7 +2325,8 @@ def check(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
     checkout that has never generated has to be told what to run, and a gate that raised there would read
     as a broken gate rather than as the ordinary thing it is.
     """
-    _refuse_foreign_files(workflows, root)
+    _refuse_foreign_files(workflows, root, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                          reports=reports)
     agreed: list[str] = []
     drifted: list[Drift] = []
     handwritten: list[str] = []

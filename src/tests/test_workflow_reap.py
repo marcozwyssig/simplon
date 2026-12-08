@@ -88,9 +88,10 @@ def test_every_job_reaps_first_and_checks_out_second(manifest):
     # assert
     for name, job in jobs.items():
         assert job["steps"][0]["name"] == workflowgen.REAP_NAME, name
+    # the reclaim step (si#991, `test_workflow_reclaim.py`) stands between the reap and the checkout
     for name in ("hosted", "own-machine", "kind"):
-        assert jobs[name]["steps"][1]["uses"] == workflowgen.CHECKOUT_ACTION, name
-    assert jobs["no-checkout"]["steps"][1] == {"run": "echo mine"}
+        assert jobs[name]["steps"][2]["uses"] == workflowgen.CHECKOUT_ACTION, name
+    assert jobs["no-checkout"]["steps"][2] == {"run": "echo mine"}
 
 
 def test_the_step_runs_wherever_the_machine_outlives_the_job(manifest):

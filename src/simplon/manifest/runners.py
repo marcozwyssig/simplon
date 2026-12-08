@@ -106,7 +106,7 @@ def kinds() -> tuple[str, ...]:
     return tuple(TABLE)
 
 
-def resolve(declared: object, where: str) -> tuple[Runner, tuple[str, ...]]:
+def resolve(declared: object, where: str, *, also: tuple[str, ...] = ()) -> tuple[Runner, tuple[str, ...]]:
     """`(kind, the labels to emit)` for what a job declared, or a refusal naming the line.
 
     Two spellings, and the second exists because a kind and a machine are different questions:
@@ -118,14 +118,19 @@ def resolve(declared: object, where: str) -> tuple[Runner, tuple[str, ...]]:
     machine has no label the kernel could guess, and guessing `[self-hosted, Linux, X64]` would hand the
     job to any machine the account ever registers. A single label may be written as a string, because
     one label is what most products have and a list of one reads like a mistake.
+
+    `also` names the keys the caller reads itself beside these two: the product's top-level section also
+    takes `python:` (si#997), which `cipipeline.runner_of` reads. A job's `runner:` takes none, its pin is
+    the job's own `python:`.
     """
     if declared is None:
         declared = DEFAULT
     labels: object = None
     if isinstance(declared, Mapping):
-        unknown = sorted(str(key) for key in declared if str(key) not in {"kind", "labels"})
+        unknown = sorted(str(key) for key in declared if str(key) not in {"kind", "labels", *also})
         if unknown:
-            raise ValueError(f"{where}: `{KEY}:` takes `kind:` and `labels:`, not "
+            takes = ", ".join(f"`{key}:`" for key in ("kind", "labels", *also)).rsplit(", ", 1)
+            raise ValueError(f"{where}: `{KEY}:` takes " + " and ".join(takes) + ", not "
                              + ", ".join(repr(key) for key in unknown))
         labels = declared.get("labels")
         declared = declared.get("kind")

@@ -78,9 +78,14 @@ def generate(check: bool = False) -> int:
     # si#874: a hand-written trigger workflow of the auto-merge workflow is read from its file under the root.
     workflows = assemble(manifest, ctx.manifest_data(), product=ctx.name, root=ctx.root)
 
+    artifacts = artifactsection.declared(ctx.manifest_data())
     if not check:
+        # si#996: read before the write, which overwrites the only place the lost command was written down.
+        lost = workflowgen.lost_support(workflows, ctx.root, manifest=manifest, product=ctx.name, source=source,
+                                        artifacts=artifacts)
         changed = workflowgen.write(workflows, ctx.root, manifest=manifest, product=ctx.name,
-                                    source=source, artifacts=artifactsection.declared(ctx.manifest_data()))
+                                    source=source, artifacts=artifacts)
+        _report_lost(lost, ctx.name)
         absent = tuple(w.path for w in workflows
                        if not w.generated and not (ctx.root / w.path).exists())
         _report_handwritten(workflows, absent)
@@ -96,7 +101,9 @@ def generate(check: bool = False) -> int:
         return 1 if absent else _report_unmanaged(workflowgen.unmanaged(workflows, ctx.root), source)
 
     report = workflowgen.check(workflows, ctx.root, manifest=manifest, product=ctx.name, source=source,
-                              artifacts=artifactsection.declared(ctx.manifest_data()))
+                              artifacts=artifacts)
+    _report_lost(workflowgen.lost_support(workflows, ctx.root, manifest=manifest, product=ctx.name,
+                                          source=source, artifacts=artifacts), ctx.name)
     for path in report.agreed:
         log.ok(f"{path} agrees with {source}")
     _report_handwritten(workflows, report.absent)
@@ -106,6 +113,16 @@ def generate(check: bool = False) -> int:
         print(drift.diff)
     rc = _report_unmanaged(report.unmanaged, source)
     return 1 if (report.drifted or report.absent) else rc
+
+
+def _report_lost(lost: tuple[workflowgen.Lost, ...], product: str) -> None:
+    """si#996: name every `support` command a derived file drops, and the way out. Nothing when none is dropped.
+
+    A warning and not an rc: on a write the product asked for the derived file, and on a `--check` the same
+    difference is already drift. What was missing is the sentence, not the verdict.
+    """
+    for each in lost:
+        log.warn(workflowgen.lost_sentence(each, product))
 
 
 def _report_handwritten(workflows: tuple[workflowgen.Workflow, ...],

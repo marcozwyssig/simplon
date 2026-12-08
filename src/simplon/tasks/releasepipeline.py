@@ -386,7 +386,10 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         raise ValueError(
             f"{where} passes {', '.join(sorted(set(spec.passes) - {'tag'}))}, and a dispatch carries only the "
             f"version - pin it on the leaves with `with:`, or pass only `tag`")
-    runner, labels = runner_of(spec.ci) or cipipeline.runner_of(data)
+    own = runner_of(spec.ci)
+    runner, labels = own or cipipeline.runner_of(data)
+    # si#997: the product runner's `python:` describes that machine, so a release on a machine of its own gets none.
+    python = "" if own else cipipeline.python_of(data)
     workflowgen._refuse_emulates_where_it_cannot_register(runner, spec.ci.emulates, where)
     artifacts = artifactsection.declared(data)
     leaves = workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
@@ -431,7 +434,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                        else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
     job = workflowschema.Job(
         key=workflowgen.RELEASE_JOB,
-        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
+        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels, python=python),
         step=tuple(steps), timeout_minutes=spec.ci.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
         permission=_permissions(_raised({"contents": "read", **workflow_scopes},
                                         *(artifactschema.PERMISSIONS.get(leaf.task, {}) for _, leaf in leaves))),
@@ -1115,7 +1118,9 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["env"] = job_env
     note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, DOCS_JOB: _docs_note(job),
             PAGES_JOB: PAGES_NOTE, ROLLOUT_JOB: ROLLOUT_NOTE}
+    # si#997: the product runner's interpreter, for a job that checks out the launcher it builds the venv for.
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
+                           python="" if job.no_checkout else job.runner.python,
                            runner=runner, note=note.get(job.key, ""), checkout=not job.no_checkout, extras=extras,
                            reap=not job.starts_no_container)
 

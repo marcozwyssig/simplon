@@ -23,10 +23,15 @@ accident.
   it: GitHub refuses a second upload under one name in one run, and which one to take would be a guess.
 - An artifact with no `path:` that crosses: there is no file to hand over. An image lives in one job's docker
   daemon, and the next job's daemon has it only when the runner happens to be shared. Unless the consuming step
-  also takes an artifact WITH a path that the same producing step wrote beside it, on a port that verifies it
-  against the evidence (`artifactschema.VERIFIED_AGAINST_EVIDENCE`, rule 6's single source) (si#789): that one
-  crosses and carries it - `build image` writes the image's OCI archive in the same bake, and `release push-image`
-  reads the image's declaration and pushes the archive. On any other port the image is refused as before.
+  also takes an artifact WITH a path on a port that verifies it against the evidence
+  (`artifactschema.VERIFIED_AGAINST_EVIDENCE`, rule 6's single source) (si#789), and that archive's last producer
+  in the job is the build of the image the evidence's producer tested - the last one before it (si#1004, Marco's
+  exact rule: any other order pushes bytes the test did not see, or refuses ones it did): that one crosses and
+  carries it - `build image` writes the image's OCI archive in the same bake, and `release push-image` reads the
+  image's declaration and pushes the archive. The refusal names both builds. When the job produces none of the
+  evidence the consumer reads (bound with `registry:`, so no test in it saw a build), there is no order to check
+  and the archive crosses; `release:image` holds its digests against the evidence at run time (Marco's decision B
+  on si#1004). On any other port the image is refused as before.
 - An artifact whose name cannot be written safely, or whose `path:` tar would store somewhere else.
 - A producer job that runs only under an `if:` its consumer does not share: a skipped job is not red.
 - Jobs that need each other: GitHub refuses the file, far from the cause.
@@ -81,6 +86,73 @@ def _verified(spec: "TaskCommand") -> set[str]:
             if (spec.task, port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
 
 
+def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str, test: str) -> str:
+    """The way out a pathless artifact has when `spec`'s task reads a port that verifies against the evidence
+    (si#997): the artifact on that port, written beside it by `maker`, the build of `artifact` the evidence's
+    producer `test` saw - the last one in `job` before `test` ("" when `job` produces none of the evidence, which
+    then comes from a registry: the last in the job, though any build would do). si#1004: the
+    hand-off had read the first producer, then the last in the job; neither is the build that was tested. "" for a
+    task with no such port, where running producer and consumer in one job is the only way out."""
+    ports = [port for port in artifactschema.PORTS.get(spec.task, ())
+             if (spec.task, port.name) in artifactschema.VERIFIED_AGAINST_EVIDENCE]
+    if not ports:
+        return ""
+    bound = " or ".join(f"`{port.name}:`" for port in ports)
+    kinds = " or ".join(dict.fromkeys(f"`{port.accepts}`" for port in ports))
+    before = f" before '{test}'" if test else ""
+    return (f"bind a {kinds} artifact with a `path:` as {bound} on '{maker}', the last command in job '{job}' that "
+            f"produces '{artifact}'{before}, and on '{path}', and it crosses as that archive; or ")
+
+
+#: Where a leaf runs in its job: (step, place in the step's leaves, command path). Tuples order as the job runs.
+_At = tuple[int, int, str]
+
+
+def _evidence(spec: "TaskCommand") -> list[str]:
+    """The test results `spec` consumes: the artifacts on its input ports that accept `test-result`."""
+    ports = {port.name for port in artifactschema.PORTS.get(spec.task, ())
+             if port.direction == "input" and port.accepts == "test-result"}
+    return [artifact for port, names in spec.consumes.items() if port in ports for artifact in names]
+
+
+def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifact: str, source: str,
+                             made: Mapping[tuple[str, str], list[_At]], artifacts: Mapping[str, "Declared"]) -> None:
+    """Refuse `artifact` (no `path:`) crossing from `source` to `path` unless it crosses as an archive holding the
+    build that was tested (si#1004, Marco's exact rule): for every evidence `spec` consumes that `source` produces,
+    the last build of `artifact` before the evidence's last producer must be the last producer of an archive `spec`
+    reads on a port that verifies against the evidence (si#789). The test saw the image the daemon held when it ran,
+    and the archive uploaded is the one its last producer wrote: only when they are one command's output is what
+    crosses what was tested.
+
+    When `source` produces none of the evidence `spec` reads (Marco's decision B on si#1004: the evidence comes
+    from a registry, bound with `registry:`, so no test in this job saw any build), there is no order to check: any
+    archive `source` produces crosses, and `release:image` holds the archive's digests against the evidence at run
+    time (`image._untested_in_archive`). With no archive at all there is still no file to hand over."""
+    builds = made[(artifact, source)]
+    archives = sorted(other for other in _verified(spec) - {artifact}
+                      if artifacts.get(other) is not None and artifacts[other].path)
+    holders = [(other, made[(other, source)][-1]) for other in archives if (other, source) in made]
+    anchors = [made[(result, source)][-1] for result in _evidence(spec) if (result, source) in made]
+    seen = [(anchor, [build for build in builds if build[:2] < anchor[:2]]) for anchor in anchors]
+    checks = [(anchor, before[-1]) for anchor, before in seen if before]
+    if not holders:
+        test, tested = (checks[0][0][2], checks[0][1]) if checks else ("", builds[-1])
+        raise ValueError(
+            f"{where}: '{path}' consumes '{artifact}' from job '{source}', and '{artifact}' declares "
+            f"no `path:`, so there is no file to hand over - "
+            f"{_carrier(spec, artifact, path, source, tested[2], test)}run its producer and '{path}' in one job")
+    for anchor, tested in checks:
+        if any(holder == tested for _, holder in holders):
+            continue
+        other, holder = holders[0]
+        raise ValueError(
+            f"{where}: '{path}' consumes '{artifact}' from job '{source}' as the archive '{other}', and that archive "
+            f"holds a build that was not tested - '{anchor[2]}' (step {anchor[0] + 1}) tested the '{artifact}' "
+            f"'{tested[2]}' (step {tested[0] + 1}) built, and '{other}' holds the one '{holder[2]}' "
+            f"(step {holder[0] + 1}) built; produce '{other}' on '{tested[2]}' and on no command after it in job "
+            f"'{source}', or run '{anchor[2]}' after '{holder[2]}' with no other build of '{artifact}' between")
+
+
 #: What an artifact name that crosses may be made of. The name lands in a shell line and in upload-artifact's
 #: `name:`, which rejects `" : < > | * ? \\ /`.
 _SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -97,14 +169,14 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
     """Every job's hand-off, or a ValueError naming the workflow, the job and the artifact."""
     first: dict[str, dict[str, tuple[int, str]]] = {}
     last: dict[str, dict[str, int]] = {}
-    beside: dict[tuple[str, int, str], set[str]] = {}
+    made: dict[tuple[str, str], list[_At]] = {}
     for run in runs:
         for at, leaves in enumerate(run.steps):
-            for path, spec in leaves:
+            for place, (path, spec) in enumerate(leaves):
                 for artifact in _bound(spec.produces):
                     first.setdefault(artifact, {}).setdefault(run.job, (at, path))
                     last.setdefault(artifact, {})[run.job] = at
-                    beside.setdefault((run.job, at, path), set()).add(artifact)
+                    made.setdefault((artifact, run.job), []).append((at, place, path))
     matrix = {run.job: run.matrix for run in runs}
     condition = {run.job: run.condition for run in runs}
     added: dict[str, set[str]] = {run.job: set() for run in runs}
@@ -144,13 +216,8 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"runs once per matrix entry - one run uploads an artifact once, so produce it in a "
                             f"job without `strategy:`, or run '{path}' in '{source}'")
                     if declared is None or not declared.path:
-                        made_at, maker = first[artifact][source]
-                        carried = (beside.get((source, made_at, maker), set()) - {artifact}) & _verified(spec)
-                        if any(artifacts.get(other) is not None and artifacts[other].path for other in carried):
-                            continue
-                        raise ValueError(
-                            f"{where}: '{path}' consumes '{artifact}' from job '{source}', and '{artifact}' declares "
-                            f"no `path:`, so there is no file to hand over - run its producer and '{path}' in one job")
+                        _refuse_untested_archive(where, path, spec, artifact, source, made, artifacts)
+                        continue
                     if not _SAFE_NAME.fullmatch(artifact):
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and an artifact can be "
