@@ -161,6 +161,13 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.Task {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#916: the token scopes the task's step needs beyond the `contents: read` every derived job has. A derived
+  // promotion job carries them as its own `permissions:`; generated as `artifactschema.PERMISSIONS`.
+  property permission typeOf firn.core.Composition {
+    range = simplon.workflow.Permission
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
 }
 
 // One entry of a `params:` block (si#561), on a catalogue task or on a command the catalogue places: how a body

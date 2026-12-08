@@ -1,0 +1,220 @@
+"""si#916 (Marco, 2026-12-08, option 1), first slice: the release derives one promotion job per publishing command
+of the release group that the release aggregate does not plan and no declared job runs.
+
+The job is named after the command, `needs:` the jobs that make what it consumes, and carries `contents: read` and
+the token scopes the catalogue gives its task (`artifactschema.PERMISSIONS`, generated from tasks.firn). The shape
+is firn's: `release open-vsx` outside `release all`, publishing the .vsix and its test record the release built.
+
+AAA throughout.
+"""
+import pytest
+import yaml
+
+from simplon.manifest import artifactsection
+from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import load as manifest_mod
+from simplon.model import artifactschema
+from simplon.tasks import cipipeline, releasepipeline, workflowgen
+
+_DIGEST = "a" * 64
+
+_HEAD = f"""
+product: app
+artifacts:
+  ext:
+    kind: vsix
+    path: build/ext.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+  ext-check: {{ kind: test-result, path: build/test/ext.json }}
+  app-notes: {{ kind: release-notes, path: build/release/notes.md }}
+  app-tag: {{ kind: tag }}
+  app-gh: {{ kind: github-release }}
+  app-release: {{ kind: release }}
+ci:
+  build:
+    commands:
+      extension: {{ task: "build:vsix-pack", produces: {{ vsix: ext }} }}
+  test:
+    commands:
+      vsix: {{ task: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+  release:
+    commands:
+      check: {{ task: "release:check" }}
+      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
+      open-vsx: {{ task: "release:open-vsx", consumes: {{ vsix: ext, evidence: [ext-check] }},
+                   env: {{ pass: [OVSX_PAT] }} }}
+      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      gh-publish: {{ task: "release:github-publish", produces: {{ github-release: app-gh }} }}
+"""
+
+#: firn's shape: the extension is built and checked by members of the aggregate, `open-vsx` is no member.
+_FIRN_SHAPE = "check, notes, extension, vsix, tag, gh-publish"
+
+
+def _product(members: str = _FIRN_SHAPE, tail: str = "") -> str:
+    return _HEAD + (f"      all: {{ depends_on: [{members}], passes: [tag], produces: {{ release: app-release }},\n"
+                    f"              stop_on_failure: true, help: 'The release.' }}\n") + tail
+
+
+def _load(text: str):
+    return manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+def _jobs(text: str) -> dict:
+    loaded = _load(text)
+    data = yaml.safe_load(text)
+    entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="app")}["release"]
+    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",
+                                             artifacts=artifactsection.declared(data)))["jobs"]
+
+
+def _named(job: dict) -> list[str]:
+    return [step.get("name") or step.get("run") or step.get("uses") for step in job["steps"]]
+
+
+# --- (a) the catalogue carries the scopes -------------------------------------------------------------------
+
+
+def test_the_catalogue_gives_each_release_task_its_scopes():
+    # act
+    scopes = artifactschema.PERMISSIONS
+
+    # assert: Marco's decision - release:image packages, the github-* tasks contents; none for open-vsx and the tap
+    assert scopes["release:image"] == {"packages": "write"}
+    assert all(scopes[f"release:github-{name}"] == {"contents": "write"}
+               for name in ("unpublished", "draft", "attach", "publish"))
+    assert "release:open-vsx" not in scopes
+    assert "release:homebrew-tap" not in scopes
+
+
+# --- (b) one promotion job per publishing command outside the aggregate -------------------------------------
+
+
+def test_a_publishing_command_outside_the_aggregate_gets_a_job_of_its_own():
+    # act
+    jobs = _jobs(_product())
+
+    # assert
+    assert list(jobs) == ["release", "open-vsx"]
+    assert jobs["open-vsx"]["needs"] == "release"
+    assert jobs["open-vsx"]["permissions"] == {"contents": "read"}
+    assert jobs["open-vsx"]["runs-on"] == jobs["release"]["runs-on"]
+    assert jobs["open-vsx"]["timeout-minutes"] == jobs["release"]["timeout-minutes"]
+    assert jobs["open-vsx"]["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
+    assert not any("open-vsx" in str(step.get("run", "")) for step in jobs["release"]["steps"])
+
+
+def test_the_promotion_job_rehearses_without_the_secret_and_publishes_with_it():
+    # act
+    steps = _jobs(_product())["open-vsx"]["steps"]
+    runs = [step for step in steps if "app.sh release open-vsx" in str(step.get("run", ""))]
+
+    # assert
+    assert [step["if"] for step in runs] == ["${{ inputs.dry_run }}", "${{ !inputs.dry_run }}"]
+    assert runs[0]["run"].endswith('release open-vsx --tag "$RELEASE_VERSION" --dry-run')
+    assert "env" not in runs[0]
+    assert runs[1]["run"].endswith('release open-vsx --tag "$RELEASE_VERSION"')
+    assert runs[1]["env"] == {"OVSX_PAT": "${{ secrets.OVSX_PAT }}"}
+
+
+def test_the_promotion_job_provisions_before_the_token_and_checks_the_secret_first():
+    # act
+    names = _named(_jobs(_product())["open-vsx"])
+
+    # assert: the order the derived jobs keep (si#718, si#836, si#491)
+    order = [releasepipeline.PASS_SECRETS_CHECK_NAME, "Provision the launcher before any step holds a token",
+             "Cut the tag in this checkout", "The tag is on origin at this commit"]
+    assert [name for name in names if name in order] == order
+    assert names.index(order[-1]) < max(i for i, name in enumerate(names) if "release open-vsx" in str(name))
+
+
+def test_what_the_release_built_is_handed_to_the_promotion_job():
+    # act
+    jobs = _jobs(_product())
+    uploads = [step["with"]["name"] for step in jobs["release"]["steps"]
+               if str(step.get("uses", "")).startswith("actions/upload-artifact")]
+    downloads = [step["with"]["name"] for step in jobs["open-vsx"]["steps"]
+                 if str(step.get("uses", "")).startswith("actions/download-artifact")]
+
+    # assert
+    assert sorted(uploads) == ["ext", "ext-check"]
+    assert sorted(downloads) == ["ext", "ext-check"]
+
+
+def test_a_promotion_whose_input_is_built_on_the_tag_needs_the_artifacts_job():
+    # arrange: the build and the check are no members, so `artifacts` builds them on the tag
+    text = _product("check, notes, tag, gh-publish")
+
+    # act
+    jobs = _jobs(text)
+
+    # assert
+    assert list(jobs) == ["release", "artifacts", "open-vsx"]
+    assert jobs["open-vsx"]["needs"] == "artifacts"
+    assert [leaf.words for leaf in releasepipeline.producers_on_tag(_load(text), yaml.safe_load(text))] == [
+        "build extension", "test vsix"]
+
+
+def test_the_scopes_of_the_promotion_job_are_its_tasks():
+    # arrange: the GitHub release published in a job of its own, which its task's scope has to reach
+    text = _product("check, notes, extension, vsix, tag")
+
+    # act
+    jobs = _jobs(text)
+
+    # assert
+    assert jobs["gh-publish"]["permissions"] == {"contents": "write"}
+
+
+def test_a_task_without_dry_run_is_skipped_on_a_rehearsal():
+    # arrange: `release:github-publish` takes no `dry_run`
+    text = _product("check, notes, extension, vsix, tag")
+
+    # act
+    steps = _jobs(text)["gh-publish"]["steps"]
+    runs = [step for step in steps if "app.sh release gh-publish" in str(step.get("run", ""))]
+
+    # assert
+    assert [step["if"] for step in runs] == ["${{ !inputs.dry_run }}"]
+
+
+def test_a_publishing_command_a_declared_job_runs_gets_no_derived_job():
+    # arrange: the product still writes the job, as firn does until it deletes it
+    tail = """workflows:
+  release:
+    jobs:
+      open-vsx:
+        runs-on: ubuntu-latest
+        needs: release
+        steps:
+          - command: release open-vsx
+            params: { tag: { env: RELEASE_VERSION } }
+            if: "${{ !inputs.dry_run }}"
+        env: { RELEASE_VERSION: "${{ inputs.version }}" }
+"""
+    text = _product(tail=tail)
+
+    # act
+    jobs = _jobs(text)
+
+    # assert
+    assert [leaf.words for leaf in releasepipeline.promotions(_load(text), yaml.safe_load(text))] == []
+    assert list(jobs) == ["release", "open-vsx"]
+    assert jobs["open-vsx"]["runs-on"] == "ubuntu-latest"
+
+
+def test_a_declared_job_taking_the_promotions_name_is_refused():
+    # arrange
+    tail = """workflows:
+  release:
+    jobs:
+      open-vsx:
+        runs-on: ubuntu-latest
+        steps:
+          - run: echo something else
+"""
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"derives a job 'open-vsx' for it \(si#916\), and release.yml already has"):
+        _jobs(_product(tail=tail))
