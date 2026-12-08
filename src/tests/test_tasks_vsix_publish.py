@@ -144,6 +144,32 @@ def test_publish_refuses_without_evidence_bound(product, lines, capsys):
     assert lines == [] and product.asked == []
 
 
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows, here through publish.
+@pytest.mark.parametrize("row, said", [
+    ("A", "no evidence bound: nothing says what this release publishes was tested"),
+    ("B", "build/ext.vsix changed after it was tested: the evidence ran sha256:" + "b" * 64),
+    ("C", "build/ext.vsix was never tested: the evidence ran build/other.vsix"),
+], ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_publish_applies_the_one_tested_bytes_rule(product, lines, capsys, row, said):
+    # arrange
+    record = product.root / "build/ext-check.json"
+    held = json.loads(record.read_text(encoding="utf-8"))
+    [current] = held["runs"]
+    if row == "B":
+        held["runs"] = [{**current, "id": "sha256:" + "b" * 64}, current]
+    if row == "C":
+        held["runs"] = [{**current, "reference": "build/other.vsix"}]
+    record.write_text(json.dumps(held), encoding="utf-8")
+
+    # act
+    rc = vsix.publish("ext", tag="v0.21.0") if row == "A" else _publish()
+
+    # assert
+    assert rc == 1
+    assert said in _said(capsys)
+    assert lines == [] and product.asked == []
+
+
 def test_publish_refuses_an_empty_tag(product, lines, capsys):
     assert _publish(tag="") == 1
     assert "no development build reaches a registry" in _said(capsys)

@@ -522,25 +522,10 @@ def publish_argv(vsix_in_container: str) -> list[str]:
 
 def _checked(reference: str, digest: str) -> bool:
     """True when the bound evidence names `reference` with `digest` and with no other digest, else False after
-    saying why (the rule `release:github-attach` applies to every file it attaches, here for one)."""
-    subjects = results_mod.tested()
-    if subjects is None:
-        log.error(f"refused: {PUBLISH_COORDINATE} has no evidence bound, so nothing says the .vsix was checked. "
-                  f"Bind the test:vsix result to `evidence` with `consumes:`")
-        return False
-    named = [s for s in subjects if s.reference == reference]
-    if not named:
-        ran = ", ".join(s.reference for s in subjects) or "nothing"
-        log.error(f"refused, so nothing was published: no test names {reference} (the evidence tested {ran}); "
-                  f"run test:vsix on it with its result bound to `evidence`")
-        return False
-    if stale := [s for s in named if s.id != digest]:
-        # ANY record naming the file with another digest refuses: a current record does not excuse a stale one
-        log.error(f"refused, so nothing was published: {reference} is {digest}, and the evidence tested "
-                  f"{', '.join(sorted({s.id for s in stale}))}: the file changed after that test; re-run "
-                  f"test:vsix on it, then publish")
-        return False
-    return True
+    saying why (`results.untested`, the one rule every release applies)."""
+    return not results_mod.refused_untested(
+        PUBLISH_COORDINATE, [(reference, {digest})],
+        "run test:vsix on it with its result bound to `evidence`, then publish")
 
 
 def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
