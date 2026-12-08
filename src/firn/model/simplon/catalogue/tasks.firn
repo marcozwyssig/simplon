@@ -1323,6 +1323,11 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to publish (normally pinned per command with `with:`)"
@@ -1359,6 +1364,11 @@ release_asset typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the asset to publish (normally pinned per command with `with:`)"
@@ -1410,6 +1420,11 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to push (normally bound with `consumes:`)"
@@ -1445,6 +1460,11 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to publish (normally pinned per command with `with:`)"
@@ -1521,6 +1541,11 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the artifact to upload (normally bound with `consumes:`)"
@@ -1683,6 +1708,11 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the image to publish (normally pinned per command with `with:`)"
@@ -1767,6 +1797,11 @@ release_check typeOf simplon.pipeline.CatalogueTask {
   help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml push run on the default branch for HEAD, no other version tag at HEAD, the tag free or at this commit on origin."
   unattended = true
   token = "github"
+  permission actions typeOf simplon.pipeline.TaskPermission {
+    scope = "actions"
+    access = "read"
+    reason = "it reads main's CI runs for the commit (si#789)"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the version exactly as its tag will be (e.g. v1.4.0)"
@@ -1792,6 +1827,11 @@ release_tag typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag to cut, exactly as it will exist (e.g. v1.4.0)"
@@ -1835,6 +1875,11 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     help = "the release-notes artifact whose text is the body (normally bound with `consumes:`)"
@@ -1857,6 +1902,11 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"
@@ -1883,6 +1933,11 @@ release_github_publish typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   publishes = true
   token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it writes the repository's tags or GitHub Releases with the run's GITHUB_TOKEN"
+  }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"

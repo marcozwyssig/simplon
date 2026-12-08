@@ -7,8 +7,9 @@ THE SPEC'S SHAPE IS NOT DERIVABLE YET, and that is pinned rather than hidden. `b
 `test vsix` checks it, and the release aggregate's member `release open-vsx` consumes both: si#789 builds the
 two producers once, on the tag, in the `artifacts` job, which waits for `release`, so the publish in `release`
 would need `artifacts` and the derivation refuses the loop. The producer selection is still what a promotion
-job relies on, so it is pinned too. The product writes that job (it `needs: artifacts`, downloads the .vsix
-and its test record, and runs the publish) until si#916 derives it; this file does not cover it.
+job relies on, so it is pinned too. Since si#916 the release derives that job when `release open-vsx` is no
+member of the aggregate (test_release_promotion.py); a member still loops, as Marco's decision derives a
+promotion job only outside the aggregate.
 
 THE SHAPE THAT DERIVES IS UNSAFE FOR THE TOKEN AND TO RERUN. The `release` job packs and publishes in one
 checkout, so the extension's install scripts run in the tree the token's container reads (security review of
@@ -90,13 +91,13 @@ def test_the_extension_is_built_and_checked_on_the_tag():
     assert words == ["build extension", "test vsix"]
 
 
-def test_the_spec_shape_is_refused_as_a_job_loop_until_si916():
+def test_the_spec_shape_with_the_publish_a_member_is_refused_as_a_job_loop():
     # arrange: open-vsx a member, build and test producers on the tag
     text = _product()
     loaded = _load(text)
     data = yaml.safe_load(text)
 
-    # act / assert: the derivation's own sentence, as it is today; si#916 turns this red on purpose
+    # act / assert: the derivation's own sentence; si#916 derives the job only for a command outside the aggregate
     with pytest.raises(ValueError, match=re.escape(_LOOP)):
         entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="app")}["release"]
         workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",

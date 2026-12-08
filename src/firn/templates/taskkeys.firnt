@@ -7,7 +7,9 @@ template TaskKeys {
   // INHERITED: every attribute CatalogueTask declares, which a command takes from its task where it says
   // nothing itself. TASK_KEYS: `impl` (a product task names its body so in the manifest; the model's `body`),
   // then every property CatalogueTask declares (`params` the composition among them), then Task's
-  // compositions, the ports. `key` is the coordinate, never a key inside a task's mapping.
+  // compositions, the ports. `key` is the coordinate, never a key inside a task's mapping. `permission` (si#916)
+  // is the catalogue's alone: the token scopes a derived promotion job carries are the kernel's to grant, so a
+  // product task does not declare them (`artifactschema.PERMISSIONS` holds them).
   file "manifest/taskkeys.py" language python {
     |"""GENERATED from simplon.pipeline (src/firn/model/simplon/pipeline/pipeline.firn) by `./simplon.sh build model`.
     |
@@ -18,6 +20,6 @@ template TaskKeys {
     |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute sep ", ">>"${p.name}"<<end>>)
     |
     |#: What a TASK may declare.
-    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "permission"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }
