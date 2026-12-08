@@ -10,12 +10,21 @@ THE FORMS, each the one `toolchain:run` already accepts, none invented:
   written. A `NAME: ~` is refused: `_env` would write the string "None" into the server's environment, and
   a value that looks passed through and is not is the "nothing to do or failed" defect.
 - `cwd:` is a plain relative path under the product root (`layout._relative`'s rule), default the root.
+- `ready:` is `{ http: <url> }` (si#934): the URL must answer 200 once after start, within `READY_WITHIN_S`.
 
 `run_group` is the supervisor: every server in its own session (so its process group holds everything it
 spawns), its stdout and stderr merged and line-prefixed `[<name>] ` onto `sys.stdout`, and the run ends
 when the first server ends or on SIGINT/SIGTERM/SIGHUP. Every group then gets SIGTERM, SIGKILL after the grace
 period, and the run waits until each GROUP is empty, not only its leader: a reloader's worker that outlives
 the server is still holding the port.
+
+READINESS (si#934), once, right after every server started: a live process group is not a serving server
+(uvicorn's `--reload` parent outlives a worker that died at import). A server with `ready:` is knocked on
+through `kernel.waits.await_http`, the one prober, until it answers 200 or `READY_WITHIN_S` seconds after
+the start have passed; output is pumped meanwhile, and a server that ends or a signal during the wait ends
+the run as it would have anyway. One not ready in time ends the group with rc 1, naming it and the last
+probe result. A server without `ready:` is said once to have no readiness check: nothing checked is not
+"ready".
 
 `dev_servers` is the task body. Its order is the refusal order: the container route, a non-local environment,
 a program that is missing (or, for a known toolchain program, does not run), then every `prepare` (under the
@@ -43,7 +52,7 @@ from types import FrameType
 import typer
 
 from simplon.adapters import hostinstall, ports, tools
-from simplon.kernel import log
+from simplon.kernel import log, waits
 from simplon.kernel.run import run
 from simplon.manifest import context, environments
 from simplon.manifest.context import TaskRefused
@@ -51,7 +60,7 @@ from simplon.manifest.context import TaskRefused
 #: A POSIX variable name, the form `launcherenv` accepts for `pass:`.
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-_KEYS = ("argv", "cwd", "port", "env", "prepare")
+_KEYS = ("argv", "cwd", "port", "env", "prepare", "ready")
 
 
 @dataclass(frozen=True)
@@ -64,6 +73,8 @@ class Server:
     env: Mapping[str, str]
     passed: tuple[str, ...]
     prepare: tuple[str, ...]
+    #: The URL that must answer 200 once the server started, None for no readiness check.
+    ready: str | None = None
 
 
 def parse_servers(raw: object, where: str) -> tuple[Server, ...]:
@@ -99,7 +110,8 @@ def _server(name: str, body: object, where: str) -> Server:
     prepare = _words(body.get("prepare"), name, "prepare", where, required=False)
     env, passed = _env(body.get("env"), name, where)
     return Server(name=name, argv=argv, cwd=_cwd(body.get("cwd"), name, where),
-                  port=_port(body.get("port"), name, where), env=env, passed=passed, prepare=prepare)
+                  port=_port(body.get("port"), name, where), env=env, passed=passed, prepare=prepare,
+                  ready=_ready(body.get("ready"), name, where))
 
 
 def _words(raw: object, name: str, key: str, where: str, *, required: bool) -> tuple[str, ...]:
@@ -121,6 +133,16 @@ def _port(raw: object, name: str, where: str) -> int | None:
     if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= 65535:
         raise ValueError(f"{where}: {name}: `port` must be an integer from 1 to 65535, got {raw!r}")
     return raw
+
+
+def _ready(raw: object, name: str, where: str) -> str | None:
+    if raw is None:
+        return None
+    url = raw.get("http") if isinstance(raw, Mapping) and [str(key) for key in raw] == ["http"] else None
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        raise ValueError(f"{where}: {name}: `ready` must be `{{ http: <url> }}` with an http:// or https:// "
+                         f"URL that answers 200 once the server is up, got {raw!r}")
+    return url
 
 
 def _cwd(raw: object, name: str, where: str) -> str:
@@ -163,6 +185,10 @@ def _env(raw: object, name: str, where: str) -> tuple[dict[str, str], tuple[str,
                          f"say it once")
     return env, tuple(passed)
 
+
+#: Seconds after the start within which every server with `ready:` must answer 200 (si#934). One kernel
+#: default, not a per-server key: biz-cockpit's first start, which syncs its venv, measured ~38 s (PR #929).
+READY_WITHIN_S = 60.0
 
 #: Seconds a server's group has between SIGTERM and SIGKILL.
 GRACE_S = 5.0
@@ -215,7 +241,8 @@ class _Running:
 
 
 def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
-              grace_s: float = GRACE_S, where: str = "deploy:dev-servers") -> Ending:
+              grace_s: float = GRACE_S, where: str = "deploy:dev-servers",
+              ready_within_s: float | None = None) -> Ending:
     """Start every server, pump their output, and end them all as soon as one ends or SIGINT/SIGTERM/SIGHUP
     arrives. Returns how the run ended; the last line is logged here.
 
@@ -224,8 +251,10 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
     previous ones on the way out, also when starting a server raises. Whatever was started is ended before
     this returns or raises. A server the system cannot start (a missing `#!` interpreter, a file that is
     neither a binary nor a script, no execute permission) is a `TaskRefused` starting with `where`.
+    Every `ready:` is awaited once after the start, within `ready_within_s` (`READY_WITHIN_S` when None).
     """
-    ending, ended, _ = _supervise(servers, root, path_prefix, grace_s, where)
+    within_s = READY_WITHIN_S if ready_within_s is None else ready_within_s
+    ending, ended, _ = _supervise(servers, root, path_prefix, grace_s, where, within_s)
     if ending.server is None:
         log.info(f"dev servers stopped: {ending.why} (rc {ending.rc})")
     else:
@@ -234,12 +263,13 @@ def run_group(servers: Sequence[Server], root: Path, path_prefix: Path, *,
     return ending
 
 
-def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
-               grace_s: float, where: str) -> tuple[Ending, list[str], int | None]:
+def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path, grace_s: float, where: str,
+               ready_within_s: float | None) -> tuple[Ending, list[str], int | None]:
     """`run_group` without its last line, so a `prepare` runs under the same supervisor as a one-member
     group: how the run ended, the other servers it ended, and the ending process's own return code (None
     when a signal ended the run): a prepare's success is that code being 0, never the `Ending`'s rc, which
-    is 1 for a server that exited with rc 0."""
+    is 1 for a server that exited with rc 0. `ready_within_s` None skips the readiness check (a prepare
+    is not a server)."""
     caught: list[int] = []
 
     def on_signal(signum: int, _frame: FrameType | None) -> None:
@@ -272,6 +302,9 @@ def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
             assert proc.stdout is not None
             selector.register(proc.stdout, selectors.EVENT_READ, entry)
         ending: Ending | None = None
+        if ready_within_s is not None and not caught:
+            ending = _await_ready(running, selector, caught, ready_within_s)
+        not_ready = ending is not None
         while ending is None:
             if caught:
                 ending = Ending(None, 128 + caught[0], _SIGNAL_WHY[signal.Signals(caught[0])])
@@ -282,8 +315,9 @@ def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
                     ending, returncode = _ended_by(entry), entry.proc.returncode
                     break
         # Named now, before the groups are ended: the servers the last line can truthfully say it ended.
+        # A server that was not ready is still running and is ended with the others.
         ended = [entry.server.name for entry in running
-                 if entry.server.name != ending.server and entry.group_alive()]
+                 if (not_ready or entry.server.name != ending.server) and entry.group_alive()]
     finally:
         try:
             _end_all(running, selector, grace_s)
@@ -292,6 +326,46 @@ def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path,
             for sig, handler in previous.items():
                 signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
     return ending, ended, returncode
+
+
+class _Interrupted(Exception):
+    """A server ended or a signal arrived during the readiness wait: the supervisor's loop takes it from
+    there, exactly as it would have without the wait."""
+
+
+def _await_ready(running: Sequence[_Running], selector: selectors.BaseSelector, caught: Sequence[int],
+                 within_s: float) -> Ending | None:
+    """Knock on every `ready:` URL in manifest order, each against one deadline `within_s` after the start,
+    so the order costs no server any budget. None when every server with `ready:` answered (or the wait was
+    interrupted); otherwise the ending naming the first server that did not, and the last probe result."""
+    deadline = time.monotonic() + within_s
+
+    def wait(seconds: float) -> None:
+        until = time.monotonic() + seconds
+        while True:
+            if caught or any(entry.proc.poll() is not None for entry in running):
+                raise _Interrupted
+            if time.monotonic() >= until:
+                return
+            _pump(selector, _TICK_S)
+
+    # Said first, so a run that ends on another server's readiness still said what it did not check.
+    for entry in running:
+        if entry.server.ready is None:
+            log.info(f"{entry.server.name}: no readiness check")
+    for entry in running:
+        name, url = entry.server.name, entry.server.ready
+        if url is None:
+            continue
+        try:
+            ready, detail = waits.await_http(url, budget_s=max(0.0, deadline - time.monotonic()), sleep=wait)
+        except _Interrupted:
+            return None
+        if not ready:
+            return Ending(name, 1, f"{name} did not become ready within {within_s:g} s at {url}; "
+                                   f"the last probe said {detail}")
+        log.info(f"{name}: ready at {url}")
+    return None
 
 
 def _cannot_start(server: Server, root: Path, env: Mapping[str, str], exc: OSError, where: str) -> str:
@@ -455,7 +529,7 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
         # Typer it is "Aborted." and rc 1, a refusal's rc: an interrupt must not read as a failure.
         log.info("dev servers stopped: Ctrl-C before the servers started; nothing was started (rc 130)")
         return 130
-    return run_group(parsed, root, path_prefix, where=where).rc
+    return run_group(parsed, root, path_prefix, where=where, ready_within_s=READY_WITHIN_S).rc
 
 
 def _refuse_unless_local(document: Mapping[str, object], where: str) -> None:
@@ -533,9 +607,9 @@ def _prepare(server: Server, root: Path, path_prefix: Path, where: str) -> int |
     """Run `server.prepare` in the foreground, in the server's cwd and environment, its output prefixed
     `[<name> prepare] `, under the group's own supervisor as a one-member group: a Ctrl-C ends it and its
     process group. None when it succeeded; otherwise the task's rc, after the last line saying so."""
-    step = replace(server, name=f"{server.name} prepare", argv=server.prepare, port=None, prepare=())
+    step = replace(server, name=f"{server.name} prepare", argv=server.prepare, port=None, prepare=(), ready=None)
     log.info(f"{server.name}: prepare: {shlex.join(server.prepare)}")
-    ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S, where)
+    ending, _, returncode = _supervise([step], root, path_prefix, GRACE_S, where, None)
     if returncode == 0:
         return None
     if ending.server is None:

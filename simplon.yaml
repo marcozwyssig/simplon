@@ -254,7 +254,7 @@ ci:
       # region, the guard and its task with it.
       model:
         task: build:model
-        help: "Generate the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page from simplon's firn model."
+        help: "Generate the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page from simplon's firn model. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first (si#919)."
         with:
           image: ghcr.io/marcozwyssig/firn:v0.11.0
           cwd: src
