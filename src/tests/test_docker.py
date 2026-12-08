@@ -695,6 +695,51 @@ def test_a_removal_that_times_out_says_so(monkeypatch, capsys):
     assert "could not remove container c1" in out and "no answer within" in out
 
 
+def _timed_out_run_and_a_removal(monkeypatch, removal):
+    """`run_container` past its limit, with `docker rm -f` answering `removal`; the argvs run, in order."""
+    from simplon.kernel.run import Result
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[:2] == ["docker", "rm"]:
+            return removal
+        return Result(rc=-9, out="", err="", timed_out=True)
+
+    monkeypatch.setattr(docker, "run", run)
+    return calls
+
+
+def test_a_container_past_its_limit_that_cannot_be_removed_is_named_for_removal_by_hand(monkeypatch, capsys):
+    # si#976: the run cannot claim a removal it did not get; the container is named, with the command
+    # arrange
+    from simplon.kernel.run import Result
+    _timed_out_run_and_a_removal(monkeypatch, Result(rc=1, out="", err="Error response from daemon: busy\n"))
+
+    # act
+    result = docker.run_container(["docker", "run", "img"], "simplon-p-abc", timeout=3)
+
+    # assert
+    said = capsys.readouterr()
+    assert result.timed_out
+    assert "simplon-p-abc" in said.err and "`docker rm -f simplon-p-abc`" in said.err
+    assert "busy" in said.out + said.err
+
+
+def test_a_container_past_its_limit_is_removed_by_name_and_nothing_more_is_said(monkeypatch, capsys):
+    # arrange
+    from simplon.kernel.run import Result
+    calls = _timed_out_run_and_a_removal(monkeypatch, Result(rc=0, out="simplon-p-abc\n", err=""))
+
+    # act
+    result = docker.run_container(["docker", "run", "img"], "simplon-p-abc", timeout=3)
+
+    # assert: removed by name, the daemon not asked (the killed client's rc is not one to diagnose)
+    said = capsys.readouterr()
+    assert result.timed_out and calls[-1] == ["docker", "rm", "-f", "simplon-p-abc"]
+    assert said.err == ""
+
+
 # --- the pinned downloads (si#668) -------------------------------------------------------------------
 
 def test_every_static_cli_arch_has_a_pinned_sha256():

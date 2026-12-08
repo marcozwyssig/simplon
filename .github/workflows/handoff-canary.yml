@@ -138,15 +138,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-handoff-canary.tar" build/handoff-canary.txt
       - uses: actions/upload-artifact@v4
         with:
           name: handoff-canary
           path: ${{ runner.temp }}/simplon-handoff-handoff-canary.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
       - if: always()
         continue-on-error: true
@@ -268,8 +268,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-      # producer is guaranteed, so nothing else writes that name).
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
           name: handoff-canary
