@@ -60,13 +60,13 @@ def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
 
 @pytest.mark.parametrize("written", ["cadence: nightly", "timeout_minutes: 5"])
 def test_cadence_or_timeout_on_an_aggregate_without_a_gate_is_refused(written):
-    with pytest.raises(ValueError, match=r"aggregate 'test all'.*holds `gate:`, and "
-                                         r"`cadence:`/`timeout_minutes:` beside it"):
+    with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:` or a matrix axis.*holds `gate:` or "
+                                         r"a matrix axis \(`platforms:`, `python:`\), and `cadence:`/`timeout_minutes:` "
+                                         r"beside either"):
         _loaded(f"ci: {{ {written} }}")
 
 
-@pytest.mark.parametrize("written", ['platforms: [linux-x64]', 'python: ["3.14"]', "emulates: [linux/arm64]",
-                                     'skip: "no"'])
+@pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
 def test_a_leaf_key_on_an_aggregate_is_refused_even_beside_a_gate(written):
     with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: " + written.split(":")[0]
                                          + r":`.*holds `gate:`"):

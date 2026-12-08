@@ -24,7 +24,7 @@ from simplon.manifest import artifactsection, merge, runners, signatures, source
 from simplon.manifest.load import Manifest
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
-from simplon.model.command import AggregateCommand, CiGate, Deploy, EnvValue, TaskCommand
+from simplon.model.command import AggregateCommand, CiGate, CiMatrix, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
 from simplon.tasks import handoff, workflowgen
@@ -145,11 +145,19 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
     leave it comparing the regenerated tree with itself, and the leaves after it running on that tree. The section
     is read only then, so a product without the gate generates its workflows whatever the section says, and
     `test generated` stays the one that refuses a malformed one.
+
+    si#993: a member of an aggregate with a matrix axis goes to `skipped` too, named with the file its matrix
+    job runs in, as a gate member is; an artifact handed between that job and anything outside it is refused
+    first (`_refuse_chain_crossings`).
     """
     runs = gates(manifest)
     gated = _gated(runs)
     for run in runs:
         _refuse_members_consuming_from_outside(manifest, run, gated, artifacts)
+    matrices = chains(manifest)
+    for chain in matrices:
+        _refuse_chain_crossings(manifest, chain, artifacts)
+    chained = _chained(matrices)
     chosen: list[Leaf] = []
     skipped: list[Skipped] = []
     walked: list[str] = []
@@ -164,6 +172,10 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
             if words in gated:
                 # si#861: a gate member runs in its gate's file, and `gates` has ruled on its keys.
                 skipped.append(Skipped(words, _behind(gated[words])))
+                continue
+            if words in chained:
+                # si#993: a member runs in its aggregate's matrix job, and `chains` has ruled on its keys.
+                skipped.append(Skipped(words, _in_chain(chained[words])))
                 continue
             if spec.ci_skip:
                 # Opted out by the product: skipped even where `unattended:` is undeclared, which only
@@ -411,6 +423,140 @@ def _runs_where(manifest: Manifest, group: str, spec: TaskCommand, words: str, g
     return f"runs in {_key_of(_path_of(spec.ci.cadence))}.yml"
 
 
+# --- an aggregate's platform matrix (si#993) ---------------------------------------------------------------
+
+#: The `ci:` keys a member of an aggregate with a matrix axis may not carry (decision F1: no axis, no cadence, no
+#: emulates): the aggregate's matrix job decides when it runs and on which machine, and a macOS or Windows cell has
+#: no binfmt to register an emulator with. si#1018 adds its `routes` axis here with the loader's `MATRIX_AXES`.
+_CHAIN_DECIDES = ("cadence", "platforms", "python", "emulates")
+
+
+class ChainRun(NamedTuple):
+    """One aggregate with a matrix axis (si#993): its command words, its matrix, its members (its plan leaves in
+    plan order, a consumer after its producer, each once, the `after_all` ones left to the main run as a gate leaves
+    them). Its `stop_on_failure` is read where every job's is, by `_stopping`."""
+
+    words: str
+    matrix: CiMatrix
+    members: tuple[Leaf, ...]
+
+
+def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
+    """Every aggregate under `ci build` or `ci test` with a matrix axis, in manifest order, its members ruled on.
+
+    The members are `Manifest.plan_tree_for`'s leaves, what `./<product>.sh <words>` runs locally. Each is a
+    DIAGNOSIS away from a matrix job that would not do what the manifest says, as a gate member is (`gates`): it
+    must have ruled on `unattended:` and be `true`; `ci: skip:` would opt it out of a main job its membership
+    already keeps it out of; and `cadence:`, `platforms:`, `python:` and `emulates:` would place or prepare a run
+    the aggregate's matrix job already places."""
+    out: list[ChainRun] = []
+    for group in _ci_groups(manifest):
+        for name, spec in manifest.commands[group].items():
+            if not isinstance(spec, AggregateCommand) or spec.matrix is None:
+                continue
+            words = _words(group, name)
+            members: dict[str, Leaf] = {}
+            for node in manifest.plan_tree_for(name, group=group).leaves():
+                assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
+                member = Leaf(node.path.replace(".", " "), node.spec)
+                _refuse_chain_member(member, words, _axis(spec.matrix))
+                if not member.spec.after_all:
+                    members.setdefault(member.words, member)
+            if not members:
+                raise ValueError(
+                    f"derived CI: every member of `{words}` runs after all the others (`after_all`), and such a "
+                    f"leaf ends the main run rather than a cell, so the matrix job of `{words}` would run nothing. "
+                    f"Make a command that runs in order a member of `{words}`, or take `ci: {_axis(spec.matrix)}:` "
+                    f"off it")
+            out.append(ChainRun(words, spec.matrix, order(tuple(members.values()))))
+    return tuple(out)
+
+
+def _axis(matrix: CiMatrix) -> str:
+    """The `ci:` key an aggregate's matrix is written under (decision F1: one axis per command)."""
+    return "platforms" if matrix.platforms else "python"
+
+
+def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
+    workflowgen.require_unattended(member.spec, member.words, f"derived CI, the matrix job of `{chain}`")
+    said = f"derived CI: '{member.words}' is a member of `{chain}`, which declares `ci: {axis}:`"
+    if not member.spec.unattended:
+        raise ValueError(
+            f"{said}, so it runs in a matrix job with nobody watching, and it declares `unattended: false`. Take "
+            f"it out of `{chain}`, or declare `unattended: true` if it can run unwatched")
+    if member.spec.ci_skip:
+        raise ValueError(
+            f"{said}, and declares `ci: skip:` - membership already keeps it out of the main job, and the skip "
+            f"would not keep it out of the matrix job. Take `ci: skip:` off, or take it out of `{chain}`")
+    for key in _CHAIN_DECIDES:
+        if getattr(member.spec.ci, key):
+            raise ValueError(
+                f"{said}, and declares `ci: {key}:` - the aggregate's matrix job decides when and where it runs. "
+                f"Take `ci: {key}:` off '{member.words}', or take it out of `{chain}`")
+
+
+def _chained(runs: Sequence[ChainRun]) -> dict[str, ChainRun]:
+    """The aggregate whose matrix job each member leaves the main and cadence runs for, by command words."""
+    out: dict[str, ChainRun] = {}
+    for run in runs:
+        for member in run.members:
+            out.setdefault(member.words, run)
+    return out
+
+
+def _chain_key(run: ChainRun) -> str:
+    return f"{run.words.replace(' ', '-')}-{_axis(run.matrix)}"
+
+
+def _in_chain(run: ChainRun) -> str:
+    """Why a member of an aggregate's matrix is not in a main or cadence run, naming the file it runs in."""
+    return f"it runs in {_key_of(_path_of(run.matrix.cadence))}.yml, in the matrix job of `{run.words}`"
+
+
+def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mapping[str, Declared]") -> None:
+    """An artifact handed between a member of an aggregate's matrix job and a command outside it is refused (si#993
+    decision A), unless it has a `registry:`, which is fetched rather than handed over. Into the job: each cell
+    would have to fetch it from another job, which the chain was written to keep in one tree. Out of it: the job
+    runs once per cell and would produce it once each, and one run hands an artifact over once
+    (`_refuse_cell_producers`' reason). Both DIAGNOSES."""
+    inside = {member.words for member in run.members}
+    made = {artifact for member in run.members for artifact in handoff._bound(member.spec.produces)}
+
+    def fetched(artifact: str) -> bool:
+        declared = artifacts.get(artifact)
+        return declared is not None and bool(declared.registry)
+
+    for member in run.members:
+        for artifact in handoff._bound(member.spec.consumes):
+            if artifact in made or fetched(artifact):
+                continue
+            for group, specs in manifest.commands.items():
+                for name, spec in specs.items():
+                    producer = _words(group, name)
+                    if (producer not in inside and isinstance(spec, TaskCommand)
+                            and artifact in handoff._bound(spec.produces)):
+                        raise ValueError(
+                            f"derived CI: '{member.words}' runs in the matrix job of `{run.words}` and consumes "
+                            f"'{artifact}', which '{producer}' produces outside it - an artifact does not cross into "
+                            f"a matrix job, whose cells each build on their own tree. Make '{producer}' a member of "
+                            f"`{run.words}` too, or give '{artifact}' a `registry:` it is fetched from")
+    for group in _ci_groups(manifest):
+        for name, spec in manifest.commands[group].items():
+            consumer = _words(group, name)
+            # Only a leaf a derived run would run hands anything over: a skipped or attended one runs nowhere here.
+            if consumer in inside or not isinstance(spec, TaskCommand) or spec.ci_skip or spec.unattended is False:
+                continue
+            for artifact in handoff._bound(spec.consumes):
+                if artifact not in made or fetched(artifact):
+                    continue
+                producer = next(member.words for member in run.members
+                                if artifact in handoff._bound(member.spec.produces))
+                raise ValueError(
+                    f"derived CI: '{consumer}' consumes '{artifact}', which '{producer}' produces in the matrix job "
+                    f"of `{run.words}`, once per cell - one run hands an artifact over once. Make '{consumer}' a "
+                    f"member of `{run.words}` too, or give '{artifact}' a `registry:` it is fetched from")
+
+
 def order(leaves: Sequence[Leaf]) -> tuple[Leaf, ...]:
     """A stable topological sort: a consumer comes after the leaves that produce what it consumes.
 
@@ -509,7 +655,7 @@ EMULATION = "emulation"
 #: The step ids of the preparation steps. An `_`, never a `-`: a leaf's condition reads them in an expression,
 #: where `steps.prepare-docker` would be a subtraction.
 PREPARE = {"sources": "prepare_sources", "docker": "prepare_docker", "disk": "prepare_disk",
-           "install": "prepare_install", "emulation": "prepare_emulation"}
+           "install": "prepare_install", "emulation": "prepare_emulation", "arch": "prepare_arch"}
 _PREPARES = {SOURCES: PREPARE["sources"], DOCKER_PREFLIGHT: PREPARE["docker"], DISK_PREFLIGHT: PREPARE["disk"],
              INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"]}
 
@@ -549,6 +695,8 @@ class Derivation(NamedTuple):
     model: workflowschema.Workflow
     selection: Selection
     gate: "GateRun | None" = None
+    #: si#993: the aggregates whose matrix jobs the model holds, for the members and words their jobs name.
+    chains: tuple[ChainRun, ...] = ()
 
 
 def _install(manifest: Manifest, data: Mapping[str, object]) -> "tuple[workflowgen.Step | None, str]":
@@ -592,15 +740,21 @@ def _nothing_to_run(manifest: Manifest, selection: Selection, path: str) -> str:
     gone = {s.words for s in selection.skipped}
     behind = [] if path != PATH else [_key_of(run.path) + ".yml" for run in gates(manifest)
                                       if any(member.words in gone for member in run.members)]
-    if behind:
+    # si#993: and where they went into an aggregate's matrix job, the file that job runs in.
+    matrices = [] if path != PATH else [run for run in chains(manifest)
+                                        if any(member.words in gone for member in run.members)]
+    if behind or matrices:
         # si#861: the same refusal where the leaves went behind a gate, naming the gate files too, and listing the
         # leaves left out for another reason as the plain message does.
-        cadence = " or carry a `cadence:`" if elsewhere else ""
-        moved = set(_gated(gates(manifest))) | {s.words for s in selection.skipped
-                                                if s.reason in {_elsewhere(c) for c in _cadences(manifest)}}
+        cadenced = {s.words for s in selection.skipped if s.reason in {_elsewhere(c) for c in _cadences(manifest)}}
+        cadence = " or carry a `cadence:`" if cadenced else ""
+        moved = set(_gated(gates(manifest))) | set(_chained(matrices)) | cadenced
         other = "; ".join(f"`{s.words}` - {s.reason}" for s in selection.skipped if s.words not in moved)
-        return (f"derived CI: the leaves of `ci build` and `ci test` a machine may run are all members of a "
-                f"gate{cadence}, so they run in {', '.join([*behind, *elsewhere])} and the push path verifies "
+        files = dict.fromkeys([*behind, *(_key_of(_path_of(run.matrix.cadence)) + ".yml" for run in matrices),
+                               *elsewhere])
+        held = "a gate or of an aggregate with a matrix axis" if matrices else "a gate"
+        return (f"derived CI: the leaves of `ci build` and `ci test` a machine may run are all members of "
+                f"{held}{cadence}, so they run in {', '.join(files)} and the push path verifies "
                 f"nothing" + (f" (left out besides: {other})" if other else "") + " - the derived "
                 f"ci.yml would be a green tick over nothing on every push. Place a leaf outside every gate"
                 f"{' and without `cadence:`' if elsewhere else ''} under `ci build` or `ci test`, or declare "
@@ -702,9 +856,15 @@ def derive(manifest: Manifest, data: Mapping[str, object]) -> Derivation:
 
 
 def _cadences(manifest: Manifest) -> list[str]:
-    """Every `ci: cadence:` value a CI leaf that may run carries, in first-written order (si#860)."""
-    found = [spec.ci.cadence for group in _ci_groups(manifest) for spec in manifest.commands[group].values()
-             if isinstance(spec, TaskCommand) and not spec.ci_skip and spec.unattended and spec.ci.cadence]
+    """Every `ci: cadence:` value a CI leaf that may run carries, and since si#993 an aggregate with
+    `ci: platforms:`, in first-written order (si#860)."""
+    found: list[str] = []
+    for group in _ci_groups(manifest):
+        for spec in manifest.commands[group].values():
+            if isinstance(spec, TaskCommand) and not spec.ci_skip and spec.unattended and spec.ci.cadence:
+                found.append(spec.ci.cadence)
+            elif isinstance(spec, AggregateCommand) and spec.matrix is not None and spec.matrix.cadence:
+                found.append(spec.matrix.cadence)
     return list(dict.fromkeys(found))
 
 
@@ -995,16 +1155,22 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
     kernel, _ = _kernel_steps(manifest, data, runner)
     scheduled = path == SCHEDULED_PATH
     jobs: list[workflowschema.Job] = []
+    matrices = chains(manifest)
+    held: list[ChainRun] = []
     for at, (cadence, selection) in enumerate(zip(cadences, selections), 1):
         condition = _SCHEDULE_GATE.format(cron=cadence) if scheduled else ""
         cells = _cells(selection)
         _refuse_cell_producers(cells, selection, artifacts)
+        mine = [run for run in matrices if run.matrix.cadence == cadence]
         # si#860: a run whose every leaf runs in platform cells (cleon's dispatched matrix) is the cell jobs
-        # alone; with no cells either, `_job` refuses the empty run as before.
-        if _runs(selection) or not cells:
+        # alone, and since si#993 an aggregate's matrix job counts as such a cell; with neither, `_job` refuses the
+        # empty run as before.
+        if _runs(selection) or not (cells or mine):
             jobs.append(_job(manifest, data, f"{JOB}-{at}" if scheduled else JOB, selection, runner, labels, kernel,
                              path, condition=condition))
         jobs += [_cell_job(manifest, data, leaf, condition=condition) for leaf in cells]
+        jobs += [_chain_job(manifest, data, run, condition=condition) for run in mine]
+        held += mine
     if path == PATH:
         events = [workflowschema.Trigger(event=event) for event in ("pull_request", "push_main", "dispatch")]
     else:
@@ -1012,7 +1178,7 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         events = [*(workflowschema.Trigger(event="schedule", cron=cron) for cron in crons),
                   workflowschema.Trigger(event="dispatch")]
     model = workflowschema.Workflow(path=path, title=_key_of(path), job=tuple(jobs), trigger=tuple(events))
-    return Derivation(model, _merged(selections))
+    return Derivation(model, _merged(selections), chains=tuple(held))
 
 
 def _merged(selections: Sequence[Selection]) -> Selection:
@@ -1157,6 +1323,42 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
         # `github-ubuntu` for a platform job too: what the kind decides holds for every hosted cell - no disk
         # that persists (so no preflight or probe) and no runner env - while the labels are the cells' own.
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[hosted.kind], labels=labels))
+
+
+def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
+               condition: str) -> workflowschema.Job:
+    """An aggregate's matrix job (si#993): a cell per value of its axis, as a leaf's cell job has (`_cell_job`): a
+    `platforms:` cell on that cell's hosted machine, a `python:` cell on GitHub-hosted Ubuntu with that interpreter.
+    In each cell the aggregate's members run as steps in plan order, so a member sees what the members before it
+    left in the cell's checkout. A platform cell checks its architecture first; then `support sources` and
+    `support install` where the product declares them. Each member keeps its own `timeout_minutes:` as its
+    step's, and the aggregate's is the job's. No report: a cell's result is its job's colour."""
+    hosted, labels = runner_of({})
+    kernel, _ = _kernel_steps(manifest, data, hosted)
+    platforms = run.matrix.platforms
+    steps = [workflowschema.Step(kernel_step=ARCH_CHECK)] if platforms else []
+    steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, INSTALL) if name in kernel]
+    steps += [workflowschema.Step(command=member.spec, timeout_minutes=member.spec.ci.timeout_minutes,
+                                  params=_params_of(member)) for member in run.members]
+    if platforms:
+        labels = tuple(workflowschema.PLATFORMS[cell].label for cell in platforms)
+    return workflowschema.Job(
+        key=_chain_key(run), step=tuple(steps), condition=condition,
+        matrix=workflowschema.Matrix(platform=platforms, python=run.matrix.python),
+        timeout_minutes=run.matrix.timeout_minutes,
+        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[hosted.kind], labels=labels))
+
+
+def _chain_note(run: ChainRun) -> str:
+    where = ("once on each platform cell its `ci: platforms:` names" if run.matrix.platforms else
+             "once per Python version its `ci: python:` names, on GitHub-hosted Ubuntu")
+    check = "the architecture check or " if run.matrix.platforms else ""
+    return textwrap.fill(
+        f"si#993: the members of `{run.words}` run here as the steps of one job, {where}, in plan order, so each "
+        "member sees what the members before it left in that cell's checkout. Every member after the first runs "
+        f"unless the run is cancelled or {check}a preparation step went red; a consumer also waits for its "
+        "producer's success. A cell carries no report: its result is this job's colour, one per cell, and "
+        "`fail-fast` is off, so one red cell cancels none of the others.", width=95)
 
 
 #: si#860, recorded rather than refused (review ruling): a platform job with a Windows cell that downloads a hand-off
@@ -1351,8 +1553,9 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         if job.merge is not None:
             jobs.append(_merge_job(job))
             continue
+        chain = next((run for run in derivation.chains if _chain_key(run) == job.key), None)
         jobs.append(_to_job(job, derivation.selection, manifest, data, key, product, orphan=orphan,
-                            run=derivation.gate))
+                            run=derivation.gate, chain=chain))
     # GitHub keeps one pending run per concurrency group and a newer pending run replaces it, so ci-scheduled.yml
     # keys its group on the schedule that fired: one cron's waiting run never displaces another's, and a dispatch
     # queues in a group of its own (si#860 final review).
@@ -1415,20 +1618,26 @@ def _input(given: workflowschema.DispatchInput) -> dict[str, object]:
 
 
 def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, data: Mapping[str, object],
-            key: str, product: str, *, orphan: bool = False, run: GateRun | None = None) -> workflowgen.Job:
+            key: str, product: str, *, orphan: bool = False, run: GateRun | None = None,
+            chain: ChainRun | None = None) -> workflowgen.Job:
     """One model job as the renderer's job, its conditions written as `to_workflow` describes.
 
     si#861 decision 6: in a gated job, a `Deploy` member (a command of an env-first group: netctl's `down`, `up`,
     `seed`) runs like a preparation step - an id, no `if:` of its own - and every later leaf waits for its
     success. A gated job (`needs:` a decide job) also gets its gate's `env:`, the aggregate's `timeout-minutes`
-    and a `concurrency:` per ref and verdict that never cancels a run in progress (decision 3)."""
+    and a `concurrency:` per ref and verdict that never cancels a run in progress (decision 3).
+
+    si#993: an aggregate's matrix job (`chain`) runs its members, which no selection holds, and its architecture
+    check is a preparation step there: it has an id, and every member after the first waits for it."""
     kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     runner = runners.TABLE[kind]
     kernel, unplaced = _kernel_steps(manifest, data, runner)
-    words = {id(leaf.spec): leaf.words for leaf in selection.leaves}
+    held = chain.members if chain is not None else selection.leaves
+    words = {id(leaf.spec): leaf.words for leaf in held}
     mine = {id(step.command) for step in job.step if step.command is not None}
-    leaves = [leaf for leaf in selection.leaves if id(leaf.spec) in mine]
-    ids = [_PREPARES[step.kernel_step] for step in job.step if step.kernel_step in _PREPARES]
+    leaves = [leaf for leaf in held if id(leaf.spec) in mine]
+    ids = [PREPARE["arch"] if step.kernel_step == ARCH_CHECK else _PREPARES[step.kernel_step] for step in job.step
+           if step.kernel_step in _PREPARES or (chain is not None and step.kernel_step == ARCH_CHECK)]
     producers = _producers(leaves)
     # si#1013: a member of a `stop_on_failure` aggregate waits for the member before it, as the plan runner skips it.
     stops = _stops(leaves, _stopping(manifest))
@@ -1462,7 +1671,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             steps.append(workflowgen.report_upload(_reports(data), named))
         elif step.kernel_step == ARCH_CHECK:
             steps.append(workflowgen.Step(note=ARCH_CHECK_NOTE, verbatim={
-                "name": ARCH_CHECK_NAME, "shell": "bash",
+                "name": ARCH_CHECK_NAME, **({"id": PREPARE["arch"]} if chain is not None else {}), "shell": "bash",
                 "env": {"EXPECTED_ARCH": "${{ matrix.arch }}", "CELL": "${{ matrix.cell }}"},
                 "run": ARCH_CHECK_SCRIPT}))
         elif step.kernel_step:
@@ -1513,12 +1722,18 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if platform:
             cell["defaults"] = {"run": {"shell": "${{ matrix.shell }}"}}
         leaf = leaves[0]
-        parts = [*unplaced, _cell_note(leaf.words, job.matrix)]
-        windows = any(workflowschema.PLATFORMS[cell].windows for cell in job.matrix.platform)
-        if windows and _crosses(leaf, artifactsection.declared(data)):
-            parts.append(textwrap.fill(WINDOWS_HANDOFF_UNMEASURED, width=95))
+        if chain is not None:
+            # si#993: nothing crosses into a chain's job (`_refuse_chain_crossings`), so no hand-off is unpacked.
+            parts = [*unplaced, _chain_note(chain)]
+            if stops:
+                parts.append(textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95))
+        else:
+            parts = [*unplaced, _cell_note(leaf.words, job.matrix)]
+            windows = any(workflowschema.PLATFORMS[cell].windows for cell in job.matrix.platform)
+            if windows and _crosses(leaf, artifactsection.declared(data)):
+                parts.append(textwrap.fill(WINDOWS_HANDOFF_UNMEASURED, width=95))
         if orphan:
-            cadence = leaf.spec.ci.cadence
+            cadence = chain.matrix.cadence if chain is not None else leaf.spec.ci.cadence
             last = [other for other in selection.leaves if other.spec.after_all and not other.spec.ci.platforms
                     and other.spec.ci.cadence in ("", cadence)]
             parts.append(_orphan_note(selection, cadence, last))
@@ -1540,7 +1755,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     else:
         said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
     if stops:
-        said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{words}`" for words in stops)), width=95)
+        said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95)
     python = job.runner.python
     note = "\n\n".join(part for part in (workflowgen._note_of({"python": python} if python else {}, runner),
                                          *unplaced, gap, said) if part)
@@ -1591,12 +1806,14 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     derived_gates = [run for run in runs if _key_of(run.path) not in own]
     derivations: list[Derivation] = []
     _refuse_variants_in_owned_gates([run for run in runs if run not in derived_gates], derived_gates)
+    matrices = chains(manifest)
+    _refuse_chains_nobody_derives(matrices, own)
     if KEY in own:
         _refuse_variants_nobody_derives(manifest, bool(_cadence_groups(manifest, own)),
                                         {member.words for run in runs for member in run.members})
     else:
         push = select(manifest, artifacts=artifactsection.declared(data), data=data)
-        if declared and not _runs(push) and not _cells(push):
+        if declared and not _runs(push) and not _cells(push) and not any(not m.matrix.cadence for m in matrices):
             gone = {s.words for s in push.skipped}
             behind = [_key_of(run.path) + ".yml" for run in runs if any(m.words in gone for m in run.members)]
             where = f" outside a gate (the gated ones run in {', '.join(behind)})" if behind else ""
@@ -1651,6 +1868,21 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     if entry is None:
         return (*declared, release)
     return tuple(release if workflow.key == entry.key else workflow for workflow in declared)
+
+
+def _refuse_chains_nobody_derives(matrices: Sequence[ChainRun], own: Set[str]) -> None:
+    """Refuse an aggregate's matrix axis where the file its matrix job would run in is the product's own
+    (si#993): the kernel derives no such file, so the key would shape nothing and the members, which have left
+    every other run, would run nowhere. `_refuse_variants_nobody_derives`' DIAGNOSIS, for an aggregate."""
+    for run in matrices:
+        stem = _key_of(_path_of(run.matrix.cadence))
+        if stem in own:
+            axis = _axis(run.matrix)
+            raise ValueError(
+                f"`{run.words}` declares `ci: {axis}:`, and its matrix job would run in {stem}.yml, which the "
+                f"manifest declares as its own (`{workflowgen.SECTION}: {stem}:`): the kernel derives no such file, "
+                f"so the key would shape nothing and its members would run nowhere. Take `ci: {axis}:` off, give "
+                f"it a `cadence:` whose file the kernel derives, or drop `{workflowgen.SECTION}: {stem}:`")
 
 
 def _refuse_variants_in_owned_gates(owned: Sequence[GateRun], derived: Sequence[GateRun] = ()) -> None:

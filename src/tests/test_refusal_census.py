@@ -773,11 +773,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): EXPRESSION,
     ("load", "_ci_skip", "but `ci:` on a command is a mapping"): DIAGNOSIS,
     ("load", "_ci_skip", "The keys this kernel reads under a command's `ci:` are"): DIAGNOSIS,
-    # si#861: an aggregate's `ci:` holds `gate:`, with `cadence:` and `timeout_minutes:` beside it. Any other key
-    # (a leaf's variant key, `skip:`) or a `cadence:` with no `gate:` shapes nothing on an aggregate: diagnoses.
+    # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis (decision F1), with `cadence:` and `timeout_minutes:`
+    # beside either. Any other key (a leaf's variant key, `skip:`) or a `cadence:` with neither shapes nothing on
+    # an aggregate, and so would one of `gate:` and `platforms:` together, since no derived workflow runs a gated
+    # matrix: diagnoses.
     ("load", "_ci_skip", "a derived CI runs leaves, so declare any other key"): DIAGNOSIS,
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
-    ("load", "_ci_skip", "without `gate:`, and an aggregate's `ci:` holds"): DIAGNOSIS,
+    ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
+    ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
     # si#860: the variant keys beside `skip:`. A value of the wrong shape has no reading (a cadence that is
     # no word and no five-field cron, a platform cell the kernel does not carry, an unquoted version YAML has
@@ -1443,6 +1446,20 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#887: a derived leaf whose task cannot run without a parameter that neither `with:` nor `ci: { params: }`
     # binds would be red in every run; the refusal names the command, the parameter and both ways out.
     ("cipipeline", "_refuse_unbound_required", "its step would be red in every run"): DIAGNOSIS,
+    # si#993 (decision A, Marco 2026-12-08): an aggregate's `ci: platforms:` runs its members as the steps of one
+    # matrix job. The diagnoses mirror the gate's: a member that may not run unwatched, opts out of a main job it
+    # is not in, or carries a placement the matrix job already decides (a macOS or Windows cell also has no binfmt
+    # for `emulates:`); a matrix job that would run nothing because every member is `after_all`; an artifact
+    # handed into the job (each cell builds on its own tree) or out of it (produced once per cell, handed over
+    # once); and a matrix job whose file is the product's own, where the key would shape nothing.
+    ("cipipeline", "_refuse_chain_member", "so it runs in a matrix job with nobody watching"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_member", "the skip would not keep it out of the matrix job"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_member", "the aggregate's matrix job decides when and where it runs"): DIAGNOSIS,
+    ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_crossings", "an artifact does not cross into a matrix job"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_crossings", "once per cell - one run hands an artifact over once"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chains_nobody_derives", "so the key would shape nothing and its members would run"):
+        DIAGNOSIS,
     # si#874: `merge: auto` derives auto-merge.yml from the CI workflow and each gate's. With no CI workflow nothing
     # gates the merge; one without `workflow_dispatch` cannot be dispatched on the base after it (the policy's last
     # rule). A hand-written one is read from its file, and those refusals are NOT COUNTED BY RULING (module

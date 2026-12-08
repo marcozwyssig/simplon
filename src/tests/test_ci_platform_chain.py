@@ -1,0 +1,332 @@
+"""si#993: `ci: { platforms:, cadence:, timeout_minutes: }` on an aggregate under `ci build` or `ci test`.
+
+The aggregate renders as ONE matrix job: a cell per platform, and in each cell its plan leaves as steps in plan
+order, so a leaf sees what the leaves before it left in that cell's checkout (cleon's and asbundle's build chains).
+`stop_on_failure` is honoured as si#1013 honours it in the main job. The members leave the main and cadence runs.
+"""
+from __future__ import annotations
+
+import textwrap
+
+import pytest
+import yaml
+
+from simplon.manifest import catalogue, context
+from simplon.manifest import load as manifest
+from simplon.model.command import AggregateCommand, CiMatrix
+from simplon.model import workflowschema
+from simplon.tasks import cipipeline, workflowgen
+from simplon.tasks import workflows as workflows_task
+
+_HEAD = """
+tasks:
+  ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
+artifacts:
+  tree: { kind: file, path: build/tree.txt }
+  note: { kind: file, path: build/note.txt, registry: ghcr.io/o/note }
+"""
+
+#: cleon-shaped: a chain of leaves on one tree, `%(ci)s` the aggregate's `ci:` and `%(more)s` its other keys.
+_CHAIN = """
+ci:
+  build:
+    commands:
+      fetch: { task: "toolchain:run", unattended: true, produces: { out: tree } }
+      compile: { task: "toolchain:run", unattended: true, consumes: { source: tree } }
+      package: { task: ship, unattended: true%(package)s }
+      build: { depends_on: [fetch, compile, package], help: "The chain."%(more)s, ci: { %(ci)s } }
+  test:
+    commands:
+      unit: { task: ship, unattended: true }
+"""
+
+_CELLS = "platforms: [linux-x64, windows-x64]"
+_JOB = "build-build-platforms"
+_CI = ".github/workflows/ci.yml"
+_MANUAL = ".github/workflows/ci-manual.yml"
+
+
+def _text(ci: str = _CELLS + ", cadence: manual", more: str = ", stop_on_failure: true", package: str = "",
+          tail: str = "") -> str:
+    return _HEAD + _CHAIN % {"ci": ci, "more": more, "package": package} + textwrap.dedent(tail)
+
+
+def _load(text: str):
+    return manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+
+
+def _files(text: str) -> dict[str, tuple[dict, str]]:
+    """Every derived workflow of `text`, rendered and read back by path."""
+    loaded = _load(text)
+    out = {}
+    for workflow in cipipeline.workflows(loaded, yaml.safe_load(text), product="demo"):
+        rendered = workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
+                                      artifacts={}, reports="tests/reports")
+        out[workflow.path] = (yaml.safe_load(rendered), rendered)
+    return out
+
+
+def _steps(doc: dict, job: str) -> list[dict]:
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+
+
+def _member(doc: dict, job: str, words: str) -> dict:
+    (step,) = [step for step in _steps(doc, job) if step.get("run") == f"${{{{ matrix.entry }}}} {words}"]
+    return step
+
+
+def _comments(text: str) -> str:
+    return " ".join(line.strip().removeprefix("#").strip() for line in text.splitlines()
+                    if line.strip().startswith("#"))
+
+
+# --- the loader -----------------------------------------------------------------------------------------------
+
+def test_platforms_cadence_and_timeout_on_an_aggregate_are_read():
+    command = _load(_text(_CELLS + ", cadence: manual, timeout_minutes: 90")).commands["build"]["build"]
+    assert isinstance(command, AggregateCommand) and command.gate is None
+    assert command.matrix == CiMatrix(platforms=("linux-x64", "windows-x64"), cadence="manual", timeout_minutes=90)
+
+
+def test_an_aggregate_without_platforms_has_no_matrix():
+    command = _load(_text("gate: { label: x }")).commands["build"]["build"]
+    assert command.matrix is None
+
+
+def test_platforms_beside_a_gate_is_refused():
+    with pytest.raises(ValueError, match=r"aggregate 'build build' declares `ci: gate:` and `ci: platforms:`.*no "
+                                         r"derived workflow runs a gated matrix"):
+        _load(_text("gate: { label: x }, " + _CELLS))
+
+
+def test_an_unknown_platform_on_an_aggregate_has_the_leafs_message():
+    with pytest.raises(ValueError, match=r"'build build' declares `ci: platforms:` amiga, which is no platform cell"):
+        _load(_text("platforms: [amiga]"))
+
+
+@pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
+def test_a_leaf_key_beside_platforms_on_an_aggregate_is_refused(written):
+    with pytest.raises(ValueError, match=r"aggregate 'build build' declares `ci: " + written.split(":")[0]
+                                         + r":`.*holds `gate:` or a matrix axis"):
+        _load(_text(_CELLS + ", " + written))
+
+
+def test_two_axes_on_one_aggregate_are_the_leafs_expression_rule():
+    """Decision F1: one matrix-axis rule for a leaf and an aggregate, so si#860's cross-product refusal holds."""
+    with pytest.raises(ValueError, match=r"'build build' declares `ci: platforms:` and `ci: python:`"):
+        _load(_text(_CELLS + ', python: ["3.14"]'))
+
+
+def test_python_beside_a_gate_is_refused():
+    with pytest.raises(ValueError, match=r"declares `ci: gate:` and `ci: python:`.*gated matrix"):
+        _load(_text('gate: { label: x }, python: ["3.14"]'))
+
+
+def test_a_python_axis_runs_the_chain_once_per_version_on_hosted_ubuntu():
+    """Decision F1: `python:` is an axis on an aggregate as on a leaf. Its cells are GitHub-hosted Ubuntu with the
+    row's interpreter, so there is no architecture check; the members still run in plan order in one job."""
+    files = _files(_text('python: ["3.12", "3.13"], cadence: manual'))
+    manual, _ = files[_MANUAL]
+    job = manual["jobs"]["build-build-python"]
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["strategy"] == {"fail-fast": False, "matrix": {"python": ["3.12", "3.13"]}}
+    assert not any("uname -m" in step.get("run", "") for step in job["steps"])
+    runs = [step["run"] for step in _steps(manual, "build-build-python") if "run" in step]
+    assert runs == ["exec ./demo.sh build fetch", "exec ./demo.sh build compile", "exec ./demo.sh build package"]
+    package = next(step for step in _steps(manual, "build-build-python") if step.get("run", "").endswith("package"))
+    assert package["if"] == "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}"
+    assert _load(_text('python: ["3.12"]')).commands["build"]["build"].matrix == CiMatrix(python=("3.12",))
+
+
+# --- the matrix job ---------------------------------------------------------------------------------------------
+
+def test_the_chain_runs_in_one_matrix_job_per_cell_in_plan_order():
+    """The ticket's Done-when: every leaf of the chain in a cell sees what the earlier leaves of that cell
+    produced, because they are the steps of one job, and that job runs once per cell."""
+    files = _files(_text())
+    manual, _ = files[_MANUAL]
+    assert list(manual["jobs"]) == [_JOB]
+    job = manual["jobs"][_JOB]
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert job["strategy"]["fail-fast"] is False
+    assert [row["cell"] for row in job["strategy"]["matrix"]["include"]] == ["linux-x64", "windows-x64"]
+    runs = [step["run"] for step in _steps(manual, _JOB) if "run" in step and "uname -m" not in step["run"]]
+    assert runs == ["${{ matrix.entry }} build fetch", "${{ matrix.entry }} build compile",
+                    "${{ matrix.entry }} build package"]
+    # one tree per cell: the artifact is neither uploaded nor downloaded, it never leaves the job
+    uses = [step.get("uses") for step in job["steps"]]
+    assert workflowgen.UPLOAD_ACTION not in uses and workflowgen.DOWNLOAD_ACTION not in uses
+    assert "needs" not in job
+
+
+def test_the_members_leave_the_main_job_and_are_named_there():
+    push, text = _files(_text())[_CI]
+    assert list(push["jobs"]) == ["ci"]
+    runs = [step["run"] for step in _steps(push, "ci") if "run" in step]
+    assert runs == ["exec ./demo.sh test unit"]
+    assert "`build fetch` - it runs in ci-manual.yml, in the matrix job of `build build`" in _comments(text)
+
+
+def test_stop_on_failure_makes_each_member_wait_for_the_one_before_it():
+    """si#1013's rule in the matrix job: with the flag a later member runs on the success of the steps before it,
+    the architecture check included."""
+    manual, _ = _files(_text())[_MANUAL]
+    check = next(step for step in _steps(manual, _JOB) if "uname -m" in step.get("run", ""))
+    assert check["id"] == "prepare_arch"
+    fetch = _member(manual, _JOB, "build fetch")
+    assert "if" not in fetch and fetch["id"] == "leaf_build_fetch"
+    assert _member(manual, _JOB, "build compile")["if"] == (
+        "${{ !cancelled() && steps.prepare_arch.outcome == 'success' && "
+        "steps.leaf_build_fetch.outcome == 'success' }}")
+    assert _member(manual, _JOB, "build package")["if"] == (
+        "${{ !cancelled() && steps.prepare_arch.outcome == 'success' && "
+        "steps.leaf_build_compile.outcome == 'success' }}")
+
+
+def test_without_stop_on_failure_a_member_runs_unless_cancelled_or_unprepared():
+    """Without the flag a red member hides none of the others; a consumer still waits for its producer, and every
+    member for the architecture check, since a cell on the wrong machine verifies nothing."""
+    manual, _ = _files(_text(more=""))[_MANUAL]
+    assert _member(manual, _JOB, "build compile")["if"] == (
+        "${{ !cancelled() && steps.prepare_arch.outcome == 'success' && "
+        "steps.leaf_build_fetch.outcome == 'success' }}")
+    assert _member(manual, _JOB, "build package")["if"] == (
+        "${{ !cancelled() && steps.prepare_arch.outcome == 'success' }}")
+
+
+def test_a_chain_without_cadence_runs_in_ci_yml_beside_the_main_job():
+    push, _ = _files(_text(_CELLS))[_CI]
+    assert list(push["jobs"]) == ["ci", _JOB]
+    assert _MANUAL not in _files(_text(_CELLS))
+
+
+def test_a_chain_of_every_leaf_is_the_push_run_alone():
+    text = _text(_CELLS).replace("  test:\n    commands:\n      unit: { task: ship, unattended: true }\n", "")
+    push, text_out = _files(text)[_CI]
+    assert list(push["jobs"]) == [_JOB]
+    assert "this run has no main job" in _comments(text_out)
+
+
+def test_a_manual_chain_of_every_leaf_leaves_the_push_path_refused_naming_the_chain():
+    text = _text().replace("  test:\n    commands:\n      unit: { task: ship, unattended: true }\n", "")
+    with pytest.raises(ValueError, match=r"are all members of a gate or of an aggregate with a matrix axis, so "
+                                         r"they run in ci-manual.yml and the push path verifies nothing"):
+        cipipeline.derive(_load(text), yaml.safe_load(text))
+
+
+def test_the_job_carries_the_aggregates_timeout_and_cron_gate():
+    files = _files(_text(_CELLS + ', cadence: "0 3 * * *", timeout_minutes: 120'))
+    scheduled, _ = files[".github/workflows/ci-scheduled.yml"]
+    job = scheduled["jobs"][_JOB]
+    assert job["timeout-minutes"] == 120
+    assert job["if"] == "${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '0 3 * * *' }}"
+
+
+def test_the_job_says_what_it_runs():
+    _, text = _files(_text())[_MANUAL]
+    said = _comments(text)
+    assert "si#993: the members of `build build` run here as the steps of one job" in said
+
+
+def test_the_model_carries_the_matrix_and_every_member():
+    text = _text(_CELLS)
+    (_, chain) = cipipeline.derive(_load(text), yaml.safe_load(text)).model.job
+    assert chain.key == _JOB
+    assert chain.matrix == workflowschema.Matrix(platform=("linux-x64", "windows-x64"))
+    assert [step.kernel_step for step in chain.step if step.kernel_step] == [cipipeline.ARCH_CHECK]
+    assert len([step for step in chain.step if step.command is not None]) == 3
+
+
+def test_an_after_all_member_stays_in_the_main_job():
+    """A cell carries no report (si#860): a report the aggregate plans ends the main run, as for a gate."""
+    text = _text(_CELLS, tail="""
+        suites:
+          reports: tests/reports
+          gates:
+            - { name: unit, command: "test unit", results: clear }
+        """).replace("depends_on: [fetch, compile, package]", "depends_on: [fetch, compile, package, report]") \
+        .replace("      unit: { task: ship, unattended: true }\n",
+                 "      unit: { task: ship, unattended: true }\n      report: { task: \"test:report\" }\n")
+    push, _ = _files(text)[_CI]
+    runs = [step["run"] for step in _steps(push, "ci") if "run" in step]
+    assert "exec ./demo.sh test report" in runs
+    assert all("test report" not in step.get("run", "") for step in _steps(push, _JOB))
+
+
+# --- the diagnoses, mirroring the gate's ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("written, key", [("ci: { platforms: [linux-x64] }", "platforms"),
+                                          ('ci: { python: ["3.14"] }', "python"),
+                                          ("ci: { cadence: nightly }", "cadence"),
+                                          ("ci: { emulates: [linux/arm64] }", "emulates")])
+def test_a_member_carrying_its_own_placement_is_refused(written, key):
+    text = _text(package=", " + written)
+    with pytest.raises(ValueError, match=rf"'build package' is a member of `build build`, which declares "
+                                         rf"`ci: platforms:`, and declares `ci: {key}:` - the aggregate's matrix "
+                                         rf"job decides when and where it runs"):
+        cipipeline.select(_load(text), artifacts={}, data={})
+
+
+@pytest.mark.parametrize("written, said", [(", unattended: false", "declares `unattended: false`"),
+                                           (', unattended: true, ci: { skip: "no" }', "declares `ci: skip:`")])
+def test_a_member_that_may_not_run_unwatched_or_skips_is_refused(written, said):
+    text = _text().replace("package: { task: ship, unattended: true }", "package: { task: ship" + written + " }")
+    with pytest.raises(ValueError, match=rf"'build package' is a member of `build build`.*{said}"):
+        cipipeline.select(_load(text), artifacts={}, data={})
+
+
+def test_a_member_consuming_from_outside_the_chain_is_refused():
+    text = _text().replace("      unit: { task: ship, unattended: true }\n",
+                           "      unit: { task: \"toolchain:run\", unattended: true, produces: { out: tree } }\n") \
+        .replace('fetch: { task: "toolchain:run", unattended: true, produces: { out: tree } }',
+                 "fetch: { task: ship, unattended: true }")
+    with pytest.raises(ValueError, match=r"'build compile' runs in the matrix job of `build build` and consumes "
+                                         r"'tree', which 'test unit' produces outside it - an artifact does not "
+                                         r"cross into a matrix job"):
+        cipipeline.select(_load(text), artifacts={}, data={})
+
+
+def test_a_member_producing_for_outside_the_chain_is_refused():
+    text = _text().replace("      unit: { task: ship, unattended: true }\n",
+                           "      unit: { task: \"toolchain:run\", unattended: true, consumes: { source: tree } }\n")
+    with pytest.raises(ValueError, match=r"'test unit' consumes 'tree', which 'build fetch' produces in the matrix "
+                                         r"job of `build build`, once per cell - one run hands an artifact over once"):
+        cipipeline.select(_load(text), artifacts={}, data={})
+
+
+def test_a_registry_artifact_crosses_the_chain():
+    text = _text().replace("produces: { out: tree }", "produces: { out: note }") \
+        .replace("consumes: { source: tree }", "consumes: { source: note }") \
+        .replace("      unit: { task: ship, unattended: true }\n",
+                 "      unit: { task: \"toolchain:run\", unattended: true, consumes: { source: note } }\n")
+    selection = cipipeline.select(_load(text), artifacts=_declared(text), data={})
+    assert "test unit" in [leaf.words for leaf in selection.leaves]
+
+
+def _declared(text: str):
+    from simplon.manifest import artifactsection
+    return artifactsection.declared(yaml.safe_load(text))
+
+
+def test_a_chain_in_a_ci_yml_the_product_writes_is_refused(tmp_path, monkeypatch):
+    """With `workflows: ci:` the product's own, a chain without a cadence would run nowhere: the key would shape
+    nothing, which `_refuse_variants_nobody_derives` says for a leaf's `platforms:` too."""
+    text = _text(_CELLS) + textwrap.dedent("""
+        workflows:
+          ci: { handwritten: "ours" }
+        """)
+    with pytest.raises(ValueError, match=r"`build build` declares `ci: platforms:`, and its matrix job would run in "
+                                         r"ci.yml, which the manifest declares as its own \(`workflows: ci:`\)"):
+        cipipeline.workflows(_load(text), yaml.safe_load(text), product="demo")
+
+
+def test_generate_writes_the_chain_through_the_task(tmp_path, monkeypatch):
+    """The real path, `support github workflows`, writes the manual file with the matrix job."""
+    text = _text()
+    (tmp_path / "demo.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(context, "_current",
+                        context.ProductContext(name="demo", root=tmp_path, manifest_path=tmp_path / "demo.yaml"))
+    assert workflows_task.generate() == 0
+    assert workflows_task.generate(check=True) == 0
+    written = yaml.safe_load((tmp_path / _MANUAL).read_text(encoding="utf-8"))
+    assert list(written["jobs"]) == [_JOB]

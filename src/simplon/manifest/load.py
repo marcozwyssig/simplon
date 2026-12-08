@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from simplon.manifest import artifactsection, launcherenv, merge, ports, runners, sources, yamlkeys
 from simplon.model import task, workflowschema
-from simplon.model.command import (AggregateCommand, CiGate, CiRelease, CiVariant, Command, Deploy, EnvValue, ParamPresentation,
+from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiRelease, CiVariant, Command, Deploy, EnvValue, ParamPresentation,
                                     ReleaseCommand, TaskCommand, param_value)
 from simplon.model.artifactschema import Port
 from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, merge_trees
@@ -1077,10 +1077,10 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"one job a derived release runs in - any other key would shape nothing there")
         return ""
     if spec.depends_on:
-        # si#861: an aggregate's `ci:` holds `gate:`, with `cadence:` and `timeout_minutes:` beside it; every
-        # other key shapes a leaf, and a derived CI runs leaves.
-        held = ("gate", "cadence", "timeout_minutes")
-        offending = [str(key) for key in raw if key not in held] if isinstance(raw, Mapping) else [written]
+        # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
+        # beside either; every other key shapes a leaf, and a derived CI runs leaves.
+        aggregate_held = ("gate", *MATRIX_AXES, "cadence", "timeout_minutes")
+        offending = [str(key) for key in raw if key not in aggregate_held] if isinstance(raw, Mapping) else [written]
         if isinstance(raw, Mapping) and not raw:
             said = "`ci: {}`"
         elif not isinstance(raw, Mapping):
@@ -1089,8 +1089,9 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             said = f"`ci: {offending[0] if offending else written}:`"
         if offending and (raw or not isinstance(raw, Mapping)):
             raise ValueError(
-                f"aggregate '{where}' declares {said}, and an aggregate's `ci:` holds `gate:`, and "
-                f"`cadence:`/`timeout_minutes:` beside it - a derived CI runs leaves, so declare any other key on "
+                f"aggregate '{where}' declares {said}, and an aggregate's `ci:` holds `gate:` or a matrix axis "
+                f"({_AXES_SAID}), and `cadence:`/`timeout_minutes:` beside either - a derived CI runs leaves, so "
+                f"declare any other key on "
                 f"the member commands it is meant for; `runner:` and `emulates:` belong on the release "
                 f"aggregate under `ci release`")
     if not ci_leaf:
@@ -1100,11 +1101,19 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             f"'{where}' declares {said}, and a derived CI runs only the leaves under `ci build` and "
             f"`ci test`, so the key would do nothing here - take it off")
     if spec.depends_on:
-        if not (isinstance(raw, Mapping) and "gate" in raw):
+        axes = [axis for axis in MATRIX_AXES if isinstance(raw, Mapping) and axis in raw]
+        if not (isinstance(raw, Mapping) and ("gate" in raw or axes)):
             raise ValueError(
-                f"aggregate '{where}' declares {said} without `gate:`, and an aggregate's `ci:` holds "
-                f"`gate:`, and `cadence:`/`timeout_minutes:` beside it: the key would shape nothing - add a "
-                f"`gate:`, or declare it on the member commands")
+                f"aggregate '{where}' declares {said} without `gate:` or a matrix axis, and an aggregate's `ci:` "
+                f"holds `gate:` or a matrix axis ({_AXES_SAID}), and `cadence:`/`timeout_minutes:` beside either: "
+                f"the key would shape nothing - add a `gate:` or an axis, or declare it on the member commands")
+        if "gate" in raw and axes:
+            # si#993 F1: a gate's file runs its members in one job on the product's machine; no derived workflow
+            # runs a gated matrix, so one of the two keys would be ignored.
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: gate:` and `ci: {axes[0]}:`, and a gate's file runs its "
+                f"members in one job on the product's machine: no derived workflow runs a gated matrix, so one of "
+                f"the two would shape nothing - drop one of them")
         return ""
     if isinstance(raw, bool):
         raise ValueError(
@@ -1284,6 +1293,28 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
                   timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where))
 
 
+#: si#993 decision F1 (Marco, 2026-12-08): the matrix axes, each allowed on a leaf or on an aggregate without a gate,
+#: one per command (`_ci_variant`'s si#860 rule). si#1018 adds `routes`.
+MATRIX_AXES = ("platforms", "python")
+_AXES_SAID = ", ".join(f"`{axis}:`" for axis in MATRIX_AXES)
+
+
+def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
+    """si#993: the cells a derived CI runs this aggregate's members in, as the steps of one matrix job, from the
+    matrix axis (`MATRIX_AXES`) `_ci_skip` has let stand on an aggregate. None when the aggregate writes no axis.
+    Each value is read by the reader a leaf's own uses, so a value has one message wherever it is written, and two
+    axes on one aggregate are `_ci_variant`'s si#860 refusal, as on a leaf; this reader refuses nothing of its own.
+
+    `spec` first: the refusal census records a rule's first argument as the population it rules on.
+    """
+    raw = spec.ci
+    if not isinstance(raw, Mapping) or not any(axis in raw for axis in MATRIX_AXES):
+        return None
+    return CiMatrix(platforms=_ci_platforms(raw.get("platforms"), where), python=_ci_python(raw.get("python"), where),
+                    cadence=_ci_cadence(raw.get("cadence"), where),
+                    timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where))
+
+
 #: si#860 final review: the five cron fields by name, and the names the fourth and fifth also take (GitHub's cron,
 #: POSIX with month and weekday names).
 _CRON_FIELDS = ("minute", "hour", "day of month", "month", "day of week")
@@ -1418,7 +1449,8 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
                                      "stop_on_failure": spec.stop_on_failure, "parallel": spec.parallel,
                                      "keep_awake": spec.keep_awake}
         if not spec.produces:
-            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, f"{group.replace('.', ' ')} {name}"))
+            words = f"{group.replace('.', ' ')} {name}"
+            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, words), matrix=_ci_matrix(spec, words))
         # Rule 8 (spec C.4): a `ReleaseCommand` holds ONE bundle by name, so a `produces:` it cannot hold is
         # refused here, where the written map is still in hand. Placement first: a misplaced aggregate's
         # fix is to drop `produces:`, and naming its shape first would send the reader to reshape it (final

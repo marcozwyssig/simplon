@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 468 | nothing - the declaration had no working meaning |
+| diagnosis | 476 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **531** | |
+| **all load-time refusals** | **539** | |
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -108,7 +108,8 @@ some other non-mapping, a key under it other than the ones it reads (`skip` and 
 leaf would run as if it
 were not written), and any of them on a command no derived CI selects (outside `ci build`
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
-reads `gate:`, `cadence:` and `timeout_minutes:`, and any other key does nothing.
+reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`) in place
+of `gate:`, and any other key does nothing.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -159,6 +160,14 @@ are diagnoses too: a member that may not run with nobody watching, a member with
 already keeps it out of the main job), a member with `cadence:`, `platforms:` or `python:` (the gate's file
 decides when and where it runs), and an artifact handed between a gate member and a leaf of another file in
 either direction, unless it has a `registry:`: artifacts do not cross workflow files.
+Since si#993 an aggregate with a matrix axis (`ci: { platforms: }` or `ci: { python: }`) runs its members as the
+steps of one matrix job, a cell per value, so each member sees the tree the members before it left in that cell.
+Two axes on one aggregate are si#860's expression rule, as on a leaf. The diagnoses mirror the gate's:
+`gate:` and an axis on one aggregate (no derived workflow runs a gated matrix, so one would shape nothing), a
+member that may not run with nobody watching, a member with `ci: skip:`, a member with an axis, `cadence:` or `emulates:` (decision F1: the matrix job decides when and where it runs, and a macOS or Windows cell has no binfmt),
+an aggregate whose members all run `after_all` (its job would run nothing), an artifact handed into the job or out
+of it unless it has a `registry:` (each cell builds on its own tree, and one run hands an artifact over once), and
+a matrix job whose file the product declares as its own (the key would shape nothing).
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
