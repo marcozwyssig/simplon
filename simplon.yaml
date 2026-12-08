@@ -252,6 +252,11 @@ ci:
       # deleted them with rc 0. si#561 measured W303 on firn v0.11.0 over the whole-generated catalogue (a
       # line appended after the id line, and a task changed in place: both kept, rc 4) and removed the
       # region, the guard and its task with it.
+      #
+      # `build:model` deletes firn's cache (src/.firn-cache/) before every `firn gen` (si#918): a checkout,
+      # rebase or merge that brings an older generated file back met a cache recording the newer one, and firn
+      # called the file a hand edit (W303, rc 4). A real hand edit is still W304. A BRIDGE: it goes when the
+      # firn release closing firn#1478 is pinned here (`FIRN_CACHE` in src/simplon/tasks/firngen.py).
       model:
         task: build:model
         help: "Generate the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page from simplon's firn model. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first (si#919)."
