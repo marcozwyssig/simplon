@@ -567,6 +567,19 @@ support_completion typeOf simplon.pipeline.CatalogueTask {
     help = "report drift and write nothing"
   }
 }
+// The launchers' drift check (si#690), the same shape as `support:completion`: the two launchers are
+// committed, rendered from `launch.{sh,cmd}.j2`, and nothing checked they still match the template.
+// The renderer is `simplon init --launchers-only`'s, so the check and the re-render cannot disagree.
+support_launchers typeOf simplon.pipeline.CatalogueTask {
+  key = "support:launchers"
+  body = "simplon.tasks.launchers:generate"
+  help = "Re-render the product's two launchers from the kernel's templates (--check reports drift and writes nothing)."
+  unattended = true
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "report drift and write nothing"
+  }
+}
 support_workflows typeOf simplon.pipeline.CatalogueTask {
   key = "support:workflows"
   body = "simplon.tasks.workflows:generate"

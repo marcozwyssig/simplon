@@ -2095,6 +2095,10 @@ the list, run this at the product root:
 simplon init --dir . --launchers-only
 ```
 
+`./<product>.sh support launchers` does the same through the launcher, and `support launchers --check`
+writes nothing and exits 1 with the diff when either launcher differs from what that re-render would
+write (si#690), so it can stand in a pre-commit hook or a CI step.
+
 A launcher you forgot to re-render is **refused, not silent**. The launcher also exports the list it was
 rendered with (`DELIVERY_ENV_PASS`), and on the container route the kernel compares that with the union
 of the commands' lists and the names it derives (below). It refuses the run, naming the variables the launcher does not forward or still forwards, and

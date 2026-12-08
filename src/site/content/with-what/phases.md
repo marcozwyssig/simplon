@@ -149,13 +149,13 @@ the number that says whether a rib is filled:
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 19 |
+| `support` | not a phase | 20 |
 | `vcs` | family | 6 |
 | `docs` | family | 4 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-two coordinates: sixty-nine carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-three coordinates: seventy carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -525,7 +525,7 @@ environment.
 
 *Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 19 tasks.**
+**In the catalogue today: 20 tasks.**
 
 - `support:install`
 - `support:nexus`
@@ -535,6 +535,7 @@ environment.
 - `support:layout`
 - `support:workflows`
 - `support:completion`
+- `support:launchers`
 - `support:migrate`
 - `support:model`
 - `support:ci-privileges`
@@ -548,7 +549,7 @@ environment.
 - `support:sources`
 
 **What a product brings itself.** Nothing, for the tasks here the catalogue **places**: `support:install`,
-`support:sources`, `support:toolchain`, `support:completion`, `support:claude-plugins`, `support:claude-md`,
+`support:sources`, `support:toolchain`, `support:completion`, `support:launchers`, `support:claude-plugins`, `support:claude-md`,
 `support:workflows`, `support:migrate` and `support:model`. Every product gets them without asking, under the
 names the catalogue gives them (`support install`, `support claude md`, `support github workflows`, `support
 manifest model`, ...). The placement itself is the catalogue's command tree (`groups.firn`), which wins where

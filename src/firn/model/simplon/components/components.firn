@@ -345,6 +345,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_completion typeOf simplon.architecture.Module {
     path = "tasks.completion"
   }
+  module m_tasks_launchers typeOf simplon.architecture.Module {
+    path = "tasks.launchers"
+  }
   module m_tasks_conan typeOf simplon.architecture.Module {
     path = "tasks.conan"
   }
