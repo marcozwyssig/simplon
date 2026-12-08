@@ -558,6 +558,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `sources:` | `support:sources` | optional (si#873): a list of `submodule:` (a path in `.gitmodules`) and, for a private one, `secret:`, the name of the variable that holds its GitHub token. `support sources` checks each out at the commit the superproject pins, handing the token to git through its environment and never its command line. An empty `secret:` variable is refused under GitHub Actions (a fork or Dependabot pull request gets no secrets) and, outside Actions, the submodule is updated with your own git configuration and the run says so. An absent section checks nothing out and says so in one line |
 | `suites:` | `test:*` | the test-level taxonomy: the gates, their order, and which one clears the shared results |
 | `support:` | the loader | the commands that support the five phases rather than being one, and their sub-groups |
+| `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names. An unknown name is refused, and an absent list turns everything here off |
 | `website:` | `docs:site`, the derived release workflow (si#862) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release`, `by:` and `after:` deploy it to this repository's GitHub Pages after each release |
@@ -720,6 +721,32 @@ your Dockerfile's own `ARG VERSION=dev` then stands rather than being overwritte
 A shallow CI clone has no tags, so `git describe` falls back to the short commit. If you want the
 release tag in the label, check out with `fetch-depth: 0`.
 {{< /callout >}}
+
+**`SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK` and `SYSTEM_PACKAGES_BREW` are derived from
+`system_packages:`** the same way: one argument per manager the section declares, its entries joined by
+single spaces (a pinned entry as `name=version`), passed on every build. A `build_args:` entry of the same
+name wins for the image that declares it, and only for that image: in a bake its context targets keep the
+derived list, exactly as a `build_args: VERSION:` override stays with its own image. To narrow the list for a
+base image as well, override it on that image too. A manager the section does not declare gets no argument at all, not an empty one. The
+Dockerfile carries the line, not the list, and guards it:
+
+```dockerfile
+FROM python:3.12-slim-bookworm AS runtime
+ARG SYSTEM_PACKAGES_APT
+RUN apt-get update && apt-get install --no-install-recommends -y ${SYSTEM_PACKAGES_APT:?declared in system_packages.apt} \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+The guard is not decoration. Measured, a build argument the Dockerfile does not declare with `ARG`
+arrives empty, with no warning, and `apt-get install -y` with no package exits 0: without the `:?` a
+forgotten `ARG` line, a build that passed no argument and a manifest with no `apt:` list each build a
+green image without the packages. With it, each is a red build at the line that needs the list. The
+kernel never looks inside your Dockerfile; the guard is yours.
+
+Only the kernel's image tasks pass these arguments: `build:image`, and `release:image` when it bakes the
+platforms of an image that declares `platforms:`. A builder of the same Dockerfile outside it - a compose
+`build:`, your own `docker build` - gets none and stops at the guard until it passes
+`--build-arg SYSTEM_PACKAGES_APT=...` itself or uses the image `build:image` built.
 
 `release:image` asks the **registry** whether the tag arrived before it reports success. A push whose
 result nobody reads is the same defect as a report nobody reads, and this project has shipped that twice.
