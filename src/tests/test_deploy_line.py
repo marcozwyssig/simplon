@@ -28,7 +28,8 @@ def said(tmp_path, monkeypatch):
     path = tmp_path / "demo.yaml"
     path.write_text(_SERVER, encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, path))
-    monkeypatch.setattr(deploy, "_environment", lambda: SimpleNamespace(name="dev", backend="local"))
+    monkeypatch.setattr(deploy, "_environment", lambda: SimpleNamespace(
+        name="dev", backend="local", required=(), optional=(), secret=()))
     monkeypatch.setattr(deploy, "_newest", lambda source: "sha-849de28")
     monkeypatch.setattr(deploy, "_serves", lambda source, tag: True)
     monkeypatch.setattr(deploy.backend, "resolve",

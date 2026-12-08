@@ -155,6 +155,10 @@ def up(version: str = "") -> int:
         log.ok(f"{resolved.tag} is installed in {target}")
         return 0
     env = _environment()
+    # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
+    # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
+    # declared values; it lives beside Portainer because that was their first reader.
+    portainer.stack_values(env)
     # si#879: `local` resolves to no tag, so the line names the selector instead of printing nothing
     what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
     log.info(f"deploying {what} to {env.name} ({env.backend})")
@@ -207,9 +211,9 @@ def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
     2026-11-20: the kernel derives them; the product re-renders its launchers.
 
     Every `backend: portainer` environment counts, not only the one a run targets: the launcher is rendered
-    once for all of them. Another backend contributes nothing, because the kernel does not know what a
-    backend it does not ship reads. A manifest with no `cd: environments:` (a client install) derives
-    nothing; a malformed one is refused by `parse_data`, with its own sentence.
+    once for all of them. Another backend contributes its `required:`/`optional:` names only (si#877): the
+    kernel does not know what else a backend it does not ship reads. A manifest with no `cd: environments:`
+    (a client install) derives nothing; a malformed one is refused by `parse_data`, with its own sentence.
 
     `deploy:carrier` had the same gap (si#812) and is answered by `carrier.variables_read`, next to the
     readers that spell its names: the Portainer admin password, the runner's registration token, the
@@ -232,6 +236,13 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     roles: dict[str, str] = {}
     for env in registry.environments.values():
         if env.backend != portainer.BACKEND:
+            # si#877: what the kernel cannot know about a backend it does not ship is what it reads beyond
+            # its declaration. `required:`/`optional:` IS a declaration, given to the product's backend, so a
+            # deploy keeps those names, secret where `secret:` says so.
+            if deploying:
+                for name in (*env.required, *env.optional):
+                    if roles.get(name) != secrets.SECRET:
+                        roles[name] = secrets.SECRET if name in env.secret else secrets.PLAIN
             continue
         for name, role in portainer.variable_roles(env, carriers, deploying=deploying).items():
             if roles.get(name) != secrets.SECRET:
