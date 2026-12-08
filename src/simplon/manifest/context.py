@@ -67,12 +67,25 @@ class ManifestRefused(ValueError):
     """
 
 
+class ManifestUnreadable(RuntimeError):
+    """`ProductContext.manifest_data()` could not read or parse the manifest: the message is the whole
+    diagnosis - the path, and the parser's own line, column and problem (si#927).
+
+    A RuntimeError still, because that is what every caller of `manifest_data()` catches, and NOT a
+    ValueError, because a caller that catches a section's refusal (`labinstance` reads one as "invalid")
+    must keep telling it apart from a manifest nobody could read. The subclass exists for the same reader
+    `ManifestRefused` does: a product that reads its raw sections at IMPORT (biz-cockpit's
+    `environments.py` builds its provider from `paths.CONTEXT.manifest_data()`) raises it before any `main`
+    is there to catch it, and it arrived at the foot of a traceback that added nothing to it.
+    """
+
+
 def _print_a_refusal_without_its_traceback(previous):
-    """An excepthook that prints an uncaught `ManifestRefused` as its message alone and hands every other
-    exception to `previous`, so a defect keeps its traceback. Python still exits 1 after the hook: a
-    refused manifest stays a failure, never "nothing to do"."""
+    """An excepthook that prints an uncaught `ManifestRefused` or `ManifestUnreadable` as its message alone
+    and hands every other exception to `previous`, so a defect keeps its traceback. Python still exits 1
+    after the hook: a refused manifest stays a failure, never "nothing to do"."""
     def hook(kind, value, traceback):
-        if isinstance(value, ManifestRefused):
+        if isinstance(value, (ManifestRefused, ManifestUnreadable)):
             sys.stderr.write(f"{value}\n")
             return
         previous(kind, value, traceback)
@@ -215,7 +228,7 @@ class ProductContext:
             with self.manifest_path.open(encoding="utf-8") as stream:
                 return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
         except (OSError, yaml.YAMLError) as exc:
-            raise RuntimeError(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
+            raise ManifestUnreadable(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
 
     def manifest(self) -> Manifest:
         """The parsed + validated command manifest the CLI engine assembles the product's CLI from

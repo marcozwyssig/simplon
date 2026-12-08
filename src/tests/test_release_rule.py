@@ -197,3 +197,97 @@ ci:
 
     # act / assert: loads
     _load(text)
+
+
+# si#938 (Marco, 2026-12-07): rule 6 starts from what a release consumes, so a release task with an evidence port
+# and no `consumes:` at all loaded and reached a body that refuses with nothing bound. Now said at load.
+@pytest.mark.parametrize("release", [
+    '      image: { task: "release:image" }\n',
+    '      image: { task: "release:image", with: { tag: "1.0" } }\n',
+], ids=["no-consumes", "with-but-no-consumes"])
+def test_a_release_task_with_an_evidence_port_and_nothing_bound_to_it_is_refused(release):
+    # arrange
+    text = CHAIN.replace('      image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }\n',
+                         release)
+
+    # act / assert
+    with pytest.raises(ValueError, match="runs `release:image`, which publishes only what a test ran, and binds no "
+                                         "test result to its `evidence` port"):
+        _load(text)
+
+
+def test_a_product_task_with_an_evidence_port_and_nothing_bound_to_it_loads():
+    # arrange: no product body is known to compare bytes, so the rule does not reach it (si#938, narrowed)
+    text = HEAD + """
+tasks:
+  ship: { impl: "simplon.test_impls:nullary", help: ship, input: { proof: { accepts: test-result } } }
+ci:
+  release:
+    commands:
+      ship: { task: ship }
+"""
+
+    # act / assert: loads
+    _load(text)
+
+
+# si#938 narrowed (Marco, 2026-12-07): only a task whose body holds what it publishes against the evidence
+# (`results.untested`) is held at load; release:artifact, nuget, conan and maven compare nothing and keep their
+# old behaviour.
+@pytest.mark.parametrize("task, kind", [("release:artifact", "directory"), ("release:conan", "conan")],
+                         ids=["artifact", "conan"])
+def test_a_release_task_whose_body_compares_nothing_loads_without_evidence(task, kind):
+    # arrange: no `consumes:` and no `with:` - the name comes on the command line (`--name`), as before si#938
+    text = HEAD + f"""  bundle: {{ kind: {kind}, registry: ghcr.io/o, repository: b, media_type: text/plain, path: build/b }}
+ci:
+  release:
+    commands:
+      publish: {{ task: "{task}" }}
+"""
+
+    # act / assert: loads
+    _load(text)
+
+
+def _calls(tree):
+    """Each top-level function of a module -> the names it calls (bare or as an attribute)."""
+    import ast
+    out = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out[node.name] = {c.func.id if isinstance(c.func, ast.Name) else c.func.attr
+                              for c in ast.walk(node) if isinstance(c, ast.Call)
+                              and isinstance(c.func, (ast.Name, ast.Attribute))}
+    return out
+
+
+def _compares(body):
+    """True when the body function reaches `results.untested` through its own module's functions."""
+    import ast
+    import importlib
+    import inspect
+    module, function = body.split(":")
+    calls = _calls(ast.parse(inspect.getsource(importlib.import_module(module))))
+    seen, todo = set(), [function]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        found = calls.get(name, set())
+        if found & {"untested", "refused_untested"} - {name}:
+            return True
+        todo.extend(found & calls.keys())
+    return False
+
+
+def test_the_tasks_held_to_evidence_at_load_are_the_bodies_that_compare_it():
+    # arrange
+    from simplon.model import artifactschema
+
+    # act
+    comparing = {task for task, body in artifactschema.BODIES.items() if _compares(body)}
+
+    # assert: the marker in the model is exactly the set of bodies that call `results.untested`
+    assert {task for task, _ in artifactschema.COMPARES_EVIDENCE} == comparing
+    assert comparing == {"release:image", "release:github-attach", "release:homebrew-tap", "release:open-vsx"}
