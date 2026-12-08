@@ -1296,7 +1296,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
 
 - **`publishes: true`:** the task's act cannot be taken back, so a dry run skips its step;
 - **`token: github`:** the task authenticates to GitHub, so its step's `env:`, and no other step's,
-  carries the run's `GITHUB_TOKEN`. Every generated checkout says `persist-credentials: false`, so the
+  carries the run's `GITHUB_TOKEN`, in release.yml and in every derived CI file (ci.yml, a gate's file, a
+  cadence file; si#1017) alike. Every generated checkout says `persist-credentials: false`, so the
   token is not left in `.git/config` for a build or test step to read either (si#507 for the release job,
   si#622 for every job). `release:check` and `release:tag` declare `token: github` for that reason: they
   fetch from and push to origin, and hand git the token themselves. A step of your own that runs
@@ -1312,8 +1313,10 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   step as an empty string on the real run only, after the tag. A name the kernel fills itself keeps that
   mechanism: `GITHUB_TOKEN` for a `token: github` leaf, `GH_APP_TOKEN` for a `token: app` leaf. Any other
   `GITHUB_*` name is refused at render, because GitHub refuses a secret by that name; the run's own
-  `GITHUB_TOKEN` reaches only a `token: github` leaf. Only the derived `release` job fills names this
-  way: a job of your own writes its step's `env:` itself.
+  `GITHUB_TOKEN` reaches only a `token: github` leaf. Only derived jobs fill names this way, the
+  release's and, since si#1017, those of ci.yml, a gate's file and a cadence file, so `env: pass:` and
+  `token:` reach the same jobs; the check that every secret is set runs in the release job only. A job
+  of your own writes its step's `env:` itself.
 - **`token: app`** (si#534): the task writes to one repository the run's own token cannot reach, such as
   a Homebrew tap. The leaf binds it as `with: { repository: <owner>/<repo> }`, and the generator puts an
   `actions/create-github-app-token` step (pinned, v3.2.0) directly before the leaf's step, in the derived

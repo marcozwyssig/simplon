@@ -362,7 +362,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     - a leaf whose task `publishes:` is skipped on a dry run (si#490 decision 5);
     - a `token: github` leaf, and only that one, gets the run's GITHUB_TOKEN (decision 4);
     - a leaf whose command declares `env: pass:` gets those names from the secrets of the same names, in its
-      own `env:`, and the job checks first that each is set (si#836, `_passed_secrets`);
+      own `env:`, and the job checks first that each is set (si#836, `cipipeline.passed_secrets`);
     - a leaf taking a passed parameter unpinned gets it as `"$RELEASE_VERSION"`, the CLI's own reading of
       `passes:` (si#433), so `release all --tag v1.4.0` and the workflow hand the same leaves the version;
     - a first leaf that is `release:check` runs BEFORE the cut and the stamp (si#487). Left after them, a
@@ -398,7 +398,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     notes = ""
     # si#916 (Marco, 2026-12-08): a promotion's secrets are checked here, before the cut, so a missing one stops
     # the release before the tag rather than in the promotion job after it.
-    passes_secrets = any(_passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
+    passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
                          for leaf in _promotions(manifest, (words, spec), entry))
     for line, leaf in leaves:
         if leaf.unattended is not True:
@@ -474,20 +474,17 @@ def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
     """One release-workflow leaf as a model step, the same in `release` and `artifacts` (si#789):
     - skipped on a dry run where its task `publishes:` (si#490 decision 5);
     - the run's GITHUB_TOKEN for a `token: github` leaf, and only that one (decision 4);
-    - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `_passed_secrets`);
+    - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `cipipeline.passed_secrets`);
     - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433).
     No `ci: params:`: those narrow a CI run, and the release builds what it publishes."""
-    env = [workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN))
-           ] if leaf.token == "github" else []
-    passed = _passed_secrets(leaf, line, where)
-    env += [workflowschema.RunnerEnv(env_name=secret, env_value=value) for secret, value in passed.items()]
+    env = cipipeline.leaf_env(leaf, line, where)
     # The takers are read off the body's signature, as `cli.receivers` reads them, so the command line
     # and the workflow hand the same leaves the version (final review of si#490, Important 3).
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
     params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
-                               env=tuple(env), params=params)
+                               env=env, params=params)
 
 
 def _passes_secrets(step: workflowschema.Step) -> bool:
@@ -949,29 +946,6 @@ def _raised(base: Mapping[str, str], *needs: Mapping[str, str]) -> dict[str, str
 
 def _permissions(scopes: Mapping[str, str]) -> tuple[workflowschema.Permission, ...]:
     return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
-
-
-def _passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
-    """si#836: the `env:` a release leaf's `env: pass:` names get - each from the secret of the same name.
-
-    A name the kernel already fills for this leaf keeps that mechanism and is left out here: GITHUB_TOKEN
-    for a `token: github` leaf (the run's own token, si#490 decision 4) and GH_APP_TOKEN for a `token: app`
-    leaf (the token the derived step mints, si#534). Any other `GITHUB_*` name is refused, a DIAGNOSIS: GitHub
-    refuses a secret by that name, so the check would be red on every run with nothing that could be set, and
-    GITHUB_TOKEN itself reaches only a leaf that declares `token: github`."""
-    filled = {"github": {_GITHUB_TOKEN}, "app": {workflowgen.APP_TOKEN_ENV}}.get(str(leaf.token), set())
-    out: dict[str, str] = {}
-    for name in leaf.env_pass:
-        if name in filled:
-            continue
-        if name.upper().startswith("GITHUB_"):
-            raise ValueError(
-                f"{where}: '{words}' passes {name} in `env: pass:`, and the release workflow fills such a name "
-                f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
-                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
-                f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")
-        out[name] = _SECRET.format(name=name)
-    return out
 
 
 def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mapping[str, object],

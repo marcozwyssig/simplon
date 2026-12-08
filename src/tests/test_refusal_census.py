@@ -1465,7 +1465,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "derive", "passes no `tag`, so the version would reach no command"): DIAGNOSIS,
     ("releasepipeline", "derive", "and a dispatch carries only the version"): DIAGNOSIS,
     ("releasepipeline", "derive", "cannot run in the release job unattended"): DIAGNOSIS,
-    ("releasepipeline", "_passed_secrets", "GitHub refuses a secret named GITHUB_*"): DIAGNOSIS,
+    ("cipipeline", "passed_secrets", "GitHub refuses a secret named GITHUB_*"): DIAGNOSIS,
     # si#862: what `workflows: release:` may not say beside the derived release, moved here from si#490's
     # `workflowgen._release_key` because only the manifest knows whether a ReleaseCommand derives one. Two cost a
     # statement a product could have made and that would have run - a second trigger, its own concurrency - and
