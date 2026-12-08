@@ -105,10 +105,8 @@ TRIGGER = workflowschema.Trigger(event="dispatch", dispatch_input=(
     workflowschema.DispatchInput(input_name="dry_run", description="Rehearse: build and check everything, publish "
                                  "nothing", input_type="boolean", required=True, default_value="true")))
 
-#: The scopes the release itself needs: `contents` to push the tag and write the GitHub Release, `packages`
-#: to push an image, `actions` (read) for `release:check` to read main's CI runs (si#789). They are the
-#: derived release job's own (si#719), never the workflow's.
-_RELEASE_PERMISSIONS: Mapping[str, str] = {"contents": "write", "packages": "write", "actions": "read"}
+#: si#984: GitHub's access levels, lowest first. Where two blocks name one scope, the higher level wins.
+_ACCESS_ORDER: tuple[str, ...] = ("none", "read", "write")
 #: One release per version, never cancelled in progress. The converter's, as `cipipeline.to_workflow` decides a
 #: cadence file's: the renderer decides concurrency per kind of file (workflow.firn, `Workflow`).
 _RELEASE_CONCURRENCY: Mapping[str, object] = {"group": "${{ github.workflow }}-${{ inputs.version }}",
@@ -426,7 +424,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         steps.append(workflowschema.Step(kernel_step=REPORT))
     # si#719: the workflow-level block is the default of every job without its own (`contents: read` when the
     # product declares none); the job's own block replaces it, so a scope the product declared there is carried
-    # over and the scopes the release needs win over a lower default.
+    # over. si#984: the scopes the release needs are those the catalogue gives the tasks it runs
+    # (`artifactschema.PERMISSIONS`), and each wins over a lower default, never over a higher one.
     declared = entry.extras.get("permissions") if entry is not None else None
     workflow_scopes = ({str(k): str(v) for k, v in declared.items()} if isinstance(declared, Mapping)
                        else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
@@ -434,7 +433,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         key=workflowgen.RELEASE_JOB,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
         step=tuple(steps), timeout_minutes=spec.ci.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
-        permission=_permissions({**workflow_scopes, **_RELEASE_PERMISSIONS}),
+        permission=_permissions(_raised({"contents": "read", **workflow_scopes},
+                                        *(artifactschema.PERMISSIONS.get(leaf.task, {}) for _, leaf in leaves))),
         env=(_VERSION_ENV,))
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
@@ -930,6 +930,18 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
         step=(workflowschema.Step(kernel_step=PAGES_CONFIGURE),
               workflowschema.Step(kernel_step=PAGES_DEPLOY, step_id=DEPLOYMENT_ID, condition=_NOT_DRY_RUN)))
     return docs, deploy
+
+
+def _raised(base: Mapping[str, str], *needs: Mapping[str, str]) -> dict[str, str]:
+    """si#984: `base` with each scope `needs` names raised to the highest level any of them asks for. A level
+    outside `_ACCESS_ORDER` is never replaced: it is the product's own spelling, and the renderer says it."""
+    out = dict(base)
+    for need in needs:
+        for scope, access in need.items():
+            held = out.get(scope)
+            if held is None or (held in _ACCESS_ORDER and _ACCESS_ORDER.index(access) > _ACCESS_ORDER.index(held)):
+                out[scope] = access
+    return out
 
 
 def _permissions(scopes: Mapping[str, str]) -> tuple[workflowschema.Permission, ...]:

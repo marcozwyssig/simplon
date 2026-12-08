@@ -1299,6 +1299,13 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # si#861: a gate's file queues its gated job alone, per ref (`_to_job`): the decide job is never queued.
     queued = ({} if key == KEY or derivation.gate is not None else
               {"concurrency": {"group": group, "cancel-in-progress": False}})
+    if key == KEY:
+        # si#990: only a pull-request run shares a group (per ref), so a push to the pull request cancels the run
+        # it supersedes. Any other run is its own group (its run id): a default-branch run or a dispatch is never
+        # cancelled, and never displaced either, as one pending run per group would be. No branch is named.
+        queued = {"concurrency": {
+            "group": f"{key}-${{{{ github.event_name == 'pull_request' && github.ref || github.run_id }}}}",
+            "cancel-in-progress": True}}
     if any(job.merge is not None for job in derivation.model.job):
         # si#874: none at workflow level. That group is taken before the job's `if:`, so every labeled event and
         # every completion, red ones too, would take it, and GitHub keeps one pending run per group: a run that

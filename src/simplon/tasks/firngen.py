@@ -22,6 +22,7 @@ produced nothing or reported a file that is not there, and its line says the ver
 """
 import json
 import posixpath
+import shutil
 import sys
 from pathlib import Path
 
@@ -111,6 +112,19 @@ def past_limit(where: str, what: str, result: Result, timeout: int) -> bool:
     return True
 
 
+#: si#918, A BRIDGE WITH A NAMED END (Marco, 2026-12-08): firn's cache, beside firn.toml, which `generate`
+#: deletes before every `firn gen`. firn judges a generated file by the hash its cache recorded when there is a
+#: record, and by the file's own id-line hash only when there is none. After a checkout, rebase or merge puts
+#: back an older firn output that is consistent with its own id line, the record is the newer one's, and firn
+#: calls the file a hand edit: W303, rc 4 (measured on v0.11.0, v0.19.0, v0.21.0). Without the record it
+#: regenerates, and a real hand edit is still caught, as W304 rc 4. CI runs without a cache already.
+#: The price, measured on v0.21.0: with no record, a task file left behind by a rename is no longer deleted
+#: but kept as W305, rc 4, and deleted by hand.
+#: REMOVE THIS when the firn release that closes firn#1478 (record and id line disagree, the file holds what
+#: its id line says: not a hand edit) is pinned: bump the pin, drop the bridge, and turn
+#: `test_a_checkout_over_a_stale_cache_...` into the e2e on the new pin without the deletion.
+FIRN_CACHE = ".firn-cache"
+
 _WORKDIR = "/workspace"
 #: Where `firnBinary` leaves the product's own firn, relative to the firn project (firn docs/05 section 6).
 BINARY = "build/firn/firn"
@@ -121,6 +135,14 @@ def generate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
     """Run `firn gen --format=json` in the pinned `image`, started in `cwd`, and rule on what it reports.
     With `binary`, the product's own firn (built by `build:model-binary`) runs instead of the image's."""
     where = ctx.command_path or "build:model"
+    cache = context.current().root / (cwd or "") / FIRN_CACHE
+    try:
+        if cache.exists():
+            shutil.rmtree(cache)                    # si#918's bridge; see FIRN_CACHE for when it goes
+    except OSError as exc:
+        log.error(f"{where}: cannot delete firn's cache {cache} ({exc}); firn would judge the generated files by "
+                  f"its stale records - delete it by hand (simplon's verdict, rc 1)")
+        return 1
     result = _run(where, image, ["gen", "--format=json"], cwd, network, binary, timeout)
     if result is None:
         return 1

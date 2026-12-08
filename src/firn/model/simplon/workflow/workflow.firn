@@ -388,7 +388,7 @@ Job typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   // The job's own token scopes (si#719), which replace the workflow's for this job: the release job's
-  // `contents: write` and `packages: write` (si#862). Read by `releasepipeline.to_workflow`.
+  // scopes its tasks need (si#862, si#984). Read by `releasepipeline.to_workflow`.
   property permission typeOf firn.core.Composition {
     range = simplon.workflow.Permission
     subjectCardinality = 0..N

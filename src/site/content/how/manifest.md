@@ -1260,11 +1260,13 @@ What the kernel writes:
 
 - **The trigger.** `on: workflow_dispatch` with `version` (required) and `dry_run` (default **true**).
   There is no tag trigger: a release is started by a person who types the version.
-- **`permissions:`** `contents: write` and `packages: write` on the `release` job's own block, and only
-  there (si#719). The workflow-level `permissions:` is the default of every other job without its own
+- **`permissions:`** The `release` job's own block is `contents: read` raised by the scopes the
+  catalogue gives the tasks it runs (si#984): `release:tag` brings `contents: write`, `release:image`
+  `packages: write`, `release:check` `actions: read`. A write scope sits there and only there (si#719).
+  The workflow-level `permissions:` is the default of every other job without its own
   block: the product's `permissions:` under `workflows: release:` as written, or `contents: read` when it declares
   none. A scope the product declares there, such as `id-token: write`, also reaches the `release` job,
-  whose block replaces the workflow's.
+  whose block replaces the workflow's; a task's scope raises it, never lowers it.
 - **`concurrency:`** One release per version, never cancelled in progress.
 - **One job, `release`.** It cuts the tag in the checkout, checks that `git describe` is the version, runs
   the aggregate's leaves **in the plan's own order**, and ends with a dry-run step that prints the notes.
@@ -1642,7 +1644,21 @@ runner: { kind: self-hosted-debian, labels: ghr-8 }
 ```
 
 The derived workflow's main job is `ci`, on that machine, triggered on a pull request, a push to `main`
-and by dispatch, and it reads only (`permissions: { contents: read }`). A leaf with `ci: python:` or
+and by dispatch, and it reads only (`permissions: { contents: read }`). A push to a pull request
+cancels that pull request's run in progress, and nothing else is ever cancelled (si#990):
+
+```yaml
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+```
+
+Only pull-request runs share a group, one per ref. A run on the default branch or a dispatch takes a group
+of its own (its run id), so it is never cancelled and never displaced: GitHub keeps one pending run per
+group, so a per-ref group would let a newer push replace a waiting default-branch run. No branch name is
+written, so a product whose default branch is `master` gets the same rule. There is no key for it: a
+product that wants every superseded run kept declares `workflows: ci:`. The gate and cadence files keep
+`cancel-in-progress: false`. A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
 **When nothing can run, there is no file.** A product that declares other workflows and has no leaf a

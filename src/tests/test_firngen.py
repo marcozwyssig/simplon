@@ -966,3 +966,103 @@ def test_every_firn_tasks_timeout_help_names_the_kernels_default():
 
     for key in [*FIRN_TASKS, "test:manifest-model"]:
         assert f"default {firngen.FIRN_TIMEOUT})" in tasks[key]["params"]["timeout"]["help"], key
+
+
+# --- si#918: build:model forgets firn's cache before every `firn gen` ------------------------------------
+
+def test_generate_deletes_the_firn_cache_before_firn_runs(ran, tmp_path, monkeypatch):
+    # arrange: a cache beside firn.toml, as firn leaves it after a run
+    _, answer = ran
+    cache = tmp_path / "src" / firngen.FIRN_CACHE
+    cache.mkdir(parents=True)
+    (cache / "written.tsv").write_text("simplon/model/artifactschema.py\td9e500bbc9eefb3f\n")
+    seen: list[bool] = []
+    answering = firngen.docker.run_container
+    monkeypatch.setattr(firngen.docker, "run_container",
+                        lambda *a, **kw: (seen.append(cache.exists()), answering(*a, **kw))[1])
+    answer.update(out=json.dumps({"diagnostics": [], "files": {"written": ["a.py"]}}))
+    (tmp_path / "src" / "a.py").write_text("x = 1\n")
+
+    # act
+    rc = firngen.generate(_Ctx(), image="firn:v0.21.0", cwd="src")
+
+    # assert: firn ran once, with no cache to read
+    assert rc == 0
+    assert seen == [False]
+
+
+def test_generate_without_a_cache_runs_firn_as_before(ran, tmp_path):
+    # arrange: a first run, or CI - nothing to forget
+    calls, answer = ran
+    answer.update(out=json.dumps({"diagnostics": [], "files": {"written": ["a.py"]}}))
+    (tmp_path / "a.py").write_text("x = 1\n")
+
+    # act
+    rc = firngen.generate(_Ctx(), image="firn:v0.21.0")
+
+    # assert
+    assert rc == 0 and len(calls) == 1
+
+
+def test_a_cache_that_cannot_be_deleted_is_red_before_firn_runs(ran, tmp_path, monkeypatch, capsys):
+    # arrange
+    calls, _ = ran
+    (tmp_path / firngen.FIRN_CACHE).mkdir()
+
+    def refuse(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    # act
+    with monkeypatch.context() as m:
+        m.setattr(firngen.shutil, "rmtree", refuse)
+        rc = firngen.generate(_Ctx(), image="firn:v0.21.0")
+
+    # assert: firn would judge by the stale record again, so it is not started
+    assert rc == 1 and calls == []
+    assert "Permission denied" in capsys.readouterr().err
+
+
+def _check_out(project: Path) -> None:
+    """Put the committed generated files back under `project`, as `git checkout` would: the cache stays."""
+    for out in ("simplon", "site/content/with-what", "tests/generated"):
+        if (project / out).exists():
+            shutil.rmtree(project / out)
+        shutil.copytree(SRC / out, project / out, ignore=shutil.ignore_patterns("__pycache__"))
+
+
+@needs_docker
+def test_a_checkout_over_a_stale_cache_is_green_and_a_hand_edit_is_still_red_against_the_real_firn(
+        tmp_path, monkeypatch, capsys):
+    """si#918, the rebase case: git puts back an older firn output, consistent with its own id line, while
+    firn's cache still records the newer one. The pinned firn judges by the record and calls it a hand edit
+    (W303, rc 4); with the cache gone it judges by the id line and regenerates. A real hand edit outside the
+    protected regions is still caught then, as W304. Until firn#1478 is released and pinned (see FIRN_CACHE)."""
+    # arrange: generate at A, generate at B (one kind's key changed), then check A out again
+    from firnrun import firn_rc
+    product = f"si918-{tmp_path.name}".lower()
+    (tmp_path / "sample.yaml").write_text(f"product: {product}\n")
+    monkeypatch.setattr(context_mod, "_current", ProductContext(product, tmp_path, tmp_path / "sample.yaml"))
+    project = tmp_path / "src"
+    shutil.copytree(SRC / "firn", project / "firn")
+    shutil.copy(SRC / "firn.toml", project / "firn.toml")
+    _check_out(project)
+    assert firn_rc(tmp_path, "gen", "--format=json", cwd="src")[0] == 0
+    kinds = project / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
+    at_a = kinds.read_text(encoding="utf-8")
+    assert at_a.count('key = "dockerfile"') == 1
+    kinds.write_text(at_a.replace('key = "dockerfile"', 'key = "dockerfile_b"'), encoding="utf-8")
+    assert firn_rc(tmp_path, "gen", "--format=json", cwd="src")[0] == 0
+    kinds.write_text(at_a, encoding="utf-8")
+    _check_out(project)
+    assert (project / firngen.FIRN_CACHE).is_dir(), "firn left no cache, so this test reproduces nothing"
+
+    # act
+    checked_out = firngen.generate(_Ctx(), image=FIRN_IMAGE, cwd="src", network="none")
+    first = capsys.readouterr().err
+    schema = project / "simplon" / "model" / "artifactschema.py"
+    schema.write_text(schema.read_text(encoding="utf-8") + "# a hand edit\n", encoding="utf-8")
+    hand_edited = firngen.generate(_Ctx(), image=FIRN_IMAGE, cwd="src", network="none")
+
+    # assert
+    assert checked_out == 0, first
+    assert hand_edited == 4 and "firn W304" in capsys.readouterr().err

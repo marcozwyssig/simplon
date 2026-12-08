@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      packages: write
       actions: read
+      packages: write
     timeout-minutes: 120
     env:
       RELEASE_VERSION: ${{ inputs.version }}

@@ -1159,7 +1159,20 @@ def test_cadence_workflow_does_not_cancel_in_progress(tmp_path, monkeypatch):
     assert nightly["concurrency"] == {"group": "ci-nightly", "cancel-in-progress": False}
     assert nightly["permissions"] == {"contents": "read"}
     push, _ = files[_CI_PATH]
-    assert "concurrency" not in push
+    assert push["concurrency"]["cancel-in-progress"] is True
+
+
+def test_push_ci_cancels_a_superseded_pull_request_run_only(tmp_path, monkeypatch):
+    """si#990 (Marco's option C): only a pull-request run shares a group, per ref, so the next push to the pull
+    request cancels the run in progress; a run on the default branch or a dispatch takes a group of its own
+    (its run id), so it is never cancelled and never displaces a waiting one. No branch name is written."""
+    files = _generated(tmp_path, monkeypatch, _NIGHTLY)
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {
+        "group": "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+        "cancel-in-progress": True}
+    assert "main" not in push["concurrency"]["group"]
 
 
 def test_consumer_of_a_nightly_producer_is_refused():
