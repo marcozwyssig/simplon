@@ -45,7 +45,7 @@ def runner_of(data: Mapping[str, object]) -> tuple[runners.Runner, tuple[str, ..
     si#997: the section also takes `python:`, refused here where it cannot be honoured (`python_of`).
     """
     declared = data.get("runner")
-    runner, labels = runners.resolve(declared, "runner:", also=("python",))
+    runner, labels = runners.resolve(declared, "runner", also=("python",))
     _python(declared, runner)
     return runner, labels
 
@@ -67,7 +67,7 @@ def _python(declared: object, runner: runners.Runner) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"runner: declares `python: {value!r}`, and a version is a non-empty string: 3.10 "
                          f"unquoted reads as 3.1: quote the version, as `python: \"3.10\"`")
-    workflowgen.refuse_a_pin_it_cannot_honour(runner, value, "runner:")
+    workflowgen.refuse_a_pin_it_cannot_honour(runner, value, "runner")
     return value.strip()
 
 

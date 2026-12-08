@@ -870,6 +870,24 @@ def test_an_unknown_key_in_the_product_runner_names_python_among_what_it_takes()
         cipipeline.runner_of(data)
 
 
+@pytest.mark.parametrize("section", [
+    {"kind": "github-ubuntu", "pyhton": "3.14"},
+    {"kind": "self-hosted-debian", "labels": "ghr-8", "python": "3.14"},
+    {"kind": "nowhere"},
+], ids=["unknown-key", "pin-it-cannot-honour", "unknown-kind"])
+def test_a_product_runner_refusal_names_its_section_with_one_colon(section):
+    # arrange: the section's name was handed in with its colon and the refusals add one ("runner:: ...")
+    data = {"runner": section}
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        cipipeline.runner_of(data)
+
+    # assert
+    assert str(refused.value).startswith("runner: "), str(refused.value)
+    assert "runner::" not in str(refused.value), str(refused.value)
+
+
 def test_a_declared_jobs_runner_takes_no_python_of_its_own():
     # arrange: a declared job pins with its own `python:` beside `runner:`, so one spelling per job
     from simplon.manifest import runners
