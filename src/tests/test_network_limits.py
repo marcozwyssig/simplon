@@ -43,6 +43,17 @@ def test_the_operation_skips_git_s_own_options():
     assert shown == "git ls-remote origin"
 
 
+def test_a_docker_run_is_named_without_an_option_s_value_for_its_operation():
+    # si#976: `--network none` gave "`docker run none` gave no answer", an option's value read as a word.
+    # A `docker run` line is options up to the image, so nothing after `run` names the call.
+    # act
+    shown = run_module.shown(["docker", "run", "--rm", "--network", "none", "--name", "simplon-x-1",
+                              "ghcr.io/x/firn:1", "gen", "--format=json"])
+
+    # assert
+    assert shown == "docker run"
+
+
 # --- a remote that accepts and never answers ---------------------------------------------------------
 
 @pytest.fixture
