@@ -465,7 +465,8 @@ deploy:
 
 - **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
   `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
-  `prepare`, a command run before any server starts. A malformed entry is refused naming the server and
+  `prepare`, a command run before any server starts, and `ready: { http: <url> }`, a URL that must answer
+  200 once the server started (si#934). A malformed entry is refused naming the server and
   the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
   the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
   with `toolchain:run` and changes nothing there.
@@ -477,6 +478,13 @@ deploy:
   there after the manifest's `env`, so a `PATH` the manifest sets cannot drop it). A program the system
   cannot start (a missing `#!` interpreter, a file that is neither a binary nor a script) is refused
   naming the server and the program.
+- **Ready, not only alive** (si#934): a live process group is not a serving server - uvicorn's `--reload`
+  parent outlives a worker that died at import. Once the servers started, each `ready:` URL is knocked on
+  until it answers 200, within one kernel budget from the start (`READY_WITHIN_S` in
+  `simplon/tasks/devservers.py`, sized above biz-cockpit's first start, which syncs its venv: about 38 s
+  measured in PR #929). A server that is not ready by then ends the group with rc 1, naming it
+  and what the last knock got. A server without `ready:` is said once to have no readiness check. The
+  check runs once: a reload that breaks the worker later is not seen.
 - **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
   on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
   the tool; the kernel does not switch it off. The same project's gates in an image do not touch that
