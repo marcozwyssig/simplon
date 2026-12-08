@@ -179,7 +179,7 @@ def test_pack_never_passes_a_token(lines, monkeypatch):
 
 def test_node_line_passes_a_named_secret_by_name_only(product, monkeypatch):
     monkeypatch.setenv("OVSX_PAT", "RECOGNISABLE")
-    spec = vsix.entry("ext", "build:vsix-pack", param="name")
+    spec = vsix.entry(context.current().manifest_data(), "ext", "build:vsix-pack", param="name")
     line = vsix.node_line(spec, ["npx", "ovsx", "publish"], "release:open-vsx", passes=("OVSX_PAT",), name="n")
     assert line[line.index("OVSX_PAT") - 1] == "-e"
     assert not any("RECOGNISABLE" in arg for arg in line)

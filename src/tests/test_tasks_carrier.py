@@ -319,7 +319,7 @@ def _stub(monkeypatch, tmp_path, carrier_, seen: list) -> None:
     # si#280: `_carrier_of` hands the MACHINE back beside the carrier, so its refusal of a carrier with
     # no `proxmox:` is a narrowing the type gate can see rather than an assertion further down.
     monkeypatch.setattr(carrier, "_carrier_of",
-                        lambda env: (environments.Environment("prod", "portainer", ""), carrier_,
+                        lambda document, env: (environments.Environment("prod", "portainer", ""), carrier_,
                                      carrier_.proxmox))
     monkeypatch.setattr(carrier, "_token", lambda *a, **k: "tok")
     monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: 0)
@@ -329,6 +329,8 @@ def _stub(monkeypatch, tmp_path, carrier_, seen: list) -> None:
     monkeypatch.setattr(carrier.proxmoxapi, "check_storage", lambda *a, **k: None)
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
+    # si#928: `up` fetches the document and hands it to `_carrier_of`, which is stubbed above.
+    monkeypatch.setattr(context.ProductContext, "manifest_data", lambda self: {})
 
 
 def test_a_carrier_with_no_portainer_is_created_and_nothing_is_installed(monkeypatch, tmp_path):
@@ -399,7 +401,7 @@ def test_deploy_carrier_refuses_a_portainer_that_was_built_by_somebody_else(monk
     monkeypatch.setattr(context.ProductContext, "manifest_data", lambda self: {})
 
     with pytest.raises(SystemExit):
-        carrier._carrier_of("prod")
+        carrier._carrier_of({}, "prod")
 
 
 def test_the_backends_are_read_from_a_cd_matrix():

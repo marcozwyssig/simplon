@@ -558,6 +558,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `sources:` | `support:sources` | optional (si#873): a list of `submodule:` (a path in `.gitmodules`) and, for a private one, `secret:`, the name of the variable that holds its GitHub token. `support sources` checks each out at the commit the superproject pins, handing the token to git through its environment and never its command line. An empty `secret:` variable is refused under GitHub Actions (a fork or Dependabot pull request gets no secrets) and, outside Actions, the submodule is updated with your own git configuration and the run says so. An absent section checks nothing out and says so in one line |
 | `suites:` | `test:*` | the test-level taxonomy: the gates, their order, and which one clears the shared results |
 | `support:` | the loader | the commands that support the five phases rather than being one, and their sub-groups |
+| `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names. An unknown name is refused, and an absent list turns everything here off |
 | `website:` | `docs:site`, the derived release workflow (si#862) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release`, `by:` and `after:` deploy it to this repository's GitHub Pages after each release |
@@ -720,6 +721,32 @@ your Dockerfile's own `ARG VERSION=dev` then stands rather than being overwritte
 A shallow CI clone has no tags, so `git describe` falls back to the short commit. If you want the
 release tag in the label, check out with `fetch-depth: 0`.
 {{< /callout >}}
+
+**`SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK` and `SYSTEM_PACKAGES_BREW` are derived from
+`system_packages:`** the same way: one argument per manager the section declares, its entries joined by
+single spaces (a pinned entry as `name=version`), passed on every build. A `build_args:` entry of the same
+name wins for the image that declares it, and only for that image: in a bake its context targets keep the
+derived list, exactly as a `build_args: VERSION:` override stays with its own image. To narrow the list for a
+base image as well, override it on that image too. A manager the section does not declare gets no argument at all, not an empty one. The
+Dockerfile carries the line, not the list, and guards it:
+
+```dockerfile
+FROM python:3.12-slim-bookworm AS runtime
+ARG SYSTEM_PACKAGES_APT
+RUN apt-get update && apt-get install --no-install-recommends -y ${SYSTEM_PACKAGES_APT:?declared in system_packages.apt} \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+The guard is not decoration. Measured, a build argument the Dockerfile does not declare with `ARG`
+arrives empty, with no warning, and `apt-get install -y` with no package exits 0: without the `:?` a
+forgotten `ARG` line, a build that passed no argument and a manifest with no `apt:` list each build a
+green image without the packages. With it, each is a red build at the line that needs the list. The
+kernel never looks inside your Dockerfile; the guard is yours.
+
+Only the kernel's image tasks pass these arguments: `build:image`, and `release:image` when it bakes the
+platforms of an image that declares `platforms:`. A builder of the same Dockerfile outside it - a compose
+`build:`, your own `docker build` - gets none and stops at the guard until it passes
+`--build-arg SYSTEM_PACKAGES_APT=...` itself or uses the image `build:image` built.
 
 `release:image` asks the **registry** whether the tag arrived before it reports success. A push whose
 result nobody reads is the same defect as a report nobody reads, and this project has shipped that twice.
@@ -1116,13 +1143,21 @@ cd:
 
 workflows:
   rollout:
-    on: { release: { types: [published] } }
     runner: { kind: github-ubuntu }
     flow:
       - to: test
       - to: prod
         approval: true
 ```
+
+**A kernel-derived release starts it** (si#786). Beside a release.yml the kernel derives from a
+ReleaseCommand, the rollout gets `on: workflow_dispatch`, and release.yml ends with a job `rollout` that
+dispatches it on the tag with `gh workflow run`: after `release` and every job declared beside it, skipped
+on a dry run, with a token that may start workflows (`actions: write`) and nothing else. A dispatch,
+because GitHub starts no workflow for an event the run's own `GITHUB_TOKEN` created, the pushed tag or a
+GitHub Release included - a rollout on `push: tags` or `release: published` would never hear of this
+release. An `on:` you write is kept, and the dispatch is added beside it. Without a derived release there
+is nothing to dispatch from, so the rollout writes `on:` itself.
 
 **Two declarations, because they answer two questions.** The environment says **what** it receives, with
 `deploys:` — `latest` for the newest published version, or a pinned tag. The flow says in **which order**
@@ -1358,7 +1393,8 @@ command in another job of the same workflow `consumes:`, the generated file says
 
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
-kept a day. A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
+kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
 runner the `tar` lines are not measured.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
@@ -1439,8 +1475,9 @@ all - a number, a bool, a list with something other than a label in it - is refu
 **A workflow of jobs that declares no `on:` runs as CI** (si#787): on a pull request, on a push to
 `main`, and by dispatch - not on a push to every branch, which beside `pull_request` runs the whole CI
 twice for every push to a pull request's branch. A product on another default branch, or with any other
-reason, writes `on:` and keeps what it wrote. **Whether a deployment starts is your statement**, so a
-`flow:` workflow that declares no `on:` is refused rather than given a default. A step the kernel has no business modelling - `pypa/gh-action-pypi-publish`, an
+reason, writes `on:` and keeps what it wrote. **A deployment never gets the CI default**: a `flow:`
+workflow that declares no `on:` is dispatched by the derived release (si#786), and where the kernel derives
+no release it is refused. A step the kernel has no business modelling - `pypa/gh-action-pypi-publish`, an
 upload, a shell script that reports something - is written out verbatim beside the resolved ones.
 
 A command step keeps its modifiers, which is what lets it stay a command step:
@@ -2067,6 +2104,10 @@ the list, run this at the product root:
 simplon init --dir . --launchers-only
 ```
 
+`./<product>.sh support launchers` does the same through the launcher, and `support launchers --check`
+writes nothing and exits 1 with the diff when either launcher differs from what that re-render would
+write (si#690), so it can stand in a pre-commit hook or a CI step.
+
 A launcher you forgot to re-render is **refused, not silent**. The launcher also exports the list it was
 rendered with (`DELIVERY_ENV_PASS`), and on the container route the kernel compares that with the union
 of the commands' lists and the names it derives (below). It refuses the run, naming the variables the launcher does not forward or still forwards, and
@@ -2095,7 +2136,9 @@ The kernel derives those names from every `backend: portainer` environment: a de
 `<url_from>_URL` and `<url_from>_TOKEN`, its ghcr.io credential `<url_from>_GHCR_USER` and
 `<url_from>_GHCR_PASSWORD`, the repository's `<credential_from>_USER` and `<credential_from>_PASSWORD`, and
 every name in `required:` and `optional:`. A teardown reads only the first two. They join the launcher's
-list and that command's own, and no other command keeps them. Re-render the launchers after changing a
+list and that command's own, and no other command keeps them. An environment on a backend the product
+registers contributes its `required:` and `optional:` names and nothing else (si#877): the kernel does not
+know what more a backend it does not ship reads. Re-render the launchers after changing a
 carrier or an environment, as after changing a list. A name the launcher sets itself (`HOME`) is not
 derived, and neither is a name no manifest writes (`PORTAINER_STACK`, `PORTAINER_ENDPOINT_ID`).
 
@@ -2317,6 +2360,17 @@ environment the deploy command runs in, on *every* deployment - not from a copy 
 Portainer. Portainer stores them either way; the question is only whether its copy is an image something
 refreshes or an original nobody does, and two masters of one set of values drift.
 
+**A backend the product registers is given them too** (si#877). On `portainer` they travel into the
+stack, so there they need a `stack:`; neither backend the kernel ships hands them to anything else, and a
+`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. Any other
+`backend:` is the product's own, and it is the deployment the values are given to: it reads
+`env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
+before calling it and treats a `secret:` name exactly as below.
+
+```yaml
+dev: { backend: local, required: [SECRET_KEY], secret: [SECRET_KEY] }
+```
+
 **Two lists, because "travels" and "may not be empty" are two statements.** A name in `required:` must
 have a value when the deployment runs. A name in `optional:` travels when it has one and is left out when
 it has not - and *left out*, not sent as an empty string, because to a document that writes `${X:-}` those
@@ -2537,6 +2591,11 @@ one, and a version the registry does not serve is refused *before* anything star
 
 > ghcr.io/acme/demo-app does not serve '9.9.9', so nothing was deployed. Published versions are what
 > `latest` resolves against; `local` deploys the current code base without needing one
+
+**`latest` is the registry's own `latest` tag** when the package has one, so a product whose CI moves
+that tag decides what `latest` means. Without it, `latest` is the highest release version among the
+package's tags (`1.4.0` or `v1.4.0`, compared by number, not by the order the registry lists them). With
+neither, it is refused, and the message says both are missing and how many tags the package does list.
 
 Asking for nothing is refused too. "Whatever is newest" is a choice somebody makes, and a deployment that
 made it silently would be exactly the accident this section exists to remove.

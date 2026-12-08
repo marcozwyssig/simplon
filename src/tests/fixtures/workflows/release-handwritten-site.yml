@@ -1,6 +1,7 @@
 # FIXTURE (si#862): simplon's release.yml as it stood with the hand-written `docs` and `pages` jobs,
 # before the site's two jobs became derived. src/tests/test_release_workflow.py compares the derived file
 # against it. Stored, not read through git, so the pin holds after a squash or in a shallow clone.
+# si#944 raised the hand-offs' `retention-days` here with the kernel's value; the comments still say a day.
 #
 # GENERATED from simplon.yaml by `simplon support github workflows`. Do not edit.
 #
@@ -368,7 +369,7 @@ jobs:
           name: simplon-formula
           path: ${{ runner.temp }}/simplon-handoff-simplon-formula.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
       - if: ${{ inputs.dry_run }}
         run: exec ./simplon.sh test homebrew-formula --online false
@@ -390,7 +391,7 @@ jobs:
           name: simplon-formula-checked
           path: ${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           overwrite: true
 
   # The tap commit, in a job of its own after `publish` (si#638). It needs the formula and its

@@ -31,6 +31,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -58,11 +59,18 @@ class InstanceSpec(NamedTuple):
 
 
 def spec() -> InstanceSpec:
+    """The product's spec, read off the current manifest: `_spec` on the fetched document. Kept with no
+    argument because products call it (netctl's lab tests); the reading is `_spec`, handed the DOCUMENT so
+    the refusal census walks it (si#928)."""
+    return _spec(context.current().manifest_data())
+
+
+def _spec(document: Mapping[str, object]) -> InstanceSpec:
     """Read the product's ``instance:`` section RAW through ``simplon.manifest.context`` (the same seam the build
     data and the environments listing use). Fails loudly naming the manifest and the missing/invalid key,
     so a yaml typo surfaces here rather than as a lab silently resolving to the wrong tenant."""
     ctx = context.current()
-    data, blame, _ = context.section(ctx.manifest_data(), MANIFEST_SECTION)
+    data, blame, _ = context.section(document, MANIFEST_SECTION)
     if blame:
         raise ValueError(f"simplon: manifest {ctx.manifest_path} is missing the '{MANIFEST_SECTION}' section")
     env_var = str(data.get("env_var") or "").strip()

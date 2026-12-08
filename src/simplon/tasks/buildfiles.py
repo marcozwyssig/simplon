@@ -861,7 +861,7 @@ def _model(product: context.ProductContext) -> list[Target]:
     a layout the reader believes is already there, so the refusal says what was looked for rather than
     that nothing was found.
     """
-    targets = read_tree(product.root, _declared_targets(product))
+    targets = read_tree(product.root, _declared_targets(product, product.manifest_data()))
     if not targets:
         log.die(f"{product.name}: nothing to build under {product.root} - a target is a `src/<name>/` "
                 f"directory holding {', '.join(SOURCE_SUFFIXES)} sources at any depth, a "
@@ -873,7 +873,8 @@ def _model(product: context.ProductContext) -> list[Target]:
     return targets
 
 
-def _declared_targets(product: context.ProductContext) -> Mapping[str, Mapping[str, object]]:
+def _declared_targets(product: context.ProductContext,
+                      document: Mapping[str, object]) -> Mapping[str, Mapping[str, object]]:
     """The manifest's `build: targets:` block, in the shape `read_tree` is allowed to assume.
 
     THE TREE IS THE DEFAULT AND THE MANIFEST IS THE EXCEPTION (si#102), so a product that declares
@@ -886,10 +887,11 @@ def _declared_targets(product: context.ProductContext) -> Mapping[str, Mapping[s
     does not exist - an AttributeError where this module promises a diagnosis.
 
     The shape check lives here rather than in `read_tree` because this is the only function in the
-    module that touches a manifest at all; the renderers and the tree read stay unable to name one.
+    module that touches a manifest at all; the renderers and the tree read stay unable to name one. Handed
+    the DOCUMENT, so the refusal census walks it (si#928).
     """
     where = str(product.manifest_path)
-    declared, blame, got = context.section(product.manifest_data(), SECTION, TARGETS_KEY)
+    declared, blame, got = context.section(document, SECTION, TARGETS_KEY)
     if blame and got is None:
         return {}
     if blame == SECTION:

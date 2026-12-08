@@ -64,7 +64,7 @@ def _declared(monkeypatch) -> releasenotes.Declared:
     """
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("simplon", ROOT, ROOT / "simplon.yaml"))
-    spec = releasenotes.declared()
+    spec = releasenotes.declared(context.current().manifest_data())
     assert spec is not None, "simplon.yaml's own `releases:` section must load - the gate reads it too"
     return spec
 

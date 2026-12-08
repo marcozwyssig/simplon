@@ -20,6 +20,8 @@ product has not. Those are the product's, and they arrive through the manifest's
 from __future__ import annotations
 
 import shutil
+from collections.abc import Mapping
+from typing import Any
 
 from simplon.manifest import context
 from simplon.kernel import limits, log, run
@@ -27,9 +29,9 @@ from simplon.kernel import limits, log, run
 SECTION = "assets"
 
 
-def _declared(name: str) -> dict:
+def _declared(document: Mapping[str, Any], name: str) -> dict:
     ctx = context.current()
-    section = (ctx.manifest_data().get(SECTION) or {})
+    section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no asset '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
@@ -53,6 +55,17 @@ def _already_there(result: run.Result) -> bool:
     return "already exists" in f"{result.err} {result.out}".lower()
 
 
+def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[dict, str]:
+    """`release:asset`'s manifest half, decided with nothing running (si#928): the entry and its tag."""
+    spec = _declared(document, name)
+    resolved = tag or spec.get("tag", "")
+    if not resolved:
+        raise ValueError(
+            f"asset '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant one, "
+            f"or pass --tag for a version that is only known after a build")
+    return spec, resolved
+
+
 def publish(name: str = "", tag: str = "") -> int:
     """Attach the files `name` declares to the release for `tag`."""
     if not name:
@@ -61,15 +74,9 @@ def publish(name: str = "", tag: str = "") -> int:
     if shutil.which("gh") is None:
         log.die("missing required tool: gh")
 
-    spec = _declared(name)
+    spec, resolved = _to_publish(context.current().manifest_data(), name, tag)
     root = context.current().root
     source = spec.get("source", "")
-
-    resolved = tag or spec.get("tag", "")
-    if not resolved:
-        raise ValueError(
-            f"asset '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant one, "
-            f"or pass --tag for a version that is only known after a build")
 
     # A `--repo` that reached only some of the calls would create the release in one repository and look
     # for it in another, so it is built once and appended to every argv.

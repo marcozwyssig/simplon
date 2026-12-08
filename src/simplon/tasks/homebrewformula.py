@@ -20,7 +20,7 @@ import shlex
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from simplon.adapters import checksum, pypi
 from simplon.kernel import log
@@ -187,7 +187,7 @@ def build(wheel: str = "", formula: str = "", shape: str = "", source: str = "",
           python: str = "", env: Mapping[str, str] | None = None, test: Mapping[str, object] | None = None) -> int:
     """Render the formula for the one wheel in the `wheel` artifact into the `formula` artifact's path."""
     ctx = context.current()
-    out = ctx.root / str(_entry(formula, "formula", artifactschema.Homebrew_formulaEntry).path)
+    out = ctx.root / str(_entry(ctx.manifest_data(), formula, "formula", artifactschema.Homebrew_formulaEntry).path)
     # An earlier run's formula goes before any refusal below, so the test and the tap never read it as this
     # run's.
     out.unlink(missing_ok=True)
@@ -195,7 +195,7 @@ def build(wheel: str = "", formula: str = "", shape: str = "", source: str = "",
         raise TaskRefused(f"source must be 'pypi' (a real run, after the upload) or 'local' (a dry run), "
                           f"got {source!r}; bind it with `params:` on each of the two steps")
     form = shape_of(shape, depends_on, python, {} if env is None else env, test)
-    wheel_dir = ctx.root / str(_entry(wheel, "wheel", artifactschema.DirectoryEntry).path)
+    wheel_dir = ctx.root / str(_entry(ctx.manifest_data(), wheel, "wheel", artifactschema.DirectoryEntry).path)
     path = the_wheel(wheel_dir)
     meta = wheel_meta(path)
     # si#543: brew reads the `+` of a local version in the url's file name as a space and aborts its audit
@@ -240,13 +240,15 @@ def build(wheel: str = "", formula: str = "", shape: str = "", source: str = "",
     return 0
 
 
-def _entry(name: str, param: str, wanted: type[artifactsection.Entry]) -> artifactsection.Entry:
-    """The `artifacts:` entry the port binding `param` names, validated as `wanted`'s kind."""
+def _entry(document: Mapping[str, Any], name: str, param: str,
+           wanted: type[artifactsection.Entry]) -> artifactsection.Entry:
+    """The `artifacts:` entry the port binding `param` names, validated as `wanted`'s kind. Handed the
+    DOCUMENT, so the refusal census walks it (si#928)."""
     if not name:
         raise TaskRefused(f"which artifact? bind `{param}` with `consumes:` or `produces:` from the "
                           f"`{ARTIFACTS}:` section, or pass --{param}")
     ctx = context.current()
-    section = ctx.manifest_data().get(ARTIFACTS) or {}
+    section = document.get(ARTIFACTS) or {}
     if name not in section:
         raise TaskRefused(f"no artifact '{name}' in {ctx.manifest_path.name}'s `{ARTIFACTS}:` section; "
                           f"declared are: {', '.join(sorted(section)) or '(none)'}")

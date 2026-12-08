@@ -873,3 +873,135 @@ def test_a_broken_toolchains_list_is_not_followed_by_a_node_error_it_caused(host
     said = said.out + said.err
     assert "is not a toolchain the kernel supports" in said
     assert "not in `toolchains:`" not in said
+
+
+# --- si#935: the system packages gate -----------------------------------------------------------------------
+
+from simplon.adapters import systempackages  # noqa: E402
+
+
+def _declare_system_packages(tmp_path, toolchains, section):
+    data = {"product": "sample", "toolchains": list(toolchains), "system_packages": section}
+    (tmp_path / "sample.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+@pytest.fixture
+def system_packages(gates, monkeypatch):
+    """The brew/gh recorders plus a recorder for the system packages gate; it records what it was handed."""
+    order, answers = gates
+    handed = []
+
+    def ensure(declared, **kw):
+        order.append("system packages")
+        handed.append((declared, kw))
+        return answers.get("system packages", Outcome(State.PRESENT, "1 apt package"))
+    monkeypatch.setattr(systempackages, "ensure", ensure)
+    return order, answers, handed
+
+
+def test_system_packages_run_after_brew_and_before_oras(system_packages, tmp_path, capsys):
+    # arrange
+    order, _, handed = system_packages
+    _declare_system_packages(tmp_path, ["brew", "gh"], {"apt": ["libpango-1.0-0"]})
+
+    # act
+    rc = hosttools.install()
+
+    # assert: after brew, so a Mac's brew route has a Homebrew; handed the section as read, on the venv route
+    assert rc == 0
+    assert order[:3] == ["brew", "system packages", "oras"]
+    assert handed == [({"apt": (systempackages.Package("libpango-1.0-0"),)}, {"container": False})]
+    said = capsys.readouterr()
+    assert "system packages is present (1 apt package)" in said.out + said.err
+
+
+def test_no_system_packages_section_says_nothing_and_asks_nothing(tmp_path, capsys, monkeypatch):
+    """The REAL gate with no section: OFF, which asks no tool and says nothing."""
+    # arrange
+    monkeypatch.setattr(oras, "ensure_oras", lambda: None)
+    asked = []
+    monkeypatch.setattr(systempackages, "missing_apt", lambda *a: asked.append(a) or ())
+    monkeypatch.setattr(systempackages, "missing_brew", lambda *a: asked.append(a) or ())
+    _declare(tmp_path)
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 0
+    assert asked == []
+    said = capsys.readouterr()
+    assert "system packages" not in said.out + said.err
+
+
+@pytest.mark.parametrize("state", [State.NO_ROUTE, State.FAILED])
+def test_a_red_system_packages_gate_fails_install_and_the_later_gates_run(system_packages, tmp_path, capsys,
+                                                                          state):
+    # arrange
+    order, answers, _ = system_packages
+    answers["system packages"] = Outcome(state, "apt-get exited 100")
+    _declare_system_packages(tmp_path, ["gh"], {"apt": ["libpango-1.0-0"]})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 1
+    assert order == ["system packages", "oras", "gh"]
+    said = capsys.readouterr()
+    assert "system packages: " in said.out + said.err
+
+
+def test_a_skipped_system_packages_gate_fails_nothing(system_packages, tmp_path, capsys):
+    # arrange
+    _, answers, _ = system_packages
+    answers["system packages"] = Outcome(State.SKIPPED, "the manifest declares no apt packages; nothing "
+                                                        "installed for this platform")
+    _declare_system_packages(tmp_path, [], {"brew": ["pango"]})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    assert rc == 0
+    said = capsys.readouterr()
+    assert "system packages skipped: the manifest declares no apt packages" in said.out + said.err
+
+
+def test_a_broken_system_packages_section_fails_install_naming_it_and_every_other_gate_runs(system_packages,
+                                                                                             tmp_path, capsys):
+    # arrange: a string, not a mapping of manager to list
+    order, _, handed = system_packages
+    _declare_system_packages(tmp_path, ["gh"], "libpango")
+
+    # act
+    rc = hosttools.install()
+
+    # assert: the section is named, the gate is not asked, every other gate still ran
+    assert rc == 1
+    assert handed == []
+    assert order == ["oras", "gh"]
+    said = capsys.readouterr()
+    assert "'system_packages:' must be a mapping" in said.out + said.err
+
+
+def test_on_the_container_route_system_packages_are_skipped_and_say_so(monkeypatch, tmp_path, capsys):
+    """The REAL gate on the container route: it asks no probe and says where to go."""
+    # arrange
+    monkeypatch.setenv("DELIVERY_ROUTE", "inside")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(oras, "ensure_oras", lambda: None)
+    asked = []
+    monkeypatch.setattr(systempackages, "missing_apt", lambda *a: asked.append(a) or ())
+    _declare_system_packages(tmp_path, [], {"apt": ["libpango-1.0-0"]})
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    said = capsys.readouterr()
+    said = said.out + said.err
+    assert rc == 0, said
+    assert asked == []
+    assert f"system packages skipped: {hostinstall.CONTAINER_ROUTE_SKIP}" in said

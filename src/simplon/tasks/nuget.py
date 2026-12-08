@@ -68,6 +68,7 @@ import re
 import stat
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
+from typing import Any
 from contextlib import contextmanager
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
@@ -107,17 +108,18 @@ DEFAULT_SOURCE = "github"
 SOURCE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
 
-def _declared(name: str, coordinate: str) -> artifactschema.NugetEntry:
+def _declared(document: Mapping[str, Any], name: str, coordinate: str) -> artifactschema.NugetEntry:
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
     The wording and the shape are `simplon.tasks.artifact`'s, deliberately: a product reading two
-    refusals from two publishing tasks should read the same sentence twice.
+    refusals from two publishing tasks should read the same sentence twice. Handed the DOCUMENT, so the
+    refusal census walks it and every front below (si#928).
     """
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
     ctx = context.current()
-    section = (ctx.manifest_data().get(SECTION) or {})
+    section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no artifact '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
@@ -240,20 +242,27 @@ def _github_registry(spec: artifactschema.NugetEntry, name: str) -> str:
     return registry
 
 
+def _to_configure(document: Mapping[str, Any], name: str) -> tuple[str, str, str]:
+    """`build:nuget-config`'s manifest half, decided with nothing running (si#928): the registry, the
+    source name and the index URL."""
+    spec = _declared(document, name, "build:nuget-config")
+    registry = _github_registry(spec, name)
+    source_name = _source_name(spec, name)
+    return registry, source_name, index_url(registry)
+
+
 def config(name: str = "") -> int:
     """Write the product's `nuget.config` from the artefact `name` declares.
 
     The file is COMMITTED, which is the whole point of the variable reference: the source a build resolves
     against is reviewable in the repository, and the credential is not in it.
     """
-    spec = _declared(name, "build:nuget-config")
-    registry = _github_registry(spec, name)
-    source_name = _source_name(spec, name)
+    registry, source_name, url = _to_configure(context.current().manifest_data(), name)
 
     root = context.current().root
     target = root / CONFIG_NAME
-    target.write_text(config_text(source_name, index_url(registry), owner(registry)), encoding="utf-8")
-    log.ok(f"wrote {CONFIG_NAME} naming '{source_name}' -> {index_url(registry)} "
+    target.write_text(config_text(source_name, url, owner(registry)), encoding="utf-8")
+    log.ok(f"wrote {CONFIG_NAME} naming '{source_name}' -> {url} "
            f"(the credential is %{TOKEN_VAR}%, read from the environment, never from this file)")
     return 0
 
@@ -386,18 +395,25 @@ def _version(spec: artifactschema.NugetEntry, name: str, tag: str) -> str:
     return resolved
 
 
-def pack(name: str = "", tag: str = "") -> int:
-    """Pack the project `name` declares into its `path:`, as the version the tag names (si#344 C.3)."""
-    spec = _declared(name, "build:nuget-pack")
+def _to_pack(document: Mapping[str, Any], name: str,
+             tag: str) -> tuple[artifactschema.NugetEntry, str, str, Path]:
+    """`build:nuget-pack`'s manifest half, decided with nothing running (si#928): the entry, the pinned SDK
+    image, the version and the output directory, which has to lie inside the output root."""
+    spec = _declared(document, name, "build:nuget-pack")
     pinned = docker.pinned_image(spec.image or "", f"artifact '{name}'",
                                  hint="a published package names the SDK it was built with")
-    project, out = spec.project or "", spec.path or ""
     resolved = _version(spec, name, tag)
+    return spec, pinned, resolved, _inside_the_output_root(context.current().root, spec.path or "", name)
+
+
+def pack(name: str = "", tag: str = "") -> int:
+    """Pack the project `name` declares into its `path:`, as the version the tag names (si#344 C.3)."""
+    spec, pinned, resolved, target = _to_pack(context.current().manifest_data(), name, tag)
+    project, out = spec.project or "", spec.path or ""
     root = context.current().root
     if not (root / project).is_file():
         raise ValueError(f"nothing to pack: {project} does not exist under the product root. the "
                          f"project is the product's, not this task's")
-    target = _inside_the_output_root(root, out, name)
 
     docker.ensure_docker()
     # si#319: the tree this container writes must be the CALLER'S, not merely writable.
@@ -424,12 +440,17 @@ def pack(name: str = "", tag: str = "") -> int:
     return 0
 
 
+def _to_push(document: Mapping[str, Any], name: str,
+             tag: str) -> tuple[str, str, artifactschema.NugetEntry, str, str]:
+    """`release:nuget`'s manifest half, decided with nothing running (si#928)."""
+    registry, pinned, _ = _for_container(document, name, "release:nuget")
+    spec = _declared(document, name, "release:nuget")
+    return registry, pinned, spec, _source_name(spec, name), _version(spec, name, tag)
+
+
 def push(name: str = "", tag: str = "") -> int:
     """Push the package `build:nuget-pack` wrote for this version to the GitHub feed `name` names."""
-    registry, pinned, _ = _for_container(name, "release:nuget")
-    spec = _declared(name, "release:nuget")
-    source_name = _source_name(spec, name)
-    resolved = _version(spec, name, tag)
+    registry, pinned, spec, source_name, resolved = _to_push(context.current().manifest_data(), name, tag)
     root = context.current().root
     out = spec.path or ""
     found = packed((root / out).resolve(), resolved)
@@ -460,14 +481,14 @@ def push(name: str = "", tag: str = "") -> int:
 
 # --- consuming ----------------------------------------------------------------------------------------
 
-def _for_container(name: str, coordinate: str) -> tuple[str, str, str]:
+def _for_container(document: Mapping[str, Any], name: str, coordinate: str) -> tuple[str, str, str]:
     """The three things both container commands need: registry, pinned image, project. A missing one is
     refused by `_declared`, from what the coordinate NEEDS (si#344 B2).
 
     Shared by `push` and `restore` because the refusals are the ones a product hits FIRST, and two
     copies of them are two wordings a reader would have to learn.
     """
-    spec = _declared(name, coordinate)
+    spec = _declared(document, name, coordinate)
     registry = _github_registry(spec, name)
     image, project = spec.image or "", spec.project or ""
     pinned = docker.pinned_image(image, f"artifact '{name}'",
@@ -488,6 +509,12 @@ def _config_or_refuse(root: Path, source_name: str) -> None:
             f"credential to reach it with. Write one first: `build:nuget-config`")
 
 
+def _to_restore(document: Mapping[str, Any], name: str) -> tuple[str, str, str, str]:
+    """`build:nuget-restore`'s manifest half, decided with nothing running (si#928)."""
+    registry, pinned, project = _for_container(document, name, "build:nuget-restore")
+    return registry, pinned, project, _source_name(_declared(document, name, "build:nuget-restore"), name)
+
+
 def restore(name: str = "") -> int:
     """Restore the project `name` declares, with the credential the container needs.
 
@@ -496,9 +523,7 @@ def restore(name: str = "") -> int:
     else, and a token is exactly what a manifest may not name. So the consuming half of si#127 needs a
     runner that can put a secret into a container, and a product cannot declare one.
     """
-    registry, pinned, project = _for_container(name, "build:nuget-restore")
-    spec = _declared(name, "build:nuget-restore")
-    source_name = _source_name(spec, name)
+    registry, pinned, project, source_name = _to_restore(context.current().manifest_data(), name)
 
     root = context.current().root
     _config_or_refuse(root, source_name)

@@ -132,6 +132,10 @@ RELEASE_TIMEOUT_MINUTES = 120
 #: The one file that crosses, in the runner's temp directory, never in the product's tree.
 HANDOFF_ARCHIVE = "${{{{ runner.temp }}}}/simplon-handoff-{artifact}.tar"
 
+#: si#944: how long a hand-off archive is kept, one kernel value for every hand-off. Long enough that a red job
+#: (a publish, a promotion) can be rerun alone days later instead of the whole run rebuilding.
+HANDOFF_RETENTION_DAYS = 30
+
 HANDOFF_NOTE = """si#344 C.4: '{artifact}' is produced in one job of this workflow and consumed in another, and every
 job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
 and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
@@ -140,8 +144,8 @@ An archive and not the bare path: upload-artifact drops file permissions (its RE
 tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
 path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
 
-The archive is scratch between jobs, so it is kept a day; `overwrite` lets a re-run upload it again (one
-producer is guaranteed, so nothing else writes that name)."""
+The archive is kept {days} days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+upload it again (one producer is guaranteed, so nothing else writes that name)."""
 
 #: The clone depth si#3 measured. A shallow clone has the tag without the history behind it, so
 #: setuptools-scm derives a version that is wrong rather than failing, and PyPI accepts the wheel.
@@ -504,12 +508,8 @@ def _workflow(key: str, body: object) -> Workflow:
     stages = _stages(body, where)
     if trigger is None and not stages:
         trigger = _CI_TRIGGER
-    if trigger is None:
-        raise ValueError(
-            f"{where}: declares no `on:` trigger. The kernel derives one for a workflow of jobs only (pull "
-            f"request, push to {DEFAULT_BRANCH}, dispatch) and for the release (release.yml, from the "
-            f"ReleaseCommand) - a `{FLOW_KEY}:` deploys, and whether a tag or a release starts it is this "
-            f"product's statement")
+    # si#786: a rollout that writes no `on:` keeps none here. Whether a derived release dispatches it is known only
+    # where the release is derived (`cipipeline._with_release`), which gives it `workflow_dispatch` or refuses it.
     # `flow:` AND `jobs:` TOGETHER ARE ALLOWED, and the refusal that stood here was struck for si#267's
     # reason: a product wanting the rollout plus a notification job of its own was saying something the
     # kernel could honour, and forbidding it sent them back to writing the whole file. The generated
@@ -1757,16 +1757,16 @@ def _with_needs(extras: Mapping[str, object], added: Sequence[str]) -> Mapping[s
 def _send(artifact: str, path: str) -> tuple[Step, Step]:
     archive = HANDOFF_ARCHIVE.format(artifact=artifact)
     return (Step(verbatim={"run": f'tar -cf "{archive}" {shlex.quote(path)}'},
-                 note=HANDOFF_NOTE.format(artifact=artifact)),
+                 note=HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)),
             Step(verbatim={"uses": UPLOAD_ACTION,
-                           "with": {"name": artifact, "path": archive, "if-no-files-found": "error", "retention-days": 1,
-                                    "overwrite": True}}))
+                           "with": {"name": artifact, "path": archive, "if-no-files-found": "error",
+                                    "retention-days": HANDOFF_RETENTION_DAYS, "overwrite": True}}))
 
 
 def _receive(artifact: str) -> tuple[Step, Step]:
     archive = HANDOFF_ARCHIVE.format(artifact=artifact)
     return (Step(verbatim={"uses": DOWNLOAD_ACTION, "with": {"name": artifact, "path": "${{ runner.temp }}"}},
-                 note=HANDOFF_NOTE.format(artifact=artifact)),
+                 note=HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)),
             Step(verbatim={"run": f'tar -xf "{archive}"'}))
 
 
