@@ -143,6 +143,22 @@ def test_the_wheel_carries_the_four_m2_packages_byte_for_byte(wheel):
     assert expected and shipped == expected, sorted(set(shipped) ^ set(expected))
 
 
+def test_the_wheel_carries_the_editor_aggregates_m2_and_template(wheel):
+    """si#930: `support firn editor` stages the M2 and the template it renders the aggregate with from package
+    data, so an installed kernel without them could render nothing."""
+    # arrange
+    archive = zipfile.ZipFile(wheel)
+    source = ROOT / "src" / "simplon" / "templates" / "firn-editor"
+
+    # act
+    shipped = {name: archive.read(name) for name in archive.namelist()
+               if name.startswith("simplon/templates/firn-editor/")}
+
+    # assert
+    expected = {f"simplon/templates/firn-editor/{path.name}": path.read_bytes() for path in sorted(source.iterdir())}
+    assert len(expected) == 2 and shipped == expected, sorted(set(shipped) ^ set(expected))
+
+
 def test_the_catalogue_in_the_wheel_is_readable_by_everyone(wheel):
     """firn writes its output 0600 (measured on v0.1.0), and a wheel that carries 0600 installs a
     catalogue only its installer can read. `build model` sets 0644 after `firn gen`; this holds it."""

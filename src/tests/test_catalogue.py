@@ -206,7 +206,8 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # refusing what firn only warns about. `homebrew-formula` (si#536) renders a Homebrew formula from a wheel.
     # `image-file` (si#552) copies one platform's file out of an image. `vsix-pack` (si#549) packages a VS
     # Code extension in the pinned node image.
-    assert sorted(cat.namespace("build")) == ["cmake-files", "conan-cache", "dotnet-solution", "fetch",
+    # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project.
+    assert sorted(cat.namespace("build")) == ["cmake-files", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
                                               "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate", "nuget-config",
                                               "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
@@ -769,7 +770,7 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:claude-plugins", "support:claude-md", "support:toolchain",
                       "support:workflows", "support:sources", "support:layout", "support:launchers",
-                      "tasks:catalogue", "tasks:generate"}
+                      "support:firn-editor", "tasks:catalogue", "tasks:generate"}
     # `release` is DECLARED and holds nothing. The group exists so a product can place its own release
     # commands into it - the rule that a coordinate opening with a phase name belongs to that phase is
     # unchanged - but the kernel places none of its own there (#39): a command that publishes has to be
@@ -814,7 +815,7 @@ def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():
     # assert: the shape every *ctl product inherits, and the two env-first groups - env-first because
     # they stand under `cd`, which says it once for both
     assert set(visible) == {"build", "test", "release", "deploy", "monitor", "support"}
-    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "claude", "github"}
+    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "claude", "github", "firn"}
     assert visible["deploy"]["env_first"] is True
     assert visible["monitor"]["env_first"] is True
 
