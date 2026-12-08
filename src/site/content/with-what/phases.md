@@ -145,7 +145,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 14 |
-| `test` | phase, agnostic | 15 |
+| `test` | phase, agnostic | 16 |
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty coordinates: sixty-seven carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-one coordinates: sixty-eight carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -234,7 +234,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify them.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 15 tasks.**
+**In the catalogue today: 16 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -248,6 +248,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:model-format`
 - `test:report`
 - `test:release-notes`
+- `test:kernel-pins`
 - `test:typecheck-python`
 - `test:unit`
 - `test:walk`
@@ -264,6 +265,11 @@ It is in `test` because its verdict is red or green and nothing else, and it is 
 because release notes are written *before* the tag: a guard that only spoke when `release tag` was
 typed would speak after every cheap chance to fix it had passed. What is the product's own reaches it
 through a `releases:` section, in [The manifest](../../how/manifest/#releases---where-the-notes-live-and-from-when-they-are-complete).
+
+`test:kernel-pins` reads the repository the same way: it compares the `simplon==` version the
+orchestrator's `requirements.txt` pins with the `:vX.Y.Z` tag `image.pin` names, the two routes a
+launcher reaches the kernel by, and is red naming both when they disagree. A product places it only
+when it carries both pins; placed with one, it has nothing to compare and says so in red.
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so
