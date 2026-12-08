@@ -251,6 +251,85 @@ def test_a_merge_that_names_no_ticket_is_refused_before_completeness_is_judged(t
     assert "write the number into it" in said
 
 
+def _branch_merged_into_itself(root: Path, merged_in: str, subject: str) -> None:
+    """si#1011's shape: work on a branch whose name carries no ticket (`m70`), something merged INTO the
+    branch under `subject`, then the branch merged by GitHub's button. `merged_in` is `main` for the sync
+    0a8cc18b made in #970's branch, or another branch that never reached main."""
+    _git(root, "checkout", "-q", "-b", "m70")
+    (root / "m70.txt").write_text("work", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "feat(si#62): the work")
+    _git(root, "checkout", "-q", "main")
+    _merge(root, "si63-meanwhile", ["feat(si#63): landed meanwhile"], "merge: si63-meanwhile")
+    if merged_in != "main":
+        _git(root, "checkout", "-q", "-b", merged_in, "m70")
+        (root / "helper.txt").write_text("helper", encoding="utf-8")
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "chore: a helper")
+    _git(root, "checkout", "-q", "m70")
+    _git(root, "merge", "-q", "--no-ff", "-m", subject, merged_in)
+    _git(root, "checkout", "-q", "main")
+    _git(root, "merge", "-q", "--no-ff", "-m", "Merge pull request #970 from marcozwyssig/m70", "m70")
+
+
+SYNC_PAGE = COMPLETE_PAGE.replace("it carries si#61.", "it carries si#61, si#62 and si#63.")
+
+
+def test_a_sync_of_main_into_a_branch_is_not_a_silent_merge(tmp_path, capsys, monkeypatch):
+    """si#1011, decision A: the merge's second parent is on the range's first-parent chain, so it is the
+    base synced into a branch. The work it carries arrived through its own merge, which is still read."""
+    # arrange
+    root = _complete_release(tmp_path)
+    _branch_merged_into_itself(root, "main", "Merge remote-tracking branch 'origin/main' into m70")
+    _product(monkeypatch, root, SYNC_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert "name no ticket" not in said.err
+
+
+def test_the_pull_request_that_carried_a_synced_branch_is_still_held_to_its_ticket(tmp_path, capsys,
+                                                                                   monkeypatch):
+    """The other half of decision A: only the sync is excused. The PR merge's second parent is the
+    branch tip, never on the mainline, so its ticket is demanded exactly as before."""
+    # arrange
+    root = _complete_release(tmp_path)
+    _branch_merged_into_itself(root, "main", "Merge remote-tracking branch 'origin/main' into m70")
+    _product(monkeypatch, root, SYNC_PAGE.replace("si#62 and ", ""))
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "missing: si#62" in said
+    assert "name no ticket" not in said
+
+
+def test_a_merge_into_a_branch_from_off_the_mainline_that_names_nothing_is_still_silent(tmp_path, capsys,
+                                                                                         monkeypatch):
+    """Decision A is narrow on purpose: a branch merged into a branch, whose second parent never reached
+    the mainline, may carry work no PR merge names, so it is still refused."""
+    # arrange
+    root = _complete_release(tmp_path)
+    _branch_merged_into_itself(root, "helper", "Merge branch 'helper' into m70")
+    _product(monkeypatch, root, SYNC_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "these merges name no ticket in their subject" in said
+    assert "\"Merge branch 'helper' into m70\"" in said
+
+
 def test_a_section_below_the_completeness_floor_is_not_held_to_naming_its_tickets(tmp_path, capsys, monkeypatch):
     """The exemption, and it is the GAP between the two declared floors rather than a list.
 
