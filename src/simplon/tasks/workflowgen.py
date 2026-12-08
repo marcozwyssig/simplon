@@ -283,6 +283,8 @@ if [ ! -e "$ws" ]; then
   echo "nothing to reclaim: $ws does not exist yet"
   exit 0
 fi
+# A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+ws="$(cd -P -- "$ws" && pwd)"
 err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
 # A `find` that fails before it names anything is not an empty answer.
 if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then

@@ -220,6 +220,47 @@ def test_litter_is_reclaimed_green_and_named(base):
 
 
 @needs_root
+def test_a_workspace_that_is_a_link_is_looked_through_not_called_clean(base):
+    # arrange: the workspace path is a link to the real directory (a runner's work dir moved to a bigger disk),
+    # the litter in the real directory, and a link inside it to a stranger's directory outside the workspace
+    real = _workspace(base, 0).rename(base / "real")
+    (base / "ws").symlink_to(real)
+    _litter(real, _STRANGER)
+    outside = base / "outside"
+    outside.mkdir()
+    os.chown(outside, _STRANGER, _STRANGER)
+    (real / "out").symlink_to(outside)
+
+    # act
+    result = _reclaim(base, 0)
+
+    # assert: reclaimed through the link, not the green "nothing to reclaim" a look at the link alone gives,
+    # and the link inside the workspace changed, never the directory it points at
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "nothing to reclaim" not in result.stdout
+    assert _owners(real) == {0}
+    assert os.lstat(outside).st_uid == _STRANGER
+
+
+@needs_root
+def test_a_workspace_find_cannot_read_is_red_not_nothing_to_reclaim(base):
+    # arrange: the runner user's own directory it cannot read, so `find` fails before it names anything
+    ws = _workspace(base, _RUNNER)
+    locked = ws / "locked"
+    locked.mkdir()
+    os.chown(locked, _RUNNER, _RUNNER)
+    locked.chmod(0)
+
+    # act
+    result = _reclaim(base, _RUNNER)
+
+    # assert
+    assert result.returncode != 0
+    assert "nothing to reclaim" not in result.stdout
+    assert "::error::the workspace was NOT looked through" in result.stdout and "Permission denied" in result.stdout
+
+
+@needs_root
 def test_litter_without_passwordless_sudo_is_red_and_names_the_way_out(base):
     # arrange: root's litter in the workspace of a user no sudoers file grants anything
     ws = _workspace(base, _RUNNER)
