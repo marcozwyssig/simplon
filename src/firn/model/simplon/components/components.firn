@@ -277,6 +277,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_nodetool typeOf simplon.architecture.Module {
     path = "adapters.nodetool"
   }
+  module m_adapters_systempackages typeOf simplon.architecture.Module {
+    path = "adapters.systempackages"
+  }
   module m_adapters_uvtool typeOf simplon.architecture.Module {
     path = "adapters.uvtool"
   }
@@ -342,6 +345,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_completion typeOf simplon.architecture.Module {
     path = "tasks.completion"
   }
+  module m_tasks_launchers typeOf simplon.architecture.Module {
+    path = "tasks.launchers"
+  }
   module m_tasks_conan typeOf simplon.architecture.Module {
     path = "tasks.conan"
   }
@@ -387,6 +393,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_imagefile typeOf simplon.architecture.Module {
     path = "tasks.imagefile"
   }
+  module m_tasks_junitsummary typeOf simplon.architecture.Module {
+    path = "tasks.junitsummary"
+  }
   module m_tasks_manifestcheck typeOf simplon.architecture.Module {
     path = "tasks.manifestcheck"
   }
@@ -431,6 +440,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_releasenotes typeOf simplon.architecture.Module {
     path = "tasks.releasenotes"
+  }
+  module m_tasks_kernelpins typeOf simplon.architecture.Module {
+    path = "tasks.kernelpins"
   }
   module m_tasks_sources typeOf simplon.architecture.Module {
     path = "tasks.sources"

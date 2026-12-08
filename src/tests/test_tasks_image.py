@@ -12,6 +12,7 @@ asserted RED, not merely described.
 AAA throughout; nothing here builds, pushes or logs in for real - except `provenance`, which is measured
 against a real temporary git checkout, because a derivation nobody ran against git is a guess.
 """
+import ast
 import os
 import json
 import re
@@ -489,6 +490,133 @@ def test_a_declared_build_argument_wins_over_the_derived_one(monkeypatch):
     assert args == {"VERSION": "9.9.9", "REVISION": "abc"}
 
 
+# --- system_packages: the kernel's third derived pair (si#935) ---------------------------------------
+
+_PACKAGES = {"apt": ["libpango-1.0-0", "fonts-liberation"], "brew": ["pango"]}
+
+
+def test_declared_system_packages_become_one_build_argument_per_manager():
+    # arrange
+    data = {**_images(app=_body()), "system_packages": _PACKAGES}
+
+    # act
+    cfg = image.declared(data, "app")
+
+    # assert
+    assert cfg.system_packages == {"SYSTEM_PACKAGES_APT": "libpango-1.0-0 fonts-liberation",
+                                   "SYSTEM_PACKAGES_BREW": "pango"}
+
+
+def test_a_manager_not_declared_gets_no_build_argument(_no_provenance):
+    # arrange: an empty list declares nothing, and nothing declared is no argument at all - absent, not
+    # empty (spec 4.3)
+    cfg = image.declared({**_images(app=_body()), "system_packages": {"apt": ["libpango-1.0-0"], "apk": []}},
+                         "app")
+
+    # act
+    args = image.build_arguments(cfg, Path("/nowhere"))
+
+    # assert
+    assert args == {"SYSTEM_PACKAGES_APT": "libpango-1.0-0"}
+
+
+def test_a_declared_build_arg_of_the_same_name_wins(_no_provenance):
+    # arrange: the precedence VERSION has - a product that states the argument itself means it
+    data = {**_images(app=_body(build_args={"SYSTEM_PACKAGES_APT": "fonts-liberation"})),
+            "system_packages": _PACKAGES}
+    cfg = image.declared(data, "app")
+
+    # act
+    args = image.build_arguments(cfg, Path("/nowhere"))
+
+    # assert
+    assert args["SYSTEM_PACKAGES_APT"] == "fonts-liberation"
+    assert args["SYSTEM_PACKAGES_BREW"] == "pango"
+
+
+def test_the_build_line_passes_the_system_packages(cli, _no_provenance, _product):
+    # arrange
+    (_product / "demo.yaml").write_text(_MANIFEST + "system_packages:\n  apt: [libpango-1.0-0, fonts-liberation]\n",
+                                        encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert: one argv element, so the shell never splits the list into two arguments
+    assert rc == 0
+    argv = cli.argv_starting("docker", "build")[0]
+    assert argv[argv.index("SYSTEM_PACKAGES_APT=libpango-1.0-0 fonts-liberation") - 1] == "--build-arg"
+
+
+def test_the_bake_file_carries_the_system_packages(tmp_path, monkeypatch):
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1"})
+    data = {**_images(app=_body(platforms=["linux/amd64", "linux/arm64"], contexts=["base"]),
+                      base=_body(repository="demo-base")),
+            "system_packages": {"apt": ["libpango-1.0-0"]}}
+    cfg = image.declared(data, "app")
+
+    # act
+    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", image.derived_arguments(cfg, tmp_path),
+                                 tmp_path, archive=tmp_path / "out", staging=tmp_path / "build/docker")
+
+    # assert: every target, the context it is built FROM included, is handed the list
+    assert {name: target["args"].get("SYSTEM_PACKAGES_APT") for name, target in bake["target"].items()} == \
+        {name: "libpango-1.0-0" for name in bake["target"]}
+
+
+def test_no_section_derives_exactly_what_it_derived_before(monkeypatch):
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1", "REVISION": "abc"})
+    cfg = image.declared(_images(app=_body()), "app")
+
+    # act
+    derived = image.derived_arguments(cfg, Path("/nowhere"))
+
+    # assert
+    assert derived == {"VERSION": "v1", "REVISION": "abc"}
+
+
+def test_a_context_image_carries_no_system_packages_of_its_own():
+    # arrange: the list is the product's, handed to every target from the top image's derivation
+    data = {**_images(app=_body(contexts=["base"]), base=_body(repository="demo-base")),
+            "system_packages": {"apt": ["libpango-1.0-0"]}}
+
+    # act
+    cfg = image.declared(data, "app")
+
+    # assert
+    assert cfg.system_packages == {"SYSTEM_PACKAGES_APT": "libpango-1.0-0"}
+    assert dict(cfg.contexts)["base"].system_packages == {}
+
+
+def test_a_broken_system_packages_section_refuses_the_image_naming_it():
+    # arrange
+    data = {**_images(app=_body()), "system_packages": "libpango"}
+
+    # act / assert
+    with pytest.raises(ValueError, match="'system_packages:'"):
+        image.declared(data, "app")
+
+
+def test_every_derivation_in_image_goes_through_derived_arguments():
+    # arrange: a `provenance(root)` called anywhere else would build an image without the list
+    tree = ast.parse(Path(image.__file__).read_text(encoding="utf-8"))
+    outside = []
+
+    # act
+    def visit(node, function=""):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == "provenance" \
+                    and function != "derived_arguments":
+                outside.append((function, child.lineno))
+            visit(child, child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function)
+    visit(tree)
+
+    # assert
+    assert outside == []
+
+
 # --- build --------------------------------------------------------------------------------------------
 
 def test_the_build_carries_the_dockerfile_the_reference_and_both_derived_arguments(cli, monkeypatch,
@@ -503,7 +631,7 @@ def test_the_build_carries_the_dockerfile_the_reference_and_both_derived_argumen
     argv = cli.argv_starting("docker", "build")[0]
     assert rc == 0
     assert argv[:2] == ["docker", "build"]
-    assert "--file" in argv and str(_product / "Dockerfile") in argv
+    assert "--file" in argv and str(_product / "build/docker/app/Dockerfile") in argv
     assert "--tag" in argv and "ghcr.io/owner/demo-app:1.0" in argv
     assert "--build-arg" in argv and "VERSION=v1.2.3" in argv and "REVISION=abc123" in argv
     assert argv[-1] == str(_product)
@@ -1745,10 +1873,15 @@ def test_a_record_that_cannot_be_written_does_not_turn_a_real_image_red(cli, _no
     """The image IS built, and reporting a built image as a failed build would be the opposite lie to the
     one this ticket is about. The write is reported instead - loudly, because a promise quietly not kept
     is the defect this repository hunts."""
-    # arrange: the output directory cannot be created (the root-owned `build/` tasks/docs.py records)
-    def _refuse(*_args, **_kwargs):
-        raise PermissionError("Permission denied")
-    monkeypatch.setattr(pathlib.Path, "mkdir", _refuse)
+    # arrange: the record cannot be written (the root-owned `build/` tasks/docs.py records). Only the record:
+    # since si#964 the Dockerfile copy the build reads is written there too, and that failure IS red.
+    real = pathlib.Path.write_text
+
+    def _refuse(self, *args, **kwargs):
+        if self.name == image.RECORD:
+            raise PermissionError("Permission denied")
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(pathlib.Path, "write_text", _refuse)
 
     # act
     rc = image.build(name="worker")
@@ -2036,7 +2169,8 @@ def test_a_bake_target_is_handed_the_files_directory_under_the_entrys_name(tmp_p
     cfg = image.declared(data, "app")
 
     # act
-    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path)
+    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path,
+                                 staging=tmp_path / "build/docker")
 
     # assert
     assert bake["target"]["app"]["contexts"] == {"gradle-dist": str(tmp_path / "build/dist")}
@@ -2173,7 +2307,7 @@ def test_the_biz_cockpit_frontends_directory_context_reaches_docker_build(cli, _
     cfg = image.declared({"artifacts": {"frontend": _BIZ_COCKPIT_FRONTEND}}, "frontend")
 
     # act
-    image.build_image(cfg, "1", _product, {})
+    image.build_image(cfg, "1", _product, {}, _product / "build/docker/frontend/Dockerfile")
 
     # assert
     argv = cli.argv_starting("docker", "build")[0]
@@ -2186,7 +2320,8 @@ def test_a_directory_context_is_baked_under_its_name(tmp_path):
     cfg = image.declared(data, "app")
 
     # act
-    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path)
+    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path,
+                                 staging=tmp_path / "build/docker")
 
     # assert
     assert bake["target"]["app"]["contexts"] == {"api": str(tmp_path / "src/api")}
@@ -2248,7 +2383,7 @@ def test_an_image_without_platforms_builds_with_exactly_the_argv_it_had_before(c
     # assert
     assert rc == 0
     assert cli.argv_starting("docker", "build") == [[
-        "docker", "build", "--file", str(_product / "docker/worker.Dockerfile"),
+        "docker", "build", "--file", str(_product / "build/docker/worker/worker.Dockerfile"),
         "--tag", "ghcr.io/owner/demo-worker:latest",
         "--build-arg", "PYTHON_VERSION=3.12", "--build-arg", "SLIM=true",
         str(_product / "services/worker")]]
@@ -2315,7 +2450,8 @@ def test_a_single_platform_image_whose_dependency_is_built_keeps_the_plain_argv(
     # assert
     assert rc == 0
     assert fake.argv_starting("docker", "build") == [[
-        "docker", "build", "--file", str(_multi / "Dockerfile"), "--tag", "ghcr.io/owner/demo-single:1.0",
+        "docker", "build", "--file", str(_multi / "build/docker/single-on-base/Dockerfile"),
+        "--tag", "ghcr.io/owner/demo-single:1.0",
         str(_multi)]]
 
 
@@ -2353,7 +2489,8 @@ def test_the_bake_file_supplies_the_dependency_per_platform_and_pushes_only_the_
     # assert
     bake = json.loads((_multi / "build" / "docker" / "bake-multi.json").read_text(encoding="utf-8"))
     targets = bake["target"]
-    assert targets["base"] == {"context": str(_multi), "dockerfile": str(_multi / "docker/base.Dockerfile"),
+    assert targets["base"] == {"context": str(_multi),
+                               "dockerfile": str(_multi / "build/docker/base/base.Dockerfile"),
                                "platforms": ["linux/amd64", "linux/arm64"],
                                "args": {"VERSION": "v1", "REVISION": "abc"}}
     assert targets["multi"]["platforms"] == ["linux/amd64", "linux/arm64"]
@@ -3132,10 +3269,12 @@ def test_the_archive_target_is_baked_for_every_platform_only_when_asked_and_unna
     dest = tmp_path / "build" / "image"
 
     # act
-    full = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path, archive=dest)
+    full = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path, archive=dest,
+                                 staging=tmp_path / "build/docker")
     narrowed = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path, "linux/amd64",
-                                     archive=dest)
-    unasked = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path)
+                                     archive=dest, staging=tmp_path / "build/docker")
+    unasked = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path,
+                                 staging=tmp_path / "build/docker")
 
     # assert
     target = full["target"][image.archive_target("app")]
@@ -3742,3 +3881,151 @@ def test_a_platform_probe_past_its_limit_is_no_verdict_and_its_container_is_remo
     # assert
     assert verdict == (None, f"no answer within {image.PROBE_TIMEOUT} s")
     assert len(removals) == 1
+
+
+# --- si#964: the build context leaves out what the manifest says is output ------------------------------
+
+_SUITES = """
+suites:
+  reports: tests/reports
+  gates:
+    - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
+  report: { merge: [tests/allure-results, services/worker/coverage] }
+"""
+
+
+def _staged_ignore(product, name, dockerfile="Dockerfile"):
+    return (product / "build" / "docker" / name / f"{dockerfile}.dockerignore").read_text(encoding="utf-8")
+
+
+def _rules(text):
+    return [line for line in text.splitlines() if line and not line.startswith("#")]
+
+
+def test_the_build_reads_a_verbatim_copy_of_the_dockerfile_under_the_output_root(cli, _no_provenance, _product):
+    # arrange
+    (_product / "Dockerfile").write_text("# syntax=docker/dockerfile:1\nFROM busybox:1.36\nCOPY . /src\n",
+                                         encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert: the copy keeps the source's basename, so docker's messages name the file they always named
+    copy = _product / "build" / "docker" / "app" / "Dockerfile"
+    assert rc == 0
+    assert copy.read_bytes() == (_product / "Dockerfile").read_bytes()
+    argv = cli.argv_starting("docker", "build")[0]
+    assert argv[argv.index("--file") + 1] == str(copy)
+
+
+def test_the_declared_test_outputs_and_the_unbuilt_kinds_are_left_out_of_the_context(cli, _no_provenance,
+                                                                                    _product):
+    # arrange
+    (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert
+    assert rc == 0
+    assert _rules(_staged_ignore(_product, "app")) == [
+        "tests/reports", "tests/reports/allure-results-filtered", "tests/allure-results",
+        "services/worker/coverage", "build/logs", "build/reports", "build/site", "build/docker"]
+
+
+def test_an_artefact_kind_under_the_output_root_stays_in_the_context(cli, _no_provenance, _product):
+    """A Dockerfile may COPY a built artefact - netctl's does - so only what a run writes is derived."""
+    # arrange / act
+    image.build(name="app", tag="1")
+
+    # assert
+    rules = _rules(_staged_ignore(_product, "app"))
+    assert rules == ["build/logs", "build/reports", "build/site", "build/docker"]
+
+
+def test_the_exclusions_are_rebased_onto_the_context_and_what_lies_outside_it_is_dropped(cli, _no_provenance,
+                                                                                         _product):
+    # arrange: `worker` builds from services/worker; one merged dir lies inside it, everything else outside
+    (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")
+
+    # act
+    rc = image.build(name="worker")
+
+    # assert
+    assert rc == 0
+    assert _rules(_staged_ignore(_product, "worker", "worker.Dockerfile")) == ["coverage"]
+
+
+def test_a_declared_path_is_escaped_so_dockerignore_reads_it_as_one_literal_path(tmp_path):
+    """`.dockerignore` lines are patterns: unescaped, `tests/st*r` also drops `tests/stXr`, `a[1]` drops `a1`
+    and not itself, and a leading `!` or `#` turns the line into a re-include or a comment. A backslash makes
+    each character literal (measured against BuildKit, docker 29.10.1)."""
+    # arrange
+    declared = ["st*r", "q?x", "a[1]", "#hash", "!bang", "back\\slash", "tests/!mid#dle"]
+
+    # act
+    lines = image.ignore_lines(tmp_path, [tmp_path / path for path in declared])
+
+    # assert
+    assert lines == ["st\\*r", "q\\?x", "a\\[1\\]", "\\#hash", "\\!bang", "back\\\\slash", "tests/\\!mid\\#dle"]
+
+
+def test_the_contexts_own_dockerignore_follows_verbatim_so_a_reinclude_still_holds(cli, _no_provenance, _product):
+    # arrange
+    (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")
+    (_product / ".dockerignore").write_text("node_modules\n!tests/allure-results/keep.json", encoding="utf-8")
+
+    # act
+    image.build(name="app", tag="1")
+
+    # assert: the derived lines first, the product's after them - BuildKit's last match wins
+    rules = _rules(_staged_ignore(_product, "app"))
+    assert rules[-2:] == ["node_modules", "!tests/allure-results/keep.json"]
+    assert rules.index("tests/allure-results") < rules.index("!tests/allure-results/keep.json")
+
+
+def test_a_dockerfile_specific_ignore_file_is_the_one_carried_over(cli, _no_provenance, _product):
+    """BuildKit reads `<Dockerfile>.dockerignore` INSTEAD of the context's, so the copy carries that one."""
+    # arrange
+    (_product / ".dockerignore").write_text("from-the-context\n", encoding="utf-8")
+    (_product / "Dockerfile.dockerignore").write_text("from-beside-the-dockerfile\n", encoding="utf-8")
+
+    # act
+    image.build(name="app", tag="1")
+
+    # assert
+    rules = _rules(_staged_ignore(_product, "app"))
+    assert "from-beside-the-dockerfile" in rules and "from-the-context" not in rules
+
+
+def test_a_copy_that_cannot_be_written_is_red_and_docker_is_never_started(cli, _no_provenance, _product,
+                                                                          monkeypatch, capsys):
+    # arrange
+    def _refuse(*_args, **_kwargs):
+        raise PermissionError("Permission denied")
+    monkeypatch.setattr(image.shutil, "copyfile", _refuse)
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "build") == []
+    assert "could not be written, so nothing was built: Permission denied" in capsys.readouterr().err
+
+
+def test_every_bake_target_reads_its_own_staged_copy(monkeypatch, _no_provenance, _multi):
+    # arrange
+    _fake(monkeypatch)
+
+    # act
+    rc = image.build(name="multi", tag="1.0")
+
+    # assert: the dependency too, so its context is filtered the same way
+    bake = json.loads((_multi / "build" / "docker" / "bake-multi.json").read_text(encoding="utf-8"))
+    assert rc == 0
+    assert {name: target["dockerfile"] for name, target in bake["target"].items()} == {
+        "base": str(_multi / "build/docker/base/base.Dockerfile"),
+        **{name: str(_multi / "build/docker/multi/Dockerfile")
+           for name in ("multi", "multi__linux_amd64", "multi__linux_arm64")}}
+    assert (_multi / "build/docker/base/base.Dockerfile.dockerignore").is_file()

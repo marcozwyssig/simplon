@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Mapping, Protocol, runtime_checkable
 
-from simplon.manifest.environments import Environment
+from simplon.manifest.environments import Environment, resolve_backend
 
 if TYPE_CHECKING:  # local: keeps this module a runtime leaf - nothing here imports the manifest layer
     from simplon.manifest.deployment import Version
@@ -106,12 +106,7 @@ def resolve(env: Environment, backends: Mapping[str, Backend]) -> Backend:
     instance); the kernel names no backend. Fails loud (a `ValueError` naming the tag and the known
     backends) when a manifest env references a backend with no registered implementation, so the mistake
     dies here at selection time, not deep inside a deployment - the same fail-loud discipline as
-    `environments.parse_data`.
+    `environments.parse_data`. The lookup itself is `environments.resolve_backend`, one layer down, so
+    `environments.Provider.is_local` resolves the same way without importing this module (si#845).
     """
-    try:
-        return backends[env.backend]
-    except KeyError:
-        known = ", ".join(sorted(backends)) or "(none registered)"
-        raise ValueError(
-            f"environment '{env.name}': no backend registered for '{env.backend}' (known: {known})"
-        ) from None
+    return resolve_backend(env, backends)

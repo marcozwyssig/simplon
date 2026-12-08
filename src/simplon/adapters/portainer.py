@@ -66,7 +66,7 @@ GHCR_HOST = "ghcr.io"
 #: constant rather than a literal in two files, because `tasks.deploy` registers under it and the class
 #: below must answer to the same string or `backend.resolve` finds an instance that says it is something
 #: else.
-BACKEND = "portainer"
+BACKEND = environments.PORTAINER
 
 #: The resolved version, handed to the stack as ONE variable. A compose document writes
 #: `image: ghcr.io/acme/app:${SIMPLON_VERSION}` and the deployment means what it says.

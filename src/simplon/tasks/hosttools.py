@@ -16,7 +16,7 @@ import os
 from typing import Callable
 
 from simplon.kernel import log
-from simplon.adapters import brew, gh, hostinstall, nodetool, oras, uvtool
+from simplon.adapters import brew, gh, hostinstall, nodetool, oras, systempackages, uvtool
 from simplon.manifest import context
 from simplon.tasks import claudeplugins, firneditor, profiles
 
@@ -54,6 +54,16 @@ def _extensions(declared: tuple[str, ...]) -> tuple[gh.Extension, ...] | None:
     try:
         ctx = context.current()
         return gh.declared_extensions(ctx.manifest_data(), declared, source=str(ctx.manifest_path))
+    except (ValueError, RuntimeError) as exc:  # RuntimeError: an unreadable manifest (context.py)
+        log.error(str(exc))
+        return None
+
+
+def _system_packages() -> dict[str, tuple[systempackages.Package, ...]] | None:
+    """The product's `system_packages:` (si#935), or None (already reported) when the section is broken."""
+    try:
+        ctx = context.current()
+        return systempackages.declared(ctx.manifest_data(), source=str(ctx.manifest_path))
     except (ValueError, RuntimeError) as exc:  # RuntimeError: an unreadable manifest (context.py)
         log.error(str(exc))
         return None
@@ -109,14 +119,15 @@ def _gh_extensions(extensions: tuple[gh.Extension, ...], gate: hostinstall.Outco
 
 def install(firn_runtime: str = "") -> int:
     """Provision the host tooling the delivery kernel needs: Homebrew and gh when `toolchains:` names them,
-    the gh extensions `gh:` declares, uv and Node (at the version `node:` declares) when `toolchains:` names
-    them (si#921), oras always, the plugins of the `claude` toolchain, and with `firn`
-    declared the firn editor (si#900: VS Code extension, language server runtime, workspace); idempotent.
-    `firn_runtime` is `local` or `docker`, remembered per host; empty uses the remembered or default one.
+    the system packages `system_packages:` declares (si#935), the gh extensions `gh:` declares, uv and Node
+    (at the version `node:` declares) when `toolchains:` names them (si#921), oras always, the plugins of the
+    `claude` toolchain, and with `firn` declared the firn editor (si#900: VS Code extension, language server
+    runtime, workspace); idempotent. `firn_runtime` is `local` or `docker`, remembered per host; empty uses
+    the remembered or default one.
 
-    Homebrew goes first, so that oras and gh can install through it. Every gate is attempted even when an
-    earlier one failed - a setup command that stops at the first problem hides the second one until the
-    next run, and someone provisioning a machine wants the whole list now.
+    Homebrew goes first, so that the system packages, oras and gh can install through it. Every gate is
+    attempted even when an earlier one failed - a setup command that stops at the first problem hides the
+    second one until the next run, and someone provisioning a machine wants the whole list now.
     """
     failed = []
     # si#710: the route, derived ONCE and handed to every gate. Inside the kernel container each gate saw
@@ -137,6 +148,14 @@ def install(firn_runtime: str = "") -> int:
         failed.append("node")
     if hostinstall.rc(_host_gate("brew", declared, lambda: brew.ensure(container=container))):
         failed.append("brew")
+    packages = _system_packages()
+    if packages is None:
+        failed.append(systempackages.GATE)
+    else:
+        outcome = systempackages.ensure(packages, container=container)
+        hostinstall.report(systempackages.GATE, outcome)
+        if hostinstall.rc(outcome):
+            failed.append(systempackages.GATE)
     for name, gate, failure_type in _GATES:
         try:
             gate()

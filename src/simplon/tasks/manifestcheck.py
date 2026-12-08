@@ -28,7 +28,7 @@ from simplon import __version__
 from simplon.adapters import docker
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs
-from simplon.tasks import manifestmodel, toolchain
+from simplon.tasks import firngen, manifestmodel, toolchain
 
 #: What a product's exported manifest model references (measured over the export of simplon.yaml).
 M2_PACKAGES = ("catalogue", "manifest", "pipeline", "vocabulary")
@@ -80,9 +80,13 @@ def _build_root() -> str:
     return layout.declared(context.current().manifest_data()).build_root
 
 
-def check(ctx: typer.Context, image: str = "", network: str | None = "none") -> int:
-    """Export, stage, `firn validate` in the pinned `image`; firn's rc, or 1 with the reason."""
+def check(ctx: typer.Context, image: str = "", network: str | None = "none",
+          timeout: int = firngen.FIRN_TIMEOUT) -> int:
+    """Export, stage, `firn validate` in the pinned `image`; firn's rc, or 1 with the reason. The run has
+    firn's time limit, and one past it is named as that rather than as an rc of firn's (si#976)."""
     where = ctx.command_path or "test:manifest-model"
+    if firngen.no_limit(where, timeout):
+        return 1
     try:
         name, text = manifestmodel.current()
     except (ValueError, RuntimeError) as exc:
@@ -103,7 +107,10 @@ def check(ctx: typer.Context, image: str = "", network: str | None = "none") -> 
                                caches=None, network=network, cwd=cwd, extra=[])
     if got is None:
         return 1
-    rc = docker.run_container(*got).rc
+    result = docker.run_container(*got, timeout=timeout)
+    if firngen.past_limit(where, "firn", result, timeout):
+        return 1
+    rc = result.rc
     if rc == 0:
         log.ok(f"firn found the model of {name} valid against the M2 of simplon {__version__}")
     return rc
