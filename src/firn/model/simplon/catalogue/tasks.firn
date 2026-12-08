@@ -1738,7 +1738,7 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   }
   params p_record typeOf simplon.pipeline.TaskParam {
     key = "record"
-    help = "the published artifact to write the published reference and its digest to (normally bound with `produces:`)"
+    help = "the pushed artifact to write the published reference and its digest to (normally bound with `produces:`)"
   }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.image
@@ -1771,13 +1771,13 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   // si#916: the reference and the index digest the registry holds after the push, read back, written on a
   // rehearsal too (without a digest), so `release:pin-pr` can move a pin to exactly what was published.
   output record typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.published
+    accepts = simplon.vocabulary.pushed
     param = "record"
     needs = simplon.vocabulary.artifact.f_path
   }
 }
 // si#916 (Marco, 2026-12-08, decisions 1 and 5): the wheel and sdist a build wrote, handed to PyPI by Trusted
-// Publishing. The body checks that every distribution carries the tag's version (si#3: setuptools-scm derives
+// Publishing, only where the bound `test:wheel` evidence ran exactly these bytes. The body checks that every distribution carries the tag's version (si#3: setuptools-scm derives
 // the number from git, so a shallow clone, an unclean tree or a tag not at HEAD shows only in the file name),
 // and writes the `published` record, on a rehearsal too, so the hand-off holds on a dry run. It uploads
 // NOTHING itself: the derived promotion job runs `pypa/gh-action-pypi-publish` after it on a real run, in the
@@ -1822,6 +1822,51 @@ release_pypi typeOf simplon.pipeline.CatalogueTask {
   output published typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.published
     param = "published"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  // si#916 (Marco, 2026-12-08): the `test:wheel` record about the distributions. The body holds every file it
+  // records against what the record ran (`results.untested`), so only tested bytes reach PyPI.
+  input evidence typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    compares_evidence = true
+  }
+}
+// si#916 (Marco, 2026-12-08): the wheel a release publishes to PyPI, installed into a clean venv and asked one
+// command, before the upload. Its record names the wheel and its sha256, which `release:pypi` holds against the
+// bytes it records for the upload. The venv is made with the interpreter the kernel runs on, and the wheel's
+// dependencies come from the index pip is configured for, so a dependency the wheel forgot to declare is red
+// here. DECLARED, NOT PLACED: a product that ships no wheel has nothing for it.
+test_wheel typeOf simplon.pipeline.CatalogueTask {
+  key = "test:wheel"
+  body = "simplon.tasks.wheeltest:check"
+  help = "Install the wheel into a clean venv, run one command from it, and record the verdict."
+  unattended = true
+  params p_wheel typeOf simplon.pipeline.TaskParam {
+    key = "wheel"
+    required = true
+    help = "the directory artifact holding exactly one .whl (normally bound with `consumes:`)"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  params p_argv typeOf simplon.pipeline.TaskParam {
+    key = "argv"
+    required = true
+    help = "the command to run from the venv, as one string (its first word is looked up in the venv's bin)"
+  }
+  params p_expect typeOf simplon.pipeline.TaskParam {
+    key = "expect"
+    help = "text the output must contain for the run to count as green"
+  }
+  input wheel typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
+    param = "wheel"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
     needs = simplon.vocabulary.artifact.f_path
   }
 }
@@ -1882,7 +1927,7 @@ release_pin_pr typeOf simplon.pipeline.CatalogueTask {
     help = "read the record and say what would be pinned; change, push and open nothing"
   }
   input record typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.published
+    accepts = simplon.vocabulary.pushed
     param = "record"
     needs = simplon.vocabulary.artifact.f_path
   }

@@ -167,7 +167,8 @@ DOCS_PUBLISHED = ("It waits for `release` and for {jobs}, the jobs that write a 
 
 PYPI_UPLOAD_NOTE = """si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
 PyPI's publisher is bound to this file's name and the `{environment}` environment, which is why neither moves.
-On a real run only; the body before it checked the version and wrote the record. `skip-existing` (si#537):
+On a real run only; the body before it checked the version and the evidence and wrote the record, which
+leaves this job after this step, so a failed upload hands nothing on. `skip-existing` (si#537):
 "rerun the failed job, never a second tag" must reach the jobs after this one, and without it a rerun stops
 here on the file the first attempt uploaded; different bytes under an existing name are still refused by the
 formula's comparison with PyPI's sha256 before the tap."""
@@ -1274,7 +1275,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "uses": PYPI_PUBLISH_ACTION,
                                                     "with": {PACKAGES_PARAM: path, "skip-existing": True}},
                                           note=PYPI_UPLOAD_NOTE.format(environment=job.environment.environment_name
-                                                                       if job.environment else PYPI_ENVIRONMENT)))
+                                                                       if job.environment else PYPI_ENVIRONMENT),
+                                          holds_handoff=True))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         else:

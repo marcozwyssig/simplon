@@ -56,7 +56,7 @@ def open_pr(record: str = "", repin: Sequence[str] | str = (), tag: str = "", wo
     """Move the pin to the image `record` names on `pin/<image>-<tag>` and open its pull request. 0, or 1 after
     saying why."""
     ctx = context.current()
-    path = ctx.root / str(_entry(ctx.manifest_data(), record, "record", artifactschema.PublishedEntry).path)
+    path = ctx.root / str(_entry(ctx.manifest_data(), record, "record", artifactschema.PushedEntry).path)
     workflow, base = workflow or "ci.yml", base or "main"
     try:
         argv = _argv(repin)

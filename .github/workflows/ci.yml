@@ -207,7 +207,8 @@ jobs:
       # Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red.
       - id: prepare_install
         run: exec ./simplon.sh support install
-      - run: exec ./simplon.sh build wheel
+      - id: leaf_build_wheel
+        run: exec ./simplon.sh build wheel
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
           && steps.prepare_install.outcome == 'success' }}
         run: exec ./simplon.sh build reference
@@ -236,6 +237,9 @@ jobs:
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
           && steps.prepare_install.outcome == 'success' && steps.leaf_build_image.outcome == 'success' }}
         run: exec ./simplon.sh test image --platform linux/amd64
+      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
+          && steps.prepare_install.outcome == 'success' && steps.leaf_build_wheel.outcome == 'success' }}
+        run: exec ./simplon.sh test wheel
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
           && steps.prepare_install.outcome == 'success' }}
         run: exec ./simplon.sh test model

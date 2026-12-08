@@ -245,7 +245,7 @@ def _is_file(section: Mapping, name: str) -> bool:
     """Whether the entry `name` is a `kind: file` (si#343) - or of a kind that refines it."""
     body = section.get(name)
     return isinstance(body, Mapping) and artifactsection.accepts(
-        artifactschema.REFINES, artifactschema.PublishedEntry.KIND, str(body.get("kind", "")))
+        artifactschema.REFINES, artifactschema.PushedEntry.KIND, str(body.get("kind", "")))
 
 
 def _file_contexts(section: Mapping, declared: tuple[str, ...], where: str) -> tuple[tuple[str, str], ...]:
@@ -1279,7 +1279,7 @@ def _record_path(document: Mapping[str, Any], record: str) -> Path:
     if record not in section:
         raise ValueError(f"no artifact '{record}' in {ctx.manifest_path.name}'s `{SECTION}:` section; "
                          f"declared are: {', '.join(sorted(section)) or '(none)'}")
-    entry = artifactsection.entry(section, record, artifactschema.PublishedEntry, ctx.manifest_path.name,
+    entry = artifactsection.entry(section, record, artifactschema.PushedEntry, ctx.manifest_path.name,
                                   "release:image", param="record")
     return ctx.root / str(entry.path)
 

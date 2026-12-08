@@ -410,6 +410,14 @@ ci:
         with: { argv: "simplon --help", expect: "usage: simplon" }
         # si#368: CI builds amd64 alone (`build image`), so it runs amd64 alone; the release builds and runs both.
         ci: { params: { platform: linux/amd64 } }
+      # The wheel, installed into a clean venv and asked `simplon --help` (si#916, Marco 2026-12-08): the evidence
+      # `release pypi` holds the bytes it uploads against. In ci.yml too, so a wheel that does not install is red
+      # on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
+      wheel:
+        task: "test:wheel"
+        consumes: { wheel: dist }
+        produces: { test-result: wheel-checked }
+        with: { argv: "simplon --help", expect: "usage: simplon" }
       # `brew audit` and `brew style` over the formula in the pinned brew image, and its digests against PyPI
       # and the local wheel (si#536). The verdict record is the evidence `release homebrew-tap` consumes.
       # `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.
@@ -494,7 +502,7 @@ ci:
       # an artefact edge and no `after:`.
       pypi:
         task: "release:pypi"
-        consumes: { wheel: dist }
+        consumes: { wheel: dist, evidence: [wheel-checked] }
         produces: { published: pypi-published }
       # Publishing that image (si#200, moved to ghcr by si#313). Since 2026-10-10 EVERY RELEASE does it:
       # release.yml's derived `push-image` job runs this command after the wheel is on PyPI (`published:`, si#916;
@@ -517,7 +525,7 @@ ci:
           archive: kernel-oci
           evidence: [kernel-checked]
           published: pypi-published
-        produces: { record: kernel-published }
+        produces: { record: kernel-pushed }
       # The pin pull request (si#916, Marco 2026-12-08), after `push-image`, whose record names the reference and
       # the index digest it published: `deploy/image/repin.sh` moves deploy/image/image.pin in a worktree of
       # origin's main, the branch is pushed with the run's token, ci.yml dispatched on it (si#365) and the pull
@@ -525,7 +533,7 @@ ci:
       # the hand-written `image` job.
       pin-pr:
         task: "release:pin-pr"
-        consumes: { record: kernel-published }
+        consumes: { record: kernel-pushed }
         with: { repin: [deploy/image/repin.sh] }
       # The tested formula, committed to the tap as Formula/simplon.rb (si#537) with a GitHub App's token, which
       # release.yml mints in the step before it (si#534). It runs in release.yml's derived `homebrew-tap` job
@@ -823,11 +831,15 @@ artifacts:
   # si#916: the record `release pypi` writes of the wheel it checked for PyPI (on a rehearsal too), which orders
   # the image push, the formula and the site after the upload; and the record `release push-image` writes of the
   # reference and digest it published, which `release pin-pr` pins.
+  # si#916: the verdict `test wheel` writes about the wheel in `dist`, the evidence `release pypi` consumes.
+  wheel-checked:
+    kind: test-result
+    path: build/test/wheel.json
   pypi-published:
     kind: published
     path: build/release/pypi.json
-  kernel-published:
-    kind: published
+  kernel-pushed:
+    kind: pushed
     path: build/release/kernel-image.json
   # si#639: the hand-off canary, written in one job of handoff-canary.yml and read back in the next.
   handoff-canary:

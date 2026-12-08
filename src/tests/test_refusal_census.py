@@ -1487,6 +1487,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#986: ... or by a job the kernel derives itself (`release`, `artifacts`, the website's, `rollout`). Measured
     # over the reachable manifests (2026-12-08): no release-group member bears one of those names.
     ("releasepipeline", "_promotion_jobs", "is the derived job that"): DIAGNOSIS,
+    # si#916 slice 2 (decision 2): a producer that must run in a promotion's job and needs a person - the promotion
+    # would consume what nothing in the run makes.
+    ("releasepipeline", "_placed", "declares `unattended: false` - the promotion would consume"): DIAGNOSIS,
+    # si#916 slice 2 (decision 1): the upload step publishes the directory the `wheel` port consumes, and a binding
+    # with no path names nothing to upload.
+    ("releasepipeline", "_wheel_path", "is uploaded by the kernel's step after it"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two
@@ -1561,6 +1567,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewtap", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
+    # si#916 slice 2: the bodies of release:pypi, release:pin-pr and test:wheel, and release:image's record, each
+    # naming an artifact the manifest does not declare or binding none.
+    ("image", "_record_path", "no artifact '{record}'"): DIAGNOSIS,
+    ("pypi", "_entry", "which artifact?"): DIAGNOSIS,
+    ("pypi", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("pinpr", "_entry", "which artifact?"): DIAGNOSIS,
+    ("pinpr", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("wheeltest", "_entry", "which artifact?"): DIAGNOSIS,
+    ("wheeltest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "not a `test-result`"): DIAGNOSIS,
     ("results", "_test_result", "declares no `path:`"): DIAGNOSIS,

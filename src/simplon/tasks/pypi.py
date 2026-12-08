@@ -10,6 +10,8 @@ environment and an OIDC token the run mints, so the upload is the derived promot
   inputs it needs: a shallow clone, an unclean tree (a `+local` segment) or a tag that is not where the build
   stands all show in ONE place, the file name of what was built, so that is what is read. It cannot catch a
   mistyped version: one number cannot falsify itself.
+- ONLY TESTED BYTES (si#938's one rule): every distribution must be what the bound `test:wheel` record ran, by
+  path and sha256 (`results.untested`); an sdist no test installed is refused, not uploaded untested.
 - THE `published` RECORD, written on a rehearsal too (decision 5), so the hand-off to the jobs that consume it
   (the image push, the Homebrew formula) holds on a dry run. An earlier run's record is removed first, so a
   refused check leaves none behind; a rehearsal's says so (`"rehearsal": true`).
@@ -24,6 +26,7 @@ from typing import Any
 
 from simplon.kernel import log
 from simplon.manifest import artifactsection, context
+from simplon.manifest import results as results_mod
 from simplon.manifest.context import TaskRefused
 from simplon.model import artifactschema
 from simplon.tasks import release as release_rules
@@ -45,11 +48,16 @@ def release(wheel: str = "", published: str = "", tag: str = "", dry_run: bool =
     except TaskRefused as refused:
         log.error(f"nothing is recorded for PyPI: {refused}")
         return 1
+    digests = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+    if results_mod.refused_untested(
+            COORDINATE, [(_reference(path, ctx.root), {f"sha256:{digest}"}) for path, digest in digests.items()],
+            "run test:wheel on these distributions with its result bound to `evidence`, then release"):
+        return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({
         "version": tag, "rehearsal": bool(dry_run),
-        "files": [{"filename": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-                  for path in files]}, indent=2) + "\n", encoding="utf-8")
+        "files": [{"filename": path.name, "sha256": digest} for path, digest in digests.items()]},
+        indent=2) + "\n", encoding="utf-8")
     what = ", ".join(path.name for path in files)
     if dry_run:
         log.ok(f"dry run: {what} carry {tag}; recorded in {out.relative_to(ctx.root)}, and nothing goes to PyPI")
@@ -77,6 +85,11 @@ def _checked(directory: Path, tag: str) -> list[Path]:
             f"clean checkout standing exactly on the tag: a shallow clone (fetch-depth), an unclean working tree "
             f"(a '+local' segment), or a tag that does not point at this commit")
     return files
+
+
+def _reference(path: Path, root: Path) -> str:
+    """The name `test:wheel` records a distribution under: its path in the checkout."""
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
 
 
 def version_of(path: Path) -> str:

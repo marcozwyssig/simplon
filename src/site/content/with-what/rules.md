@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 468 | nothing - the declaration had no working meaning |
+| diagnosis | 477 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **531** | |
+| **all load-time refusals** | **540** | |
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -410,7 +410,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **85** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **88** coordinates and its own tree places
 **19** of them; those 19 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 19 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

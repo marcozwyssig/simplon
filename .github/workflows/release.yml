@@ -481,6 +481,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
+      - run: exec ./simplon.sh test wheel
+      # si#344 C.4: 'wheel-checked' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - run: tar -cf "${{ runner.temp }}/simplon-handoff-wheel-checked.tar" build/test/wheel.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-checked
+          path: ${{ runner.temp }}/simplon-handoff-wheel-checked.tar
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
 
   # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
   # release group that `release all` does not plan. It waits for `artifacts`, so its checkout is one no
@@ -643,6 +662,21 @@ jobs:
           name: dist
           path: ${{ runner.temp }}
       - run: tar -xf "${{ runner.temp }}/simplon-handoff-dist.tar"
+      # si#344 C.4: 'wheel-checked' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
+      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-checked
+          path: ${{ runner.temp }}
+      - run: tar -xf "${{ runner.temp }}/simplon-handoff-wheel-checked.tar"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -676,6 +710,19 @@ jobs:
         run: exec ./simplon.sh release pypi --tag "$RELEASE_VERSION" --dry-run
       - if: ${{ !inputs.dry_run }}
         run: exec ./simplon.sh release pypi --tag "$RELEASE_VERSION"
+      # si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
+      # PyPI's publisher is bound to this file's name and the `pypi` environment, which is why neither moves.
+      # On a real run only; the body before it checked the version and the evidence and wrote the record, which
+      # leaves this job after this step, so a failed upload hands nothing on. `skip-existing` (si#537):
+      # "rerun the failed job, never a second tag" must reach the jobs after this one, and without it a rerun stops
+      # here on the file the first attempt uploaded; different bytes under an existing name are still refused by the
+      # formula's comparison with PyPI's sha256 before the tap.
+      - name: Upload to PyPI by Trusted Publishing
+        if: ${{ !inputs.dry_run }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true
       # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
@@ -694,18 +741,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
-      # si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
-      # PyPI's publisher is bound to this file's name and the `pypi` environment, which is why neither moves.
-      # On a real run only; the body before it checked the version and wrote the record. `skip-existing` (si#537):
-      # "rerun the failed job, never a second tag" must reach the jobs after this one, and without it a rerun stops
-      # here on the file the first attempt uploaded; different bytes under an existing name are still refused by the
-      # formula's comparison with PyPI's sha256 before the tap.
-      - name: Upload to PyPI by Trusted Publishing
-        if: ${{ !inputs.dry_run }}
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          packages-dir: dist
-          skip-existing: true
 
   # si#916: `release push-image` promotes what this run built, in a job of its own: a publishing command of
   # the release group that `release all` does not plan. It waits for `artifacts` and `pypi`, so its checkout
@@ -934,7 +969,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./simplon.sh release push-image --tag "$RELEASE_VERSION"
-      # si#344 C.4: 'kernel-published' is produced in one job of this workflow and consumed in another, and every
+      # si#344 C.4: 'kernel-pushed' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
       #
@@ -944,11 +979,11 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-published.tar" build/release/kernel-image.json
+      - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-pushed.tar" build/release/kernel-image.json
       - uses: actions/upload-artifact@v4
         with:
-          name: kernel-published
-          path: ${{ runner.temp }}/simplon-handoff-kernel-published.tar
+          name: kernel-pushed
+          path: ${{ runner.temp }}/simplon-handoff-kernel-pushed.tar
           if-no-files-found: error
           retention-days: 30
           overwrite: true
@@ -1099,7 +1134,7 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
-      # si#344 C.4: 'kernel-published' is produced in one job of this workflow and consumed in another, and every
+      # si#344 C.4: 'kernel-pushed' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
       #
@@ -1111,9 +1146,9 @@ jobs:
       # upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v4
         with:
-          name: kernel-published
+          name: kernel-pushed
           path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-published.tar"
+      - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-pushed.tar"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -1386,17 +1421,16 @@ jobs:
         run: exec ./simplon.sh release homebrew-tap
 
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It
-  # waits for `release` and for `pypi`, `push-image`, the jobs that write a `published` artefact (si#916),
-  # so the site never documents a version they have not published, and a job that publishes nothing the site
-  # describes cannot skip it by failing. The upload is the LAST step (si#851): no step after it can turn
-  # this job red with the artifact already made, so a rerun of this job never meets an upload of its own. It
-  # reads the checkout and writes nothing outside the run; the Pages rights are the `pages` job's.
+  # waits for `release` and for `pypi`, the jobs that write a `published` artefact (si#916), so the site
+  # never documents a version they have not published, and a job that publishes nothing the site describes
+  # cannot skip it by failing. The upload is the LAST step (si#851): no step after it can turn this job red
+  # with the artifact already made, so a rerun of this job never meets an upload of its own. It reads the
+  # checkout and writes nothing outside the run; the Pages rights are the `pages` job's.
   docs:
     runs-on: ubuntu-latest
     needs:
       - release
       - pypi
-      - push-image
     permissions:
       contents: read
     timeout-minutes: 120
