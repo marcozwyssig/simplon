@@ -71,13 +71,19 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 470 | nothing - the declaration had no working meaning |
+| diagnosis | 471 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **533** | |
+| **all load-time refusals** | **534** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
 would render a preparation step that fails on every run, with every leaf after it skipped.
+
+si#1016 added one diagnosis and no expression rule, by moving a refusal from run time to load: `archive:`
+bound on `build:image` or `release:image` beside an image that declares no `platforms:`. The body refused it
+when it ran (a single-platform build makes no index to archive), after a generation that was green and a CI
+that would have been red on every push. The message names the way out, `platforms: [linux/amd64]` on the
+image's entry.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
