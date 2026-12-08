@@ -1196,6 +1196,38 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// `firn decorate` (si#940, demand from cleon-firn): with the product's own firn only, because the stock firn
+// skips a pair whose selector needs a Java function it lacks, in silence (firn docs/03 section 5.4). firn exits
+// 0 for "nothing to decorate" and for "changed" alike, so the task reads `--format=json` and says which it
+// was, or that firn refused; firn's rc passes through (1 under --check when a file would change).
+build_model_decorate typeOf simplon.pipeline.CatalogueTask {
+  key = "build:model-decorate"
+  body = "simplon.tasks.firngen:decorate"
+  help = "Add and remove decorators with this product's own firn, saying nothing to decorate, changed, or refused."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image the product's own firn (build/firn/firn after build:model-binary) runs in"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root where firn.toml is (a plain relative path)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "write nothing; rc 1 and the files that would change"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+}
+
 // --- release: what a product hands over --------------------------------------------------------------
 // A TASK, not a placed command: it needs an `artifacts:` section naming the registry, the package, the
 // directory and the media type, so a command declared here would die on its first line in a product
