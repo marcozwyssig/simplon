@@ -348,6 +348,44 @@ def test_a_build_and_its_test_in_one_aggregate_step_are_ordered_by_their_place_i
     assert out["artifacts"] == handoff.Handoff(uploads={1: ("app-oci", "app-checked")})
 
 
+#: si#1004, Marco's decision B: the evidence comes from a registry (`registry:`), so the source job runs no test and
+#: produces none of the evidence the push reads. No test in the run saw a build, so there is no order to check: the
+#: archive crosses, and `release:image` holds its digests against the evidence at run time (`_untested_in_archive`).
+FROM_REGISTRY = "app-checked: { kind: test-result, registry: ghcr.io/o, path: build/test/app.json }"
+
+
+@pytest.mark.parametrize("archived", ["build bare", "build image"])
+def test_an_archive_crosses_unordered_when_the_source_job_produces_none_of_the_evidence(archived):
+    # arrange: bare, image - the archive on either build (the review's two measured orders: archive on `build bare`
+    # was refused as "not tested", archive on `build image` planned)
+    text = TWO_BUILDS.replace("app-checked: { kind: test-result, path: build/test/app.json }", FROM_REGISTRY, 1)
+    if archived == "build bare":
+        text = text.replace('bare: { task: "build:image", produces: { image: app } }',
+                            'bare: { task: "build:image", produces: { image: app, archive: app-oci } }', 1) \
+            .replace('image: { task: "build:image", produces: { image: app, archive: app-oci } }',
+                     'image: { task: "build:image", produces: { image: app } }', 1)
+    at = ["build bare", "build image"].index(archived)
+
+    # act
+    out = _two_builds(text, "build bare", "build image")
+
+    # assert: the archive crosses after the build that wrote it; the evidence is not handed over by this run
+    assert out["artifacts"] == handoff.Handoff(uploads={at: ("app-oci",)})
+    assert out["image"] == handoff.Handoff(needs=("artifacts",), downloads={0: ("app-oci",)})
+
+
+def test_an_image_with_no_archive_and_registry_evidence_is_still_refused():
+    # arrange: the evidence comes from a registry, and no build writes an archive: there is still no file to hand over
+    text = TEXT.replace("app-checked: { kind: test-result, path: build/test/app.json }", FROM_REGISTRY, 1)
+    loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    leaf = lambda path: (path, loaded.spec_for(*path.rsplit(" ", 1)))
+    runs = [handoff.Run("artifacts", ((leaf("build image"),),)), handoff.Run("image", ((leaf("release push-image"),),))]
+
+    # act / assert
+    with pytest.raises(ValueError, match="declares no `path:`, so there is no file to hand over"):
+        handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(text)))
+
+
 #: A product task that takes the image and its archive on ports the catalogue does not declare
 #: `verifies_against_evidence`: nothing says its body holds the archive against anything.
 UNVERIFIED = ARCHIVED.replace("tasks:\n", """tasks:
