@@ -997,6 +997,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "_check_results", "so only a command under `ci: test:` produces one"): EXPRESSION,
     ("ports", "_check_release", "and no test produces a result about it"): EXPRESSION,
     ("ports", "_check_release", "so no release goes past a test that ran"): EXPRESSION,
+    # si#938 (Marco, 2026-12-07): rule 6 extended to a release command that binds nothing at all, when its
+    # task's evidence port declares `compares_evidence` (release:image, github-attach, homebrew-tap, open-vsx:
+    # the bodies that call `results.untested`). Those bodies refuse at run time with nothing bound, so a manifest
+    # that says it would have loaded and failed only on release day: an expression rule. Measured over the ten
+    # reachable manifests on 2026-12-07: the seven that load bind evidence on every such command, the three
+    # that refuse do so for other reasons and name none of these tasks. It refuses none.
+    ("ports", "_check_release", "and binds no test result to its"): EXPRESSION,
     # si#344 C.3 rule 8: a release is one aggregate naming one bundle, and its tag follows every publish.
     ("load", "_command", "only an aggregate under `ci: release:` does"): EXPRESSION,
     ("load", "_command", "a release aggregate names exactly"): EXPRESSION,
@@ -1534,6 +1541,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("ports", "_check_results", "so only a command under `ci: test:` produces one"): REACH_MERGED,
     ("ports", "_check_release", "and no test produces a result about it"): REACH_MERGED,
     ("ports", "_check_release", "so no release goes past a test that ran"): REACH_MERGED,
+    ("ports", "_check_release", "and binds no test result to its"): REACH_MERGED,
     ("load", "_command", "only an aggregate under `ci: release:` does"): REACH_MERGED,
     ("load", "_command", "a release aggregate names exactly"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
