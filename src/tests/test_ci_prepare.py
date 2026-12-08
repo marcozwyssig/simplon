@@ -202,3 +202,81 @@ def test_the_model_says_nothing_without_the_key():
     text = _text()
     out = manifestmodel.export(_load(text), yaml.safe_load(text), "demo", manifestmodel.KERNEL_SECTIONS)
     assert "prepare =" not in out
+
+
+# --- F5 (Marco, 2026-12-08): every derived job that runs leaves, release.yml's too ---------------------------
+
+
+def _release_jobs(text: str, product: str) -> dict:
+    """release.yml for `text` as the renderer writes it, parsed, its jobs by key."""
+    from simplon.manifest import artifactsection
+    from simplon.tasks import releasepipeline
+    loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
+    data = yaml.safe_load(text)
+    entry = next((w for w in workflowgen.parse(data) if w.key == workflowgen.RELEASE_KEY), None)
+    release = releasepipeline.to_workflow(releasepipeline.derive(loaded, data, entry), loaded, data, entry,
+                                          product=product)
+    return yaml.safe_load(workflowgen.render(release, manifest=loaded, product=product, source=f"{product}.yaml",
+                                             artifacts=artifactsection.declared(data),
+                                             reports=workflowgen.report_dir(data) if "suites" in data else None)
+                          )["jobs"]
+
+
+def _naming(text: str, prepare: str) -> str:
+    """`text` with `prepare:` under its top-level `ci:`."""
+    assert "\nci:\n" in text
+    return text.replace("\nci:\n", f"\nci:\n  {prepare}\n", 1)
+
+
+def _launcher_runs(job: dict, product: str) -> list[str]:
+    prefix = f"exec ./{product}.sh "
+    return [step["run"].removeprefix(prefix) for step in job["steps"]
+            if isinstance(step.get("run"), str) and step["run"].startswith(prefix)]
+
+
+def _simplon_text() -> str:
+    from conftest import ROOT
+    return (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+
+
+def _promotion_text() -> str:
+    import test_release_promotion
+    return test_release_promotion._product()
+
+
+@pytest.mark.parametrize("text, product, jobs", [
+    (_simplon_text, "simplon", ("release", "artifacts", "docs")),
+    (_promotion_text, "app", ("release", "open-vsx")),
+], ids=["release-artifacts-docs", "promotion"])
+def test_every_release_job_that_runs_leaves_runs_the_named_commands_first(text, product, jobs):
+    """F5: `ci: prepare:` holds release.yml's `release`, `artifacts`, promotion and `docs` jobs as it holds ci.yml's:
+    the named commands run, in order, before the first command of the job. `pages` runs no command and gets none."""
+    rendered = _release_jobs(_naming(text(), "prepare: [support install]"), product)
+    for key in jobs:
+        runs = _launcher_runs(rendered[key], product)
+        assert runs[:1] == ["support install"] and runs.count("support install") == 1, (key, runs)
+    for key in ("pages", "rollout"):
+        assert key not in rendered or _launcher_runs(rendered[key], product) == []
+
+
+def test_two_named_commands_run_in_order_in_the_release_job():
+    rendered = _release_jobs(_naming(_promotion_text(), "prepare: [support github workflows, support install]"),
+                             "app")
+    assert _launcher_runs(rendered["release"], "app")[:2] == ["support github workflows", "support install"]
+
+
+def test_the_preparation_runs_after_the_launcher_is_provisioned_and_before_the_cut():
+    """A failed preparation stops the release before the tag exists: it carries no `if:`, and the cut comes after."""
+    steps = _release_jobs(_naming(_promotion_text(), "prepare: [support install]"), "app")["release"]["steps"]
+    names = [step.get("name") or step.get("run") for step in steps]
+    at = names.index("exec ./app.sh support install")
+    assert names.index("Provision the launcher before any step holds a token") < at
+    assert at < names.index("Cut the tag in this checkout")
+    assert "if" not in steps[at] and "continue-on-error" not in steps[at]
+
+
+@pytest.mark.parametrize("text, product", [(_simplon_text, "simplon"), (_promotion_text, "app")],
+                         ids=["release-artifacts-docs", "promotion"])
+def test_without_the_key_no_release_job_prepares(text, product):
+    rendered = _release_jobs(text(), product)
+    assert all("support install" not in _launcher_runs(job, product) for job in rendered.values())

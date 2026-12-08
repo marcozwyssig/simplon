@@ -87,6 +87,11 @@ WORKFLOW_PARAM = "workflow"
 #: same reason: a short step that must end.
 ROLLOUT_TIMEOUT_MINUTES = 5
 
+#: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
+#: a command, and the step's one parameter, the command words.
+PREPARE = "prepare"
+PREPARE_PARAM = "command"
+
 #: The dry-run tail's one parameter: the path of the notes the release would have published, if a leaf writes any.
 NOTES_PARAM = "notes"
 
@@ -117,6 +122,10 @@ PROVISION_NOTE = """si#718: the launcher's first run in a fresh checkout builds 
 kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
 nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
 manifest and prints the command list; a launcher that cannot provision is red here, before the cut."""
+
+#: Said above a job's first preparation step (F5).
+PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so this job runs them, in that order,
+before any command of its own. A failed one fails the job: nothing after it runs."""
 
 PASS_SECRETS_CHECK_NAME = "Check the secrets every `env: pass:` step needs"
 
@@ -414,7 +423,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
-    steps.insert(0, workflowschema.Step(kernel_step=PROVISION))
+    steps[0:0] = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
     if passes_secrets:
@@ -447,6 +456,14 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                                         *_website(manifest, data, entry, job),
                                         *_rollout_dispatch(entry, job, rollouts)),
                                    permission=_permissions(workflow_scopes))
+
+
+def _prepare(manifest: Manifest) -> list[workflowschema.Step]:
+    """F5 (si#992, Marco, 2026-12-08): the preparation steps of a derived release job that runs a command, one per
+    command `ci: prepare:` names, in that order; none without the key. Kernel steps, not command steps, so nothing
+    that reads a job's commands (its secrets, a promotion's note) takes one for the job's own."""
+    return [workflowschema.Step(kernel_step=PREPARE, params=(
+        workflowschema.StepParam(param_name=PREPARE_PARAM, param_value=words),)) for words in manifest.prepare]
 
 
 def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschema.Job,
@@ -653,6 +670,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseComm
     steps = [workflowschema.Step(kernel_step=PROVISION)]
     if spec.ci.emulates:
         steps.append(workflowschema.Step(kernel_step=EMULATION))
+    steps += _prepare(manifest)
     if any(_passes_secrets(step) for step in leaves):
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
@@ -818,7 +836,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         real = _leaf_step(leaf.spec, leaf.words, where)
         _refuse_unbound_on_tag(leaf, real, where)
         takes = {p.name for p in signatures.bindable(task.body_of(leaf.spec, where=f"{where}, '{leaf.words}'"))}
-        steps = [workflowschema.Step(kernel_step=PROVISION),
+        steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
         if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in leaf.spec.with_:
@@ -918,7 +936,8 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
         # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
         timeout_minutes=release.timeout_minutes,
         permission=_permissions({"contents": "read"}), env=(_VERSION_ENV,),
-        step=(workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
+        step=(*_prepare(manifest),
+              workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
               workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
               workflowschema.Step(command=manifest.commands[group][name], command_words=pages.by),
               workflowschema.Step(kernel_step=PAGES_UPLOAD,
@@ -1036,7 +1055,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 if env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name):
                     needed.setdefault(env.env_name, []).append(step.command_words)
     steps: list[workflowgen.Step] = []
-    for step in job.step:
+    for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
                 step.command_words for other in checked for step in other.step if step.command is not None)))
@@ -1083,6 +1102,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "run": tail}))
         elif step.kernel_step == REPORT:
             steps.extend(archive)
+        elif step.kernel_step == PREPARE:
+            first = not any(other.kernel_step == PREPARE for other in job.step[:at])
+            steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
+                                                       if p.param_name == PREPARE_PARAM),
+                                          note=PREPARE_NOTE if first else ""))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         else:
