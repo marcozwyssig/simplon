@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import os
 import shlex
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,12 +104,19 @@ class EgressSpec:
 
 
 def spec() -> EgressSpec:
+    """The product's spec, read off the current manifest: `_spec` on the fetched document. Kept with no
+    argument because products call it (netctl's lab tests); the reading is `_spec`, handed the DOCUMENT so
+    the refusal census walks it (si#928)."""
+    return _spec(context.current().manifest_data())
+
+
+def _spec(document: Mapping[str, object]) -> EgressSpec:
     """Read the product's ``lab_egress:`` section RAW through ``simplon.manifest.context``, the same seam the
     build data and `labinstance` use. Fails loudly naming the manifest and the missing key: a silently
     defaulted env-var name would mean the operator's documented escape hatch does nothing, and a
     silently defaulted tag would make one product's teardown delete another's rules."""
     ctx = context.current()
-    data, blame, _ = context.section(ctx.manifest_data(), MANIFEST_SECTION)
+    data, blame, _ = context.section(document, MANIFEST_SECTION)
     if blame:
         raise ValueError(f"simplon: manifest {ctx.manifest_path} is missing the '{MANIFEST_SECTION}' section")
     values = {}

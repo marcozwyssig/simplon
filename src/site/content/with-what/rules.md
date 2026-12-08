@@ -71,9 +71,21 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 376 | nothing - the declaration had no working meaning |
-| expression rule | 58 | something it could otherwise have said |
-| **all load-time refusals** | **434** | |
+| diagnosis | 465 | nothing - the declaration had no working meaning |
+| expression rule | 63 | something it could otherwise have said |
+| **all load-time refusals** | **528** | |
+
+si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
+itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
+invisible to the census; each now hands the document to a named reader, and the walk reaches it. No message
+changed and no rule was written: the count grew by refusals that were always there. Most are diagnoses (an
+entry that is not declared, a key a task needs, a version that is no version). The expression rules among
+them, each weighed in the census: a NuGet or Maven `registry:` that is not GitHub Packages (a foreign feed would
+have taken the package, and a GitHub token with it), a NuGet `path:` outside the output root (a pack empties
+its path first), `deploy:dev-servers` with a non-local environment selected (the servers would have started
+anyway, mislabelled), and a `releases: page:` outside the product root. None of the reachable manifests
+violates any of them. A refusal decided on a `with:` or `params:` value handed into a task body is outside
+the count by rule; the census computes that set and prints it rather than leaving it uncounted quietly.
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -172,6 +184,14 @@ value to keep out of the output. **Rejected: a name pattern** (`*_TOKEN`, `*_SEC
 secret. Over the eight reachable manifests it missed three of the seven measured secrets (`VSCE_PAT` and
 two `*_CLIENT_SECRET`) and hit a flag (`COCKPIT_REQUIRE_SECRET: "0"`), and a product could only change
 the answer by renaming a variable. It reopens if every real secret comes to follow the readers' suffixes.
+
+si#877 narrowed a refusal and added none: `required:`/`optional:` with no `stack:` is refused only on a
+backend the kernel ships (`portainer`, `devcontainer`), which hands such values to a stack and nothing
+else. It was counted as a diagnosis, and for a backend the product registers it was an expression rule: a
+product backend is itself the deployment the values are given to, and agile-cockpit had to keep
+`SECRET_KEY` in its own code, without the redaction, to get past it. Over the ten reachable manifests only
+biz-cockpit declares such values, on two `portainer` environments that both have a `stack:`, and no
+product registers a backend under a name the kernel ships.
 
 si#820 added two diagnoses and no expression rule, on the carrier name and on the prefixes si#815 left
 open. The name reached `inventory.ini`, a `bash -c` line in the Pulumi container and a path unquoted:
@@ -366,7 +386,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 50 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 55 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -390,9 +410,9 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **80** coordinates and its own tree places
-**18** of them; those 18 are the platform's half - in the merged tree because the catalogue put them there,
-not because this product asked - and all 18 reach every rule the table calls *held to it too*. Exactly two
+rule is asked what it was actually handed. The catalogue holds **85** coordinates and its own tree places
+**19** of them; those 19 are the platform's half - in the merged tree because the catalogue put them there,
+not because this product asked - and all 19 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
 the catalogue until si#85, for the rewrite it no longer prints) and the one that enforces which groups
 exist, and every rule in both is a seam statement. A rule labelled *held to it too* that was handed only the product's

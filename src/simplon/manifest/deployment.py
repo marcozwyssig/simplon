@@ -11,6 +11,11 @@ THREE VALUES, THREE MEANINGS:
     latest    the newest published version   a lookup, verified by existing
     local     the current code base          a BUILD, and no registry is touched at all
 
+`latest` IS THE REGISTRY'S OWN `latest` TAG when the package has one, otherwise the highest release
+version among its tags (`1.4.0` or `v1.4.0`, by number, not by list order), otherwise refused with both
+absences named (si#878, Marco 2026-12-07). `tasks.deploy` decides it, because the release-version rule
+lives above this layer.
+
 That separation is the design and not a convenience. ONE value that silently meant two of them - `latest`
 falling back to a build when nothing is published - would be exactly the defect this repository keeps
 finding, an outcome that cannot tell "nothing to do" from "failed". CLAUDE.md's own resolution for that
@@ -143,10 +148,10 @@ def declared() -> Source:
     going on.
 
     THE DOCUMENT IS HANDED ON RATHER THAN READ AND RULED ON HERE, which is what keeps this module inside
-    the refusal census rather than in its `READS_INLINE` exemption list. `tracker` and
-    `tasks.releasenotes` are named there because they answer with a `log.error` and a None, so the walk
-    would collect nothing from them even if it could follow them. These refusals RAISE, so they are
-    collectable - and a refusal that can be counted and is not is exactly the quiet growth si#53 derived
+    the refusal census rather than in its `READS_INLINE` exemption list. (`tracker` and
+    `tasks.releasenotes`, which answer with a `log.error` and a None, are walked too since si#928: the
+    census collects that shape as well.) Either way, a refusal that can be counted and is not is exactly
+    the quiet growth si#53 derived
     the population to prevent.
     """
     ctx = context.current()
@@ -209,7 +214,7 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
     anything having been published, so a registry that is unreachable, unauthenticated or empty must not
     be able to fail it.
 
-    THE REGISTRY IS HANDED IN (si#393). `newest` names the newest published tag, and `serves` says whether
+    THE REGISTRY IS HANDED IN (si#393). `newest` names the tag `latest` resolves to, and `serves` says whether
     the registry really serves a tag. Asking either one is I/O through an adapter (`githubpackages`, oras),
     and this module is the manifest layer, which imports nothing above itself. The task that deploys,
     `tasks.deploy`, passes the two in.

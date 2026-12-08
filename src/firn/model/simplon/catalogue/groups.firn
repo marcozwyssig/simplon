@@ -152,6 +152,12 @@ support typeOf simplon.pipeline.CatalogueGroup {
   command completion typeOf simplon.pipeline.CatalogueCommand {
     task = simplon.catalogue.support_completion
   }
+  // `support launchers` (si#690): placed by the same bar as `completion` above. Every product `simplon init`
+  // scaffolded has the two launchers it re-renders and checks, and the only other route to that check was
+  // a guard test each product wrote for itself (netctl's `test_launcher_is_the_kernels_plus_two.py`).
+  command launchers typeOf simplon.pipeline.CatalogueCommand {
+    task = simplon.catalogue.support_launchers
+  }
   // `support claude` (si#867, Marco 2026-11-22): the Claude Code helpers as one agnostic subgroup, like
   // `support git`. The words `claude-md` / `claude-plugins` that stood at the support level until then
   // are gone and fail as unknown commands; there is no alias.

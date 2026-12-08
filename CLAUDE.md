@@ -254,6 +254,14 @@ without a pin", which stood at the head of the census and on
 with nothing running. Prose about a population ages exactly the way a number
 does, and nothing was checking it.
 
+**A task body's front is in the count; its `with:` values are not, by rule**
+(si#928). A refusal decided on a manifest section a task reads is counted: the
+body hands the document to a named reader (the `artifactsection` shape), never
+`ctx.manifest_data().get(...)` inline, and the census asks that per function. A
+refusal decided on a `with:`/`params:` value handed into the body is outside the
+population by rule - and the census computes that excluded set and prints it
+with its size, so leaving it out is a stated choice and not a blind spot.
+
 ## Examples of the three kinds, in this repository
 
 - **Diagnosis:** a coordinate the catalogue does not carry.

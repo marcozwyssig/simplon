@@ -147,7 +147,7 @@ def test_a_file_entry_carries_its_platform(product):
 
     # act
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
-    entry, root = imagefile.file_entry("firn-arm64", "build:image-file")
+    entry, root = imagefile.file_entry(context.current().manifest_data(), "firn-arm64", "build:image-file")
 
     # assert
     assert loaded is not None
