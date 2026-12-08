@@ -1066,3 +1066,23 @@ def test_a_checkout_over_a_stale_cache_is_green_and_a_hand_edit_is_still_red_aga
     # assert
     assert checked_out == 0, first
     assert hand_edited == 4 and "firn W304" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("escape", ["../outside", "ABS"])
+def test_a_cwd_outside_the_root_deletes_nothing_outside_it(tmp_path, monkeypatch, escape):
+    # arrange: a directory named like firn's cache OUTSIDE the product root, and a `cwd:` that names it
+    root = tmp_path / "product"
+    root.mkdir()
+    (root / "sample.yaml").write_text("product: sample\n")
+    outside = tmp_path / "outside" / firngen.FIRN_CACHE
+    outside.mkdir(parents=True)
+    monkeypatch.setattr(context_mod, "_current", ProductContext("sample", root, root / "sample.yaml"))
+    monkeypatch.setattr(firngen.docker, "run_container", lambda *a, **kw: pytest.fail("firn must not start"))
+    cwd = str(tmp_path / "outside") if escape == "ABS" else escape
+
+    # act
+    with pytest.raises(SystemExit):
+        firngen.generate(_Ctx(), image="firn:v0.21.0", cwd=cwd)
+
+    # assert: the gate that refuses the cwd ran before anything was deleted
+    assert outside.is_dir()

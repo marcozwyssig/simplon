@@ -135,7 +135,9 @@ def generate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
     """Run `firn gen --format=json` in the pinned `image`, started in `cwd`, and rule on what it reports.
     With `binary`, the product's own firn (built by `build:model-binary`) runs instead of the image's."""
     where = ctx.command_path or "build:model"
-    cache = context.current().root / (cwd or "") / FIRN_CACHE
+    # `cwd:` through the gate the container line uses, BEFORE anything is deleted: an absolute path or a `..`
+    # would otherwise name a `.firn-cache` outside the product root, deleted before `invocation` refused it.
+    cache = context.current().root / toolchain._cwd(cwd, where) / FIRN_CACHE
     try:
         if cache.exists():
             shutil.rmtree(cache)                    # si#918's bridge; see FIRN_CACHE for when it goes
