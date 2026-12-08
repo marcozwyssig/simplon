@@ -1150,7 +1150,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         elif step.kernel_step == PROVISION:
             steps.append(workflowgen.Step(verbatim={"name": "Provision the launcher before any step holds a token",
                                                     "run": f"{workflowgen.launcher(product)} help"},
-                                          note=PROVISION_NOTE if job.key == workflowgen.RELEASE_JOB
+                                          # pages.yml (si#995, no release aggregate) cuts no tag
+                                          note=PROVISION_NOTE if spec is not None
                                           else PROVISION_NOTE.replace("before the cut", "before the build")))
         elif step.kernel_step == RELEASE_CUT:
             # The release job cuts on every run; the docs job only on a rehearsal (si#862), with the note.
