@@ -17,7 +17,7 @@
       },
       "image": {
         "depends_on": [],
-        "help": "Build the product's container image from its declared Dockerfile, with VERSION/REVISION, for every declared platform.",
+        "help": "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform.",
         "impl": "simplon.tasks.build_image:BuildImage"
       },
       "reference": {

@@ -277,6 +277,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_nodetool typeOf simplon.architecture.Module {
     path = "adapters.nodetool"
   }
+  module m_adapters_systempackages typeOf simplon.architecture.Module {
+    path = "adapters.systempackages"
+  }
   module m_adapters_uvtool typeOf simplon.architecture.Module {
     path = "adapters.uvtool"
   }
@@ -434,6 +437,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_releasenotes typeOf simplon.architecture.Module {
     path = "tasks.releasenotes"
+  }
+  module m_tasks_kernelpins typeOf simplon.architecture.Module {
+    path = "tasks.kernelpins"
   }
   module m_tasks_sources typeOf simplon.architecture.Module {
     path = "tasks.sources"

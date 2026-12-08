@@ -319,6 +319,19 @@ test_release_notes typeOf simplon.pipeline.CatalogueTask {
   help = "Check the product's releases page against the tags and merges its repository carries."
   unattended = true
 }
+// THE KERNEL PIN GATE (si#682). A product reaches the kernel by two pins - the orchestrator's
+// requirements.txt `simplon==X.Y.Z` (venv route) and image.pin's `:vX.Y.Z` (container route) - and the
+// launcher's stale check (si#366) compares them only on the container route with docker up. A text
+// comparison, no docker, no network; it replaces firn's Gradle `kernelPinsAgree`.
+//
+// DECLARED, NOT PLACED: of the reachable products only firn carries both pins, and a product with one
+// has nothing to compare - placed there the task is red by design, so a product opts in.
+test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
+  key = "test:kernel-pins"
+  body = "simplon.tasks.kernelpins:check"
+  help = "Fail unless the orchestrator's simplon== pin and image.pin's tag name the same simplon version."
+  unattended = true
+}
 test_report typeOf simplon.pipeline.CatalogueTask {
   key = "test:report"
   body = "simplon.tasks.testrun:report_cmd"
@@ -379,6 +392,10 @@ test_manifest_model typeOf simplon.pipeline.CatalogueTask {
     key = "network"
     help = "the docker network firn runs on (default 'none')"
   }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
 }
 test_walk typeOf simplon.pipeline.CatalogueTask {
   key = "test:walk"
@@ -430,6 +447,10 @@ test_model typeOf simplon.pipeline.CatalogueTask {
     key = "binary"
     help = "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)"
   }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
 }
 
 test_model_format typeOf simplon.pipeline.CatalogueTask {
@@ -449,6 +470,10 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
   params p_network typeOf simplon.pipeline.TaskParam {
     key = "network"
     help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
 }
 
@@ -730,7 +755,7 @@ test_image typeOf simplon.pipeline.CatalogueTask {
 build_image typeOf simplon.pipeline.CatalogueTask {
   key = "build:image"
   body = "simplon.tasks.image:build"
-  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION, for every declared platform."
+  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1118,6 +1143,10 @@ build_model typeOf simplon.pipeline.CatalogueTask {
     key = "binary"
     help = "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)"
   }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
 }
 
 // THE PRODUCT'S OWN FIRN (si#568): firn with the project's Java functions, built by the product's own Gradle
@@ -1147,6 +1176,10 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
     key = "bootstrap"
     required = true
     help = "true for a product's FIRST binary (firn v0.6.0 on): passes -Pfirn.bootstrap=true, so the build goes on past firn's rc 7; false for every other build"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed"
   }
 }
 
@@ -1191,7 +1224,7 @@ deploy_up typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
-    help = "the version to deploy: a published tag, `latest`, or `local`"
+    help = "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`"
   }
   input source typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.artifact

@@ -68,11 +68,24 @@ def publish(name: str = "", tag: str = "") -> int:
         raise ValueError(f"nothing to publish: {path} does not exist under the product root. "
                          f"the artifact is built by the product, not by this task")
     reference = githubpackages.reference(registry, repository, resolved)
-    # si#443: the login lives as long as this push, not in the runner's own docker config.
-    with githubpackages.scoped_credentials():
-        githubpackages.login(registry)
-        # `archive:` is optional: without it the archive is named after the directory, which is right
-        # when that name says what it holds and misleading when it says where it was built.
-        githubpackages.push_directory(reference, directory, media_type, archive_name=spec.archive or "")
+    if githubpackages.is_github_packages(registry):
+        # si#443: the login lives as long as this push, not in the runner's own docker config.
+        with githubpackages.scoped_credentials():
+            githubpackages.login(registry)
+            _push(reference, directory, media_type, spec)
+    else:
+        # si#983: a GITHUB token goes to GITHUB and nowhere else. `registry:` is a manifest key, so any
+        # other host would otherwise be handed the run's token; `release:conan` and `release:image` already
+        # refuse that. No scope either: it would hide the login the operator stored for that host.
+        host = githubpackages.registry_host(registry)
+        log.info(f"{host} is not GitHub Packages, so no GitHub token is minted for it - the push uses "
+                 f"the credential `oras login {host}` has already stored")
+        _push(reference, directory, media_type, spec)
     log.ok(f"published {reference}")
     return 0
+
+
+def _push(reference: str, directory: Path, media_type: str, spec: artifactschema.DirectoryEntry) -> None:
+    # `archive:` is optional: without it the archive is named after the directory, which is right when
+    # that name says what it holds and misleading when it says where it was built.
+    githubpackages.push_directory(reference, directory, media_type, archive_name=spec.archive or "")

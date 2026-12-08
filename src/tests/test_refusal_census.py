@@ -554,6 +554,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_names", "is not one"): DIAGNOSIS,
     ("environments", "_names", "may not name"): EXPRESSION,
     ("environments", "parse_data", "stand(s) in both"): DIAGNOSIS,
+    # si#877: filed as a diagnosis and, for every backend, it was not one. agile-cockpit's own `backend:
+    # local` needs `SECRET_KEY`; refused, it kept the name in its code and lost the redaction. A product
+    # backend IS a deployment the values are given to, so the refusal now holds only on the backends the
+    # kernel ships (`environments.KERNEL_BACKENDS`), which hand them to a stack and nothing else - there the
+    # declaration is inert, and that is a diagnosis. Measured 2026-12-07 over all ten reachable manifests:
+    # only biz-cockpit declares `required:`/`optional:`, on two portainer environments, both with `stack:`;
+    # none registers a backend under a kernel-shipped name, so no product backend is still refused.
     ("environments", "parse_data", "no deployment for those values to be given to"): DIAGNOSIS,
     # si#833: a name under `secret:` that is in neither list is never read by the deployment, so there is no
     # value to keep out of the output - the declaration is inert, the typo it most likely is goes unseen.
@@ -1244,6 +1251,31 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("nodetool", "declared_version", "there is no `node: {{ version:"): DIAGNOSIS,
     ("nodetool", "declared_version", "is not a release of the form"): DIAGNOSIS,
     ("nodetool", "declared_version", "`node:` is set but `node` is not in `toolchains:`"): DIAGNOSIS,
+
+    # --- adapters/systempackages.py: the system_packages: section (si#935) ------------------------------
+    # A scalar section or list would iterate as letters; an unknown key (`atp:`) installs nothing without a
+    # word; a scalar manager value is no list of names. None could have produced what its author meant.
+    ("systempackages", "declared", "must be a mapping of package manager to package list"): DIAGNOSIS,
+    ("systempackages", "declared", "declares unknown key(s)"): DIAGNOSIS,
+    ("systempackages", "declared", "must be a list of package names"): DIAGNOSIS,
+    # A name twice has no second meaning; two pins of one name would contradict each other.
+    ("systempackages", "declared", "names '{package.name}' twice"): DIAGNOSIS,
+    # An entry the package manager would not read as one package: empty, `name=`, split by whitespace into
+    # two arguments, or read as an option.
+    ("systempackages", "_package", "is not a package name or name=version"): DIAGNOSIS,
+    ("systempackages", "_package", "contains whitespace, which would split it"): DIAGNOSIS,
+    ("systempackages", "_package", "starts with '-', which the package manager reads as an option"): DIAGNOSIS,
+    # Homebrew has no name=version form, and a tap prefix names a tap, not a formula.
+    ("systempackages", "_package", "pins a version, and Homebrew has no name=version form"): DIAGNOSIS,
+    ("systempackages", "_package", "is not a Homebrew formula name"): DIAGNOSIS,
+    # What `sudo apt-get install -y` reads as something other than this package (measured, si#935): an
+    # architecture, release, glob or path; a trailing '-' REMOVES the package; a '.deb' installs a file from
+    # disk; a pin that is no version. apk names are measured in alpine:3.20 and read by their own rule.
+    ("systempackages", "_package", "is not a plain package name"): DIAGNOSIS,
+    ("systempackages", "_package", "is not an apk package name"): DIAGNOSIS,
+    ("systempackages", "_package", "ends in '-', which apt reads as 'remove this package'"): DIAGNOSIS,
+    ("systempackages", "_package", "ends in '.deb', which apt installs as a file from disk"): DIAGNOSIS,
+    ("systempackages", "_package", "which is not a package version"): DIAGNOSIS,
 
     # --- tasks/docs.py: the docToolchain image tag ----------------------------------------------------
     ("docs", "_version", "pin the docToolchain image tag"): DIAGNOSIS,

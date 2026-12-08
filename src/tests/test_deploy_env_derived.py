@@ -122,12 +122,13 @@ def test_any_other_task_derives_nothing(task):
     assert deploy.variables_read(_document(), task) == ()
 
 
-def test_an_environment_another_backend_drives_derives_nothing():
-    # arrange: the kernel does not know what a backend it does not ship reads
+def test_an_environment_another_backend_drives_derives_only_its_declared_values():
+    # arrange: the kernel does not know what else a backend it does not ship reads - the carrier's and the
+    # clone credential's names are Portainer's readers', not the declaration's (si#877)
     document = _document(environments=_PROD.replace("backend: portainer", "backend: theirs"))
 
     # act / assert
-    assert deploy.variables_read(document, "deploy:up") == ()
+    assert deploy.variables_read(document, "deploy:up") == ("HTTP_BIND", "APP_TITLE")
 
 
 def test_a_manifest_without_environments_derives_nothing():

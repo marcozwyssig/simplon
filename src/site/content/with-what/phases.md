@@ -145,7 +145,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 14 |
-| `test` | phase, agnostic | 16 |
+| `test` | phase, agnostic | 17 |
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-one coordinates: sixty-eight carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-two coordinates: sixty-nine carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -234,7 +234,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify them.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 16 tasks.**
+**In the catalogue today: 17 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -249,6 +249,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:model-format`
 - `test:report`
 - `test:release-notes`
+- `test:kernel-pins`
 - `test:typecheck-python`
 - `test:unit`
 - `test:walk`
@@ -265,6 +266,11 @@ It is in `test` because its verdict is red or green and nothing else, and it is 
 because release notes are written *before* the tag: a guard that only spoke when `release tag` was
 typed would speak after every cheap chance to fix it had passed. What is the product's own reaches it
 through a `releases:` section, in [The manifest](../../how/manifest/#releases---where-the-notes-live-and-from-when-they-are-complete).
+
+`test:kernel-pins` reads the repository the same way: it compares the `simplon==` version the
+orchestrator's `requirements.txt` pins with the `:vX.Y.Z` tag `image.pin` names, the two routes a
+launcher reaches the kernel by, and is red naming both when they disagree. A product places it only
+when it carries both pins; placed with one, it has nothing to compare and says so in red.
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so
@@ -466,7 +472,8 @@ deploy:
 
 - **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
   `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
-  `prepare`, a command run before any server starts. A malformed entry is refused naming the server and
+  `prepare`, a command run before any server starts, and `ready: { http: <url> }`, a URL that must answer
+  200 once the server started (si#934). A malformed entry is refused naming the server and
   the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
   the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
   with `toolchain:run` and changes nothing there.
@@ -478,9 +485,17 @@ deploy:
   there after the manifest's `env`, so a `PATH` the manifest sets cannot drop it). A program the system
   cannot start (a missing `#!` interpreter, a file that is neither a binary nor a script) is refused
   naming the server and the program.
+- **Ready, not only alive** (si#934): a live process group is not a serving server - uvicorn's `--reload`
+  parent outlives a worker that died at import. Once the servers started, each `ready:` URL is knocked on
+  until it answers 200, within one kernel budget from the start (`READY_WITHIN_S` in
+  `simplon/tasks/devservers.py`, sized above biz-cockpit's first start, which syncs its venv: about 38 s
+  measured in PR #929). A server that is not ready by then ends the group with rc 1, naming it
+  and what the last knock got. A server without `ready:` is said once to have no readiness check. The
+  check runs once: a reload that breaks the worker later is not seen.
 - **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
   on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
-  the tool; the kernel does not switch it off.
+  the tool; the kernel does not switch it off. The same project's gates in an image do not touch that
+  `.venv`: `toolchain:run` points their uv under the build cache (si#933, see `toolchain:run` below).
 - **One group:** the first server to end, or a signal to the run, ends the others (SIGTERM to the whole
   process group, then SIGKILL), so a reloader's child does not keep the port. The rc is the ending
   server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
@@ -726,6 +741,17 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   - **failed:** the plugin is named.
 - **Exit codes:** the launcher never fails a command over a plugin; `support install` is rc 1 on a
   failure.
+- **`system packages`** (si#935): the run-time system packages the manifest's `system_packages:` declares,
+  right after brew and before oras, so a Mac's brew route has its Homebrew. Not a toolchain: the section alone
+  turns it on, and an absent one says nothing. The route is the platform's: brew on macOS (never as root),
+  apt on a Linux with `apt-get` and `dpkg-query`; Linuxbrew is never used. An Alpine host is told the
+  `apk add` line to run, any other host that there is no way to install them here. A probe (`dpkg-query`,
+  `brew list --versions`) decides what is missing, so a host that already has every package says present
+  and runs nothing through sudo. A missing apt package is installed with `apt-get update` and
+  `apt-get install -y`, through sudo unless already root, and only for names the archive has exactly;
+  with neither root nor sudo the line names the command to run as root. A probe that could not be asked
+  is "could not ask", red, and installs nothing over it. A broken section fails the command naming it,
+  and every other gate still runs.
 - **`uv` and `node`** (si#921): the programs `deploy:dev-servers` starts a Python and a JavaScript server
   with, put into the product's own `build/tools/bin` after gh and before the plugins. uv at the version the
   kernel pins, from its GitHub release; Node at the version the manifest's `node: { version: }` declares
@@ -758,7 +784,7 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   The release is read once per run; without a token, without access, or without the asset, the gate
   says which.
 - **The container route provisions nothing** (si#710). Inside the kernel container `support install`
-  skips brew, gh, the gh extensions, uv, Node, the plugins and the firn editor gates, each with one line saying to
+  skips brew, the system packages, gh, the gh extensions, uv, Node, the plugins and the firn editor gates, each with one line saying to
   run it on the venv route, and the skip is rc 0. Before si#710 the gates saw the image's own gh and
   installed into the throwaway container. In CI the firn editor gates are skipped the same way, and a
   `--firn-runtime` given there, or without `firn` declared, is said to be ignored and is not stored.
@@ -826,6 +852,25 @@ option, so a command that leaves `env:` out grows a real `--env` - and no profil
 those is refused by the same gate that reads the manifest, naming the command, rather than crashing
 inside the body. What the caller types after the command name is APPENDED to the manifest's argv, and an
 empty tail changes the line by not one byte.
+
+**uv in an image keeps its own environment: `UV_PROJECT_ENVIRONMENT` (si#933).** Every container
+`toolchain:run` starts gets `UV_PROJECT_ENVIRONMENT=<workdir>/<output>/cache/venv/<command>`, the command's
+words joined by `-`: `test backend` runs its uv in `/work/build/cache/venv/test-backend`. Without it uv
+uses the project's `.venv`, and so does a host dev server (`deploy:dev-servers`). The image's interpreter is
+not the host's, so each found the other's environment "linked to non-existent Python interpreter" and
+rebuilt it, on every run. Where uv does not run, the variable changes nothing.
+
+- **One per command, not one per product.** An absolute value is taken as is, so one shared path puts
+  every `--project` tree in one venv. Measured with uv 0.13.13: `uv sync --project b` then uninstalls a's
+  packages, and two projects pinning one package differently swap it on every `uv run`. A relative value
+  is no way out: uv resolves it against the project root, back in the source tree.
+- **The manifest's value wins.** Set `UV_PROJECT_ENVIRONMENT` in `env:` to share one venv between commands
+  of one project, or to give each project its own when one command runs two of them in one container,
+  which the per-command default does not separate.
+- **A gate and the typed command share one venv:** the launcher word is not part of the name.
+- **`test:image` sets no such default.** It runs the product's own image, whose environment is part of
+  what is under test, and it mounts no tree and hands over no `HOME` to put one under. A smoke run that
+  needs one says so in its `env:`.
 
 **A path in the tree over a path in the container: `mounts:` (si#511).** npm, and every tool like it,
 fetches platform-specific packages for the machine it runs on. So a `node_modules` installed on a macOS
