@@ -78,3 +78,30 @@ def test_a_manifest_with_system_packages_exports_to_a_model_firn_accepts(tmp_pat
 
     # assert
     assert result.rc == 0, said(result)
+
+
+@needs_docker
+def test_a_manifest_with_ci_prepare_exports_to_a_model_firn_accepts(tmp_path):
+    """si#992: `ci: prepare:` is exported as `Product.prepare`, references to commands of the tree, so the M2 must
+    model it. netctl is the product the key was written for: its `support install` runs its own body."""
+    # arrange
+    name = "netctl"
+    migrated = migrate_text(realmanifests.text(name))
+    assert migrated.status == "migrated", migrated.reason
+    document = yaml.safe_load(realmanifests.answer_release_rule(name, migrated.text))
+    document["ci"]["prepare"] = ["support install", "support doctor"]
+    text = yaml.safe_dump(document, sort_keys=False)
+    mf = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path=f"{name}.yaml")
+    out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
+    assert "prepare = product.netctl.netctl.support.install" in out
+    shutil.copy(SRC_FIRN_TOML, tmp_path / "firn.toml")
+    shutil.copytree(SRC_FIRN, tmp_path / "firn")
+    target = tmp_path / "firn" / "model" / "product" / mangle(name)
+    target.mkdir(parents=True, exist_ok=True)
+    (target / f"{name}.firn").write_text(out, encoding="utf-8")
+
+    # act
+    result = firn_result(tmp_path, "validate")
+
+    # assert
+    assert result.rc == 0, said(result)

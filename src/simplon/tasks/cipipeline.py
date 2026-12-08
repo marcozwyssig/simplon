@@ -487,6 +487,25 @@ PREPARE = {"sources": "prepare_sources", "docker": "prepare_docker", "disk": "pr
 _PREPARES = {SOURCES: PREPARE["sources"], DOCKER_PREFLIGHT: PREPARE["docker"], DISK_PREFLIGHT: PREPARE["disk"],
              INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"]}
 
+
+def _installs(count: int) -> list[str]:
+    """The kernel step names of `count` install steps (si#992): `install`, then `install-2`, `install-3`, ... -
+    one per command `ci: prepare:` names, in the order written."""
+    return [INSTALL, *(f"{INSTALL}-{at}" for at in range(2, count + 1))] if count else []
+
+
+def _prepare_id(kernel_step: str) -> str:
+    """The step id of a preparation step (`prepare_install_2` for `install-2`), "" for any other kernel step."""
+    if kernel_step in _PREPARES:
+        return _PREPARES[kernel_step]
+    head, _, at = kernel_step.rpartition("-")
+    return f"{PREPARE['install']}_{at}" if head == INSTALL and at.isdigit() else ""
+
+
+def _install_steps(kernel: Mapping[str, object]) -> list[str]:
+    """The install steps among `kernel`'s names, in job order."""
+    return [name for name in kernel if name == INSTALL or name.startswith(f"{INSTALL}-")]
+
 #: The model's trigger events, as the `on:` keys and bodies GitHub reads. `derive` names the events and
 #: `to_workflow` writes them from here, so the rendered `on:` is the model's and not a second copy; the default
 #: set renders exactly `workflowgen._CI_TRIGGER`.
@@ -510,7 +529,15 @@ INSTALL_UNPLACED = """si#858: this product declares `toolchains:`, and places no
 `support:install`, so this job provisions none of them and a leaf needing one fails for want of it. To get
 it, place the coordinate and regenerate:
 
-    install: { task: "support:install" }"""
+    install: { task: "support:install" }
+
+A product whose `support install` runs a body of its own (`override: true`) names it instead (si#992):
+
+    ci: { prepare: [support install] }"""
+
+PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
+before any leaf. Every later leaf waits for their success: a failed preparation would otherwise turn every
+leaf red."""
 
 
 class Derivation(NamedTuple):
@@ -525,15 +552,20 @@ class Derivation(NamedTuple):
     gate: "GateRun | None" = None
 
 
-def _install(manifest: Manifest, data: Mapping[str, object]) -> "tuple[workflowgen.Step | None, str]":
-    """`(the install step, the note for the file)`: a step only where the product declares `toolchains:` AND
-    places `support:install`; declared and unplaced is a sentence in the job's note, never a guessed command."""
+def _install(manifest: Manifest, data: Mapping[str, object]) -> "tuple[tuple[workflowgen.Step, ...], str]":
+    """`(the install steps, the note for the file)`. Where the product writes `ci: prepare:` (si#992), one step
+    per command it names, in that order, whatever body each runs and whether or not it declares `toolchains:`.
+    Otherwise a step only where the product declares `toolchains:` AND places `support:install`; declared and
+    unplaced is a sentence in the job's note, never a guessed command."""
+    if manifest.prepare:
+        return tuple(workflowgen.Step(command=words, note=PREPARE_NOTE if at == 0 else "")
+                     for at, words in enumerate(manifest.prepare)), ""
     if data.get("toolchains") is None:
-        return None, ""
+        return (), ""
     placed = workflowgen._placed(manifest, class_ref(INSTALL_TASK))
     if not placed:
-        return None, INSTALL_UNPLACED
-    return workflowgen.Step(command=placed, note=INSTALL_NOTE), ""
+        return (), INSTALL_UNPLACED
+    return (workflowgen.Step(command=placed, note=INSTALL_NOTE),), ""
 
 
 def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
@@ -544,11 +576,12 @@ def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
     machine = workflowgen.Job(name=JOB, runs_on="", steps=(), runner=runner)
     probe, probe_unplaced = workflowgen._docker_step(machine, manifest)
     pre, post, disk_unplaced = workflowgen._disk_steps(machine, manifest)
-    install, install_unplaced = _install(manifest, data)
+    installs, install_unplaced = _install(manifest, data)
     # si#873: on every machine, hosted or not, so a cell job gets it too.
     fetch, fetch_unplaced = workflowgen._sources_step(manifest, sources.declared(data))
     steps = {name: step for name, step in ((SOURCES, fetch), (DOCKER_PREFLIGHT, probe), (DISK_PREFLIGHT, pre),
-                                           (INSTALL, install), (DISK_CLEANUP, post)) if step is not None}
+                                           *zip(_installs(len(installs)), installs), (DISK_CLEANUP, post))
+             if step is not None}
     return steps, tuple(note for note in (fetch_unplaced, probe_unplaced, disk_unplaced, install_unplaced) if note)
 
 
@@ -1006,8 +1039,8 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
         raise ValueError(_nothing_to_run(manifest, selection, path))
     _refuse_producers_moved_last(runs, last)
     kind = workflowschema.RUNNER_KINDS[runner.kind]
-    steps = [workflowschema.Step(kernel_step=name) for name in (SOURCES, DOCKER_PREFLIGHT, DISK_PREFLIGHT, INSTALL)
-             if name in kernel]
+    steps = [workflowschema.Step(kernel_step=name)
+             for name in (SOURCES, DOCKER_PREFLIGHT, DISK_PREFLIGHT, *_install_steps(kernel)) if name in kernel]
     steps += [workflowschema.Step(kernel_step=EMULATION)] if _emulates((*runs, *last)) and kind.can_emulate else []
     # si#860 decision 4: in a job other leaves share, the limit is the leaf's own step's.
     steps += [workflowschema.Step(command=leaf.spec, timeout_minutes=leaf.spec.ci.timeout_minutes,
@@ -1117,7 +1150,7 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     kernel, _ = _kernel_steps(manifest, data, hosted)
     platforms, python = leaf.spec.ci.platforms, leaf.spec.ci.python
     steps = [workflowschema.Step(kernel_step=ARCH_CHECK)] if platforms else []
-    steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, INSTALL) if name in kernel]
+    steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, *_install_steps(kernel)) if name in kernel]
     # `emulates:` beside `platforms:` is refused at load, so this is a python cell on github-ubuntu, which can.
     steps += [workflowschema.Step(kernel_step=EMULATION)] if leaf.spec.ci.emulates else []
     steps.append(workflowschema.Step(command=leaf.spec, params=_params_of(leaf)))
@@ -1367,7 +1400,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     words = {id(leaf.spec): leaf.words for leaf in selection.leaves}
     mine = {id(step.command) for step in job.step if step.command is not None}
     leaves = [leaf for leaf in selection.leaves if id(leaf.spec) in mine]
-    ids = [_PREPARES[step.kernel_step] for step in job.step if step.kernel_step in _PREPARES]
+    ids = [_prepare_id(step.kernel_step) for step in job.step if _prepare_id(step.kernel_step)]
     producers = _producers(leaves)
     # si#861 decision 6, in a gated job only: the loader's `Deploy` is the command of an env-first group.
     deploys = {leaf.words for leaf in leaves if job.needs and isinstance(leaf.spec, Deploy) and not leaf.spec.after_all}
@@ -1387,9 +1420,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             # si#860: the release's emulation step (si#570), with the id the later leaves' gate reads.
             steps.append(workflowgen.emulation_step(emulates, step_id=PREPARE["emulation"])._replace(
                 note=EMULATION_NOTE))
-        elif step.kernel_step in _PREPARES:
+        elif _prepare_id(step.kernel_step):
             prepared = kernel[step.kernel_step]
-            steps.append(prepared._replace(modifiers={"id": _PREPARES[step.kernel_step], **prepared.modifiers}))
+            steps.append(prepared._replace(modifiers={"id": _prepare_id(step.kernel_step), **prepared.modifiers}))
         elif step.kernel_step == REPORT_UPLOAD:
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
