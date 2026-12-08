@@ -227,7 +227,8 @@ weighed until then.
 this paragraph used to carry (61) was the wrong population: six of those
 raises run at plan or run time, or only re-raise. The live count, split by
 kind, is computed by `tests/test_refusal_census.py` - walking out from the two
-places a manifest enters the kernel - and published on `with-what/rules.md`. A new
+places a manifest enters the kernel, and from where a workflow is rendered from
+it - and published on `with-what/rules.md`. A new
 refusal with no census entry turns that suite red until somebody says which
 kind it is, which is the point - a number typed into a document instead is
 wrong on the first day nobody checks it, and this repository has now proved
@@ -242,8 +243,12 @@ repairing the list and derived it - a manifest enters this kernel at two seams,
 `manifest.load(text)` and `ProductContext.manifest_data()`, and the population
 is everything raised on the way from either to a decision with no tool
 consulted in between - and the derivation found **six more modules**, nearly
-doubling the total without one new rule being written. **A count that is
-computed rather than typed is still only a count of what you pointed it at.**
+doubling the total without one new rule being written. si#1010 found the
+seams short again: a workflow is rendered from the validated Manifest, which
+neither seam hands on, so `workflowgen.render` (and the artifact hand-off it
+calls) refused outside the census until the walk started there too. **A count
+that is computed rather than typed is still only a count of what you pointed it
+at.**
 
 Two things follow, and both are assurances rather than advice. A module that
 reads the manifest is either walked or named in `READS_INLINE` with the reason,
