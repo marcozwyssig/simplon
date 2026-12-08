@@ -24,7 +24,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from simplon.manifest import context
+from simplon.manifest import context, environments
 from simplon.adapters import docker
 from simplon.kernel import log
 from simplon.kernel.run import Result, run, stream
@@ -34,7 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from simplon.manifest.environments import Environment
 
 #: The `backend:` tag an environment names to reach this.
-BACKEND = "devcontainer"
+BACKEND = environments.DEVCONTAINER
 
 #: What the specification calls its file, relative to the product root.
 SPEC = Path(".devcontainer") / "devcontainer.json"

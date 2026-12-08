@@ -961,6 +961,7 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 
@@ -1195,7 +1196,7 @@ deploy_up typeOf simplon.pipeline.CatalogueTask {
   unattended = true
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
-    help = "the version to deploy: a published tag, `latest`, or `local`"
+    help = "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`"
   }
   input source typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.artifact
@@ -1584,6 +1585,7 @@ release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 release_image typeOf simplon.pipeline.CatalogueTask {
@@ -1631,6 +1633,7 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
 }
 // The release NOTES (si#344 C.3, spec decision 16), generated from the merges since the previous tag and
@@ -1777,6 +1780,7 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    compares_evidence = true
   }
   output release_assets typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_assets

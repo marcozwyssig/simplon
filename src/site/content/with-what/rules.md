@@ -72,8 +72,8 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 375 | nothing - the declaration had no working meaning |
-| expression rule | 57 | something it could otherwise have said |
-| **all load-time refusals** | **432** | |
+| expression rule | 58 | something it could otherwise have said |
+| **all load-time refusals** | **433** | |
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of
@@ -172,6 +172,14 @@ value to keep out of the output. **Rejected: a name pattern** (`*_TOKEN`, `*_SEC
 secret. Over the eight reachable manifests it missed three of the seven measured secrets (`VSCE_PAT` and
 two `*_CLIENT_SECRET`) and hit a flag (`COCKPIT_REQUIRE_SECRET: "0"`), and a product could only change
 the answer by renaming a variable. It reopens if every real secret comes to follow the readers' suffixes.
+
+si#877 narrowed a refusal and added none: `required:`/`optional:` with no `stack:` is refused only on a
+backend the kernel ships (`portainer`, `devcontainer`), which hands such values to a stack and nothing
+else. It was counted as a diagnosis, and for a backend the product registers it was an expression rule: a
+product backend is itself the deployment the values are given to, and agile-cockpit had to keep
+`SECRET_KEY` in its own code, without the redaction, to get past it. Over the ten reachable manifests only
+biz-cockpit declares such values, on two `portainer` environments that both have a `stack:`, and no
+product registers a backend under a name the kernel ships.
 
 si#820 added two diagnoses and no expression rule, on the carrier name and on the prefixes si#815 left
 open. The name reached `inventory.ini`, a `bash -c` line in the Pulumi container and a path unquoted:
@@ -366,7 +374,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 49 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 50 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

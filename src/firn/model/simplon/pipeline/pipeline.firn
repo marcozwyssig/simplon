@@ -82,6 +82,14 @@ Port typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#938: an evidence port (accepting `test-result`) whose task's body holds every reference it publishes against
+  // what the bound evidence ran (`results.untested`), and refuses with nothing bound. Only such a port must be bound
+  // under `ci: release:` even when the command consumes nothing else (`ports._check_release`); written only where
+  // true, and a test holds it equal to the bodies that call `results.untested`.
+  property compares_evidence typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // A task's `key` is its coordinate, and a task without one is firn's E004 (si#400 part 4, decision 4): two

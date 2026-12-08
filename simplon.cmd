@@ -235,26 +235,65 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem Create the venv on first use, and REBUILD it when it is broken. The condition is
-rem pip, not the directory and not the interpreter: an interrupted first run leaves a
-rem venv that has python.exe and no pip.exe, and a check on either of those would call
-rem that healthy and then fail on the install below, every run, forever. Remove the
-rem tree first so nothing half-built survives the rebuild - that takes the stamp with
+rem Create the venv on first use, and REBUILD it when it is broken. The first gate is
+rem pip, not the directory: an interrupted first run leaves a venv that has python.exe
+rem and no pip.exe, and a check on the directory would call that healthy and then fail
+rem on the install below, every run, forever. That case is rebuilt without a word.
+rem
+rem A venv WITH pip.exe can still be broken (si#847, the Windows half of si#844): when its
+rem base Python is uninstalled or moved, Scripts\python.exe and Scripts\pip.exe stay, and
+rem the run fails later about something else. Nothing readable on disk says so - the
+rem interpreter is embedded in pip.exe, and python.exe finds it through pyvenv.cfg - so
+rem the host python asks the venv's own python, with a time limit, to import pip and name
+rem its prefix (`simplon.cli.bootstrap.VENV_CHECK`). It answers 0 whole, 3 broken (the
+rem one case rebuilt, once), or anything else: no verdict, and a venv that may only be
+rem slow is not thrown away on a guess. `if errorlevel N` means N OR MORE, so the order
+rem of the four lines after it is the meaning.
+rem
+rem `rmdir` first so nothing half-built survives the rebuild - that takes the stamp with
 rem it, which is what forces the fresh dependency install afterwards.
-if not exist "%VPIP%" (
-    if exist "%VENV%" rmdir /s /q "%VENV%"
-    python -m venv "%VENV%"
-)
+set "VENV_CHECK_SECONDS=120"
+if not exist "%VPIP%" goto :venv_build
+python -c "import os,subprocess,sys,threading; venv,py,prod,secs=sys.argv[1:5]; say=lambda what,rc: sys.exit(print(prod+': the venv at '+venv+' '+what,file=sys.stderr) or rc); os.path.isfile(py) or say('has no python at '+py,3); p=subprocess.Popen([py,'-c','import sys,pip; print(sys.prefix)'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True); t=threading.Timer(float(secs),p.kill); t.start(); out,err=p.communicate(); late=not t.is_alive(); t.cancel(); late and say('did not answer within '+secs+' s when its python was started; it is left as it is',2); p.returncode and say('has a python that does not run with pip ('+([l.strip() for l in err.splitlines() if l.strip()] or ['exit code '+str(p.returncode)])[-1]+')',3); here=out.strip(); os.path.isdir(here) and os.path.samefile(here,venv) or say('has a python that runs as '+(here or 'nothing')+', not as this venv',3)" "%VENV%" "%VPY%" "simplon" %VENV_CHECK_SECONDS%
+if errorlevel 4 goto :venv_undecided
+if errorlevel 3 goto :venv_broken
+if errorlevel 1 goto :venv_undecided
+goto :venv_ready
+
+:venv_undecided
+>&2 echo simplon: could not tell whether the venv at %VENV% is whole ^(above^), so it is
+>&2 echo simplon: left as it is. To rebuild it, remove that directory by hand and run again.
+exit /b 1
+
+:venv_broken
+>&2 echo simplon: rebuilding %VENV%
+
+:venv_build
+if exist "%VENV%" rmdir /s /q "%VENV%"
+python -m venv "%VENV%"
 if not exist "%VPIP%" (
     >&2 echo simplon: could not provision pip into %VENV%. Check that this Python
     >&2 echo simplon: has venv support: python -m ensurepip --version
     exit /b 1
 )
+rem ONE REBUILD. A venv that comes back broken is not rebuilt again: the python that built it is
+rem what builds it broken, and the way out is named instead of looping.
+python -c "import os,subprocess,sys,threading; venv,py,prod,secs=sys.argv[1:5]; say=lambda what,rc: sys.exit(print(prod+': the venv at '+venv+' '+what,file=sys.stderr) or rc); os.path.isfile(py) or say('has no python at '+py,3); p=subprocess.Popen([py,'-c','import sys,pip; print(sys.prefix)'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True); t=threading.Timer(float(secs),p.kill); t.start(); out,err=p.communicate(); late=not t.is_alive(); t.cancel(); late and say('did not answer within '+secs+' s when its python was started; it is left as it is',2); p.returncode and say('has a python that does not run with pip ('+([l.strip() for l in err.splitlines() if l.strip()] or ['exit code '+str(p.returncode)])[-1]+')',3); here=out.strip(); os.path.isdir(here) and os.path.samefile(here,venv) or say('has a python that runs as '+(here or 'nothing')+', not as this venv',3)" "%VENV%" "%VPY%" "simplon" %VENV_CHECK_SECONDS%
+if errorlevel 1 (
+    >&2 echo simplon: the venv at %VENV% is still not whole after rebuilding it ^(above^).
+    >&2 echo simplon: Remove %VENV% by hand and run again; it is rebuilt from scratch by the
+    >&2 echo simplon: first python on PATH. If it comes back the same, that python is what builds it.
+    exit /b 1
+)
 
-rem cmd.exe cannot compare file times; Python can.
+:venv_ready
+rem cmd.exe cannot compare file times; Python can. The install runs under the python the check
+rem above asked, not pip.exe: pip.exe names its interpreter inside the binary, which nothing here
+rem reads, and a venv copied with its checkout keeps naming the original's - whose site-packages the
+rem install would then go into.
 python -c "import os,sys; s,r=sys.argv[1],sys.argv[2]; sys.exit(0 if os.path.exists(s) and os.path.getmtime(s)>=os.path.getmtime(r) else 1)" "%STAMP%" "%REQ%"
 if errorlevel 1 (
-    "%VPIP%" install -q --disable-pip-version-check -r "%REQ%" || exit /b 1
+    "%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1
     python -c "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()" "%STAMP%"
 )
 

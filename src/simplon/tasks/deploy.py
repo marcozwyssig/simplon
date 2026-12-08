@@ -37,7 +37,7 @@ from simplon.adapters import backend, devcontainer, githubpackages, portainer
 from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
-from simplon.tasks import carrier, image
+from simplon.tasks import carrier, image, release
 
 
 def drivable_backends() -> dict[str, backend.Backend]:
@@ -108,9 +108,29 @@ def _refuse_a_local_client(version: deployment.Version) -> None:
 
 
 def _newest(source: deployment.Source) -> str:
-    """The newest published tag. Its own module records the fact this rests on - `oras repo tags` lists
-    oldest first - so that fact stays in one place."""
-    return githubpackages.newest_tag(source.registry, source.repository)
+    """The tag `latest` resolves to (si#878, Marco 2026-12-07): the registry's own `latest` tag when it
+    exists; otherwise the highest release version among the tags; otherwise a refusal naming both absences.
+
+    THE REGISTRY'S `latest` COMES FIRST because a product whose CI moves it has already said what its
+    newest version is, and that tag wins even over a release tag that sorts higher. Before this,
+    `latest` took the last tag `oras repo tags` listed, which on agile-cockpit (`latest` plus 26 `sha-*`
+    tags) was an arbitrary sha tag, and on firn was `v0.21.0` by list order rather than by version.
+
+    A RELEASE VERSION is `release.VERSION`'s, the one rule (si#660), with the `v` optional because an
+    image tag is often spelled without it; the highest by number wins, never the last listed.
+    """
+    published = githubpackages.tags(source.registry, source.repository)
+    if deployment.LATEST in published:
+        return deployment.LATEST
+    releases = {tag: tuple(int(part) for part in match.groups()) for tag in published
+                if (match := release.VERSION.fullmatch(tag if tag.startswith("v") else "v" + tag))}
+    if releases:
+        return max(releases, key=lambda tag: releases[tag])
+    listed = f"it lists {len(published)} tags, none of them either" if published else "it lists no tags at all"
+    raise context.TaskRefused(
+        f"{source.reference} has no `{deployment.LATEST}` tag and no release version (`1.4.0` or `v1.4.0`), "
+        f"so `{deployment.LATEST}` names nothing and nothing was deployed: {listed}. Name a published tag, "
+        f"or `{deployment.LOCAL}` to deploy the current code base")
 
 
 def _serves(source: deployment.Source, tag: str) -> bool:
@@ -135,7 +155,13 @@ def up(version: str = "") -> int:
         log.ok(f"{resolved.tag} is installed in {target}")
         return 0
     env = _environment()
-    log.info(f"deploying {resolved.tag} to {env.name} ({env.backend})")
+    # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
+    # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
+    # declared values; it lives beside Portainer because that was their first reader.
+    portainer.stack_values(env)
+    # si#879: `local` resolves to no tag, so the line names the selector instead of printing nothing
+    what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
+    log.info(f"deploying {what} to {env.name} ({env.backend})")
     return backend.resolve(env, drivable_backends()).deploy(env, resolved)
 
 
@@ -185,9 +211,9 @@ def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
     2026-11-20: the kernel derives them; the product re-renders its launchers.
 
     Every `backend: portainer` environment counts, not only the one a run targets: the launcher is rendered
-    once for all of them. Another backend contributes nothing, because the kernel does not know what a
-    backend it does not ship reads. A manifest with no `cd: environments:` (a client install) derives
-    nothing; a malformed one is refused by `parse_data`, with its own sentence.
+    once for all of them. Another backend contributes its `required:`/`optional:` names only (si#877): the
+    kernel does not know what else a backend it does not ship reads. A manifest with no `cd: environments:`
+    (a client install) derives nothing; a malformed one is refused by `parse_data`, with its own sentence.
 
     `deploy:carrier` had the same gap (si#812) and is answered by `carrier.variables_read`, next to the
     readers that spell its names: the Portainer admin password, the runner's registration token, the
@@ -210,6 +236,13 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     roles: dict[str, str] = {}
     for env in registry.environments.values():
         if env.backend != portainer.BACKEND:
+            # si#877: what the kernel cannot know about a backend it does not ship is what it reads beyond
+            # its declaration. `required:`/`optional:` IS a declaration, given to the product's backend, so a
+            # deploy keeps those names, secret where `secret:` says so.
+            if deploying:
+                for name in (*env.required, *env.optional):
+                    if roles.get(name) != secrets.SECRET:
+                        roles[name] = secrets.SECRET if name in env.secret else secrets.PLAIN
             continue
         for name, role in portainer.variable_roles(env, carriers, deploying=deploying).items():
             if roles.get(name) != secrets.SECRET:

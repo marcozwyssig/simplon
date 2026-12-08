@@ -11,7 +11,7 @@ generated module is rendered from the manifest's commands and does not carry the
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Sequence, Set as AbstractSet
 from contextvars import ContextVar
 from pathlib import Path
 from typing import NamedTuple
@@ -214,3 +214,49 @@ def tested() -> "tuple[Subject, ...] | None":
     read; whether the record is about THESE bytes only the body can say, because only it knows what it
     pushes."""
     return _tested.get()
+
+
+# --- publish only tested bytes: the one rule (si#938) --------------------------------------------------
+#
+# Five release bodies asked `tested()` and each compared on its own, and they disagreed (si#938, measured
+# 2026-12-07): two image copies published with no evidence bound, the tap and the image copies let a current
+# record excuse a stale one, and the tap did not compare the reference at all. Decided (Marco, 2026-12-07):
+# one rule, strict everywhere (si#553 spec goal 6), no evidence refuses in every body.
+
+def untested(pairs: Sequence[tuple[str, AbstractSet[str]]]) -> list[str]:
+    """Why the bound evidence is not about what a release would publish, or [] when it is.
+
+    Each pair is a reference the release publishes and the ids its bytes have NOW (several where one image
+    has two ids, the archive's manifest and config digest; none where the id cannot be read). Each reference
+    needs a run that names it, and EVERY run that names it must carry one of those ids: a current record does
+    not excuse a stale one (si#553 spec goal 6). No evidence bound (`tested()` is None) is one reason on its
+    own: nothing says anything was tested."""
+    subjects = tested()
+    if subjects is None:
+        return ["no evidence bound: nothing says what this release publishes was tested - bind the test's result "
+                "to the command's `evidence` port with `consumes:`"]
+    if not pairs:
+        # no caller hands an empty list today; if one ever does, "compared nothing" must not read as "tested"
+        return ["nothing to compare: the release named no reference it publishes, so the evidence cannot be "
+                "held against anything"]
+    reasons: list[str] = []
+    for reference, ids in pairs:
+        ran = [s for s in subjects if s.reference == reference]
+        if not ran:
+            reasons.append(f"{reference} was never tested: the evidence ran "
+                           f"{', '.join(sorted({s.reference for s in subjects})) or 'nothing'}")
+        elif not ids:
+            reasons.append(f"{reference}: its id cannot be read, so it cannot be compared with what was tested")
+        elif stale := sorted({s.id for s in ran if s.id not in ids}):
+            reasons.append(f"{reference} changed after it was tested: the evidence ran {', '.join(stale)}, and it "
+                           f"is {' or '.join(sorted(ids))} now")
+    return reasons
+
+
+def refused_untested(what: str, pairs: Sequence[tuple[str, AbstractSet[str]]], rerun: str) -> bool:
+    """True, after saying why and what to run, when `untested(pairs)` has a reason; `what` names the release."""
+    reasons = untested(pairs)
+    if reasons:
+        log.error(f"nothing was published: the evidence bound to {what} is not about what it would publish\n  "
+                  + "\n  ".join(reasons) + f"\n  {rerun}")
+    return bool(reasons)

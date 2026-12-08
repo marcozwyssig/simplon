@@ -137,6 +137,19 @@ def cli(monkeypatch):
     return fake
 
 
+#: The rule as the module defines it, before `_evidence_is_not_this_tests_question` replaces it.
+_REAL_UNTESTED = image._untested
+
+
+@pytest.fixture(autouse=True)
+def _evidence_is_not_this_tests_question(monkeypatch):
+    """A daemon release with no evidence bound refuses (si#938), so the tests about login, push and read-back
+    would all stop at the evidence. They are not about it: here `_untested` answers "tested". The tests that ARE
+    about the evidence run the real rule through `_released_after`, which puts it back (and the archive path,
+    `_untested_in_archive`, is never replaced)."""
+    monkeypatch.setattr(image, "_untested", lambda name, refs: False)
+
+
 @pytest.fixture
 def _no_provenance(monkeypatch):
     """No git derivation, for the tests that are about something else - so a build argv stays readable."""
@@ -490,7 +503,7 @@ def test_the_build_carries_the_dockerfile_the_reference_and_both_derived_argumen
     argv = cli.argv_starting("docker", "build")[0]
     assert rc == 0
     assert argv[:2] == ["docker", "build"]
-    assert "--file" in argv and str(_product / "Dockerfile") in argv
+    assert "--file" in argv and str(_product / "build/docker/app/Dockerfile") in argv
     assert "--tag" in argv and "ghcr.io/owner/demo-app:1.0" in argv
     assert "--build-arg" in argv and "VERSION=v1.2.3" in argv and "REVISION=abc123" in argv
     assert argv[-1] == str(_product)
@@ -687,12 +700,17 @@ def test_a_release_logs_in_pushes_and_then_asks_the_registry(cli, logins):
 # the daemon id the bound evidence ran, inside the guard that read it (`results.tested`).
 
 def _released_after(subjects, name="app"):
-    """`release` run the way the guard runs it: with `subjects` as what the bound evidence ran."""
-    token = results_mod._tested.set(tuple(results_mod.Subject("checked", ref, id_) for ref, id_ in subjects))
-    try:
-        return image.release(name=name, tag="1.0")
-    finally:
-        results_mod._tested.reset(token)
+    """`release` run the way the guard runs it, with the real rule: with `subjects` as what the bound evidence
+    ran, or with no evidence bound when `subjects` is None."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(image, "_untested", _REAL_UNTESTED)
+        if subjects is None:
+            return image.release(name=name, tag="1.0")
+        token = results_mod._tested.set(tuple(results_mod.Subject("checked", ref, id_) for ref, id_ in subjects))
+        try:
+            return image.release(name=name, tag="1.0")
+        finally:
+            results_mod._tested.reset(token)
 
 
 def test_a_release_whose_evidence_ran_these_bytes_publishes(cli, logins):
@@ -732,8 +750,30 @@ def test_evidence_about_the_same_tag_before_a_rebuild_publishes_nothing(cli, log
     assert rc == 1
     assert cli.argv_starting("docker", "push") == []
     err = capsys.readouterr().err
-    assert "was rebuilt after it was tested: the test ran sha256:aa, and it is sha256:bb now" in err
+    assert "demo-app:1.0 changed after it was tested: the evidence ran sha256:aa, and it is sha256:bb now" in err
     assert "never tested" not in err
+
+
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows. A and B published before:
+# no evidence bound was "not untested", and one matching id excused a stale run under the same tag.
+@pytest.mark.parametrize("row, subjects, said", [
+    ("A", None, "no evidence bound: nothing says what this release publishes was tested"),
+    ("B", [("ghcr.io/owner/demo-app:1.0", "sha256:old"), ("ghcr.io/owner/demo-app:1.0", "sha256:aa")],
+     "ghcr.io/owner/demo-app:1.0 changed after it was tested: the evidence ran sha256:old, and it is sha256:aa now"),
+    ("C", [("ghcr.io/owner/other-app:1.0", "sha256:aa")],
+     "ghcr.io/owner/demo-app:1.0 was never tested: the evidence ran ghcr.io/owner/other-app:1.0"),
+], ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_a_daemon_release_applies_the_one_tested_bytes_rule(cli, logins, capsys, row, subjects, said):
+    # arrange
+    cli.outputs[("docker", "image", "inspect", "--format")] = "sha256:aa\n"
+
+    # act
+    rc = _released_after(subjects)
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "push") == [] and logins == []
+    assert said in capsys.readouterr().err
 
 
 def test_a_multi_platform_release_compares_every_platform_it_pushes(monkeypatch, logins, _no_provenance,
@@ -1705,10 +1745,15 @@ def test_a_record_that_cannot_be_written_does_not_turn_a_real_image_red(cli, _no
     """The image IS built, and reporting a built image as a failed build would be the opposite lie to the
     one this ticket is about. The write is reported instead - loudly, because a promise quietly not kept
     is the defect this repository hunts."""
-    # arrange: the output directory cannot be created (the root-owned `build/` tasks/docs.py records)
-    def _refuse(*_args, **_kwargs):
-        raise PermissionError("Permission denied")
-    monkeypatch.setattr(pathlib.Path, "mkdir", _refuse)
+    # arrange: the record cannot be written (the root-owned `build/` tasks/docs.py records). Only the record:
+    # since si#964 the Dockerfile copy the build reads is written there too, and that failure IS red.
+    real = pathlib.Path.write_text
+
+    def _refuse(self, *args, **kwargs):
+        if self.name == image.RECORD:
+            raise PermissionError("Permission denied")
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(pathlib.Path, "write_text", _refuse)
 
     # act
     rc = image.build(name="worker")
@@ -1996,7 +2041,8 @@ def test_a_bake_target_is_handed_the_files_directory_under_the_entrys_name(tmp_p
     cfg = image.declared(data, "app")
 
     # act
-    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path)
+    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path,
+                                 staging=tmp_path / "build/docker")
 
     # assert
     assert bake["target"]["app"]["contexts"] == {"gradle-dist": str(tmp_path / "build/dist")}
@@ -2133,7 +2179,7 @@ def test_the_biz_cockpit_frontends_directory_context_reaches_docker_build(cli, _
     cfg = image.declared({"artifacts": {"frontend": _BIZ_COCKPIT_FRONTEND}}, "frontend")
 
     # act
-    image.build_image(cfg, "1", _product, {})
+    image.build_image(cfg, "1", _product, {}, _product / "build/docker/frontend/Dockerfile")
 
     # assert
     argv = cli.argv_starting("docker", "build")[0]
@@ -2146,7 +2192,8 @@ def test_a_directory_context_is_baked_under_its_name(tmp_path):
     cfg = image.declared(data, "app")
 
     # act
-    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path)
+    bake = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path,
+                                 staging=tmp_path / "build/docker")
 
     # assert
     assert bake["target"]["app"]["contexts"] == {"api": str(tmp_path / "src/api")}
@@ -2208,7 +2255,7 @@ def test_an_image_without_platforms_builds_with_exactly_the_argv_it_had_before(c
     # assert
     assert rc == 0
     assert cli.argv_starting("docker", "build") == [[
-        "docker", "build", "--file", str(_product / "docker/worker.Dockerfile"),
+        "docker", "build", "--file", str(_product / "build/docker/worker/worker.Dockerfile"),
         "--tag", "ghcr.io/owner/demo-worker:latest",
         "--build-arg", "PYTHON_VERSION=3.12", "--build-arg", "SLIM=true",
         str(_product / "services/worker")]]
@@ -2275,7 +2322,8 @@ def test_a_single_platform_image_whose_dependency_is_built_keeps_the_plain_argv(
     # assert
     assert rc == 0
     assert fake.argv_starting("docker", "build") == [[
-        "docker", "build", "--file", str(_multi / "Dockerfile"), "--tag", "ghcr.io/owner/demo-single:1.0",
+        "docker", "build", "--file", str(_multi / "build/docker/single-on-base/Dockerfile"),
+        "--tag", "ghcr.io/owner/demo-single:1.0",
         str(_multi)]]
 
 
@@ -2313,7 +2361,8 @@ def test_the_bake_file_supplies_the_dependency_per_platform_and_pushes_only_the_
     # assert
     bake = json.loads((_multi / "build" / "docker" / "bake-multi.json").read_text(encoding="utf-8"))
     targets = bake["target"]
-    assert targets["base"] == {"context": str(_multi), "dockerfile": str(_multi / "docker/base.Dockerfile"),
+    assert targets["base"] == {"context": str(_multi),
+                               "dockerfile": str(_multi / "build/docker/base/base.Dockerfile"),
                                "platforms": ["linux/amd64", "linux/arm64"],
                                "args": {"VERSION": "v1", "REVISION": "abc"}}
     assert targets["multi"]["platforms"] == ["linux/amd64", "linux/arm64"]
@@ -3092,10 +3141,12 @@ def test_the_archive_target_is_baked_for_every_platform_only_when_asked_and_unna
     dest = tmp_path / "build" / "image"
 
     # act
-    full = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path, archive=dest)
+    full = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path, archive=dest,
+                                 staging=tmp_path / "build/docker")
     narrowed = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path, "linux/amd64",
-                                     archive=dest)
-    unasked = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path)
+                                     archive=dest, staging=tmp_path / "build/docker")
+    unasked = image.bake_definition(cfg, "app", "ghcr.io/owner/demo-app:1", {}, tmp_path,
+                                 staging=tmp_path / "build/docker")
 
     # assert
     target = full["target"][image.archive_target("app")]
@@ -3245,9 +3296,11 @@ def _descriptor(digest: str) -> str:
     return json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json", "digest": digest, "size": 1})
 
 
-def _from_archive(written, *, tested=None, dry_run=False):
+def _from_archive(written, *, tested=None, dry_run=False, unbound=False):
     """`release` bound to the archive, run the way the guard runs it: `tested` defaults to evidence that ran
-    exactly the archive's platform images under the release's tag."""
+    exactly the archive's platform images under the release's tag; `unbound` runs it with no evidence bound."""
+    if unbound:
+        return image.release(name="multi", tag="1.0", archive="multi-oci", dry_run=dry_run)
     if tested is None:
         tested = [(f"ghcr.io/owner/demo-multi:1.0-{p.replace('/', '-')}", m)
                   for p, (m, _) in written["children"].items()]
@@ -3388,8 +3441,37 @@ def test_evidence_about_other_bytes_under_the_same_tag_publishes_nothing(cli, or
     assert rc == 1
     assert cli.argv_starting("oras") == []
     err = capsys.readouterr().err
-    assert "linux-amd64: the test ran sha256:new, and the archive's linux/amd64 image is" in err
+    manifest, config = written["children"]["linux/amd64"]
+    assert (f"linux-amd64 changed after it was tested: the evidence ran sha256:new, and it is "
+            f"{' or '.join(sorted((manifest, config)))} now") in err
     assert "linux-arm64" not in err
+
+
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows, from the archive. A and B
+# published before, as on the daemon path.
+@pytest.mark.parametrize("row", ["A", "B", "C"],
+                         ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_an_archive_release_applies_the_one_tested_bytes_rule(cli, oras_logins, _no_provenance, _multi, capsys,
+                                                               row):
+    # arrange
+    written = _oci_archive(_multi / "build" / "image")
+    current = {p: m for p, (m, _) in written["children"].items()}
+    amd64, arm64 = "ghcr.io/owner/demo-multi:1.0-linux-amd64", "ghcr.io/owner/demo-multi:1.0-linux-arm64"
+    tested = {"A": None,
+              "B": [(amd64, "sha256:old"), (amd64, current["linux/amd64"]), (arm64, current["linux/arm64"])],
+              "C": [("ghcr.io/owner/demo-multi:0.9-linux-amd64", current["linux/amd64"]),
+                    (arm64, current["linux/arm64"])]}[row]
+    said = {"A": "no evidence bound: nothing says what this release publishes was tested",
+            "B": f"{amd64} changed after it was tested: the evidence ran sha256:old",
+            "C": f"{amd64} was never tested: the evidence ran ghcr.io/owner/demo-multi:0.9-linux-amd64"}[row]
+
+    # act
+    rc = _from_archive(written, tested=tested, unbound=row == "A")
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("oras") == [] and oras_logins == []
+    assert said in capsys.readouterr().err
 
 
 def test_a_dry_run_from_the_archive_checks_it_and_pushes_nothing(cli, oras_logins, _no_provenance, _multi, capsys):
@@ -3671,3 +3753,151 @@ def test_a_platform_probe_past_its_limit_is_no_verdict_and_its_container_is_remo
     # assert
     assert verdict == (None, f"no answer within {image.PROBE_TIMEOUT} s")
     assert len(removals) == 1
+
+
+# --- si#964: the build context leaves out what the manifest says is output ------------------------------
+
+_SUITES = """
+suites:
+  reports: tests/reports
+  gates:
+    - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
+  report: { merge: [tests/allure-results, services/worker/coverage] }
+"""
+
+
+def _staged_ignore(product, name, dockerfile="Dockerfile"):
+    return (product / "build" / "docker" / name / f"{dockerfile}.dockerignore").read_text(encoding="utf-8")
+
+
+def _rules(text):
+    return [line for line in text.splitlines() if line and not line.startswith("#")]
+
+
+def test_the_build_reads_a_verbatim_copy_of_the_dockerfile_under_the_output_root(cli, _no_provenance, _product):
+    # arrange
+    (_product / "Dockerfile").write_text("# syntax=docker/dockerfile:1\nFROM busybox:1.36\nCOPY . /src\n",
+                                         encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert: the copy keeps the source's basename, so docker's messages name the file they always named
+    copy = _product / "build" / "docker" / "app" / "Dockerfile"
+    assert rc == 0
+    assert copy.read_bytes() == (_product / "Dockerfile").read_bytes()
+    argv = cli.argv_starting("docker", "build")[0]
+    assert argv[argv.index("--file") + 1] == str(copy)
+
+
+def test_the_declared_test_outputs_and_the_unbuilt_kinds_are_left_out_of_the_context(cli, _no_provenance,
+                                                                                    _product):
+    # arrange
+    (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert
+    assert rc == 0
+    assert _rules(_staged_ignore(_product, "app")) == [
+        "tests/reports", "tests/reports/allure-results-filtered", "tests/allure-results",
+        "services/worker/coverage", "build/logs", "build/reports", "build/site", "build/docker"]
+
+
+def test_an_artefact_kind_under_the_output_root_stays_in_the_context(cli, _no_provenance, _product):
+    """A Dockerfile may COPY a built artefact - netctl's does - so only what a run writes is derived."""
+    # arrange / act
+    image.build(name="app", tag="1")
+
+    # assert
+    rules = _rules(_staged_ignore(_product, "app"))
+    assert rules == ["build/logs", "build/reports", "build/site", "build/docker"]
+
+
+def test_the_exclusions_are_rebased_onto_the_context_and_what_lies_outside_it_is_dropped(cli, _no_provenance,
+                                                                                         _product):
+    # arrange: `worker` builds from services/worker; one merged dir lies inside it, everything else outside
+    (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")
+
+    # act
+    rc = image.build(name="worker")
+
+    # assert
+    assert rc == 0
+    assert _rules(_staged_ignore(_product, "worker", "worker.Dockerfile")) == ["coverage"]
+
+
+def test_a_declared_path_is_escaped_so_dockerignore_reads_it_as_one_literal_path(tmp_path):
+    """`.dockerignore` lines are patterns: unescaped, `tests/st*r` also drops `tests/stXr`, `a[1]` drops `a1`
+    and not itself, and a leading `!` or `#` turns the line into a re-include or a comment. A backslash makes
+    each character literal (measured against BuildKit, docker 29.10.1)."""
+    # arrange
+    declared = ["st*r", "q?x", "a[1]", "#hash", "!bang", "back\\slash", "tests/!mid#dle"]
+
+    # act
+    lines = image.ignore_lines(tmp_path, [tmp_path / path for path in declared])
+
+    # assert
+    assert lines == ["st\\*r", "q\\?x", "a\\[1\\]", "\\#hash", "\\!bang", "back\\\\slash", "tests/\\!mid\\#dle"]
+
+
+def test_the_contexts_own_dockerignore_follows_verbatim_so_a_reinclude_still_holds(cli, _no_provenance, _product):
+    # arrange
+    (_product / "demo.yaml").write_text(_MANIFEST + _SUITES, encoding="utf-8")
+    (_product / ".dockerignore").write_text("node_modules\n!tests/allure-results/keep.json", encoding="utf-8")
+
+    # act
+    image.build(name="app", tag="1")
+
+    # assert: the derived lines first, the product's after them - BuildKit's last match wins
+    rules = _rules(_staged_ignore(_product, "app"))
+    assert rules[-2:] == ["node_modules", "!tests/allure-results/keep.json"]
+    assert rules.index("tests/allure-results") < rules.index("!tests/allure-results/keep.json")
+
+
+def test_a_dockerfile_specific_ignore_file_is_the_one_carried_over(cli, _no_provenance, _product):
+    """BuildKit reads `<Dockerfile>.dockerignore` INSTEAD of the context's, so the copy carries that one."""
+    # arrange
+    (_product / ".dockerignore").write_text("from-the-context\n", encoding="utf-8")
+    (_product / "Dockerfile.dockerignore").write_text("from-beside-the-dockerfile\n", encoding="utf-8")
+
+    # act
+    image.build(name="app", tag="1")
+
+    # assert
+    rules = _rules(_staged_ignore(_product, "app"))
+    assert "from-beside-the-dockerfile" in rules and "from-the-context" not in rules
+
+
+def test_a_copy_that_cannot_be_written_is_red_and_docker_is_never_started(cli, _no_provenance, _product,
+                                                                          monkeypatch, capsys):
+    # arrange
+    def _refuse(*_args, **_kwargs):
+        raise PermissionError("Permission denied")
+    monkeypatch.setattr(image.shutil, "copyfile", _refuse)
+
+    # act
+    rc = image.build(name="app", tag="1")
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "build") == []
+    assert "could not be written, so nothing was built: Permission denied" in capsys.readouterr().err
+
+
+def test_every_bake_target_reads_its_own_staged_copy(monkeypatch, _no_provenance, _multi):
+    # arrange
+    _fake(monkeypatch)
+
+    # act
+    rc = image.build(name="multi", tag="1.0")
+
+    # assert: the dependency too, so its context is filtered the same way
+    bake = json.loads((_multi / "build" / "docker" / "bake-multi.json").read_text(encoding="utf-8"))
+    assert rc == 0
+    assert {name: target["dockerfile"] for name, target in bake["target"].items()} == {
+        "base": str(_multi / "build/docker/base/base.Dockerfile"),
+        **{name: str(_multi / "build/docker/multi/Dockerfile")
+           for name in ("multi", "multi__linux_amd64", "multi__linux_arm64")}}
+    assert (_multi / "build/docker/base/base.Dockerfile.dockerignore").is_file()

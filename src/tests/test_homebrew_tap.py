@@ -170,6 +170,33 @@ def test_a_formula_with_no_evidence_bound_is_refused(product, capsys):
     assert product["requests"] == []
 
 
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows. B and C committed before:
+# one matching digest excused a stale run, and the reference was not compared at all.
+@pytest.mark.parametrize("row, runs, said", [
+    ("A", None, "no evidence bound: nothing says what this release publishes was tested"),
+    ("B", [("old", FORMULA), ("now", FORMULA)], f"{FORMULA} changed after it was tested: the evidence ran sha256:"
+                                                + "bb" * 32),
+    ("C", [("now", "build/elsewhere/simplon.rb")], f"{FORMULA} was never tested: the evidence ran "
+                                                   "build/elsewhere/simplon.rb"),
+], ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_the_tap_applies_the_one_tested_bytes_rule(product, tmp_path, capsys, row, runs, said):
+    # arrange
+    ids = {"now": "sha256:" + hashlib.sha256(TEXT.encode("utf-8")).hexdigest(), "old": "sha256:" + "bb" * 32}
+    if runs is not None:
+        (tmp_path / "build" / "results" / "homebrew.json").write_text(json.dumps(
+            {"formula": "simplon", "verdict": 0,
+             "runs": [{"reference": ref, "id": ids[which], "verdict": 0} for which, ref in runs]}), encoding="utf-8")
+
+    # act
+    rc = (homebrewtap.tap(formula="formula", repository=githubstandin.REPO, branch="main") if runs is None
+          else _tap())
+
+    # assert
+    assert rc == 1
+    assert said in _said(capsys)
+    assert product["requests"] == []
+
+
 def test_an_unbound_repository_is_refused_by_name(product):
     with pytest.raises(TaskRefused, match="repository"):
         results.guarded(("checked",), lambda: homebrewtap.tap(formula="formula", repository="", branch="main"))

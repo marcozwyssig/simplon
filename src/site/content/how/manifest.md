@@ -243,7 +243,13 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   port the rule is as strict as without the widening. With no such test the load refuses: "... and no
   test produces a result about it - add a command under `ci: test:` ...". With one left unbound it refuses:
   "... so no release goes past a test that ran". The four kinds a release produces about itself
-  (`test-result`, `release-notes`, `tag`, `release`) need no evidence.
+  (`test-result`, `release-notes`, `tag`, `release`) need no evidence. A release command whose task's body
+  compares the evidence with what it publishes (the evidence ports that declare `compares_evidence`, listed
+  on [the kinds page](../../with-what/kinds/)) binds a test result to its evidence port even when it binds
+  nothing else (si#938): the load refuses
+  "... which publishes only what a test ran, and binds no test result to its ...", naming the port. At run
+  time each of those bodies applies one rule to what it publishes: no evidence bound refuses, a reference no run names refuses, and so does ANY run that
+  names the reference with other bytes, even beside a run with the current ones.
 - **Rule 8.** Only an aggregate under `ci: release:` names an output, and it names exactly one, a
   `kind: release` artifact. The load refuses "... only an aggregate under `ci: release:` does" and "... a
   release aggregate names exactly one output", and it refuses a plan that lists `release:tag` before a publish
@@ -1352,7 +1358,8 @@ command in another job of the same workflow `consumes:`, the generated file says
 
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
-kept a day. A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
+kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
 runner the `tar` lines are not measured.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
@@ -2089,7 +2096,9 @@ The kernel derives those names from every `backend: portainer` environment: a de
 `<url_from>_URL` and `<url_from>_TOKEN`, its ghcr.io credential `<url_from>_GHCR_USER` and
 `<url_from>_GHCR_PASSWORD`, the repository's `<credential_from>_USER` and `<credential_from>_PASSWORD`, and
 every name in `required:` and `optional:`. A teardown reads only the first two. They join the launcher's
-list and that command's own, and no other command keeps them. Re-render the launchers after changing a
+list and that command's own, and no other command keeps them. An environment on a backend the product
+registers contributes its `required:` and `optional:` names and nothing else (si#877): the kernel does not
+know what more a backend it does not ship reads. Re-render the launchers after changing a
 carrier or an environment, as after changing a list. A name the launcher sets itself (`HOME`) is not
 derived, and neither is a name no manifest writes (`PORTAINER_STACK`, `PORTAINER_ENDPOINT_ID`).
 
@@ -2311,6 +2320,17 @@ environment the deploy command runs in, on *every* deployment - not from a copy 
 Portainer. Portainer stores them either way; the question is only whether its copy is an image something
 refreshes or an original nobody does, and two masters of one set of values drift.
 
+**A backend the product registers is given them too** (si#877). On `portainer` they travel into the
+stack, so there they need a `stack:`; neither backend the kernel ships hands them to anything else, and a
+`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. Any other
+`backend:` is the product's own, and it is the deployment the values are given to: it reads
+`env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
+before calling it and treats a `secret:` name exactly as below.
+
+```yaml
+dev: { backend: local, required: [SECRET_KEY], secret: [SECRET_KEY] }
+```
+
 **Two lists, because "travels" and "may not be empty" are two statements.** A name in `required:` must
 have a value when the deployment runs. A name in `optional:` travels when it has one and is left out when
 it has not - and *left out*, not sent as an empty string, because to a document that writes `${X:-}` those
@@ -2531,6 +2551,11 @@ one, and a version the registry does not serve is refused *before* anything star
 
 > ghcr.io/acme/demo-app does not serve '9.9.9', so nothing was deployed. Published versions are what
 > `latest` resolves against; `local` deploys the current code base without needing one
+
+**`latest` is the registry's own `latest` tag** when the package has one, so a product whose CI moves
+that tag decides what `latest` means. Without it, `latest` is the highest release version among the
+package's tags (`1.4.0` or `v1.4.0`, compared by number, not by the order the registry lists them). With
+neither, it is refused, and the message says both are missing and how many tags the package does list.
 
 Asking for nothing is refused too. "Whatever is newest" is a choice somebody makes, and a deployment that
 made it silently would be exactly the accident this section exists to remove.

@@ -465,7 +465,8 @@ deploy:
 
 - **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
   `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
-  `prepare`, a command run before any server starts. A malformed entry is refused naming the server and
+  `prepare`, a command run before any server starts, and `ready: { http: <url> }`, a URL that must answer
+  200 once the server started (si#934). A malformed entry is refused naming the server and
   the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
   the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
   with `toolchain:run` and changes nothing there.
@@ -477,9 +478,17 @@ deploy:
   there after the manifest's `env`, so a `PATH` the manifest sets cannot drop it). A program the system
   cannot start (a missing `#!` interpreter, a file that is neither a binary nor a script) is refused
   naming the server and the program.
+- **Ready, not only alive** (si#934): a live process group is not a serving server - uvicorn's `--reload`
+  parent outlives a worker that died at import. Once the servers started, each `ready:` URL is knocked on
+  until it answers 200, within one kernel budget from the start (`READY_WITHIN_S` in
+  `simplon/tasks/devservers.py`, sized above biz-cockpit's first start, which syncs its venv: about 38 s
+  measured in PR #929). A server that is not ready by then ends the group with rc 1, naming it
+  and what the last knock got. A server without `ready:` is said once to have no readiness check. The
+  check runs once: a reload that breaks the worker later is not seen.
 - **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
   on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
-  the tool; the kernel does not switch it off.
+  the tool; the kernel does not switch it off. The same project's gates in an image do not touch that
+  `.venv`: `toolchain:run` points their uv under the build cache (si#933, see `toolchain:run` below).
 - **One group:** the first server to end, or a signal to the run, ends the others (SIGTERM to the whole
   process group, then SIGKILL), so a reloader's child does not keep the port. The rc is the ending
   server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
@@ -825,6 +834,25 @@ option, so a command that leaves `env:` out grows a real `--env` - and no profil
 those is refused by the same gate that reads the manifest, naming the command, rather than crashing
 inside the body. What the caller types after the command name is APPENDED to the manifest's argv, and an
 empty tail changes the line by not one byte.
+
+**uv in an image keeps its own environment: `UV_PROJECT_ENVIRONMENT` (si#933).** Every container
+`toolchain:run` starts gets `UV_PROJECT_ENVIRONMENT=<workdir>/<output>/cache/venv/<command>`, the command's
+words joined by `-`: `test backend` runs its uv in `/work/build/cache/venv/test-backend`. Without it uv
+uses the project's `.venv`, and so does a host dev server (`deploy:dev-servers`). The image's interpreter is
+not the host's, so each found the other's environment "linked to non-existent Python interpreter" and
+rebuilt it, on every run. Where uv does not run, the variable changes nothing.
+
+- **One per command, not one per product.** An absolute value is taken as is, so one shared path puts
+  every `--project` tree in one venv. Measured with uv 0.13.13: `uv sync --project b` then uninstalls a's
+  packages, and two projects pinning one package differently swap it on every `uv run`. A relative value
+  is no way out: uv resolves it against the project root, back in the source tree.
+- **The manifest's value wins.** Set `UV_PROJECT_ENVIRONMENT` in `env:` to share one venv between commands
+  of one project, or to give each project its own when one command runs two of them in one container,
+  which the per-command default does not separate.
+- **A gate and the typed command share one venv:** the launcher word is not part of the name.
+- **`test:image` sets no such default.** It runs the product's own image, whose environment is part of
+  what is under test, and it mounts no tree and hands over no `HOME` to put one under. A smoke run that
+  needs one says so in its `env:`.
 
 **A path in the tree over a path in the container: `mounts:` (si#511).** npm, and every tool like it,
 fetches platform-specific packages for the machine it runs on. So a `node_modules` installed on a macOS
