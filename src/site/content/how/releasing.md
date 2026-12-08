@@ -246,8 +246,8 @@ that is not live. The flags differ by kind of run. A real run builds with `--sou
 nor `image` waits for it: they wait for `publish`, which ends once the formula is tested. Until v0.43.0
 the commit ran inside `publish`, so a missing App secret (si#574) turned `publish` red after the PyPI
 upload and skipped the site and the image with it. A red `homebrew-tap` job is finished like any other
-failed publish: fix the cause and rerun that job. Its hand-off from `publish` is kept for a day; a rerun
-after that finds nothing to download, and the way out is the one by hand below.
+failed publish: fix the cause and rerun that job. Its hand-off from `publish` is kept for the upload step's
+`retention-days` in `release.yml` (si#944); a rerun after that finds nothing to download, and the way out is the one by hand below.
 
 **The site is built in one job and deployed in another** (si#851). `docs` runs `./simplon.sh build docs`
 and uploads the result into the run as the `github-pages` artifact, as its last step; `pages` waits for

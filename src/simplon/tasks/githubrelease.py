@@ -327,30 +327,11 @@ def _planned(tag: str) -> list[_Upload] | None:
 
 def _tested(planned: list[_Upload]) -> bool:
     """True when the bound evidence names every file by its product-relative path with the digest it has now,
-    else False after saying which does not (the `release:homebrew-tap` rule, for several files)."""
-    subjects = results_mod.tested()
-    if subjects is None:
-        log.error(f"refused: {ATTACH_COORDINATE} has no evidence bound, so nothing says the files were tested. "
-                  f"Bind the test:file results to `evidence` with `consumes:`")
-        return False
-    problems: list[str] = []
-    for upload in planned:
-        digest = "sha256:" + upload.sha256
-        named = [s for s in subjects if s.reference == upload.relative]
-        if not named:
-            ran = ", ".join(s.reference for s in subjects) or "nothing"
-            problems.append(f"{upload.relative} ('{upload.entry}'): no test names it (the evidence tested "
-                            f"{ran}); run test:file on it with its result bound to `evidence`")
-        elif stale := [s for s in named if s.id != digest]:
-            # ANY record naming the file with another digest refuses, not only when none matches: a current
-            # record does not excuse a stale one (spec goal 6)
-            problems.append(f"{upload.relative} ('{upload.entry}') is {digest}, and the evidence tested "
-                            f"{', '.join(sorted({s.id for s in stale}))}: the file changed after that test; "
-                            f"re-run it (test:file on the file), then attach")
-    if problems:
-        log.error("refused, so no asset was uploaded or deleted:\n  " + "\n  ".join(problems))
-        return False
-    return True
+    else False after saying which does not (`results.untested`, the one rule every release applies)."""
+    return not results_mod.refused_untested(
+        ATTACH_COORDINATE, [(upload.relative, {"sha256:" + upload.sha256}) for upload in planned],
+        "no asset was uploaded or deleted; run test:file on each file with its result bound to `evidence`, "
+        "then attach")
 
 
 def publish(tag: str = "") -> int:
