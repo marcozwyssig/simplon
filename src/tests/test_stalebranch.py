@@ -426,3 +426,44 @@ def test_a_shallow_submodule_could_not_be_told(sub_lab, capsys):
     assert rc == 1
     assert "COULD NOT TELL" in said and "FRESH" not in said
     assert "lib/sub" in said and "shallow" in said
+
+
+@pytest.mark.parametrize("where", [".gitmodules", ".git/config"])
+def test_a_submodule_set_to_be_ignored_is_still_asked_about(sub_lab, capsys, where):
+    """`submodule.<name>.ignore = all` hides a moved gitlink from the porcelain `git diff`; read as "no
+    submodule moved", it would make a rewind FRESH. The question is asked of the trees, not of that setting."""
+    # arrange
+    lab, sub, commits = sub_lab
+    _git(sub, "checkout", "-q", commits[0])
+    _git(lab.work, "config", "-f", str(lab.work / where), "submodule.lib/sub.ignore", "all")
+    _git(lab.work, "add", "-f", "lib/sub", ".gitmodules")
+    _git(lab.work, "commit", "-qm", "rewind lib/sub, ignored")
+
+    # act
+    rc = stalebranch.check()
+
+    # assert
+    said = _said(capsys)
+    assert rc == 1
+    assert "STALE" in said and "lib/sub" in said
+
+
+def test_a_stale_deletion_with_a_name_git_would_quote_is_still_named(lab, capsys):
+    """netctl's guard read `--name-only` without `-z`: git quotes a non-ASCII name (`"caf\\303\\251.txt"`),
+    the history lookup of the quoted name finds nothing, and "nothing" reads as "the default branch never
+    had it" - a stale deletion passed. Read with `-z`, the name is the file's own."""
+    # arrange
+    name = "café [1].txt"
+    lab.land_on_default(lambda repo: _write(repo, name, "seed\n"))
+    _git(lab.work, "pull", "-q", "--no-rebase", "origin", "main")
+    theirs = lab.land_on_default(lambda repo: _write(repo, name, "changed after the fork\n"))
+    (lab.work / name).unlink()
+    _commit(lab.work, "remove it")
+
+    # act
+    rc = stalebranch.check()
+
+    # assert
+    said = _said(capsys)
+    assert rc == 1
+    assert "STALE" in said and name in said and theirs[:12] in said

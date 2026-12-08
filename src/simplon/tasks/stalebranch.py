@@ -175,7 +175,11 @@ def read(root: Path) -> Reading:
             named = gitops.git(root, "log", "-1", "--format=%H (%s)", last.out.strip())
             reading.deleted.append((path, named.out.strip() if named.ok else last.out.strip()))
 
-    raw = gitops.git(root, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", base_ref, "HEAD")
+    # `--ignore-submodules=none`: a `submodule.<name>.ignore = all` (in .gitmodules or .git/config) or a
+    # `diff.ignoreSubmodules` hides a moved gitlink from this diff, and its empty answer would read as "no
+    # submodule moved" - a rewind passed as FRESH.
+    raw = gitops.git(root, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none",
+                     base_ref, "HEAD")
     if not raw.ok:
         reading.unknown.append(f"the submodule pointers could not be compared ({_why(raw)})")
     for path, ours, theirs in _gitlink_moves(raw.out) if raw.ok else []:
