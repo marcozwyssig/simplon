@@ -1644,7 +1644,21 @@ runner: { kind: self-hosted-debian, labels: ghr-8 }
 ```
 
 The derived workflow's main job is `ci`, on that machine, triggered on a pull request, a push to `main`
-and by dispatch, and it reads only (`permissions: { contents: read }`). A leaf with `ci: python:` or
+and by dispatch, and it reads only (`permissions: { contents: read }`). A push to a pull request
+cancels that pull request's run in progress, and nothing else is ever cancelled (si#990):
+
+```yaml
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+```
+
+Only pull-request runs share a group, one per ref. A run on the default branch or a dispatch takes a group
+of its own (its run id), so it is never cancelled and never displaced: GitHub keeps one pending run per
+group, so a per-ref group would let a newer push replace a waiting default-branch run. No branch name is
+written, so a product whose default branch is `master` gets the same rule. There is no key for it: a
+product that wants every superseded run kept declares `workflows: ci:`. The gate and cadence files keep
+`cancel-in-progress: false`. A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
 **When nothing can run, there is no file.** A product that declares other workflows and has no leaf a
