@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 470 | nothing - the declaration had no working meaning |
+| diagnosis | 477 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **533** | |
+| **all load-time refusals** | **540** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
