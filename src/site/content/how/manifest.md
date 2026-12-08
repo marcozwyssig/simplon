@@ -1613,6 +1613,26 @@ places them, and `support install` where it declares `toolchains:`. They run fir
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
+**`ci: prepare:` names the preparation yourself** (si#992). `support install` is found by its body, the
+catalogue's `support:install`, so a product whose `support install` runs a body of its own (`override:
+true`) gets no install step, only a note saying so. Beside the phase groups under `ci:`, `prepare:` lists
+the commands every derived job runs instead, in the order written, as you type them after the launcher:
+
+```yaml
+ci:
+  prepare: [support install]
+  build:
+    commands:
+      ...
+```
+
+Each runs as a preparation step (`prepare_install`, then `prepare_install_2`, ...) in the main job, a
+cadence or gate job and every cell job, whether or not the product declares `toolchains:`, and every later
+leaf waits for each one's success. A command the merged tree does not hold is refused at load, naming it,
+and so is a value that is not a non-empty list. Without the key nothing changes: the preparation is
+`support install` where the product declares `toolchains:` and places the catalogue's body. The release
+job does not read it.
+
 **A consumer waits for its producer.** A leaf that consumes what another leaf produces would go red on
 the missing file if its producer went red, so one cause would show as two red steps. The producer
 carries a step id made from its command words (`build handoff-canary` gets `leaf_build_handoff_canary`),

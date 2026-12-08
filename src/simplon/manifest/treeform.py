@@ -143,6 +143,13 @@ AREAS = ("ci", "cd", "support")
 #: `environments`, read by `simplon.manifest.environments`) and the location axis (`site`, reserved, si#344).
 CD_DATA_KEYS = ("default", "environments", "site")
 
+#: Keys under `ci:` that are product DATA rather than groups (si#992): `prepare`, the commands every derived job
+#: runs before its leaves, read by `simplon.manifest.load`.
+CI_DATA_KEYS = ("prepare",)
+
+#: The data keys of each area, by area.
+DATA_KEYS = {"ci": CI_DATA_KEYS, "cd": CD_DATA_KEYS}
+
 #: The kernel tree a load WITHOUT a catalogue merges onto (`locked=False`). It exists only so that such a
 #: load reads `ci:` the way every product does, with `build` on the command line rather than `ci build`.
 #: It is a second statement of which areas are transparent, and
@@ -193,8 +200,9 @@ def tree_from_areas(data: dict, phases: dict[str, tuple[str, ...]]) -> dict:
     """The product's `ci:` / `cd:` / `support:` sections as ONE tree for `merge`.
 
     Under `ci:` and `cd:` the phase groups stand directly (`ci: build:`), where the tree nests children
-    under `groups:`; this wraps them. The data keys under `cd:` are not groups and are left out here -
-    `simplon.manifest.environments` reads them from the document. `support:` already IS a group node.
+    under `groups:`; this wraps them. The data keys under `ci:` and `cd:` are not groups and are left out
+    here - `simplon.manifest.load` reads `ci: prepare:` and `simplon.manifest.environments` the keys under
+    `cd:`, from the document. `support:` already IS a group node.
 
     `phases` maps an area to the phase groups the PLATFORM declares under it (read off the catalogue's
     tree by the loader, so this module keeps no second list). It is empty for a load with no catalogue,
@@ -212,7 +220,7 @@ def tree_from_areas(data: dict, phases: dict[str, tuple[str, ...]]) -> dict:
         known = phases.get(area, ())
         groups = {}
         for name, node in section.items():
-            if area == "cd" and name in CD_DATA_KEYS:
+            if name in DATA_KEYS[area]:
                 continue
             # The area is skipped on the command line, so a command written on it has no path. Said here,
             # first, because left alone it is read as a phase group called "commands" and surfaces as a
@@ -791,7 +799,7 @@ def _area_groups(data: dict) -> dict:
         section = data.get(area)
         if isinstance(section, dict):
             found.update({name: node for name, node in section.items()
-                          if not (area == "cd" and name in CD_DATA_KEYS)})
+                          if name not in DATA_KEYS[area]})
     if "support" in data:
         found["support"] = data["support"]
     return found
