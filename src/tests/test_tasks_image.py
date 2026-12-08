@@ -137,6 +137,19 @@ def cli(monkeypatch):
     return fake
 
 
+#: The rule as the module defines it, before `_evidence_is_not_this_tests_question` replaces it.
+_REAL_UNTESTED = image._untested
+
+
+@pytest.fixture(autouse=True)
+def _evidence_is_not_this_tests_question(monkeypatch):
+    """A daemon release with no evidence bound refuses (si#938), so the tests about login, push and read-back
+    would all stop at the evidence. They are not about it: here `_untested` answers "tested". The tests that ARE
+    about the evidence run the real rule through `_released_after`, which puts it back (and the archive path,
+    `_untested_in_archive`, is never replaced)."""
+    monkeypatch.setattr(image, "_untested", lambda name, refs: False)
+
+
 @pytest.fixture
 def _no_provenance(monkeypatch):
     """No git derivation, for the tests that are about something else - so a build argv stays readable."""
@@ -687,12 +700,17 @@ def test_a_release_logs_in_pushes_and_then_asks_the_registry(cli, logins):
 # the daemon id the bound evidence ran, inside the guard that read it (`results.tested`).
 
 def _released_after(subjects, name="app"):
-    """`release` run the way the guard runs it: with `subjects` as what the bound evidence ran."""
-    token = results_mod._tested.set(tuple(results_mod.Subject("checked", ref, id_) for ref, id_ in subjects))
-    try:
-        return image.release(name=name, tag="1.0")
-    finally:
-        results_mod._tested.reset(token)
+    """`release` run the way the guard runs it, with the real rule: with `subjects` as what the bound evidence
+    ran, or with no evidence bound when `subjects` is None."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(image, "_untested", _REAL_UNTESTED)
+        if subjects is None:
+            return image.release(name=name, tag="1.0")
+        token = results_mod._tested.set(tuple(results_mod.Subject("checked", ref, id_) for ref, id_ in subjects))
+        try:
+            return image.release(name=name, tag="1.0")
+        finally:
+            results_mod._tested.reset(token)
 
 
 def test_a_release_whose_evidence_ran_these_bytes_publishes(cli, logins):
@@ -732,8 +750,30 @@ def test_evidence_about_the_same_tag_before_a_rebuild_publishes_nothing(cli, log
     assert rc == 1
     assert cli.argv_starting("docker", "push") == []
     err = capsys.readouterr().err
-    assert "was rebuilt after it was tested: the test ran sha256:aa, and it is sha256:bb now" in err
+    assert "demo-app:1.0 changed after it was tested: the evidence ran sha256:aa, and it is sha256:bb now" in err
     assert "never tested" not in err
+
+
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows. A and B published before:
+# no evidence bound was "not untested", and one matching id excused a stale run under the same tag.
+@pytest.mark.parametrize("row, subjects, said", [
+    ("A", None, "no evidence bound: nothing says what this release publishes was tested"),
+    ("B", [("ghcr.io/owner/demo-app:1.0", "sha256:old"), ("ghcr.io/owner/demo-app:1.0", "sha256:aa")],
+     "ghcr.io/owner/demo-app:1.0 changed after it was tested: the evidence ran sha256:old, and it is sha256:aa now"),
+    ("C", [("ghcr.io/owner/other-app:1.0", "sha256:aa")],
+     "ghcr.io/owner/demo-app:1.0 was never tested: the evidence ran ghcr.io/owner/other-app:1.0"),
+], ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_a_daemon_release_applies_the_one_tested_bytes_rule(cli, logins, capsys, row, subjects, said):
+    # arrange
+    cli.outputs[("docker", "image", "inspect", "--format")] = "sha256:aa\n"
+
+    # act
+    rc = _released_after(subjects)
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "push") == [] and logins == []
+    assert said in capsys.readouterr().err
 
 
 def test_a_multi_platform_release_compares_every_platform_it_pushes(monkeypatch, logins, _no_provenance,
@@ -3245,9 +3285,11 @@ def _descriptor(digest: str) -> str:
     return json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json", "digest": digest, "size": 1})
 
 
-def _from_archive(written, *, tested=None, dry_run=False):
+def _from_archive(written, *, tested=None, dry_run=False, unbound=False):
     """`release` bound to the archive, run the way the guard runs it: `tested` defaults to evidence that ran
-    exactly the archive's platform images under the release's tag."""
+    exactly the archive's platform images under the release's tag; `unbound` runs it with no evidence bound."""
+    if unbound:
+        return image.release(name="multi", tag="1.0", archive="multi-oci", dry_run=dry_run)
     if tested is None:
         tested = [(f"ghcr.io/owner/demo-multi:1.0-{p.replace('/', '-')}", m)
                   for p, (m, _) in written["children"].items()]
@@ -3388,8 +3430,37 @@ def test_evidence_about_other_bytes_under_the_same_tag_publishes_nothing(cli, or
     assert rc == 1
     assert cli.argv_starting("oras") == []
     err = capsys.readouterr().err
-    assert "linux-amd64: the test ran sha256:new, and the archive's linux/amd64 image is" in err
+    manifest, config = written["children"]["linux/amd64"]
+    assert (f"linux-amd64 changed after it was tested: the evidence ran sha256:new, and it is "
+            f"{' or '.join(sorted((manifest, config)))} now") in err
     assert "linux-arm64" not in err
+
+
+# si#938: the one tested-bytes rule (`results.untested`), its three measured rows, from the archive. A and B
+# published before, as on the daemon path.
+@pytest.mark.parametrize("row", ["A", "B", "C"],
+                         ids=["A-no-evidence", "B-stale-beside-current", "C-current-bytes-under-another-reference"])
+def test_an_archive_release_applies_the_one_tested_bytes_rule(cli, oras_logins, _no_provenance, _multi, capsys,
+                                                               row):
+    # arrange
+    written = _oci_archive(_multi / "build" / "image")
+    current = {p: m for p, (m, _) in written["children"].items()}
+    amd64, arm64 = "ghcr.io/owner/demo-multi:1.0-linux-amd64", "ghcr.io/owner/demo-multi:1.0-linux-arm64"
+    tested = {"A": None,
+              "B": [(amd64, "sha256:old"), (amd64, current["linux/amd64"]), (arm64, current["linux/arm64"])],
+              "C": [("ghcr.io/owner/demo-multi:0.9-linux-amd64", current["linux/amd64"]),
+                    (arm64, current["linux/arm64"])]}[row]
+    said = {"A": "no evidence bound: nothing says what this release publishes was tested",
+            "B": f"{amd64} changed after it was tested: the evidence ran sha256:old",
+            "C": f"{amd64} was never tested: the evidence ran ghcr.io/owner/demo-multi:0.9-linux-amd64"}[row]
+
+    # act
+    rc = _from_archive(written, tested=tested, unbound=row == "A")
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("oras") == [] and oras_logins == []
+    assert said in capsys.readouterr().err
 
 
 def test_a_dry_run_from_the_archive_checks_it_and_pushes_nothing(cli, oras_logins, _no_provenance, _multi, capsys):
