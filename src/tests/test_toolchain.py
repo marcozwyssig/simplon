@@ -282,6 +282,77 @@ def test_no_home_given_leaves_the_argv_exactly_as_it_was(monkeypatch):
     assert not any(str(item).startswith("HOME=") for item in line)
 
 
+# --- a uv project environment that is not the host's `.venv` (si#933) -----------------------------------
+
+def _run_line(monkeypatch, tmp_path, command_path, **with_):
+    """The line `run_toolchain` hands docker for `command_path`, through the real `docker_argv`."""
+    from simplon.manifest import context
+    from simplon.kernel.run import Result
+    (tmp_path / "netctl.yaml").write_text("groups: {}\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current",
+                        context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
+    monkeypatch.setattr(toolchain.docker, "user_args", lambda: [])
+    seen = []
+    monkeypatch.setattr(toolchain.docker, "run_container",
+                        lambda a, name, **kw: seen.append(list(a)) or Result(rc=0, out="", err=""))
+    assert toolchain.run_toolchain(_Ctx(command_path), image="img:1", argv=["uv", "run", "pytest"], **with_) == 0
+    return seen[0]
+
+
+def _uv_environments(line):
+    return [item for item in line if str(item).startswith("UV_PROJECT_ENVIRONMENT=")]
+
+
+def test_every_toolchain_run_gets_a_uv_environment_under_the_build_cache_per_command(monkeypatch, tmp_path):
+    """si#933: a host dev server's uv and a gate's uv in an image both used `src/backend/.venv`, and each
+    rebuilt it over the other's interpreter on every run. The kernel points the image's uv under the build
+    cache instead, ONE PER COMMAND: uv resolves the variable as is for an absolute value, so one shared
+    path would put every `--project` tree in one venv - measured, `uv sync` then uninstalls the other
+    project's packages and conflicting pins swap on every run."""
+    # act
+    line = _run_line(monkeypatch, tmp_path, "./netctl.sh test backend")
+    other = _run_line(monkeypatch, tmp_path, "./netctl.sh test frontend")
+
+    # assert
+    assert _uv_environments(line) == ["UV_PROJECT_ENVIRONMENT=/work/build/cache/venv/test-backend"]
+    assert _uv_environments(other) == ["UV_PROJECT_ENVIRONMENT=/work/build/cache/venv/test-frontend"]
+
+
+def test_a_gate_and_the_typed_command_share_one_uv_environment(monkeypatch, tmp_path):
+    """A gate hands the body the command path WITHOUT the launcher word (`testrun.GateContext`), the CLI
+    with it; both name the same command, so both must reach the same venv rather than build two."""
+    # act
+    typed = _run_line(monkeypatch, tmp_path, "./netctl.sh test backend")
+    gated = _run_line(monkeypatch, tmp_path, "test backend")
+
+    # assert
+    assert _uv_environments(typed) == _uv_environments(gated)
+
+
+def test_a_manifest_uv_environment_still_wins(monkeypatch, tmp_path):
+    """A default and not a rule, like HOME: docker takes the LAST `-e`, and the manifest's comes later.
+    biz-cockpit sets `/work/build/cache/venv-backend` itself and must keep exactly that."""
+    # act
+    line = _run_line(monkeypatch, tmp_path, "./netctl.sh test backend",
+                     env={"UV_PROJECT_ENVIRONMENT": "/work/build/cache/venv-backend"})
+
+    # assert
+    said = _uv_environments(line)
+    assert said[-1] == "UV_PROJECT_ENVIRONMENT=/work/build/cache/venv-backend"
+    assert len(said) == 2
+
+
+def test_no_uv_environment_given_leaves_the_argv_exactly_as_it_was(monkeypatch):
+    # arrange: `firngen` and a product calling `docker_argv` itself name none, and get none
+    monkeypatch.setattr(toolchain.docker, "user_args", lambda: [])
+
+    # act
+    line = toolchain.docker_argv(_cfg(), root=Path("/repo"), product="p", instance="dev", extra=[])
+
+    # assert
+    assert _uv_environments(line) == []
+
+
 def test_cwd_moves_the_working_directory_and_not_the_mount(monkeypatch):
     # arrange: si#371 - firn reads `firn.toml` from its working directory and takes no project option, so
     # a firn project under `src/firn/` needs the container to START there while the whole tree is mounted

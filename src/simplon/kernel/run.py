@@ -367,16 +367,22 @@ def shown(argv: list[str]) -> str:
     The program's name and the first two words that are not options, `-C <dir>` and `-c <key=value>`
     skipped with their values - enough to tell which of a tool's calls it was without quoting a token or
     a path a whole argv might carry.
+
+    `docker run` STOPS AT ITS OPERATION (si#976): what follows `run` is options up to the image, and an
+    option's value (`--network none`) is not a word that names the call - it read `docker run none`.
     """
     words: list[str] = []
     rest = list(argv[1:])
+    program = os.path.basename(argv[0])
     while rest and len(words) < 2:
         word = rest.pop(0)
         if word in ("-C", "-c"):
             rest = rest[1:]
         elif not word.startswith("-"):
             words.append(word)
-    return " ".join([os.path.basename(argv[0]), *words])
+            if program == "docker" and word == "run":
+                break
+    return " ".join([program, *words])
 
 
 def stream(argv: list[str], *, cwd: str | None = None) -> int:

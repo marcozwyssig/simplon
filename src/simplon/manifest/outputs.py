@@ -167,9 +167,19 @@ def home_in_container(mount_point: str) -> str:
     The host path does not exist inside the container, so `HOME=` cannot carry it - this is the one place
     the two coordinate systems have to be joined, and it is joined once rather than at each call site.
     """
+    return in_container(mount_point, HOME)
+
+
+def in_container(mount_point: str, *parts: str) -> str:
+    """`<mount point>/<output>/<parts...>`: a path under the output root in CONTAINER coordinates. Pure."""
     ctx = context.current()
     relative = root().relative_to(ctx.root).as_posix()
-    return f"{mount_point.rstrip('/')}/{relative}/{HOME}"
+    return "/".join([mount_point.rstrip('/'), relative, *parts])
+
+
+#: Where `toolchain:run` points `UV_PROJECT_ENVIRONMENT` by default (si#933): `<output>/cache/venv/<command>`.
+#: Tool state like HOME, and NOT one of `KINDS`.
+UV_ENVIRONMENTS = ("cache", "venv")
 
 
 #: Said once per process rather than once per step: a run has as many steps as it likes, and the same

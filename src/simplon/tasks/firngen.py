@@ -80,17 +80,45 @@ def name_rc(rc: int, *, who: str, meanings: dict[int, str] | None = None) -> Non
         log.error(f"{who}: rc {rc} is unknown - not one of firn's codes (v0.6.0) nor docker's")
 
 
+#: si#976: the seconds one firn container may run when the command names no `timeout`. A run that hangs is
+#: neither green nor red, so there is always a limit; a run past it is stopped by name and red, and its line
+#: says it hit the limit - the killed client's rc is never read as one of firn's codes. Measured on an
+#: 8-core host (2026-12-07): simplon's own `build model` and `test model` 1.2-2.3 s through the launcher,
+#: cleon-firn's `build:model-binary` 6 s warm and 144 s cold (the GraalVM native-image build). The bound is
+#: that cold build's on a runner a few times slower, with room; a project that needs more says `timeout:`.
+FIRN_TIMEOUT = 900
+
+
+def no_limit(where: str, timeout: int) -> bool:
+    """True, said, when `timeout` bounds nothing - the same answer `test:image` gives (si#554)."""
+    if timeout > 0:
+        return False
+    log.error(f"{where}: `timeout: {timeout}` is no limit, and a run without one has no verdict; give "
+              f"`timeout:` in seconds, greater than 0, or leave it out for {FIRN_TIMEOUT}")
+    return True
+
+
+def past_limit(where: str, what: str, result: Result, timeout: int) -> bool:
+    """True, said, when the container ran past `timeout` and was stopped (`docker.run_container`, which
+    removes it by name and says so itself when it cannot: the removal is not this line's to claim)."""
+    if not result.timed_out:
+        return False
+    log.error(f"{where}: {what} did not finish within {timeout} s and was stopped; the run has no verdict "
+              f"(simplon's, rc 1). Find what hangs, or raise `timeout:`")
+    return True
+
+
 _WORKDIR = "/workspace"
 #: Where `firnBinary` leaves the product's own firn, relative to the firn project (firn docs/05 section 6).
 BINARY = "build/firn/firn"
 
 
 def generate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-             binary: str = "") -> int:
+             binary: str = "", timeout: int = FIRN_TIMEOUT) -> int:
     """Run `firn gen --format=json` in the pinned `image`, started in `cwd`, and rule on what it reports.
     With `binary`, the product's own firn (built by `build:model-binary`) runs instead of the image's."""
     where = ctx.command_path or "build:model"
-    result = _run(where, image, ["gen", "--format=json"], cwd, network, binary)
+    result = _run(where, image, ["gen", "--format=json"], cwd, network, binary, timeout)
     if result is None:
         return 1
     name_rc(result.rc, who=where)          # firn's own code only; a verdict of the kernel's says so itself
@@ -98,15 +126,17 @@ def generate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 
 def validate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-             binary: str = "") -> int:
+             binary: str = "", timeout: int = FIRN_TIMEOUT) -> int:
     """Run `firn validate --format=json` over the product's firn project, and pass firn's rc through, named."""
     return _passed_through(ctx.command_path or "test:model", image, ["validate", "--format=json"], cwd,
-                           network, binary)
+                           network, binary, timeout)
 
 
-def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None) -> int:
+def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
+                 timeout: int = FIRN_TIMEOUT) -> int:
     """Run `firn fmt --check` over the product's firn project, and pass firn's rc through, named."""
     return _passed_through(ctx.command_path or "test:model-format", image, ["fmt", "--check"], cwd, network, "",
+                           timeout,
                            meanings={1: "not formatted as `firn fmt` would write it - the files are listed above; "
                                         "run `firn fmt` and commit the result"})
 
@@ -118,7 +148,7 @@ BOOTSTRAP = {"": False, "false": False, "true": True}
 
 
 def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-                 bootstrap: str = "") -> int:
+                 bootstrap: str = "", timeout: int = FIRN_TIMEOUT) -> int:
     """Build the product's own firn - firn with the project's Java functions - in the `firn-builder` image
     (`gradle --offline firnBinary`, firn docs/05 section 6), then run it once (`--version`).
 
@@ -134,6 +164,8 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
         raise ValueError(f"bootstrap must be 'true' (a product's first binary, firn v0.6.0 on) or 'false', got "
                          f"{bootstrap!r}")
     first = BOOTSTRAP[bootstrap.strip().lower()]
+    if no_limit(where, timeout):
+        return 1
     same = hostpath.translate(context.current().root)
     built = posixpath.join(same, cwd or "", BINARY)
     got = toolchain.invocation(where, image=image, argv=["gradle", "--offline", *([BOOTSTRAP_PROPERTY] if first else []), "firnBinary"],
@@ -142,7 +174,9 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
                                caches=None, network=network or "none", cwd=cwd, extra=[])
     if got is None:
         return 1
-    result = docker.run_container(*got, capture=False)
+    result = docker.run_container(*got, capture=False, timeout=timeout)
+    if past_limit(where, "gradle firnBinary", result, timeout):
+        return 1
     if result.rc != 0:
         log.error(f"{where}: gradle firnBinary exited {result.rc}; its output is above")
         return result.rc
@@ -154,7 +188,9 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
                                network=network or "none", cwd=cwd, extra=[], entrypoint=built)
     if got is None:
         return 1
-    smoke = docker.run_container(*got, capture=True)
+    smoke = docker.run_container(*got, capture=True, timeout=timeout)
+    if past_limit(where, f"{BINARY} --version", smoke, timeout):
+        return 1
     if smoke.out.strip():
         print(smoke.out, end="" if smoke.out.endswith("\n") else "\n")
     if smoke.err.strip():
@@ -163,10 +199,74 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     return smoke.rc
 
 
+def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
+             check: bool = False, timeout: int = FIRN_TIMEOUT) -> int:
+    """Run `firn decorate --format=json` with the product's own firn, and say which of its three outcomes it
+    was: nothing to decorate, changed (the files), refused (firn's diagnostics). si#940, for cleon-firn.
+
+    THE PROJECT'S BINARY ONLY: a pair whose selector needs a Java function the running firn lacks is skipped in
+    silence (firn docs/03 section 5.4), so the stock image's firn would under-decorate and say nothing.
+    firn exits 0 for "nothing" and for "changed" alike, so the outcome is read from the report, never from the
+    rc; firn's rc reaches the caller unchanged (1 under `--check` when a file would change). An rc 0 whose
+    report says neither is simplon's rc 1: no verdict is not "nothing to decorate".
+    """
+    where = ctx.command_path or "build:model-decorate"
+    result = _run(where, image, ["decorate", "--format=json", *(["--check"] if check else [])], cwd, network, BINARY,
+                  timeout)
+    if result is None:
+        return 1
+    try:
+        report = json.loads(result.out)
+    except ValueError:
+        report = None
+    changed = report.get("changed") if isinstance(report, dict) else None
+    if isinstance(changed, list):
+        for b in report.get("breaks") or []:
+            print(f"firn: {b.get('file')}:{b.get('line')}:{b.get('column')}: '{b.get('text')}' names what a removed "
+                  "decorator held, and resolves nowhere now", file=sys.stderr)
+        if not changed and result.rc != 0:
+            # "nothing to decorate" is a green word: a run firn ended red does not earn it, whatever it reported.
+            log.error(f"{where}: firn reported no change and exited {result.rc}, so this is not 'nothing to "
+                      "decorate'")
+            name_rc(result.rc, who=where)
+            return result.rc
+        if not changed:
+            print(f"{where}: nothing to decorate - every decorator is in step (firn said {result.rc})")
+        else:
+            print(f"{where}: {'would change' if check else 'changed'} {len(changed)} file(s), "
+                  f"{report.get('added')} added, {report.get('removed')} removed:")
+            for name in changed:
+                print(f"  {name}")
+        name_rc(result.rc, who=where, meanings={1: "a decorator would be added or removed - the files are listed "
+                                                   "above; run it without --check to write them"} if check else None)
+        return result.rc
+    if result.rc == 0:
+        log.error(f"{where}: firn said 0 without a decorate report, so it cannot be told whether anything was "
+                  f"decorated (simplon's verdict, rc 1):\n{result.out}")
+        return 1
+    if isinstance(report, dict) and isinstance(report.get("error"), dict):
+        error = report["error"]
+        log.error(f"{where}: firn refused the pass: {error.get('message')}"
+                  + (f"; {error['label']}" if error.get("label") else ""))
+        for u in error.get("unsettled") or []:
+            print(f"firn: {u.get('file')}:{u.get('line')}:{u.get('column')}: '{u.get('relation')}' adds or removes "
+                  "a decorator in every round", file=sys.stderr)
+    elif isinstance(report, list):
+        log.error(f"{where}: firn refused the pass - the model does not resolve:")
+        for d in report:                    # the diagnostics as `firn validate --format=json` writes them
+            at = d.get("primary") or {}
+            print(f"firn {d.get('code')}: {at.get('file')}:{at.get('line')}:{at.get('column')}: {d.get('message')}",
+                  file=sys.stderr)
+    elif result.out.strip():
+        print(result.out, file=sys.stderr, end="" if result.out.endswith("\n") else "\n")
+    name_rc(result.rc, who=where)
+    return result.rc
+
+
 def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-                    binary: str, meanings: dict[int, str] | None = None) -> int:
+                    binary: str, timeout: int, meanings: dict[int, str] | None = None) -> int:
     """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer."""
-    result = _run(where, image, argv, cwd, network, binary)
+    result = _run(where, image, argv, cwd, network, binary, timeout)
     if result is None:
         return 1
     if result.out.strip():
@@ -176,8 +276,11 @@ def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, ne
 
 
 def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-         binary: str) -> Result | None:
-    """One firn run in its container, or None when it cannot start (the reason is printed)."""
+         binary: str, timeout: int) -> Result | None:
+    """One firn run in its container, or None when it cannot start or ran past `timeout` (the reason is
+    printed)."""
+    if no_limit(where, timeout):
+        return None
     entrypoint = ""
     if binary:
         on_host = context.current().root / (cwd or "") / binary
@@ -190,10 +293,10 @@ def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str 
                                network=network, cwd=cwd, extra=[], entrypoint=entrypoint)
     if got is None:
         return None
-    result = docker.run_container(*got, capture=True)
+    result = docker.run_container(*got, capture=True, timeout=timeout)
     if result.err.strip():
         print(result.err, file=sys.stderr, end="")
-    return result
+    return None if past_limit(where, "firn", result, timeout) else result
 
 
 def verdict(rc: int, out: str, root: Path) -> int:

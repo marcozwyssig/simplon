@@ -52,6 +52,8 @@ groups:
         task: "support:toolchain"
       completion:
         task: "support:completion"
+      launchers:
+        task: "support:launchers"
     groups:
       claude:
         help: "Claude Code helpers."
@@ -181,10 +183,19 @@ tasks:
   test:stale-branch:
     help: "Fail if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
     unattended: true
+  test:kernel-pins:
+    help: "Fail unless the orchestrator's simplon== pin and image.pin's tag name the same simplon version."
+    unattended: true
   test:report:
     help: "Merge the unit results into the shared Allure results and render the HTML archive."
     unattended: true
     after_all: true
+  test:failures:
+    help: "List the failing tests of every suite in `suites:` from the junit each left; red only when a suite has no report."
+    unattended: true
+    after_all: true
+    params:
+      filtered: { help: "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones" }
   test:accept:
     help: "Run the lab-based suites in sequence against the running lab."
     unattended: true
@@ -195,6 +206,7 @@ tasks:
     params:
       image: { help: "the pinned firn image" }
       network: { help: "the docker network firn runs on (default 'none')" }
+      timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   test:walk:
     help: "Walk the product's acceptance scenarios with a person answering each step."
     unattended: false
@@ -211,6 +223,7 @@ tasks:
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
+      timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   test:model-format:
     help: "Check that this product's firn model is formatted as `firn fmt` would write it."
     unattended: true
@@ -218,6 +231,7 @@ tasks:
       image: { help: "the pinned firn image" }
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
       network: { help: "the docker network firn runs on ('none' for no networking)" }
+      timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   support:nexus:
     help: "Drive the LAN Sonatype Nexus artefact proxy: up | down | status | repos | cleanup."
     unattended: true
@@ -247,6 +261,11 @@ tasks:
     unattended: true
   support:completion:
     help: "Regenerate the product's shell completion from its manifest (--check reports drift and writes nothing)."
+    unattended: true
+    params:
+      check: { help: "report drift and write nothing" }
+  support:launchers:
+    help: "Re-render the product's two launchers from the kernel's templates (--check reports drift and writes nothing)."
     unattended: true
     params:
       check: { help: "report drift and write nothing" }
@@ -291,7 +310,7 @@ tasks:
       env: { help: "the container's environment, a mapping of names to values; a name with no value (`NAME: ~`) is forwarded from the caller" }
       caches: { help: "caches outlasting the tree, as `toolchain:run` takes them: a list of `{ dir: <name>, path: <path in the container> }` (a directory made as the caller) or `{ volume: <name>, path: ... }`" }
   build:image:
-    help: "Build the product's container image from its declared Dockerfile, with VERSION/REVISION, for every declared platform."
+    help: "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform."
     unattended: true
     params:
       name: { help: "the image to build (normally pinned per command with `with:`)" }
@@ -374,6 +393,7 @@ tasks:
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
+      timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   build:model-binary:
     help: "Build this product's own firn (its Java functions included) in firn-builder, and run it once."
     unattended: true
@@ -382,6 +402,16 @@ tasks:
       cwd: { help: "the directory under the root where the firn project and its build.gradle.kts are" }
       network: { help: "the docker network the build runs on (default 'none': gradle runs --offline)" }
       bootstrap: { help: "true for a product's FIRST binary (firn v0.6.0 on): passes -Pfirn.bootstrap=true, so the build goes on past firn's rc 7; false for every other build" }
+      timeout: { help: "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed" }
+  build:model-decorate:
+    help: "Add and remove decorators with this product's own firn, saying nothing to decorate, changed, or refused."
+    unattended: true
+    params:
+      image: { help: "the pinned firn image the product's own firn (build/firn/firn after build:model-binary) runs in" }
+      cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
+      network: { help: "the docker network firn runs on ('none' for no networking)" }
+      check: { help: "write nothing; rc 1 and the files that would change" }
+      timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   deploy:carrier:
     help: "Make the carrier this environment stands on: the machine, then the Portainer on it."
     unattended: true
@@ -391,7 +421,7 @@ tasks:
     help: "Deploy a version - a published one, `latest`, or `local` for the current code base."
     unattended: true
     params:
-      version: { help: "the version to deploy: a published tag, `latest`, or `local`" }
+      version: { help: "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`" }
   deploy:down:
     help: "Remove a deployment - a client's installed version, or a server's environment."
     unattended: true
@@ -571,4 +601,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,1172097f49f72374]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,c2a76eb355df1b60]

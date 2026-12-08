@@ -902,9 +902,9 @@ NEW_IN_EVERY_PRODUCT = {"support.manifest": ["migrate", "model"],
 #: help and impl, and only its position in the group moved - that is what is taken back out here.
 #: si#714 places `clean` in `support git` the same way. si#867 moved the two claude commands into
 #: `support claude` (above); a product that placed `claude-plugins` itself still has it where it put it.
-#: si#873 places `sources` in `support` the same way, and si#936 `layout`.
+#: si#873 places `sources` in `support` the same way, si#936 `layout`, and si#690 `launchers`.
 NEW_MEMBERS_IN_EVERY_PRODUCT = (("support", "toolchain"), ("support", "sources"), ("support", "layout"),
-                                ("support.git", "clean"))
+                                ("support", "launchers"), ("support.git", "clean"))
 
 
 @pytest.mark.parametrize("product", PRODUCTS)

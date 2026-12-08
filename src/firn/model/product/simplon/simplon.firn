@@ -182,6 +182,10 @@ simplon typeOf simplon.manifest.Product {
       key = "completion"
       task = simplon.catalogue.support_completion
     }
+    command launchers typeOf simplon.pipeline.TaskCommand {
+      key = "launchers"
+      task = simplon.catalogue.support_launchers
+    }
     command doctor typeOf simplon.pipeline.TaskCommand {
       key = "doctor"
       task = product.simplon.simplon.t_doctor
