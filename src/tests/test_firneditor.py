@@ -13,7 +13,7 @@ from simplon.adapters import firnrelease, hostinstall, tools
 from simplon.adapters.hostinstall import State
 from simplon.kernel import limits
 from simplon.kernel.run import Result
-from simplon.tasks import firneditor
+from simplon.tasks import firnaggregate, firneditor
 from simplon.tasks.firneditor import Choice
 
 TAG = "v0.19.0"
@@ -521,41 +521,159 @@ def test_not_a_git_repository_is_could_not_ask_git(tmp_path):
     assert "could not ask git" in out.detail
 
 
-def test_java_projects_are_named_in_the_outcome(tmp_path):
-    _project(tmp_path, "src/j", java=True)
-    _project(tmp_path, "src/k")
-    (tmp_path / "firn-workspace.toml").write_text('projects = ["src/j", "src/k"]\n')
-    _git_init(tmp_path)
-    (tmp_path / ".gitignore").write_text("/p.code-workspace\n")
-    out = _gate(tmp_path)
-    assert out.state is State.INSTALLED
-    assert "src/j" in out.detail and "firn#1460" in out.detail
-    assert "src/k" not in out.detail
+# --- si#930: with Java functions the editor runs the aggregate's product binary -----------------------------------
+
+AGGREGATE_PIN = "v0.21.0"
+BUILDER = f"ghcr.io/marcozwyssig/firn-builder:{AGGREGATE_PIN}"
 
 
-def test_java_files_under_build_do_not_count(tmp_path):
-    _project(tmp_path, "a")
-    (tmp_path / "a/build/gen").mkdir(parents=True)
-    (tmp_path / "a/build/gen/F.java").write_text("x")
-    assert firneditor.java_projects(tmp_path, ["a"]) == []
-    (tmp_path / "a/src").mkdir()
-    (tmp_path / "a/src/G.java").write_text("x")
-    assert firneditor.java_projects(tmp_path, ["a"]) == ["a"]
+def _aggregate_data(firn=AGGREGATE_PIN, builder=BUILDER):
+    commands = {"model": {"task": "build:model", "with": {"image": f"ghcr.io/marcozwyssig/firn:{firn}"}}}
+    if builder is not None:
+        commands["editor"] = {"task": "build:editor-binary", "with": {"image": builder}}
+    return {"ci": {"build": {"commands": commands}}}
 
 
-def test_an_unreadable_project_folder_raises_not_none(tmp_path, monkeypatch):
-    _project(tmp_path, "a")
-    def walk(top, onerror=None, **kw):
-        onerror(PermissionError(13, "denied", str(top)))
-        return iter(())
-    _git_init(tmp_path)
-    with monkeypatch.context() as scoped:     # scoped, as above: os.walk is the module's
-        scoped.setattr(firneditor.os, "walk", walk)
-        with pytest.raises(OSError):
-            firneditor.java_projects(tmp_path, ["a"])
-        out = _gate(tmp_path, data=_manifest("a"))
+def _java_project(root, rel, name, script=True):
+    (root / rel).mkdir(parents=True, exist_ok=True)
+    (root / rel / "firn.toml").write_text(f'name = "{name}"\nkernel_templates = ["javamodel"]\n\n'
+                                          f'[java]\nregistry = "demo.x{len(name)}.FirnRegistry"\n')
+    if script:
+        (root / rel / "build.gradle.kts").write_text("plugins { java }\n")
+
+
+def _aggregate_tree(root, *, built=True, arguments=True, listed='"src/a", "src/b", "editor"'):
+    _java_project(root, "src/a", "a")
+    (root / "src/b").mkdir(parents=True)
+    (root / "src/b/firn.toml").write_text('name = "b"\n')
+    (root / "firn-workspace.toml").write_text(f"projects = [{listed}]\n")
+    (root / "editor").mkdir()
+    for name in firnaggregate.FILES:
+        (root / "editor" / name).write_text("x\n")
+    if built:
+        (root / firnaggregate.BINARY).parent.mkdir(parents=True)
+        (root / firnaggregate.BINARY).write_text("binary")
+        if arguments:
+            (root / firnaggregate.ARGUMENTS).write_text("lsp\n")
+    _git_init(root)
+    (root / ".gitignore").write_text("/p.code-workspace\n")
+
+
+def _aggregate(root, data=None):
+    data = data or _aggregate_data()
+    folders, workspace = firneditor.listed(root, firneditor._model_folders(data))
+    found = firnaggregate.members(root, folders)
+    return firneditor.aggregate_gate(root, "p", data, "p.yaml", AGGREGATE_PIN, folders, workspace, found)
+
+
+def test_the_workspace_names_the_aggregates_binary_and_argument_file(tmp_path):
+    _aggregate_tree(tmp_path)
+    out = _aggregate(tmp_path)
+    assert out.state is State.INSTALLED, out.detail
+    ws = json.loads((tmp_path / "p.code-workspace").read_text())
+    assert ws["folders"] == [{"path": "src/a"}, {"path": "src/b"}, {"path": "editor"}]  # residual 6: visible
+    assert ws["settings"] == {"firn.mode": "stdio", "firn.binary": "editor/build/firn/firn",
+                              "firn.argumentFile": "editor/build/firn/lsp.args"}
+    assert "over 1 project(s) with Java functions" in out.detail
+    assert _aggregate(tmp_path).state is State.PRESENT
+
+
+def test_a_binary_not_built_is_failed_naming_the_build_and_the_settings_are_written(tmp_path):
+    _aggregate_tree(tmp_path, built=False)
+    out = _aggregate(tmp_path)
     assert out.state is State.FAILED
-    assert "could not tell which projects carry Java functions" in out.detail
+    assert "not built yet" in out.detail and "`./p.sh build editor`" in out.detail, out.detail
+    assert json.loads((tmp_path / "p.code-workspace").read_text())["settings"]["firn.binary"] == firnaggregate.BINARY
+
+
+def test_a_binary_not_built_and_no_build_placed_says_how_to_place_one(tmp_path):
+    _aggregate_tree(tmp_path, built=False)
+    out = _aggregate(tmp_path, _aggregate_data(builder=None))
+    assert out.state is State.FAILED
+    assert "no command places build:editor-binary" in out.detail and "support toolchain firn-binary" in out.detail
+
+
+def test_a_binary_without_its_argument_file_is_failed(tmp_path):
+    _aggregate_tree(tmp_path, arguments=False)
+    out = _aggregate(tmp_path)
+    assert out.state is State.FAILED and "lsp.args is not" in out.detail, out.detail
+
+
+@pytest.mark.parametrize("firn, builder, said", [
+    ("v0.20.0", BUILDER, "firn v0.20.0 (in build model) is older than v0.21.0"),
+    (AGGREGATE_PIN, "ghcr.io/marcozwyssig/firn-builder:v0.20.0", "firn-builder:v0.20.0 (in build editor) is older"),
+    (AGGREGATE_PIN, "ghcr.io/marcozwyssig/firn-builder:latest", "cannot tell whether"),
+    (AGGREGATE_PIN, "ghcr.io/other/builder:v0.21.0", "cannot tell whether"),
+])
+def test_a_pin_older_than_the_aggregate_behaviour_or_unreadable_is_failed(tmp_path, firn, builder, said):
+    _aggregate_tree(tmp_path)
+    data = _aggregate_data(firn=firn, builder=builder)
+    folders, workspace = firneditor.listed(tmp_path, firneditor._model_folders(data))
+    out = firneditor.aggregate_gate(tmp_path, "p", data, "p.yaml", firn, folders, workspace,
+                                    firnaggregate.members(tmp_path, folders))
+    assert out.state is State.FAILED and said in out.detail, out.detail
+    assert not (tmp_path / "p.code-workspace").exists()
+
+
+def test_a_newer_builder_than_the_firn_pin_is_fine(tmp_path):
+    _aggregate_tree(tmp_path)
+    out = _aggregate(tmp_path, _aggregate_data(builder="ghcr.io/marcozwyssig/firn-builder:v0.22.0"))
+    assert out.state is State.INSTALLED, out.detail
+
+
+def test_a_workspace_that_does_not_list_the_aggregate_names_the_line(tmp_path):
+    _aggregate_tree(tmp_path, listed='"src/a", "src/b"')
+    out = _aggregate(tmp_path)
+    assert out.state is State.FAILED and 'add the line "editor", to its `projects`' in out.detail, out.detail
+
+
+def test_java_functions_without_firn_workspace_toml_are_failed_naming_it(tmp_path):
+    _java_project(tmp_path, ".", "root")
+    _git_init(tmp_path)
+    data = {"ci": {"build": {"commands": {"model": {"task": "x", "with": {"image": f"ghcr.io/marcozwyssig/firn:{AGGREGATE_PIN}"}}}}}}
+    out = _aggregate(tmp_path, data)
+    assert out.state is State.FAILED and "there is no firn-workspace.toml" in out.detail, out.detail
+
+
+def test_a_registry_project_without_a_build_script_is_failed_naming_it(tmp_path):
+    _aggregate_tree(tmp_path)
+    (tmp_path / "src/a/build.gradle.kts").unlink()
+    out = _aggregate(tmp_path)
+    assert out.state is State.FAILED and "src/a declare(s) a [java] registry and has no build.gradle.kts" in out.detail
+    (tmp_path / "src/a/build.gradle").write_text("")
+    assert _aggregate(tmp_path).state is State.INSTALLED
+
+
+def test_a_folder_setting_the_binary_is_failed_naming_file_and_line_even_in_jsonc(tmp_path):
+    _aggregate_tree(tmp_path)
+    (tmp_path / "src/a/.vscode").mkdir()
+    (tmp_path / "src/a/.vscode/settings.json").write_text('{\n  // mine\n  "firn.argumentFile": "x",\n}\n')
+    out = _aggregate(tmp_path)
+    assert out.state is State.FAILED and "src/a/.vscode/settings.json:3" in out.detail, out.detail
+
+
+def test_the_aggregates_files_missing_is_failed_naming_the_generator(tmp_path):
+    _aggregate_tree(tmp_path)
+    (tmp_path / "editor/.gitignore").unlink()
+    out = _aggregate(tmp_path)
+    assert out.state is State.FAILED and "editor/.gitignore missing: run `support firn editor`" in out.detail
+
+
+def test_a_host_firn_has_no_builder_for_is_no_route(tmp_path, monkeypatch):
+    _aggregate_tree(tmp_path)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(firneditor.platform, "system", lambda: "Darwin")
+        out = _aggregate(tmp_path)
+    assert out.state is State.NO_ROUTE and "firn#1133" in out.detail
+
+
+def test_where_drift_is_checked_is_a_note_and_a_broken_generated_section_fails(tmp_path):
+    _aggregate_tree(tmp_path)
+    assert "note: no `generated:` entry names editor/" in _aggregate(tmp_path).detail
+    named = {**_aggregate_data(), "generated": {"editor": {"path": "editor", "by": "support firn editor"}}}
+    assert "note:" not in _aggregate(tmp_path, named).detail
+    broken = {**_aggregate_data(), "generated": {"editor": "support firn editor"}}
+    assert _aggregate(tmp_path, broken).state is State.FAILED
 
 
 # --- a symlink at a path the gates write is replaced, never followed ------------------------------------------
@@ -766,12 +884,3 @@ def test_a_tracked_workspace_says_git_rm_cached_not_add_the_line(tmp_path):
     assert out.state is State.FAILED
     assert "tracked" in out.detail and "git rm --cached p.code-workspace" in out.detail
     assert "add the line" not in out.detail
-
-
-def test_java_projects_of_the_root_project_do_not_walk_git(tmp_path):
-    (tmp_path / ".git/objects/x").mkdir(parents=True)
-    (tmp_path / ".git/objects/x/F.java").write_text("x")
-    assert firneditor.java_projects(tmp_path, ["."]) == []
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src/G.java").write_text("x")
-    assert firneditor.java_projects(tmp_path, ["."]) == ["."]

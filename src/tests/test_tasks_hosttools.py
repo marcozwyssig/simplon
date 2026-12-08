@@ -413,6 +413,9 @@ def _declare_firn(tmp_path, toolchains=("firn",), image=f"ghcr.io/marcozwyssig/f
     manifest = {"product": "sample", "toolchains": list(toolchains),
                 "ci": {"build": {"commands": {"model": {"task": "build:model", "with": {"image": image}}}}}}
     (tmp_path / "sample.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    # si#930: the model command's folder is a firn project, read for a `[java] registry`; this one has none
+    (tmp_path / "repo").mkdir(exist_ok=True)
+    (tmp_path / "repo" / "firn.toml").write_text('name = "sample"\n', encoding="utf-8")
 
 
 @pytest.fixture
@@ -707,6 +710,55 @@ def test_a_workspace_gate_that_refuses_is_reported_failed(firn, tmp_path, monkey
     out = "".join(capsys.readouterr())
     assert rc == 1
     assert "firn workspace: install failed: project folder src/gone" in out, out
+
+
+def _with_java_functions(tmp_path):
+    """si#930: the model folder declares Java functions: a `[java] registry` with javamodel switched on."""
+    (tmp_path / "repo" / "firn.toml").write_text('name = "sample"\nkernel_templates = ["javamodel"]\n\n'
+                                        '[java]\nregistry = "demo.FirnRegistry"\n', encoding="utf-8")
+
+
+def test_with_java_functions_the_runtime_is_skipped_and_the_flag_ignored(firn, tmp_path, monkeypatch, capsys):
+    # arrange: the aggregate gate recorded; the runtime gate would record itself if it ran
+    order, _, _ = firn
+    seen = []
+
+    def aggregate(root, product, data, source, tag, folders, workspace, found):
+        order.append("firn workspace")
+        seen.append([m.name for m in found])
+        return Outcome(State.PRESENT, "the aggregate")
+    monkeypatch.setattr(firneditor, "aggregate_gate", aggregate)
+    _declare_firn(tmp_path)
+    _with_java_functions(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="local")
+
+    # assert: no runtime chosen, stored or run; the runtime's line says why, in SKIPPED's words
+    out = "".join(capsys.readouterr())
+    assert rc == 0, out
+    assert "firn runtime" not in order and order[-2:] == ["firn extension", "firn workspace"]
+    assert seen == [["sample"]]
+    assert "--firn-runtime local ignored: the editor runs editor/build/firn/firn" in out, out
+    assert "firn runtime skipped: the editor runs editor/build/firn/firn" in out, out
+    assert not firneditor.runtime_file().exists()
+
+
+def test_a_project_whose_firn_toml_cannot_be_read_fails_the_workspace_not_none(firn, tmp_path, capsys):
+    # arrange: "could not tell" must not read as "no Java functions"
+    order, _, _ = firn
+    _declare_firn(tmp_path)
+    (tmp_path / "repo" / "firn.toml").write_text("name = [", encoding="utf-8")
+
+    # act
+    rc = hosttools.install(firn_runtime="docker")
+
+    # assert
+    out = "".join(capsys.readouterr())
+    assert rc == 1
+    assert "firn workspace" not in order
+    assert "firn workspace: install failed: could not tell which projects carry Java functions" in out, out
+    assert "firn.toml cannot be read" in out, out
 
 
 # --- si#921: the uv and node host toolchains ------------------------------------------------------------------

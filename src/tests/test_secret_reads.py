@@ -609,6 +609,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.junitsummary", "summary"): _RECORD,
     ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
+    # si#930: the throwaway project the editor's aggregate is rendered in, from firn.toml names and folders
+    ("simplon.tasks.firnaggregate", "stage"): _GENERATED,
     ("simplon.tasks.manifestmodel", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,

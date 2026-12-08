@@ -226,6 +226,14 @@ simplon typeOf simplon.manifest.Product {
         task = simplon.catalogue.support_claude_md
       }
     }
+    group firn typeOf simplon.pipeline.Group {
+      key = "firn"
+      area = simplon.pipeline.Area.support
+      command editor typeOf simplon.pipeline.TaskCommand {
+        key = "editor"
+        task = simplon.catalogue.support_firn_editor
+      }
+    }
     group github typeOf simplon.pipeline.Group {
       key = "github"
       area = simplon.pipeline.Area.support
