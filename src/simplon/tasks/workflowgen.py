@@ -2058,7 +2058,110 @@ def trigger_of(doc: Mapping[object, object]) -> object:
 GENERATED_PREFIX = "# GENERATED from "
 
 
-def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path) -> None:
+#: The coordinate `support install` instantiates; the derived job writes it where the product declares
+#: `toolchains:` (`cipipeline._install`).
+INSTALL_TASK = "support:install"
+
+#: si#996: the support coordinates the derived job writes ITSELF, around the leaves: the install, the disk and
+#: docker preflights, the disk cleanup and the sources checkout. A file that ran one of these lost nothing the
+#: product wrote when the derived file does not, so `lost_support` never names one.
+KERNEL_SUPPORT = (INSTALL_TASK, runners.PREFLIGHT[0], runners.CLEANUP[0], runners.DOCKER_PREFLIGHT[0],
+                  SOURCES_TASK)
+
+
+class Lost(NamedTuple):
+    """si#996: the `support` commands the file at a derived path runs and the derived file does not.
+
+    `commands` is None when the file could not be read as a workflow, so the comparison did not happen: that is
+    not the same thing as a file that ran nothing, and the caller says so.
+    """
+
+    path: str
+    commands: "tuple[str, ...] | None"
+
+
+def _support_commands(text: str, product: str) -> "tuple[str, ...] | None":
+    """Every `support ...` command line a workflow's `run:` steps hand the product's launcher, in file order.
+
+    Read off the parsed steps, not the text, so a launcher line in a comment (the derived file's notes carry
+    them) is not a step. `exec ` and launcher flags (`--no-tui`) are not part of the command; the arguments are.
+    None when the text is not a workflow mapping.
+    """
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    pattern = re.compile(rf"(?<![\w/.-])\./{re.escape(product)}\.sh(?:\s+--[\w-]+)*\s+(support(?:[ \t]+[^\s;&|#]+)*)")
+    found: list[str] = []
+    jobs = doc.get("jobs")
+    for job in (jobs.values() if isinstance(jobs, dict) else ()):
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in (steps if isinstance(steps, list) else ()):
+            run = step.get("run") if isinstance(step, dict) else None
+            if isinstance(run, str):
+                found += [" ".join(m.group(1).split()) for m in pattern.finditer(run)]
+    return tuple(dict.fromkeys(found))
+
+
+def _kernel_written(manifest: Manifest) -> tuple[str, ...]:
+    """The command paths of `KERNEL_SUPPORT`: each coordinate's own words, and wherever the product placed it."""
+    paths = [coordinate.replace(":", " ") for coordinate in KERNEL_SUPPORT]
+    paths += [_placed(manifest, task.class_ref(coordinate)) for coordinate in KERNEL_SUPPORT]
+    return tuple(path for path in paths if path)
+
+
+def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str) -> "Lost | None":
+    """The `support` commands `current` runs that `new` does not and the kernel does not write itself; None if none."""
+    old = _support_commands(current, product)
+    if old is None:
+        return Lost(path=path, commands=None)
+    carried = set(_support_commands(new, product) or ())
+    kernel = _kernel_written(manifest)
+    lost = tuple(command for command in old if command not in carried
+                 and not any(command == k or command.startswith(k + " ") for k in kernel))
+    return Lost(path=path, commands=lost) if lost else None
+
+
+def lost_sentence(lost: Lost, product: str) -> str:
+    """What `lost` says, with the way out. One sentence for the overwrite, the check and the foreign-file refusal."""
+    if lost.commands is None:
+        return (f"the committed {lost.path} could not be read as a workflow, so the `support` commands it runs "
+                f"were not compared with the derived file's")
+    named = ", ".join(f"`./{product}.sh {command}`" for command in lost.commands)
+    return (f"the committed {lost.path} runs {named}, and the derived file does not: the derivation runs "
+            f"`ci build` and `ci test` leaves, and a `support` command is neither. To keep what it checks in CI, "
+            f"declare the generated output under `generated:` and place a `test:generated` command (si#996)")
+
+
+def lost_support(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, product: str, source: str,
+                 artifacts: "Mapping[str, artifactsection.Declared] | None" = None,
+                 reports: "str | None" = None) -> tuple[Lost, ...]:
+    """si#996: for every derived workflow whose file this kernel generated, what rendering it again drops.
+
+    Read BEFORE `write` overwrites the file: once it is overwritten, nothing is left to read the command from.
+    A file this kernel did not generate is `_refuse_foreign_files`'s, which names the same list in its refusal.
+    """
+    found = []
+    for workflow in workflows:
+        target = root / workflow.path
+        if not workflow.derived or not target.exists():
+            continue
+        current = target.read_text(encoding="utf-8")
+        if not current.startswith(GENERATED_PREFIX):
+            continue
+        new = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                     reports=reports)
+        lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
+        if lost is not None:
+            found.append(lost)
+    return tuple(found)
+
+
+def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, product: str,
+                          source: str, artifacts: "Mapping[str, artifactsection.Declared] | None" = None,
+                          reports: "str | None" = None) -> None:
     """Refuse to touch a file at a DERIVED workflow's path that this module did not write (si#858, Review Focus 3).
 
     A product that wrote its own ci.yml and never declared it would otherwise lose it to a kernel upgrade, and
@@ -2066,17 +2169,25 @@ def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path) -> None:
     file since si#40, by the product's own entry. Checked for every workflow before any is written, so a refusal
     leaves the directory as it was. The ownership test is a prefix match on `GENERATED_PREFIX`, which every
     generator of this kernel writes, so a file another kernel generator wrote at this path counts as owned.
+
+    si#996: the refusal also names every `support` command the file runs that the derived file would not, because
+    deleting the file is one of the two ways out it offers, and that way drops them without a word.
     """
     for workflow in workflows:
         if not workflow.derived:
             continue
         target = root / workflow.path
-        if target.exists() and not target.read_text(encoding="utf-8").startswith(GENERATED_PREFIX):
+        current = target.read_text(encoding="utf-8") if target.exists() else ""
+        if target.exists() and not current.startswith(GENERATED_PREFIX):
+            new = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                         reports=reports)
+            lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
             raise ValueError(
                 f"{workflow.path} exists and was not generated (it does not start with '{GENERATED_PREFIX}'), and "
                 f"the manifest does not declare `{SECTION}: {workflow.key}:` as `handwritten:`, so the kernel would "
                 f"derive this file over it. Keep it by declaring it under `{SECTION}: {workflow.key}:` as "
-                f"`handwritten: \"<why>\"`, or delete the file so the kernel derives it")
+                f"`handwritten: \"<why>\"`, or delete the file so the kernel derives it"
+                + (f". Before deleting it: {lost_sentence(lost, product)}" if lost is not None else ""))
 
 
 def write(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, product: str,
@@ -2088,7 +2199,8 @@ def write(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
     generator that wrote to it anyway would have made the declaration a lie. A hand-written file that is
     NOT declared, under a derived workflow's path, is refused (`_refuse_foreign_files`).
     """
-    _refuse_foreign_files(workflows, root)
+    _refuse_foreign_files(workflows, root, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                          reports=reports)
     changed = []
     for workflow in workflows:
         if not workflow.generated:
@@ -2113,7 +2225,8 @@ def check(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
     checkout that has never generated has to be told what to run, and a gate that raised there would read
     as a broken gate rather than as the ordinary thing it is.
     """
-    _refuse_foreign_files(workflows, root)
+    _refuse_foreign_files(workflows, root, manifest=manifest, product=product, source=source, artifacts=artifacts,
+                          reports=reports)
     agreed: list[str] = []
     drifted: list[Drift] = []
     handwritten: list[str] = []
