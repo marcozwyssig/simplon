@@ -61,12 +61,16 @@ def _load(text: str):
     return manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
 
-def _jobs(text: str) -> dict:
+def _rendered(text: str) -> str:
     loaded = _load(text)
     data = yaml.safe_load(text)
     entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="app")}["release"]
-    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",
-                                             artifacts=artifactsection.declared(data)))["jobs"]
+    return workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",
+                              artifacts=artifactsection.declared(data))
+
+
+def _jobs(text: str) -> dict:
+    return yaml.safe_load(_rendered(text))["jobs"]
 
 
 def _named(job: dict) -> list[str]:
@@ -105,7 +109,7 @@ def test_a_publishing_command_outside_the_aggregate_gets_a_job_of_its_own():
     assert jobs["open-vsx"]["runs-on"] == jobs["release"]["runs-on"]
     assert jobs["open-vsx"]["timeout-minutes"] == jobs["release"]["timeout-minutes"]
     assert jobs["open-vsx"]["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
-    assert not any("open-vsx" in str(step.get("run", "")) for step in jobs["release"]["steps"])
+    assert not any("app.sh release open-vsx" in str(step.get("run", "")) for step in jobs["release"]["steps"])
 
 
 def test_the_promotion_job_rehearses_without_the_secret_and_publishes_with_it():
@@ -121,15 +125,39 @@ def test_the_promotion_job_rehearses_without_the_secret_and_publishes_with_it():
     assert runs[1]["env"] == {"OVSX_PAT": "${{ secrets.OVSX_PAT }}"}
 
 
-def test_the_promotion_job_provisions_before_the_token_and_checks_the_secret_first():
+def test_the_promotion_job_provisions_before_the_token_and_checks_the_tag_first():
     # act
     names = _named(_jobs(_product())["open-vsx"])
 
-    # assert: the order the derived jobs keep (si#718, si#836, si#491)
-    order = [releasepipeline.PASS_SECRETS_CHECK_NAME, "Provision the launcher before any step holds a token",
-             "Cut the tag in this checkout", "The tag is on origin at this commit"]
+    # assert: the order the derived jobs keep (si#718, si#491); the secrets are the release job's (below)
+    order = ["Provision the launcher before any step holds a token", "Cut the tag in this checkout",
+             "The tag is on origin at this commit"]
     assert [name for name in names if name in order] == order
+    assert releasepipeline.PASS_SECRETS_CHECK_NAME not in names
     assert names.index(order[-1]) < max(i for i, name in enumerate(names) if "release open-vsx" in str(name))
+
+
+def test_the_release_job_checks_the_promotions_secrets_before_the_cut():
+    # act: Marco, 2026-12-08 - a missing OVSX_PAT stops the release before the tag, not after it
+    steps = _jobs(_product())["release"]["steps"]
+    names = _named(_jobs(_product())["release"])
+    check = next(step for step in steps if step.get("name") == releasepipeline.PASS_SECRETS_CHECK_NAME)
+
+    # assert
+    assert names.index(releasepipeline.PASS_SECRETS_CHECK_NAME) < names.index("Cut the tag in this checkout")
+    assert check["env"] == {"SET_OVSX_PAT": "${{ secrets.OVSX_PAT != '' }}"}
+    assert "release open-vsx" in check["run"]
+
+
+def test_without_a_promotion_passing_a_secret_the_release_job_checks_none():
+    # arrange: the same product, its promotion passing no secret
+    text = _product().replace(",\n                   env: { pass: [OVSX_PAT] }", "")
+
+    # act
+    names = _named(_jobs(text)["release"])
+
+    # assert: "nothing to check" is not a check that passes on nothing
+    assert releasepipeline.PASS_SECRETS_CHECK_NAME not in names
 
 
 def test_what_the_release_built_is_handed_to_the_promotion_job():
@@ -205,6 +233,71 @@ def test_a_publishing_command_a_declared_job_runs_gets_no_derived_job():
     assert [leaf.words for leaf in releasepipeline.promotions(_load(text), yaml.safe_load(text))] == []
     assert list(jobs) == ["release", "open-vsx"]
     assert jobs["open-vsx"]["runs-on"] == "ubuntu-latest"
+
+
+def test_a_declared_job_running_the_command_as_a_run_line_gets_no_derived_job():
+    # arrange: the review of PR #982, Minor 3 - a verbatim `run:` that invokes the launcher runs it too
+    tail = """workflows:
+  release:
+    jobs:
+      publish-vsx:
+        runs-on: ubuntu-latest
+        needs: release
+        steps:
+          - run: exec ./app.sh release open-vsx --tag "$RELEASE_VERSION"
+            if: "${{ !inputs.dry_run }}"
+        env: { RELEASE_VERSION: "${{ inputs.version }}" }
+"""
+    text = _product(tail=tail)
+
+    # act
+    jobs = _jobs(text)
+
+    # assert: one publish of the .vsix, not two
+    assert releasepipeline.promotions(_load(text), yaml.safe_load(text)) == ()
+    assert list(jobs) == ["release", "publish-vsx"]
+
+
+@pytest.mark.parametrize("script", ["echo ./app.sh release open-vsx-mirror", "./app.sh release notes",
+                                    "app.sh release open-vsx", "echo 'release open-vsx'"])
+def test_a_run_line_that_does_not_invoke_the_command_does_not_claim_it(script):
+    # arrange: another command, a longer name, no launcher, or no launcher path
+    tail = f"""workflows:
+  release:
+    jobs:
+      other:
+        runs-on: ubuntu-latest
+        steps:
+          - run: {script}
+"""
+    text = _product(tail=tail)
+
+    # act
+    promoted = releasepipeline.promotions(_load(text), yaml.safe_load(text))
+
+    # assert
+    assert [leaf.words for leaf in promoted] == ["release open-vsx"]
+
+
+def test_a_publishing_command_that_needs_a_person_gets_no_job_and_a_note():
+    # arrange: Marco, 2026-12-08 - no derived job and no refusal; release.yml names it
+    text = _product().replace("env: { pass: [OVSX_PAT] } }", "env: { pass: [OVSX_PAT] }, unattended: false }")
+    assert "unattended: false" in text
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act
+    jobs = _jobs(text)
+    comments = " ".join(line.strip().lstrip("#").strip() for line in _rendered(text).splitlines()
+                        if line.strip().startswith("#"))
+
+    # assert
+    assert list(jobs) == ["release"]
+    assert releasepipeline.promotions(loaded, data) == ()
+    assert [leaf.words for leaf in releasepipeline.left_to_a_person(loaded, data)] == ["release open-vsx"]
+    assert "si#916: 'release open-vsx' publishes and runs in no job of this workflow" in comments
+    assert "it declares `unattended: false`, so it needs a person" in comments
+    # its secret is no longer the release's to check: nothing in release.yml hands it OVSX_PAT
+    assert releasepipeline.PASS_SECRETS_CHECK_NAME not in _named(jobs["release"])
 
 
 def test_a_declared_job_taking_the_promotions_name_is_refused():

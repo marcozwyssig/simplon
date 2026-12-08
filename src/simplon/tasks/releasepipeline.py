@@ -23,7 +23,8 @@ why the added jobs land in this file and not in one of their own.
 THE PROMOTIONS (si#916, Marco 2026-12-08, option 1). A command of the release group whose task publishes, that the
 aggregate does not plan and no declared job runs, gets a job of its own named after it (`promotions`): `needs:` from
 the artefact edges, `permissions:` from the catalogue (`artifactschema.PERMISSIONS`), a rehearsal with `--dry-run`
-where the body takes it.
+where the body takes it. Its `env: pass:` secrets are checked in the `release` job, before the tag is cut. One that
+declares `unattended: false` gets no job; the `release` job's note names it (`left_to_a_person`).
 
 THE WEBSITE, WHEN `website: { pages: release, by: <command> }` SAYS SO (si#862). Two more jobs, `docs` and `pages`,
 carry si#851's boundary: `docs` builds the site with the named command and uploads it as its LAST step, and `pages`
@@ -32,6 +33,7 @@ with no Pages, and biz-cockpit's, served from another repository.
 """
 from __future__ import annotations
 
+import re
 import shlex
 import textwrap
 from collections.abc import Mapping, Sequence
@@ -174,6 +176,16 @@ the step as an empty string, and a dry run skips a publishing step, so without t
 would stop there after the tag and whatever published before it (si#574's lesson). The expression
 `secrets.X != ''` hands this step true or false, never the value; it runs on a dry run too.
 Checked here: {needs}."""
+
+#: si#916 (Marco, 2026-12-08): added to `PASS_SECRETS_NOTE` where a promotion job's command passes a secret.
+PROMOTED_SECRETS_NOTE = ("si#916: {words} runs in a promotion job of its own, after the tag; its secrets are "
+                         "checked here, so a missing one stops the release before the tag is cut.")
+
+#: si#916 (Marco, 2026-12-08): said on the `release` job for each `left_to_a_person`, as si#920's `LEFT_OUT_NOTE`
+#: is for a producer left off the tag.
+MANUAL_NOTE = """si#916: '{words}' publishes and runs in no job of this workflow, and the kernel derives none for
+it: it declares `unattended: false`, so it needs a person. Run it by hand once the release is out, or declare
+`unattended: true` and regenerate to get a job of its own."""
 
 
 def runner_of(ci: CiRelease) -> tuple[runners.Runner, tuple[str, ...]] | None:
@@ -321,7 +333,10 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     lifted = 1 if leaves and leaves[0][1].task == workflowgen.RELEASE_CHECK else 0
     steps: list[workflowschema.Step] = []
     notes = ""
-    passes_secrets = False
+    # si#916 (Marco, 2026-12-08): a promotion's secrets are checked here, before the cut, so a missing one stops
+    # the release before the tag rather than in the promotion job after it.
+    passes_secrets = any(_passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
+                         for leaf in _promotions(manifest, (words, spec), entry))
     for line, leaf in leaves:
         if leaf.unattended is not True:
             raise ValueError(
@@ -528,6 +543,12 @@ def _left_out_note(left: Sequence[LeftOut]) -> str:
                        for text in paragraphs)
 
 
+def _manual_note(left: Sequence[cipipeline.Leaf]) -> str:
+    """The note `to_workflow` adds for `left_to_a_person`, wrapped as `_left_out_note` is; "" for none."""
+    return "\n\n".join("\n".join(textwrap.wrap(MANUAL_NOTE.format(words=leaf.words).replace("\n", " "), 104,
+                                               break_on_hyphens=False)) for leaf in left)
+
+
 def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand,
                release: workflowschema.Job) -> tuple[workflowschema.Job, ...]:
     """si#789: the `artifacts` job, or none when `producers_on_tag` selects nothing.
@@ -572,30 +593,75 @@ def _refuse_unbound_on_tag(leaf: cipipeline.Leaf, step: workflowschema.Step, whe
 def promotions(manifest: Manifest, data: Mapping[str, object]) -> tuple[cipipeline.Leaf, ...]:
     """si#916 (Marco, 2026-12-08, option 1): the commands release.yml promotes in a derived job each, in manifest
     order. A member of the release aggregate's group whose task `publishes:` is one, unless the aggregate plans it
-    (it runs in `release`) or a job declared under `workflows: release:` runs it (the product still writes that
-    job; it goes when the product deletes it). () where no release.yml is derived."""
+    (it runs in `release`), a job declared under `workflows: release:` runs it (the product still writes that
+    job; it goes when the product deletes it), or it declares `unattended: false` (`left_to_a_person`). () where
+    no release.yml is derived."""
+    found = _derived_release(manifest, data)
+    return _promotions(manifest, *found) if found is not None else ()
+
+
+def left_to_a_person(manifest: Manifest, data: Mapping[str, object]) -> tuple[cipipeline.Leaf, ...]:
+    """si#916 (Marco, 2026-12-08): the publishing commands `promotions` would take but for `unattended: false`.
+    They need a person, so no job is derived for them and nothing refuses them: the `release` job's note names
+    each (`MANUAL_NOTE`), as `left_off_the_tag` names a producer left off the tag. () where there is none."""
+    found = _derived_release(manifest, data)
+    if found is None:
+        return ()
+    return tuple(leaf for leaf in _publishing_outside(manifest, *found) if leaf.spec.unattended is False)
+
+
+def _derived_release(manifest: Manifest, data: Mapping[str, object]
+                     ) -> tuple[tuple[str, ReleaseCommand], workflowgen.Workflow | None] | None:
+    """The ReleaseCommand and the declared `workflows: release:` entry, or None where no release.yml is derived."""
     found = release_commands(manifest)
     if not found:
-        return ()
+        return None
     entry = next((w for w in workflowgen.parse(data) if w.key == workflowgen.RELEASE_KEY), None)
     if entry is not None and not entry.generated:
-        return ()
-    return _promotions(manifest, found[0], entry)
+        return None
+    return found[0], entry
 
 
 def _promotions(manifest: Manifest, release: tuple[str, ReleaseCommand],
                 entry: workflowgen.Workflow | None) -> tuple[cipipeline.Leaf, ...]:
-    """`promotions` for the ReleaseCommand `release` and the declared entry, already found."""
+    """`promotions` for the ReleaseCommand `release` and the declared entry, already found. A leaf that has not
+    ruled on `unattended:` is kept, so `_promotion_jobs` refuses it (`workflowgen.require_unattended`)."""
+    return tuple(leaf for leaf in _publishing_outside(manifest, release, entry) if leaf.spec.unattended is not False)
+
+
+def _publishing_outside(manifest: Manifest, release: tuple[str, ReleaseCommand],
+                        entry: workflowgen.Workflow | None) -> tuple[cipipeline.Leaf, ...]:
+    """Every publishing member of the release group that neither the aggregate nor a declared job runs.
+
+    A declared job runs a command through a `command:` step, or through a verbatim `run:` that invokes a launcher
+    with the command's words (`_runs_verbatim`): either way a derived job beside it would publish it twice."""
     words, spec = release
     group = next(g for g, members in manifest.commands.items() if any(m is spec for m in members.values()))
     where = f"workflow '{workflowgen.RELEASE_KEY}'"
+    declared = [(job, step) for job in (entry.jobs if entry is not None else ()) for step in job.steps]
     run = {line for line, _ in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)}
-    run |= {line for job in (entry.jobs if entry is not None else ()) for step in job.steps
+    run |= {line for job, step in declared
             for line, _ in workflowgen._leaves(manifest, step, f"{where}, job '{job.name}'")}
-    return tuple(cipipeline.Leaf(cipipeline._words(group, name), member)
+    scripts = [str(step.verbatim["run"]) for _, step in declared
+               if step.verbatim is not None and "run" in step.verbatim]
+    return tuple(cipipeline.Leaf(line, member)
                  for name, member in manifest.commands[group].items()
+                 for line in (cipipeline._words(group, name),)
                  if isinstance(member, TaskCommand) and member.publishes
-                 and cipipeline._words(group, name) not in run)
+                 and line not in run and not any(_runs_verbatim(script, line) for script in scripts))
+
+
+def _runs_verbatim(script: str, words: str) -> bool:
+    """True when a verbatim `run:` script invokes a launcher (`./<product>.sh`, `workflowgen.launcher`) with the
+    command `words`, followed by its arguments or the end of the command."""
+    command = r"\s+".join(re.escape(word) for word in words.split())
+    return re.search(rf"(?:^|[\s;&|(])\./[^\s/;&|()]+\.sh\s+{command}(?=$|[\s;&|)])", script,
+                     re.MULTILINE) is not None
+
+
+def _job_key(leaf: cipipeline.Leaf) -> str:
+    """The name of the promotion job a leaf gets: its command's last word."""
+    return leaf.words.rsplit(" ", 1)[-1]
 
 
 def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
@@ -610,10 +676,10 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     the launcher provisioned with no token, the tag cut on a rehearsal and required on origin on a real run,
     then the leaf, as `_leaf_step` makes it, skipped on a rehearsal - preceded, where the body takes `dry_run`
     and `with:` does not pin it, by the same leaf with `--dry-run`, no token and no secret, run on a rehearsal
-    only. The secrets check of `env: pass:` comes first where the leaf passes any (si#836).
+    only. The secrets check of its `env: pass:` (si#836) is the `release` job's, before the cut (`derive`).
 
-    Every refusal is a DIAGNOSIS: a job of that name already declared or derived (GitHub would keep one of
-    the two), and a leaf that would stop or be skipped with nobody watching."""
+    The refusal is a DIAGNOSIS: a job of that name already declared or derived (GitHub would keep one of the
+    two). A leaf that has not ruled on `unattended:` is refused by `workflowgen.require_unattended`."""
     found = release_commands(manifest)
     leaves = _promotions(manifest, found[0], entry)
     if not leaves:
@@ -635,7 +701,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                     made_declared.setdefault(artifact, []).append(name)
     jobs: list[workflowschema.Job] = []
     for leaf in leaves:
-        key = leaf.words.rsplit(" ", 1)[-1]
+        key = _job_key(leaf)
         where = f"release job '{key}'"
         if key in taken:
             raise ValueError(
@@ -643,20 +709,13 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                 f"derives a job '{key}' for it (si#916), and release.yml already has a job of that name - rename "
                 f"the declared job, or run '{leaf.words}' in it")
         workflowgen.require_unattended(leaf.spec, leaf.words, where)
-        if not leaf.spec.unattended:
-            raise ValueError(
-                f"{where}: '{leaf.words}' cannot run in its promotion job unattended - it declares `unattended: "
-                f"false`, and the job would stop there or release without it; declare `unattended: true`, or run "
-                f"it in a job declared under `{workflowgen.SECTION}: {workflowgen.RELEASE_KEY}: jobs:`")
         taken.add(key)
         real = _leaf_step(leaf.spec, leaf.words, where)
         _refuse_unbound_on_tag(leaf, real, where)
         takes = {p.name for p in signatures.bindable(task.body_of(leaf.spec, where=f"{where}, '{leaf.words}'"))}
-        steps = [workflowschema.Step(kernel_step=PROVISION)]
-        if _passes_secrets(real):
-            steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
-        steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
-                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
+        steps = [workflowschema.Step(kernel_step=PROVISION),
+                 workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
+                 workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
         if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in leaf.spec.with_:
             steps.append(replace(real, condition=_DRY_RUN, env=(), params=(
                 *real.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))))
@@ -817,7 +876,10 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     own = {key: value for key, value in base.extras.items() if key != "permissions"}
     extras = {"permissions": {p.scope: p.access for p in model.permission}, "concurrency": dict(_RELEASE_CONCURRENCY),
               **own}
-    release, *rest = (_to_job(job, manifest, data, spec, product=product) for job in model.job)
+    # si#916: the release job checks the promotion jobs' secrets beside its own, before the cut.
+    promoted = tuple(job for job in model.job[1:] if _is_promotion(job.key))
+    release = _to_job(model.job[0], manifest, data, spec, product=product, checked=promoted)
+    rest = [_to_job(job, manifest, data, spec, product=product) for job in model.job[1:]]
     artifacts = tuple(job for job in rest if job.name == ARTIFACTS_JOB)
     promoting = tuple(replace(job, note=_promotion_note(derived, words)) for job, derived in zip(rest, model.job[1:])
                       if _is_promotion(job.name))
@@ -829,22 +891,26 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
         artifacts = (replace(artifacts[0], note="\n\n".join(p for p in (artifacts[0].note, left) if p)),)
     elif left:
         release = replace(release, note="\n\n".join(p for p in (release.note, left) if p))
+    manual = _manual_note(left_to_a_person(manifest, data))
+    if manual:
+        release = replace(release, note="\n\n".join(p for p in (release.note, manual) if p))
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
                    jobs=(release, *artifacts, *promoting, *base.jobs, *website), release=words, derived=True)
 
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand, *,
-            product: str) -> workflowgen.Job:
+            product: str, checked: Sequence[workflowschema.Job] = ()) -> workflowgen.Job:
     """One model job as the renderer's job. The kernel steps are written here, and the command steps carry the
     model's `if:`, `env:` and `id:` in the order GitHub's own documentation writes them. The machine is the
     model's runner: its labels, and the kind's own `env:` beside the job's. `spec` is the release aggregate
-    `to_workflow` derived from, whose `ci: emulates:` the emulation step registers."""
+    `to_workflow` derived from, whose `ci: emulates:` the emulation step registers. The secrets check also
+    covers the command steps of the `checked` jobs (si#916: the promotions, checked in `release`)."""
     reporting = any(step.kernel_step == REPORT for step in job.step)
     # The test archive is the release job's alone (si#509); `docs` and `pages` ask nothing of it.
     archive, unarchived = (workflowgen._release_archive(manifest, workflowgen.report_dir(data) if reporting else "")
                            if job.key == workflowgen.RELEASE_JOB else ((), ""))
     needed: dict[str, list[str]] = {}
-    for step in job.step:
+    for step in (*job.step, *(step for other in checked for step in other.step)):
         if step.command is not None:
             for env in step.env:
                 if env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name):
@@ -852,7 +918,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     steps: list[workflowgen.Step] = []
     for step in job.step:
         if step.kernel_step == PASS_SECRETS_CHECK:
-            steps.append(_pass_secrets_check(needed))
+            steps.append(_pass_secrets_check(needed, later=tuple(
+                step.command_words for other in checked for step in other.step if step.command is not None)))
         elif step.kernel_step == EMULATION:
             steps.append(workflowgen.emulation_step(spec.ci.emulates)._replace(note=(
                 f"si#570: the release aggregate's `ci: {workflowgen.EMULATES_KEY}:`, registered before anything in "
@@ -941,9 +1008,10 @@ def _docs_note(job: workflowschema.Job) -> str:
                                    break_on_hyphens=False))
 
 
-def _pass_secrets_check(needed: Mapping[str, Sequence[str]]) -> workflowgen.Step:
+def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str] = ()) -> workflowgen.Step:
     """si#836: the release job's step that is red when a secret an `env: pass:` leaf is handed is not set,
-    naming each missing one. si#574's shape: true/false, never the value."""
+    naming each missing one. si#574's shape: true/false, never the value. `later` are the command words of the
+    promotion jobs' steps (si#916), whose secrets are checked here too; the note says so where one passes any."""
     names = list(needed)
     leaves = list(dict.fromkeys(words for words_of in needed.values() for words in words_of))
     script = ['missing=""',
@@ -959,4 +1027,13 @@ def _pass_secrets_check(needed: Mapping[str, Sequence[str]]) -> workflowgen.Step
     return workflowgen.Step(verbatim={"name": PASS_SECRETS_CHECK_NAME,
                                       "env": {f"SET_{name}": f"${{{{ secrets.{name} != '' }}}}" for name in names},
                                       "run": "\n".join(script) + "\n"},
-                            note=PASS_SECRETS_NOTE.format(needs=needs))
+                            note=PASS_SECRETS_NOTE.format(needs=needs) + _promoted_secrets_note(
+                                [words for words in leaves if words in later]))
+
+
+def _promoted_secrets_note(promoted: Sequence[str]) -> str:
+    """si#916: the sentence the secrets check's note adds for the promotion commands among what it checks."""
+    if not promoted:
+        return ""
+    return "\n" + "\n".join(textwrap.wrap(PROMOTED_SECRETS_NOTE.format(
+        words=", ".join(f"'{words}'" for words in promoted)), 104, break_on_hyphens=False))
