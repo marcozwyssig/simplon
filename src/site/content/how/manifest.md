@@ -1870,6 +1870,47 @@ ci:
   step skipped never shares a group with a real run. The decide job is never queued. Whether GitHub puts a
   skipped job into its group at all has not been measured.
 
+#### `ci: { publish: }`: publishing a commit that is not a release
+
+A release publishes a version. Some products publish a commit: an image under `sha-<7>` after every green
+push to `main`, or "publish this sha" by hand (si#994). An aggregate under `ci: release:` that names no
+release bundle says so on its own `ci:`:
+
+```yaml
+ci:
+  release:
+    commands:
+      push-image:
+        task: "release:image"
+        consumes: { image: app, archive: app-oci, evidence: [app-checked] }
+        with: { also: [latest] }       # the same digest under a second tag
+      publish:
+        help: "Publish the image of a green commit."
+        depends_on: [push-image]
+        passes: [tag]
+        ci: { publish: [push, dispatch] }
+```
+
+The kernel derives `publish.yml`, named after the aggregate, so several such aggregates get one file each:
+
+- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run of a push to `main`,
+  and check out the commit that run verified, not the head of `main`, which may have moved since.
+- **`dispatch`** is `workflow_dispatch` with an optional `tag` input, which reaches the steps through
+  `env:` only. The `artifacts` job first asks GitHub for a green CI push run of the commit, and a failed
+  question is red.
+- **The tag** is `sha-<7>` of the commit, or the dispatch's `tag`. A step checks it against what a registry
+  takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
+- **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
+  with the CI producers of what it consumes and the plan's leaves that publish nothing; then one job per
+  publishing leaf, with `contents: read` and its task's scopes. Nothing is cut and nothing is rehearsed.
+  Concurrency is one group per file, never cancelled.
+
+The refusals are diagnoses: a trigger other than `push` and `dispatch`, another `ci:` key beside `publish:`,
+an aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow, a planned
+leaf with `unattended: false`, and a `workflows:` entry under the same name. A leaf a publish aggregate plans
+is still promoted by the release, if the product has one: that reopens when a product with a ReleaseCommand
+declares a publish aggregate.
+
 #### `--check`, and the file nobody owns
 
 `myctl support github workflows --check` reports drift and **returns 1**, so one command is both a pre-commit

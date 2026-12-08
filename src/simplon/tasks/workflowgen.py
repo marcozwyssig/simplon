@@ -433,6 +433,8 @@ class Job:
     #: falls back to a docker binary in the job's workspace, a previous job's leftover on a shared self-hosted
     #: machine, and the auto-merge job's token writes.
     reap: bool = True
+    #: si#994: the commit the generated checkout takes (`ref:`), a GitHub expression; "" is the run's own.
+    checkout_ref: str = ""
 
 
 @dataclass(frozen=True)
@@ -1895,6 +1897,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         lines.append(f"      - uses: {CHECKOUT_ACTION}")
         lines.append("        with:")
         lines.append(f"          fetch-depth: {FETCH_DEPTH}")
+        if job.checkout_ref:
+            lines.append(f"          ref: {_scalar(job.checkout_ref)}")
         # si#622 (si#507 for the release job first): no generated checkout persists the job's token. A job
         # that needs git to authenticate in a step of its own says `checkout: false` and writes its own.
         lines += _comment(NO_PERSIST_NOTE, "          ")

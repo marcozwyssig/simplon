@@ -283,6 +283,10 @@ class AggregateCommand(Command):
     #: si#861: `ci: { gate: }` on an aggregate under `ci build` or `ci test`; None when unwritten. A
     #: `ReleaseCommand` is under `ci release`, so it never carries one.
     gate: CiGate | None = None
+    #: si#994 (Marco, 2026-12-08, option A): `ci: { publish: [push, dispatch] }` on an aggregate under
+    #: `ci release` that names no release bundle - the triggers of the publish workflow derived for it
+    #: (`publishpipeline`), in the order written; () when unwritten.
+    publish: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

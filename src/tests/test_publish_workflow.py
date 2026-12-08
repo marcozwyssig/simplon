@@ -1,0 +1,220 @@
+"""si#994 (Marco, 2026-12-08, option A, sub-choice ii): an aggregate under `ci: release:` that declares
+`ci: { publish: [push, dispatch] }` derives a publish workflow of its own, named after it.
+
+The shape is agile-cockpit's: an image built and tested by CI leaves, published under `sha-<7>` after a green CI
+push run, with `latest` on the same digest (`release:image`'s `also:`). No release is cut by it.
+
+AAA throughout.
+"""
+import pytest
+import yaml
+
+from simplon.manifest import artifactsection
+from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import load as manifest_mod
+from simplon.tasks import cipipeline, workflowgen
+
+_HEAD = """
+product: app
+artifacts:
+  app:
+    kind: image
+    registry: ghcr.io/owner
+    repository: app
+    dockerfile: Dockerfile
+    context: "."
+    platforms: [linux/amd64, linux/arm64]
+  app-oci: { kind: directory, path: build/image }
+  app-checked: { kind: test-result, path: build/test/app-checked.json }
+ci:
+  build:
+    commands:
+      image: { task: "build:image", produces: { image: app, archive: app-oci } }
+  test:
+    commands:
+      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+               with: { argv: "app --help", expect: "usage" } }
+  release:
+    commands:
+      push-image:
+        task: "release:image"
+        consumes: { image: app, archive: app-oci, evidence: [app-checked] }
+        with: { also: [latest] }
+"""
+
+
+def _product(publish: str = "[push, dispatch]", aggregate: str = "", tail: str = "") -> str:
+    said = aggregate or f"{{ depends_on: [push-image], passes: [tag], ci: {{ publish: {publish} }}, help: p }}"
+    return _HEAD + f"      publish: {said}\n" + tail
+
+
+def _load(text: str):
+    return manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+def _workflows(text: str) -> dict:
+    return {w.key: w for w in cipipeline.workflows(_load(text), yaml.safe_load(text), product="app")}
+
+
+def _rendered(text: str, key: str = "publish") -> dict:
+    loaded = _load(text)
+    data = yaml.safe_load(text)
+    entry = _workflows(text)[key]
+    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",
+                                             artifacts=artifactsection.declared(data)))
+
+
+def _runs(job: dict) -> list[str]:
+    return [str(step.get("run", "")) for step in job["steps"]]
+
+
+# --- the trigger, and no release ----------------------------------------------------------------------------
+
+
+def test_a_publish_aggregate_derives_its_own_workflow_after_green_ci_and_by_dispatch():
+    # act
+    doc = _rendered(_product())
+
+    # assert: `on:` is read by PyYAML as True
+    on = doc[True]
+    assert on["workflow_run"] == {"workflows": ["ci"], "types": ["completed"]}
+    assert on["workflow_dispatch"]["inputs"]["tag"]["required"] is False
+    assert doc["permissions"] == {"contents": "read"}
+    assert doc["concurrency"] == {"group": "publish-publish", "cancel-in-progress": False}
+    assert doc["jobs"]["artifacts"]["if"] == (
+        "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && "
+        "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')")
+
+
+def test_the_publish_cuts_no_release():
+    # act
+    doc = _rendered(_product())
+    every = "\n".join(run for job in doc["jobs"].values() for run in _runs(job))
+
+    # assert: no tag cut, no version, no release job, no release.yml
+    assert "git tag" not in every and "RELEASE_VERSION" not in every
+    assert "release" not in doc["jobs"]
+    assert "release" not in _workflows(_product())
+
+
+def test_push_alone_has_no_dispatch_and_dispatch_alone_waits_for_no_run():
+    # act
+    pushed = _rendered(_product("[push]"))
+    dispatched = _rendered(_product("[dispatch]"))
+
+    # assert
+    assert list(pushed[True]) == ["workflow_run"]
+    assert list(dispatched[True]) == ["workflow_dispatch"]
+    assert "if" not in dispatched["jobs"]["artifacts"]
+    assert not any("actions/workflows" in run for run in _runs(pushed["jobs"]["artifacts"]))
+
+
+# --- the tag ------------------------------------------------------------------------------------------------
+
+
+def test_the_tag_is_sha_7_unless_the_dispatch_names_one_and_reaches_the_step_through_env_only():
+    # act
+    doc = _rendered(_product())
+    job = doc["jobs"]["push-image"]
+
+    # assert
+    assert job["env"]["PUBLISH_SHA"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
+    assert job["env"]["PUBLISH_INPUT"] == "${{ inputs.tag }}"
+    named = next(step for step in job["steps"] if step.get("name") == "Name the tag this run publishes under")
+    assert 'tag="${PUBLISH_INPUT:-sha-${PUBLISH_SHA:0:7}}"' in named["run"]
+    assert any(run.endswith('release push-image --tag "$PUBLISH_TAG"') for run in _runs(job))
+    assert not any("${{ inputs." in run for j in doc["jobs"].values() for run in _runs(j))
+
+
+def test_every_job_checks_out_the_commit_ci_verified():
+    # act
+    doc = _rendered(_product())
+
+    # assert
+    for job in doc["jobs"].values():
+        checkout = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout"))
+        assert checkout["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
+
+
+def test_a_dispatch_first_asks_for_a_green_ci_push_run():
+    # act
+    steps = _rendered(_product())["jobs"]["artifacts"]["steps"]
+    checked = next(i for i, step in enumerate(steps) if "actions/workflows/ci.yml/runs" in str(step.get("run", "")))
+    provisioned = next(i for i, step in enumerate(steps) if str(step.get("run", "")).endswith("app.sh help"))
+
+    # assert
+    assert steps[checked]["if"] == "github.event_name == 'workflow_dispatch'"
+    assert "event=push&status=success&branch=main" in steps[checked]["run"]
+    assert checked < provisioned
+
+
+# --- the jobs -----------------------------------------------------------------------------------------------
+
+
+def test_artifacts_builds_and_tests_and_the_promotion_publishes_what_was_handed_over():
+    # act
+    jobs = _rendered(_product())["jobs"]
+
+    # assert
+    assert list(jobs) == ["artifacts", "push-image"]
+    built = _runs(jobs["artifacts"])
+    assert any("app.sh build image --tag \"$PUBLISH_TAG\"" in run for run in built)
+    assert any("app.sh test image --tag \"$PUBLISH_TAG\"" in run for run in built)
+    assert jobs["push-image"]["needs"] == "artifacts"
+    assert jobs["push-image"]["permissions"] == {"contents": "read", "packages": "write"}
+    downloads = [step["with"]["name"] for step in jobs["push-image"]["steps"]
+                 if step.get("uses") == workflowgen.DOWNLOAD_ACTION]
+    assert downloads == ["app-oci", "app-checked"]
+    assert not any("if" in step for step in jobs["push-image"]["steps"] if "release push-image" in str(step.get("run")))
+
+
+# --- what no reachable manifest says changes nothing ---------------------------------------------------------
+
+
+def test_without_the_key_no_publish_workflow_is_derived():
+    # act
+    keys = set(_workflows(_HEAD))
+
+    # assert
+    assert "publish" not in keys
+
+
+# --- the diagnoses ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("publish", ["[push, nightly]", "[]", "push", "[push, push]"])
+def test_an_unknown_trigger_is_refused_at_load(publish):
+    # act / assert
+    with pytest.raises(ValueError, match="names the triggers of the publish workflow derived for it"):
+        _load(_product(publish))
+
+
+def test_another_ci_key_beside_publish_is_refused():
+    # act / assert
+    with pytest.raises(ValueError, match="holds `publish:` alone"):
+        _load(_product(aggregate="{ depends_on: [push-image], passes: [tag], ci: { publish: [push], gate: {} }, help: p }"))
+
+
+def test_an_aggregate_that_passes_no_tag_is_refused():
+    # act / assert
+    with pytest.raises(ValueError, match="passes no `tag`"):
+        _workflows(_product(aggregate="{ depends_on: [push-image], ci: { publish: [push] }, help: p }"))
+
+
+def test_an_aggregate_that_plans_no_publishing_leaf_is_refused():
+    # arrange
+    text = _product(aggregate="{ depends_on: [check], passes: [tag], ci: { publish: [push] }, help: p }").replace(
+        "      push-image:\n", "      check: { task: \"release:check\" }\n      push-image:\n")
+
+    # act / assert
+    with pytest.raises(ValueError, match="plans no leaf whose task publishes"):
+        _workflows(text)
+
+
+def test_a_handwritten_workflow_of_the_same_name_is_refused():
+    # arrange
+    text = _product(tail="workflows:\n  publish: { handwritten: \"our own\" }\n")
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"is declared hand-written \(our own\) - one file has one owner"):
+        _workflows(text)

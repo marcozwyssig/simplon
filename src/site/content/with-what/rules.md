@@ -71,13 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 470 | nothing - the declaration had no working meaning |
+| diagnosis | 478 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **533** | |
+| **all load-time refusals** | **541** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
 would render a preparation step that fails on every run, with every leaf after it skipped.
+
+si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a commit that is not a release:
+a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
+aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow to wait for, a
+planned leaf a publish would skip, a job name GitHub keeps once, and a `workflows:` entry of the same name.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
