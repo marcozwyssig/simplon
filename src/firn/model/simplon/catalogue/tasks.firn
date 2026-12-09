@@ -712,6 +712,24 @@ docs_acceptance typeOf simplon.pipeline.CatalogueTask {
     help = "the page title in the front matter (default: '<product> acceptance scenarios')"
   }
 }
+// si#1022: which workflows the kernel derives in each reachable product and which stay the product's own,
+// and why, measured over the GitHub API into a dated data file a site renders. A `docs:` FAMILY coordinate,
+// because what it writes is documentation data, and because a family may be placed anywhere: si#34 would pin
+// a `support:` coordinate under `support`, while a derived cadence workflow selects leaves of `ci build` and
+// `ci test` only, so a `support:` coordinate could never become the nightly leaf the ticket asks for.
+// OFFERED, NOT PLACED: the population is the owner's products, which only a product that publishes the
+// table needs.
+docs_workflows_census typeOf simplon.pipeline.CatalogueTask {
+  key = "docs:workflows-census"
+  body = "simplon.tasks.workflowscensus:census"
+  help = "Measure, per reachable product, which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
+  unattended = true
+  params p_output typeOf simplon.pipeline.TaskParam {
+    key = "output"
+    required = true
+    help = "where the JSON data file goes, relative to the product root"
+  }
+}
 
 // --- build: what a product produces ------------------------------------------------------------------
 // The container image, and a TASK rather than a placed command for the same reason `release:artifact`

@@ -623,6 +623,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.unittests", "_venv"): _RECORD,
     ("simplon.tasks.walk", "save_state"): _RECORD,
     ("simplon.tasks.workflowgen", "write"): _GENERATED,
+    ("simplon.tasks.workflowscensus", "census"): f"{_FETCHED}: repository names, workflow paths and manifest "
+        "reasons read over the GitHub API (si#1022); the token goes in a request header and never into the file",
     ("simplon.test_impls", "pinned_rc"): _RECORD,
     ("simplon.ui.tui", "_begin_details"): _PANE,
     ("simplon.ui.tui", "_on_line"): _PANE,

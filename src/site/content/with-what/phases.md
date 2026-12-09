@@ -151,11 +151,11 @@ the number that says whether a rib is filled:
 | `monitor` | phase, env-first | 0 |
 | `support` | not a phase | 21 |
 | `vcs` | family | 6 |
-| `docs` | family | 4 |
+| `docs` | family | 5 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-seven coordinates: seventy-four carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-eight coordinates: seventy-four carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -693,12 +693,13 @@ The catalogue places all six under `support git`.
 
 ### `docs`
 
-**In the catalogue today: 4 tasks.**
+**In the catalogue today: 5 tasks.**
 
 - `docs:render`
 - `docs:site`
 - `docs:reference`
 - `docs:acceptance`
+- `docs:workflows-census`
 
 This family is the standing example of why placement is the product's call: simplon files three of
 them - `docs:reference`, `docs:acceptance` and `docs:site` - under `build`, and a product that publishes
