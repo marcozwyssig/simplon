@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 504 | nothing - the declaration had no working meaning |
-| expression rule | 65 | something it could otherwise have said |
-| **all load-time refusals** | **569** | |
+| diagnosis | 509 | nothing - the declaration had no working meaning |
+| expression rule | 67 | something it could otherwise have said |
+| **all load-time refusals** | **576** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -84,14 +84,26 @@ manifest, which neither seam hands on, so what the kernel refuses while it write
 census: the artifact hand-off between jobs, a step's `params:` against the command it runs, the GitHub App
 token step, a rollout stage against the environment matrix, and the read-back of the rendered file. Each
 is decided on the manifest with nothing running, so the census now walks from the rendering too. No message
-changed and no rule was written. All are diagnoses but two **expression rules** on the App token step
-(si#534): an aggregate step that runs a `token: app` leaf among others (one `run:` line would hand the token to
-every leaf), and a step that sets `GH_APP_TOKEN` in its own `env:` beside `token: app` (the minted token
-would replace it silently). Both bind the kernel's own release workflow too. What they cost, measured
-2026-12-08 over the ten reachable manifests: nothing, since none writes `token: app` or `GH_APP_TOKEN`; the
-one `token: app` leaf is the catalogue's `release:homebrew-tap`, which simplon runs as its own step. The
+changed and no rule was written. All are diagnoses but four **expression rules**. Two are on the App token
+step (si#534): an aggregate step that runs a `token: app` leaf among others (one `run:` line would hand the
+token to every leaf), and a step that sets `GH_APP_TOKEN` in its own `env:` beside `token: app` (the minted
+token would replace it silently). What they cost, measured 2026-12-08 over the ten reachable manifests:
+nothing, since none writes `token: app` or `GH_APP_TOKEN`; the one `token: app` leaf is the catalogue's
+`release:homebrew-tap`, which simplon runs as its own step. Two are checks narrower than their cause, so some
+inputs they refuse would have worked: an artifact name outside letters, digits, `.`, `_` and `-` crossing
+between jobs (upload-artifact rejects only `" : < > | * ? \ /`, so `app+checked` would cross), and a
+`params:` value read from a variable no `env:` sets and outside `GITHUB_*`, `RUNNER_*` and `CI` (`HOME` is
+set on every runner). What they cost, measured 2026-12-09 over the same ten manifests: nothing. No artifact
+name falls outside the narrow set, and every `params:` value read from the environment names
+`RELEASE_VERSION`, which an `env:` sets. si#1024 narrows both to their cause, which makes them diagnoses
+again. All four bind the kernel's own release workflow too. The
 refusal to overwrite a file the kernel did not generate sits one call above the rendering and stays outside
-the count: it is decided on disk.
+the count: it is decided on disk. The same change counts the other generator the validated manifest feeds,
+the rendering of a product's task modules: a command name that is no Python identifier, a value with no
+Python literal, two commands rendering one function, a parameter both pinned by `with:` and described in
+`params:`, an undeclared group selected for generation, and a `passes:` aggregate a generated module
+cannot dispatch. All of these are diagnoses: the module would not parse, or would dispatch or describe the
+wrong thing.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -373,7 +385,7 @@ different population with a different cost, and are not counted here.
 {{< callout type="info" >}}
 **None of these three numbers is typed.** They are computed by walking out from the two places a manifest
 enters the kernel - `manifest.load(text)` and `ProductContext.manifest_data()` - and from where a workflow
-is rendered from it (`workflowgen.render`), and compared with this
+or a task module is rendered from it (`workflowgen.render`, `taskgen.render`), and compared with this
 table by `tests/test_refusal_census.py`, which is also what makes a new refusal impossible to add quietly:
 an unclassified one has no census entry, and the suite goes red naming it until somebody says which kind
 it is. A number typed onto a page is wrong on the first day nobody checks it, and this repository has
@@ -405,7 +417,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 57 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 59 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

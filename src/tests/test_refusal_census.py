@@ -27,7 +27,7 @@ which modules to look in. That was a tuple of three paths, typed.
     si#53 stopped repairing the list and derived it. The definition is in the block on `LOADER_ENTRY`
     below; the short form is that a manifest enters this kernel at two seams and the population is
     everything raised on the way from either of them to a decision, with no tool consulted in between
-    (since si#1010 the walk also starts where a workflow is generated, `GENERATION_ENTRY`).
+    (since si#1010 the walk also starts where a workflow or a task module is generated, `GENERATION_ENTRIES`).
     That found SIX more modules: `nexusproxy`, `tasks/claudeplugins.py`, `tasks/image.py`,
     `tasks/site.py`, `workflowgen`, and `docker.pinned_image` reached from `site.declared`.
 
@@ -77,12 +77,12 @@ What that still cannot see: a function that fetches the document, hands it on, a
 BACK. si#928 found one, `tasks.workflowgen._rollout` (a stage naming no environment of the matrix `parse_data`
 returned), and left it for its own ticket; si#1010 reaches it from the other side, because `render` calls it.
 
-si#1010 ADDED A THIRD STARTING POINT, `GENERATION_ENTRY` (`workflowgen.render`). A workflow is rendered from the
-validated Manifest, which no seam hands on as the document, so everything decided while rendering - the
-artifact hand-off, a step's `params:` against its command, the App token step, the read-back - stood outside
-the count. The callers of `render` are computed (`_generation_callers`) and add only the foreign-file refusal
-above. What is still not walked, said rather than discovered: the other generators that take the validated
-Manifest (`taskgen.render` writes a product's task modules) are not workflow generation and are not entries.
+si#1010 ADDED A THIRD STARTING POINT, `GENERATION_ENTRIES` (`workflowgen.render`, `taskgen.render`). A workflow
+and a product's task modules are rendered from the validated Manifest, which no seam hands on as the document,
+so everything decided while rendering - the artifact hand-off, a step's `params:` against its command, the App
+token step, the read-back, a command name with no Python identifier - stood outside the count. The callers of
+the `render`s are computed (`_generation_callers`) and add only the foreign-file refusal above. Every
+generator fed by the manifest is an entry (Marco, 2026-12-09).
 
 CLASS B IS OUTSIDE THE POPULATION BY RULE. A task body takes its `with:` and `params:` values as arguments,
 and a refusal decided on one of them is decided on the command's own declaration when the command runs. It
@@ -178,7 +178,7 @@ from conftest import ROOT
 #: decided on a manifest string with no docker running. It was never run time.
 LOADER_ENTRY = ("manifest.load", "load")
 
-#: THE THIRD PLACE THE WALK STARTS: where a workflow is generated (si#1010).
+#: THE THIRD PLACE THE WALK STARTS: where a workflow, or a task module, is generated (si#1010).
 #:
 #: A workflow is rendered from the loaded Manifest and the sections already read, and what `render` refuses
 #: is decided on that manifest with no tool consulted - the definition above, word for word. But neither seam
@@ -187,13 +187,18 @@ LOADER_ENTRY = ("manifest.load", "load")
 #: Measured on PR #1008: `handoff.plan` refused nine ways and the census had no site in `handoff` at all,
 #: and that PR added a tenth the census could not see - si#61's shape, at the generation step.
 #:
-#: Why `render` and not its callers. `write`, `check` and `lost_support` call it, and `tasks.workflows.generate`
-#: calls those; they are the OTHER generation entries, and they are computed rather than listed
+#: The same holds for the other generator fed by the validated Manifest, `taskgen.render`, which writes a
+#: product's task modules: its refusals (a command name with no Python identifier, a value with no literal,
+#: two commands rendering one function) are decided on the manifest with nothing running, and no seam reaches
+#: them. Decision (Marco, 2026-12-09, on si#1010): every generator fed by the manifest is an entry.
+#:
+#: Why the `render`s and not their callers. `write`, `check` and `lost_support` call them, and the task bodies
+#: call those; they are the OTHER generation entries, and they are computed rather than listed
 #: (`_generation_callers`). Walked, they add exactly the refusals decided on a file on disk -
 #: `_refuse_foreign_files`, NOT COUNTED BY RULING in the module docstring - and nothing else;
-#: `test_the_callers_of_the_generation_entry_add_only_refusals_decided_on_disk` holds that, so a manifest
+#: `test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk` holds that, so a manifest
 #: refusal written in one of them goes red there instead of staying outside the count.
-GENERATION_ENTRY = ("tasks.workflowgen", "render")
+GENERATION_ENTRIES = (("tasks.workflowgen", "render"), ("tasks.taskgen", "render"))
 
 #: The accessor a product's manifest DOCUMENT leaves `simplon.manifest.context` through. Read off the call sites
 #: rather than assumed: a rename here changes the entry points and `test_the_walk_finds_refusals_at_both
@@ -1566,12 +1571,29 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # manifest alone, so it is checked where the pin is read, not past a tool.
     ("firnrelease", "firn_commands", "which is not a folder name"): DIAGNOSIS,
 
-    # --- si#1010: where a workflow is generated (`GENERATION_ENTRY`) ---------------------------------------
+    # --- si#1010: where a task module is generated (`taskgen.render`, Marco 2026-12-09) ---------------------
+    # Every one is a diagnosis: the module it refuses would not parse, would not import, would dispatch the
+    # wrong body, or would describe a parameter nowhere. A command name with no Python identifier, and a value
+    # with no Python literal (or a YAML-typed date, which needs an import the module lacks), give source that
+    # does not run. Two commands rendering one function shadow each other silently. A parameter pinned by
+    # `with:` and described in `params:` has no command line for the description: rendered nowhere. A group
+    # selection naming an undeclared group generates nothing for it, and a `passes:` aggregate's dispatcher
+    # in a generated module takes a command name only, so the values passed would be dropped.
+    ("signatures", "identifier", "does not yield a legal Python identifier"): DIAGNOSIS,
+    ("signatures", "literal", "cannot be written into generated source"): DIAGNOSIS,
+    ("signatures", "literal", "has no literal form in Python source"): DIAGNOSIS,
+    ("taskgen", "_function_names", "so one would silently shadow the other"): DIAGNOSIS,
+    ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
+    ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
+    ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
+
+    # --- si#1010: where a workflow is generated (`GENERATION_ENTRIES`) -------------------------------------
     # None of these is a new rule: each was raised by `workflowgen.render` before, and neither seam reached it.
-    # The hand-off (si#344 C.4, si#789, si#1004). Every one is a diagnosis, as `handoff`'s own docstring rules:
-    # the workflow it refuses would fail on a missing file (no producer in the workflow, a consumer before its
-    # producer, a pathless artifact with no archive, a path tar stores elsewhere, a name upload-artifact rejects),
-    # be refused by GitHub (a second upload under one name in one run, from two jobs or a matrix; jobs that need
+    # The hand-off (si#344 C.4, si#789, si#1004). All but one are diagnoses: the workflow it refuses would fail on
+    # a missing file (no producer in the workflow, a consumer before its producer, a pathless artifact with no
+    # archive, a path tar stores elsewhere), hand over whichever of several uploads finished last (an artifact made
+    # in two jobs or in a matrix job: `_send` uploads with `overwrite: true`, so GitHub does not refuse the second
+    # upload, the last writer wins and the consumer gets a file nobody chose), be refused by GitHub (jobs that need
     # each other), go green over nothing (a producer skipped by an `if:` its consumer does not share skips the
     # consumer, and a skipped job is not red), or push an archive whose image is not the one the evidence tested
     # (si#1004, Marco's exact rule: the release gate would be green over bytes no test saw).
@@ -1579,7 +1601,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("handoff", "plan", "and no job in this workflow produces it"): DIAGNOSIS,
     ("handoff", "plan", "which is produced in more than one job"): DIAGNOSIS,
     ("handoff", "plan", "runs once per matrix entry"): DIAGNOSIS,
-    ("handoff", "plan", "handed over only under a name of letters"): DIAGNOSIS,
+    # THE ONE EXPRESSION RULE in the hand-off (review of #1023, Marco's choice C on 2026-12-09). The measured cause
+    # is upload-artifact's reject list, `" : < > | * ? \ /`; `_SAFE_NAME` is narrower than that, so `app+checked`,
+    # `app@checked` and `app checked` are legal artifact names that would cross (the archive path is double-quoted
+    # in the `tar` line) and are refused. Some refused inputs work, so as written this is an expression rule.
+    # The three questions, measured 2026-12-09 over the ten reachable manifests: none of their artifact names
+    # (the top-level `artifacts:` sections, read with a YAML parser) falls outside `[A-Za-z0-9._-]`, so it has
+    # refused nothing. Deleting is not cheaper than narrowing it to its cause, which is si#1024; that narrowing
+    # makes it a diagnosis again.
+    ("handoff", "plan", "handed over only under a name of letters"): EXPRESSION,
     ("handoff", "plan", "is absolute or leaves the checkout"): DIAGNOSIS,
     ("handoff", "plan", "and a skipped job is not a red one"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "declares no `path:`, so there is no file to hand over"): DIAGNOSIS,
@@ -1590,13 +1620,19 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # is written. Reached here through `_parameters` (a `false` flag's `--no-` form).
     ("signatures", "shape", "renders as a POSITIONAL argument"): DIAGNOSIS,
     # si#40/si#471/si#789: a step's `params:` against the command it runs. A parameter the command does not take,
-    # a flag given something other than true or false, a `false` the command line cannot say, and a `$VAR` no
-    # `env:` sets would each be a usage error on a runner, or a step run the other way, with the manifest
-    # looking correct.
+    # a flag given something other than true or false, and a `false` the command line cannot say would each be
+    # a usage error on a runner, or a step run the other way, with the manifest looking correct.
     ("workflowgen", "_parameters", "declares no parameter"): DIAGNOSIS,
     ("workflowgen", "_parameters", "has no `--no-{flag}`"): DIAGNOSIS,
     ("workflowgen", "_parameters", "as a flag: give it true or false"): DIAGNOSIS,
-    ("workflowgen", "_parameters", "is set by no `env:` of this step"): DIAGNOSIS,
+    # AN EXPRESSION RULE AS WRITTEN (review of #1023, Marco's choice C on 2026-12-09). A `$VAR` that expands to
+    # nothing is the cause, but `GITHUB_SETS` knows only `GITHUB_*`, `RUNNER_*` and `CI`: `{ env: HOME }` is
+    # refused, and HOME is set on every runner, as are PATH, a self-hosted runner's own environment and a variable
+    # an earlier step wrote to `$GITHUB_ENV`. Some refused inputs work. The three questions, measured 2026-12-09
+    # over the ten reachable manifests: five `params:` values read the environment (simplon three, firn two),
+    # all `{ env: RELEASE_VERSION }`, which an `env:` of the release workflow sets, so it has refused nothing. The
+    # fix costs a product a line of `env:`. Narrowing it to its cause is si#1024, which makes it a diagnosis again.
+    ("workflowgen", "_parameters", "is set by no `env:` of this step"): EXPRESSION,
     # A rollout stage naming no environment of the matrix, or one whose environment says no version: no
     # `deploy up --version` line could be written (the refusal si#928 found and left for its own ticket).
     ("workflowgen", "_rollout", "names no declared environment"): DIAGNOSIS,
@@ -1802,6 +1838,10 @@ REACH: dict[tuple[str, str, str], str] = {
     # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
+    # si#1010 review. MERGED: every workflow the kernel renders goes through both, simplon's own included - its
+    # release.yml hands artifacts between jobs and reads `{ env: RELEASE_VERSION }` in `params:`.
+    ("handoff", "plan", "handed over only under a name of letters"): REACH_MERGED,
+    ("workflowgen", "_parameters", "is set by no `env:` of this step"): REACH_MERGED,
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
     # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
     # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.
@@ -2617,8 +2657,9 @@ def _raise_sites(bodies) -> list[tuple[str, str, str]]:
 @functools.lru_cache(maxsize=None)
 def _all_refusals() -> tuple[tuple[str, str, str], ...]:
     """The whole population, as (module file stem, enclosing function, the source of its message): everything
-    reached from the two seams and from where a workflow is generated (`GENERATION_ENTRY`, si#1010)."""
-    found = [site for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries(), GENERATION_ENTRY]))
+    reached from the two seams and from where a workflow or a task module is generated (`GENERATION_ENTRIES`,
+    si#1010)."""
+    found = [site for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))
              if FUNNEL not in site[2]]
     if not found:
         raise ValueError("the walk found no refusals at all - it is broken, not the kernel")
@@ -2642,9 +2683,9 @@ def _calls_to(function, module: _Module, targets: set[tuple[str, str]]) -> bool:
 
 @functools.lru_cache(maxsize=None)
 def _generation_callers() -> tuple[tuple[str, str], ...]:
-    """Every kernel function that reaches `GENERATION_ENTRY` through its callers, transitively - the other
-    generation entries, computed rather than listed (si#1010)."""
-    reached = {GENERATION_ENTRY}
+    """Every kernel function that reaches one of `GENERATION_ENTRIES` through its callers, transitively - the
+    other generation entries, computed rather than listed (si#1010)."""
+    reached = set(GENERATION_ENTRIES)
     grew = True
     while grew:
         grew = False
@@ -2654,9 +2695,9 @@ def _generation_callers() -> tuple[tuple[str, str], ...]:
                 if (dotted, name) not in reached and any(_calls_to(body, module, reached) for body in bodies):
                     reached.add((dotted, name))
                     grew = True
-    callers = tuple(sorted(reached - {GENERATION_ENTRY}))
+    callers = tuple(sorted(reached - set(GENERATION_ENTRIES)))
     if not callers:
-        raise ValueError(f"nothing calls {GENERATION_ENTRY} - the derivation is broken, not the kernel")
+        raise ValueError(f"nothing calls {GENERATION_ENTRIES} - the derivation is broken, not the kernel")
     return callers
 
 
@@ -2917,27 +2958,29 @@ def test_a_refusal_reached_through_a_bare_imported_name_is_counted():
     assert len([site for site in _all_refusals() if site[:2] == ("command", "param_value")]) == 2
 
 
-def test_the_walk_also_starts_where_a_workflow_is_generated():
-    """si#1010: `handoff.plan` refuses on the manifest with no tool consulted, and neither seam reaches it -
-    `render` calls it, and the task hands `render` the validated Manifest, not the document. So the walk starts
-    at `GENERATION_ENTRY` too, and the hand-off's refusals are in the population."""
-    # arrange: neither seam alone reaches the hand-off, which is why the third entry exists
-    seams = _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))
-    assert [site for site in seams if site[:2] == ("handoff", "plan")] == []
+def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
+    """si#1010: `handoff.plan` and `taskgen`'s refusals are decided on the manifest with no tool consulted, and
+    neither seam reaches them - the tasks hand each `render` the validated Manifest, not the document. So the
+    walk starts at `GENERATION_ENTRIES` too, and their refusals are in the population."""
+    # arrange: neither seam alone reaches them, which is why the third starting point exists
+    seams = {site[:2] for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))}
+    assert ("handoff", "plan") not in seams
+    assert ("taskgen", "render") not in seams
 
     # act
-    population = _all_refusals()
+    population = {site[:2] for site in _all_refusals()}
 
-    # assert: the hand-off and the rendering are counted
-    assert [site for site in population if site[:2] == ("handoff", "plan")]
-    assert [site for site in population if site[:2] == ("workflowgen", "render")]
+    # assert: the hand-off, the workflow rendering and the task-module rendering are counted
+    assert ("handoff", "plan") in population
+    assert ("workflowgen", "render") in population
+    assert ("taskgen", "render") in population
 
 
-def test_the_callers_of_the_generation_entry_add_only_refusals_decided_on_disk():
-    """The other generation entries, said rather than assumed (si#1010). `render` is called by `write`, `check`
-    and `lost_support`, and those by the `support:workflows` body; walked, they reach the refusal to overwrite a
-    file the kernel did not generate - decided on disk, NOT COUNTED BY RULING (module docstring) - and nothing
-    else. A manifest refusal written in one of them lands here, outside the population, and goes red."""
+def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk():
+    """The other generation entries, said rather than assumed (si#1010). The `render`s are called by `write`,
+    `check` and `lost_support`, and those by the task bodies; walked, they reach the refusal to overwrite a file
+    the kernel did not generate - decided on disk, NOT COUNTED BY RULING (module docstring) - and nothing else.
+    A manifest refusal written in one of them lands here, outside the population, and goes red."""
     # arrange
     callers = _generation_callers()
     print(f"\nthe other generation entries: {', '.join(f'{d}.{n}' for d, n in callers)}")
@@ -2948,13 +2991,14 @@ def test_the_callers_of_the_generation_entry_add_only_refusals_decided_on_disk()
 
     # assert
     assert added == {("workflowgen", "_refuse_foreign_files")}, (
-        f"a caller of {GENERATION_ENTRY} refuses outside the population: {sorted(added)}. Decided on the "
-        "manifest: move it under `render` (or make it its own generation entry) and classify it. Decided on "
+        f"a caller of {GENERATION_ENTRIES} refuses outside the population: {sorted(added)}. Decided on the "
+        "manifest: move it under a `render` (or make it a generation entry) and classify it. Decided on "
         "disk: add it to this ruling and to the module docstring's NOT COUNTED BY RULING")
 
-    # assert: and the callers were found, so the line above ruled on something
-    assert ("tasks.workflowgen", "write") in callers
-    assert ("tasks.workflowgen", "check") in callers
+    # assert: and the callers of both entries were found, so the line above ruled on something
+    for caller in [("tasks.workflowgen", "write"), ("tasks.workflowgen", "check"),
+                   ("tasks.taskgen", "write"), ("tasks.taskgen", "check")]:
+        assert caller in callers, caller
 
 
 def test_every_module_that_reads_the_manifest_is_accounted_for():
