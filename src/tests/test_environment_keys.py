@@ -110,7 +110,7 @@ def test_every_derived_key_is_taken(key):
     # arrange: a value each reader takes without needing another key beside it
     values = {"backend": "x", "description": "d", "carrier": "", "stack": "", "repository": None,
               "required": [], "optional": [], "secret": [], "deploys": "latest", "directories": None,
-              "container": None, "estate": "a"}
+              "container": None, "estate": "a", "servers": {"web": {"argv": ["x"]}}}
     document = {"cd": {"environments": {"e": {"backend": "x", key: values[key]}}, "default": "e"}}
 
     # act / assert

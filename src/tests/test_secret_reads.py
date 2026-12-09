@@ -560,6 +560,7 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.checksum", "_write"): _RECORD,
     ("simplon.adapters.clabrender", "render_to_file"): _GENERATED,
+    ("simplon.tasks.devservers", "_provision"): _RECORD,
     ("simplon.adapters.fetch", "_remember"): _RECORD,
     ("simplon.adapters.fetch", "download"): _FETCHED,
     ("simplon.adapters.gh", "_apt_install"): _HOST,

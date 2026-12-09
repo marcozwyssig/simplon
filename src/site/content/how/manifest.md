@@ -2508,7 +2508,7 @@ and nowhere else. Portainer CE has no GitHub registry type (CE 2.45.0 accepts ty
 a custom registry with URL `ghcr.io`, which is also what to add by hand if you would rather not export the
 token. Creating it takes a Portainer token of an administrator; any other is answered 403.
 
-**`backend: portainer` needs no product code.** It is one of the three backends the kernel ships, because
+**`backend: portainer` needs no product code.** It is one of the four backends the kernel ships, because
 the whole chain under it is already the kernel's: `deploy carrier` builds the Portainer, `carriers:`
 describes it, and this section points at it. A product that registers its own implementation under that
 name still wins.
@@ -2561,6 +2561,29 @@ data (the dev servers, `is_local`); a product that registers its own `local` or 
 An environment takes only the keys the kernel reads, and an unknown one is refused by name: the list is
 derived from the reader, so a key is taken the moment the kernel reads it.
 
+**`backend: dev-servers` is the fourth, and it runs the product from its source tree on this host**
+(si#881). The environment's `servers:` is the one place a server set is declared, the same block
+`deploy:dev-servers` selects names from (its keys are on the phases page), and the same body runs them, as
+one group, in the foreground:
+
+```yaml
+cd:
+  environments:
+    dev:
+      backend: dev-servers
+      description: "The app from source."
+      servers:
+        app:
+          argv: [python, wsgi.py]
+          venv: { path: env, requirements: requirements.txt }
+```
+
+`deploy dev up local` builds the server's venv when it needs one, installs its requirements when they
+changed, starts it and streams its output until it ends or Ctrl-C stops it. `local` is the only version it
+takes; a published one is refused. `deploy dev down` has nothing to remove, since nothing stays deployed
+once `up` returns, and says so with rc 0. An environment with this backend and no `servers:` is refused, and
+so is `servers:` on `portainer`, `devcontainer` or `docker`, where nothing would start them.
+
 **`portainer: insecure:` is the same value as the Proxmox one and is there for a measured reason.**
 Portainer generates its own certificate on first start, so a carrier the kernel has just built answers
 only with verification off. Give it a real certificate and leave this out.
@@ -2580,7 +2603,8 @@ refreshes or an original nobody does, and two masters of one set of values drift
 **A backend the product registers is given them too** (si#877). On `portainer` they travel into the
 stack, so there they need a `stack:`; neither `portainer` nor `devcontainer` hands them to anything else, and a
 `portainer` or `devcontainer` environment that declares them with no `stack:` is refused. The kernel's
-`docker` passes them to its container by name. Any other `backend:` is the product's own, and it is the
+`docker` passes them to its container by name, and the servers of `dev-servers` inherit the
+environment `deploy up` runs in, so the values reach them. Any other `backend:` is the product's own, and it is the
 deployment the values are given to: it reads `env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
 before calling it and treats a `secret:` name exactly as below.
 
