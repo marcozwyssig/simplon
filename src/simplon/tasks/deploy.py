@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+
+import typer
 
 from simplon.adapters import backend, devcontainer, githubpackages, portainer
 from simplon.manifest import context, deployment, environments, launcherenv
@@ -188,15 +190,147 @@ def down(version: str = "") -> int:
     return backend.resolve(env, drivable_backends()).destroy(env)
 
 
+# --- operating a deployed Portainer stack (si#922) --------------------------------------------------
+#
+# Four generic operations a product binds with `with:` instead of writing them (biz-cockpit's backup and
+# restore were the demand): stop and start a stack without removing it, the version it runs, and a one-off
+# command in one of its services with a precondition that named services are not running. They are the
+# Portainer backend's and nobody else's: `simplon.adapters.backend` asks a product's backend for deploy,
+# destroy and status only, so an environment on another backend is refused by name.
+
+def _portainer_target(where: str) -> "tuple[environments.Environment, portainer.PortainerTarget]":
+    """The active environment and its Portainer target, or a refusal naming the backend it has instead."""
+    env = _environment()
+    if env.backend != portainer.BACKEND:
+        raise context.TaskRefused(
+            f"{where}: environment '{env.name}' has backend '{env.backend}', and this operation is the "
+            f"`{portainer.BACKEND}` backend's: it stops, starts or runs in a stack Portainer holds")
+    try:
+        target, _ = portainer._target_for(env)
+    except (ValueError, portainer.PortainerError) as error:
+        raise context.TaskRefused(f"{where}: {error}") from error
+    return env, target
+
+
+def _bound_command(task: str, env: str) -> str:
+    """The command line that reaches `task` for `env` in this product, or "" when no command binds it."""
+    from simplon.model.command import TaskCommand
+
+    manifest = context.current().manifest()
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            if isinstance(spec, TaskCommand) and spec.task == task:
+                provider = environments.Provider(context.ENVIRONMENT_ENV, shim=context.current().name)
+                return provider.command_hint(env, f"{group.replace('.', ' ')} {name}")
+    return ""
+
+
+STOP_TASK, START_TASK = "deploy:stop", "deploy:start"
+
+
+def _stop_hint(env: environments.Environment) -> str:
+    """How to stop this environment's stack and start it again - the product's own commands when it binds
+    `deploy:stop`/`deploy:start`, else the coordinates and Portainer's own button."""
+    stop_line, start_line = _bound_command(STOP_TASK, env.name), _bound_command(START_TASK, env.name)
+    if stop_line:
+        again = f", and `{start_line}` afterwards" if start_line else ""
+        return f"Stop it first with `{stop_line}`{again}"
+    return (f"Stop it first - bind a command to `{STOP_TASK}` (and `{START_TASK}`), or in Portainer: Stacks -> "
+            f"{env.stack} -> Stop. Not `deploy:down`: that removes the stack")
+
+
+def _operate(where: str, act: "Callable[[portainer.PortainerTarget], str]") -> int:
+    _, target = _portainer_target(where)
+    try:
+        log.ok(act(target))
+    except portainer.PortainerError as error:
+        raise context.TaskRefused(f"{where}: {error}") from error
+    return 0
+
+
+def stop(ctx: typer.Context) -> int:
+    """Stop the environment's stack without removing it; Portainer removes its containers, keeps the rest."""
+    return _operate(ctx.command_path or STOP_TASK, portainer.stop)
+
+
+def start(ctx: typer.Context) -> int:
+    """Start the environment's stopped stack again, and wait until Portainer says it came up."""
+    return _operate(ctx.command_path or START_TASK, portainer.start)
+
+
+def version(ctx: typer.Context) -> int:
+    """Print the version the environment's stack runs, read from the stack's own `SIMPLON_VERSION`."""
+    where = ctx.command_path or "deploy:version"
+    env, target = _portainer_target(where)
+    try:
+        stack = portainer.find_stack(target)
+        if stack is None:
+            raise portainer.PortainerError(
+                f"there is no stack named '{target.stack_name}' on endpoint {target.endpoint_id}, so no "
+                f"version runs in '{env.name}'")
+        running = portainer.running_version(stack, target.stack_name)
+    except portainer.PortainerError as error:
+        raise context.TaskRefused(f"{where}: {error}") from error
+    if stack.get("Status") == portainer.STATUS_INACTIVE:
+        log.warn(f"{env.name}: stack {target.stack_name} is stopped; {running} is what it runs once started")
+    print(running)
+    return 0
+
+
+def run_once(ctx: typer.Context, service: str = "", argv: "list[str] | None" = None, cwd: str = "",
+             stopped: "list[str] | None" = None, timeout: float = portainer.RUN_TIMEOUT_S,
+             extra: "list[str] | None" = None) -> int:
+    """Run a one-off command in a new container of one service of the environment's stack.
+
+    THE SHAPE OF `docker compose run --rm --no-deps`: the image, environment and mounts the deployed
+    document gives `service`, resolved against the values Portainer holds - so the image is the running
+    version's - and the container removed afterwards. `stopped` names services that must NOT be running
+    (a restore that replaces a database file), refused with the way to stop them. `extra` is the caller's
+    tail, appended to `argv` verbatim. The rc is the command's own.
+    """
+    where = ctx.command_path or "deploy:run"
+    if not service or not isinstance(service, str):
+        raise context.TaskRefused(f"{where}: no `service:` - bind the stack's service with `with:`")
+    if not argv or not isinstance(argv, list) or not all(isinstance(word, str) for word in argv):
+        raise context.TaskRefused(f"{where}: `argv:` must be a list of words, bound with `with:`; got {argv!r}")
+    must_stop = list(stopped or [])
+    if not all(isinstance(name, str) for name in must_stop):
+        raise context.TaskRefused(f"{where}: `stopped:` must be a list of service names; got {stopped!r}")
+    env, target = _portainer_target(where)
+    try:
+        if must_stop:
+            stack = portainer._existing(target)
+            document = portainer._request(target, "GET",
+                                          f"/stacks/{stack['Id']}/file?endpointId={target.endpoint_id}")
+            declared = portainer.stack_services(document)
+            unknown = [name for name in must_stop if name not in declared]
+            if unknown:
+                # A typo here would make the precondition hold vacuously: nothing of that name ever runs.
+                raise context.TaskRefused(
+                    f"{where}: `stopped:` names {', '.join(unknown)}, which stack {target.stack_name} does not "
+                    f"declare ({', '.join(sorted(declared)) or 'no services'}), so it could never be running")
+            running = sorted(set(must_stop) & portainer.running_services(target))
+            if running:
+                raise context.TaskRefused(
+                    f"{where}: {', '.join(running)} of '{env.name}' {'is' if len(running) == 1 else 'are'} "
+                    f"running, and this command must not run beside {'it' if len(running) == 1 else 'them'}. "
+                    f"{_stop_hint(env)}")
+        return portainer.run_once(target, service, [*argv, *(extra or [])], cwd=cwd, timeout=float(timeout))
+    except portainer.PortainerError as error:
+        raise context.TaskRefused(f"{where}: {error}") from error
+
+
 #: The body each derived task runs, as `artifactschema.BODIES` spells it.
 _UP, _DOWN = f"{__name__}:{up.__name__}", f"{__name__}:{down.__name__}"
 _CARRIER = f"{carrier.__name__}:{carrier.up.__name__}"
+#: si#922: the stack operations read the carrier's target and nothing else, as a destroy does.
+_OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, version, run_once))
 
 #: THE TASKS WHOSE NAMES THE KERNEL DERIVES (si#810, si#812), each with the body it runs. Read off the
 #: catalogue's own body table rather than typed, so the coordinates are whatever `deploy:up`, `deploy:down`
 #: and `deploy:carrier` are bound to.
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _CARRIER)}
+                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:

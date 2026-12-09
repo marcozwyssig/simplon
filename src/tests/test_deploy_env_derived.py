@@ -25,7 +25,8 @@ from simplon.adapters import credentials, portainer
 from simplon.cli import bootstrap
 from simplon.manifest import context, launcherenv
 from simplon.model import carrierspec
-from simplon.tasks import deploy, deploy_carrier, deploy_down, deploy_up, taskgen
+from simplon.tasks import (deploy, deploy_carrier, deploy_down, deploy_run, deploy_start, deploy_stop,
+                           deploy_up, deploy_version, taskgen)
 from test_launch_container import _product, _run
 
 SECRET = "s3cret-810"
@@ -86,7 +87,12 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
     # added deploy:carrier)
     assert deploy.READS == {deploy_up.DeployUp.KEY: "simplon.tasks.deploy:up",
                             deploy_down.DeployDown.KEY: "simplon.tasks.deploy:down",
-                            deploy_carrier.DeployCarrier.KEY: "simplon.tasks.carrier:up"}
+                            deploy_carrier.DeployCarrier.KEY: "simplon.tasks.carrier:up",
+                            # si#922: the stack operations
+                            deploy_stop.DeployStop.KEY: "simplon.tasks.deploy:stop",
+                            deploy_start.DeployStart.KEY: "simplon.tasks.deploy:start",
+                            deploy_version.DeployVersion.KEY: "simplon.tasks.deploy:version",
+                            deploy_run.DeployRun.KEY: "simplon.tasks.deploy:run_once"}
 
 
 def test_a_deploy_reads_the_carriers_names_the_clone_credential_and_the_stack_values():
@@ -100,6 +106,14 @@ def test_a_deploy_reads_the_carriers_names_the_clone_credential_and_the_stack_va
 def test_a_destroy_reads_only_the_target():
     # act / assert
     assert deploy.variables_read(_document(), "deploy:down") == DOWN
+
+
+@pytest.mark.parametrize("task", ["deploy:stop", "deploy:start", "deploy:version", "deploy:run"])
+def test_a_stack_operation_reads_only_the_target(task):
+    """si#922: the one-off takes its values from what Portainer holds, not from the command's environment, so
+    like a destroy the operations read the carrier's address and token and nothing else."""
+    # act / assert
+    assert deploy.variables_read(_document(), task) == DOWN
 
 
 def test_the_names_are_the_readers_own_spelling():
