@@ -161,7 +161,7 @@ def _up(base: Sequence[str], file: str, wait: int, where: str) -> int:
 def _down(base: Sequence[str], file: str, where: str) -> int:
     diagnose(base, file, where)
     log.info(f"{where}: taking down the stack in {file} with its volumes")
-    result = run([*base, "down", "-v", "--remove-orphans"], capture=False, timeout=DOWN_TIMEOUT_S)
+    result = run([*base, "down", "--volumes", "--remove-orphans"], capture=False, timeout=DOWN_TIMEOUT_S)
     if result.ok:
         log.ok(f"{where}: the stack in {file} is down, its volumes removed")
         return 0
