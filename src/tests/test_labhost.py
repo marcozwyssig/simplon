@@ -352,6 +352,27 @@ def test_macos_install_reaches_the_size_gate_over_an_ignored_start(monkeypatch):
     assert fake.vm == {"cpus": 14, "mem": 32, "disk": 60} and fake.running
 
 
+@pytest.mark.parametrize("key", ["hw.logicalcpu", "hw.memsize"])
+def test_macos_install_is_red_when_the_host_size_cannot_be_read(monkeypatch, key):
+    # a failed sysctl is not "a 2-core host": the fallback lowered the target until a 2 CPU VM was big enough
+    fake = FakeColima(vm={"cpus": 2, "mem": 6, "disk": 60})
+    real = fake.__call__
+
+    def sysctl_fails(argv, **kwargs):
+        return Result(1, "", "sysctl: unknown oid") if argv == ["sysctl", "-n", key] else real(argv, **kwargs)
+
+    monkeypatch.setattr(labhost, "run", sysctl_fails)
+    monkeypatch.setattr(labhost, "_have", lambda tool: True)
+    monkeypatch.setattr(labhost, "ARCH", "x86_64")
+    monkeypatch.setattr(labhost, "_fix_docker_credstore", lambda: None)
+    monkeypatch.setattr(labhost, "_install_containerlab_in_vm", lambda: None)
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        labhost._install_macos()
+    assert key in str(exc.value)
+    assert not any(c[:2] == ["colima", "start"] for c in fake.calls)
+
+
 # --- si#889: `up` delegates the size to install only when nothing runs --------------------------------
 
 def _up_vm(monkeypatch, fake) -> list[str]:
@@ -363,9 +384,36 @@ def _up_vm(monkeypatch, fake) -> list[str]:
 
 
 def test_up_delegates_a_short_idle_vm_to_install(monkeypatch):
-    installed = _up_vm(monkeypatch, FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20}))
-    labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20})
+    installed = _up_vm(monkeypatch, fake)
+
+    def install():
+        installed.append("install")
+        fake.vm = {"cpus": 14, "mem": 32, "disk": 60}
+
+    labhost.ensure_colima_vm(install=install)
     assert installed == ["install"]
+
+
+def test_up_is_red_when_the_delegated_install_leaves_the_vm_short(monkeypatch):
+    # netctl's callback discards `./netctl.sh install`'s rc: install's red verdict does not cross the
+    # callback seam, so `up` reads the size back itself instead of carrying on over a short VM
+    fake = FakeColima(vm={"cpus": 2, "mem": 2, "disk": 20})
+    installed = _up_vm(monkeypatch, fake)
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    assert installed == ["install"]
+    assert "still" in str(exc.value) and "2 CPU / 2 GB" in str(exc.value)
+
+
+def test_up_is_red_when_the_delegated_install_leaves_no_vm(monkeypatch):
+    installed = _up_vm(monkeypatch, FakeColima(vm=None))
+    _died(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        labhost.ensure_colima_vm(install=lambda: installed.append("install"))
+    assert installed == ["install"]
+    assert "no running" in str(exc.value)
 
 
 def test_up_only_warns_over_a_short_vm_with_containers_running(monkeypatch):

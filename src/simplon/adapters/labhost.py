@@ -181,10 +181,16 @@ def vm_underprovisioned(cpu: int, mem_gb: int, disk_gb: int,
 
 
 def _host_capacity() -> tuple[int, int]:
-    """(host_mem_gb, host_cores) read from sysctl on macOS. Thin I/O around the pure vm_sizing."""
-    host_mem_gb = int(run(["sysctl", "-n", "hw.memsize"]).out or "0") // _BYTES_PER_GB
-    host_cores = int(run(["sysctl", "-n", "hw.logicalcpu"]).out or "2")
-    return host_mem_gb, host_cores
+    """(host_mem_gb, host_cores) read from sysctl on macOS. Thin I/O around the pure vm_sizing. A failed
+    read is red (si#889): a fallback value lowers the size the VM is held to, until a short VM passes."""
+    def read(key: str) -> int:
+        res = run(["sysctl", "-n", key])
+        value = (res.out or "").strip()
+        if not res.ok or not value.isdigit() or int(value) == 0:
+            log.die(f"could not read this host's size: `sysctl -n {key}` gave rc {res.rc}, "
+                    f"output {value!r}{', ' + res.err.strip() if res.err and res.err.strip() else ''}")
+        return int(value)
+    return read("hw.memsize") // _BYTES_PER_GB, read("hw.logicalcpu")
 
 
 def ensure_vm_size(start_argv: list[str], want_cpu: int, want_mem: int) -> VmSize:
@@ -228,39 +234,47 @@ def ensure_vm_size(start_argv: list[str], want_cpu: int, want_mem: int) -> VmSiz
     started = run(start_argv, capture=False)
     if not started.ok:
         log.die(f"colima start failed (rc {started.rc}): {' '.join(start_argv)}")
+    return _read_back(want_cpu, want_mem, after="the start")
+
+
+def _read_back(want_cpu: int, want_mem: int, *, after: str) -> VmSize:
+    """The verdict on the VM's size, read from colima after `after` ran: only a running VM that is big
+    enough is green; still short, not running, or unreadable is red (si#889)."""
     try:
-        after = read_vm_size()
+        vm = read_vm_size()
     except VmUnreadable as exc:
-        log.die(f"could not read the Colima VM's size after starting it: {exc}. Whether it has "
+        log.die(f"could not read the Colima VM's size after {after}: {exc}. Whether it has "
                 f"{_size_text(want_cpu, want_mem, VM_DISK_GB)} is unknown; check `colima list --json`.")
-    if after is None or not after.running:
-        log.die(f"colima start exited 0, but `colima list --json` lists no running {COLIMA_PROFILE!r} VM "
-                f"afterwards ({'none at all' if after is None else 'it is not running'}).")
-    short = vm_underprovisioned(after.cpu, after.mem_gb, after.disk_gb, want_cpu, want_mem, VM_DISK_GB)
+    if vm is None or not vm.running:
+        log.die(f"{after} finished, but `colima list --json` lists no running {COLIMA_PROFILE!r} VM "
+                f"afterwards ({'none at all' if vm is None else 'it is not running'}).")
+    short = vm_underprovisioned(vm.cpu, vm.mem_gb, vm.disk_gb, want_cpu, want_mem, VM_DISK_GB)
     if short:
-        log.die(f"the Colima VM is still {_size_text(after.cpu, after.mem_gb, after.disk_gb)} after the start, "
+        log.die(f"the Colima VM is still {_size_text(vm.cpu, vm.mem_gb, vm.disk_gb)} after {after}, "
                 f"this host warrants {_size_text(want_cpu, want_mem, VM_DISK_GB)} (short on: "
                 f"{', '.join(short)}). Resize it: colima stop && colima start {_start_flags(want_cpu, want_mem)}"
                 f" - or, if colima keeps the old size, recreate it (this deletes the VM and its images): "
                 f"colima delete && colima start {_start_flags(want_cpu, want_mem)}")
-    log.ok(f"Colima VM: {_size_text(after.cpu, after.mem_gb, after.disk_gb)}")
-    return after
+    log.ok(f"Colima VM: {_size_text(vm.cpu, vm.mem_gb, vm.disk_gb)}")
+    return vm
 
 
 def _size_vm_for_up(install: Callable[[], object]) -> None:
     """`up`'s share of the VM size (si#889): `install` owns it. A short VM with nothing running in it is
     handed to `install`, which resizes; with containers running (or when that cannot be asked) `up` only
     warns, as before, because a resize mid-lab kills the lab. No VM listed -> `install`. An unreadable
-    size is red."""
+    size is red, and so is a VM `install` left short: the callback's verdict does not cross the seam
+    (netctl's discards `./netctl.sh install`'s rc), so `up` reads the size back itself."""
     try:
         current = read_vm_size()
     except VmUnreadable as exc:
         log.die(f"could not read the Colima VM's size: {exc}. Check `colima list --json`.")
+    want_mem, want_cpu = vm_sizing(*_host_capacity())
     if current is None:
         log.warn(f"colima lists no {COLIMA_PROFILE!r} VM - running install")
         install()
+        _read_back(want_cpu, want_mem, after="install")
         return
-    want_mem, want_cpu = vm_sizing(*_host_capacity())
     short = vm_underprovisioned(current.cpu, current.mem_gb, current.disk_gb, want_cpu, want_mem, VM_DISK_GB)
     if not short:
         return
@@ -273,6 +287,7 @@ def _size_vm_for_up(install: Callable[[], object]) -> None:
         log.warn(f"Colima VM under-resourced ({_size_text(current.cpu, current.mem_gb, current.disk_gb)}) "
                  f"and idle - running install to resize it")
         install()
+        _read_back(want_cpu, want_mem, after="install")
         return
     log.warn(f"Colima VM under-resourced ({_size_text(current.cpu, current.mem_gb, current.disk_gb)}); this "
              f"host warrants {_size_text(want_cpu, want_mem, VM_DISK_GB)}. Short on: {', '.join(short)}. "
