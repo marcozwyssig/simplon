@@ -45,8 +45,14 @@ def generate(target: str, check: bool = False) -> int:
     path = ctx.root / target
     source = ctx.manifest_path.name
 
+    # The groups are derived, never read off a list (si#1059): every group holding commands, minus the ones a
+    # body still holds back - and those are named on every run, so none leaves the CLI without a word.
+    chosen = taskgen.selection(mf)
+    for group, reasons in sorted(chosen.held_back.items()):
+        log.warn(f"`{group.replace('.', ' ')}` is held back from {target}, left to the reflective assembly: "
+                 f"{'; '.join(reasons)}")
     if check:
-        diff = taskgen.check(mf, path, source=source, product=ctx.name, groups=mf.generate)
+        diff = taskgen.check(mf, path, source=source, product=ctx.name, groups=chosen.groups)
         if diff is None:
             log.ok(f"{target} agrees with {source}")
             return 0
@@ -54,7 +60,7 @@ def generate(target: str, check: bool = False) -> int:
         print(diff)
         return 1
 
-    if taskgen.write(mf, path, source=source, product=ctx.name, groups=mf.generate):
+    if taskgen.write(mf, path, source=source, product=ctx.name, groups=chosen.groups):
         log.ok(f"regenerated {target} from {source} - commit it")
     else:
         log.ok(f"{target} was already up to date")

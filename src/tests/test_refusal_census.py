@@ -77,8 +77,7 @@ What that still cannot see: a function that fetches the document, hands it on, a
 BACK. si#928 found one, `tasks.workflowgen._rollout` (a stage naming no environment of the matrix `parse_data`
 returned), and left it for its own ticket; si#1010 reaches it from the other side, because `render` calls it.
 
-si#1010 ADDED A THIRD STARTING POINT, `GENERATION_ENTRIES` (`workflowgen.render`, `taskgen.render`, and since
-si#1059 `taskgen.refuse_left_out`, which `write` and `check` call beside `render`). A workflow
+si#1010 ADDED A THIRD STARTING POINT, `GENERATION_ENTRIES` (`workflowgen.render`, `taskgen.render`). A workflow
 and a product's task modules are rendered from the validated Manifest, which no seam hands on as the document,
 so everything decided while rendering - the artifact hand-off, a step's `params:` against its command, the App
 token step, the read-back, a command name with no Python identifier - stood outside the count. The callers of
@@ -199,12 +198,7 @@ LOADER_ENTRY = ("manifest.load", "load")
 #: `_refuse_foreign_files`, NOT COUNTED BY RULING in the module docstring - and nothing else;
 #: `test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk` holds that, so a manifest
 #: refusal written in one of them goes red there instead of staying outside the count.
-#:
-#: si#1059 added `taskgen.refuse_left_out`: `write` and `check` call it beside `render`, not inside it, because a
-#: render of a chosen subset is legitimate and only the module a product commits must not drop a group. It is
-#: decided on the manifest with nothing running, so it is an entry of its own rather than a caller's refusal.
-GENERATION_ENTRIES = (("tasks.workflowgen", "render"), ("tasks.taskgen", "render"),
-                      ("tasks.taskgen", "refuse_left_out"))
+GENERATION_ENTRIES = (("tasks.workflowgen", "render"), ("tasks.taskgen", "render"))
 
 #: The accessor a product's manifest DOCUMENT leaves `simplon.manifest.context` through. Read off the call sites
 #: rather than assumed: a rename here changes the entry points and `test_the_walk_finds_refusals_at_both
@@ -1716,14 +1710,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
     ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
     ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
-    # si#1059 (netctl#2240): a group holding commands that `generate:` leaves out, with no body in it that cannot
-    # be rendered. An EXPRESSION rule, and the census question says why: in the hybrid `generate:` was made for
-    # (netctl#1444), the reflective assembly registers the left-out group and the product WORKS, just assembled
-    # differently - so this forbids leaving a renderable group to `simplon.cli.assemble`. The cause is measured:
-    # the reachable manifests naming `generate:` (netctl, asbundle, measured 2026-12-09) assemble from the generated module alone,
-    # so there a left-out group is lost with nothing reporting it, and a kernel bump moving two commands into a
-    # new subgroup lost them in netctl. What it costs a product: one group name in `generate:` per group.
-    ("taskgen", "refuse_left_out", "leaves out group(s)"): EXPRESSION,
 
     # --- si#1010: where a workflow is generated (`GENERATION_ENTRIES`) -------------------------------------
     # None of these is a new rule: each was raised by `workflowgen.render` before, and neither seam reached it.
@@ -1991,11 +1977,6 @@ REACH: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_with_runner_env", "already sets"): REACH_MERGED,
     # si#1010. MERGED: every workflow the kernel renders goes through `_app_token`, simplon's own release.yml
     # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
-    # si#1059. MERGED: `refuse_left_out` is handed the merged Manifest, so the catalogue's own placed groups are
-    # ruled on beside the product's - the group it was written for, `support.claude`, is one of the kernel's.
-    # This kernel's own manifest names no `generate:` today, which is why the claim is about what the rule is
-    # handed rather than about a placement.
-    ("taskgen", "refuse_left_out", "leaves out group(s)"): REACH_MERGED,
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
     # si#1010 review. MERGED: every workflow the kernel renders goes through both, simplon's own included - its

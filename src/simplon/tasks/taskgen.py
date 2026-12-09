@@ -21,7 +21,6 @@ from typing import Callable, NamedTuple
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from simplon.manifest.context import TaskRefused
 from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures
 from simplon.manifest import sources as declared_sources
 from simplon.model import task
@@ -445,47 +444,77 @@ def _function_names(manifest: Manifest) -> dict[tuple[str, str], str]:
     return out
 
 
-def refuse_left_out(manifest: Manifest, groups: frozenset[str] | None) -> None:
-    """Refuse a group holding commands that `groups` leaves out with nothing holding it back (si#1059).
+class Selection(NamedTuple):
+    """The groups a generated module registers, derived rather than listed (si#1059), and the groups it leaves
+    to the reflective assembly with the reason for each."""
+    groups: frozenset[str]
+    held_back: dict[str, tuple[str, ...]]
 
-    A product that assembles its CLI from the generated module ALONE (netctl and asbundle do, by their own
-    `cli.py`) has no other way in for a group the module does not register: its commands are gone, and nothing
-    says so - the drift gate compares the module with the same list it was rendered from and agrees with
-    itself. That is how a kernel
-    bump lost netctl's `support claude md` and `support claude plugins` (netctl#2240): si#867 moved them into a
-    NEW subgroup, and naming `support` does not cover `support.claude`.
 
-    A group may stay out only while a body in it cannot be rendered (`unrenderable`): that is the migration
-    state `generate:` was made for (netctl#1444), held back by a real body rather than by forgetfulness, and the
-    reflective assembly still registers it. `None` renders every group and an empty selection is a product with
-    no `generate:` list, which assembles reflectively; neither leaves a group to no mechanism.
+def _held_back_by(body: Callable[..., object], overrides: Mapping[str, object], *, where: str) -> str | None:
+    """Why a command cannot be rendered YET, or None. The one blocker that is migration state (netctl#1444): a
+    body default with no literal form, which today means a body still carrying `typer.Option` /
+    `typer.Argument` in its signature. A `with:` value is the manifest's and refuses in `_params` instead."""
+    for param in signatures.bindable(body):
+        if param.name in overrides or param.required:
+            continue
+        try:
+            signatures.literal(param.default, where=where)
+        except ValueError as exc:
+            return str(exc)
+    return None
 
-    Called by `write` and `check`, never by `render`: a render of a chosen subset is legitimate in itself, and
-    it is the module a product COMMITS and gates on that must not drop a group.
+
+def selection(manifest: Manifest) -> Selection:
+    """Every group holding commands, minus the groups held back (si#1059, decision Marco 2026-12-10).
+
+    A hand-kept list of groups was a second source for the tree, and a kernel bump that moved commands into a
+    new subgroup (`support.claude`, netctl#2240) left them out of it: the module dropped them and the drift
+    gate agreed with itself. So the selection is computed, and a group the catalogue comes to place is in it
+    with no manifest edit.
+
+    HELD BACK is the one exception, and it is narrow: a group is left to the reflective assembly when it OR AN
+    ANCESTOR holds a command whose body has a default with no literal form (`_held_back_by`). The ancestor
+    half is forced: a group registers one sub-app, and the module cannot hang `support.git` from a `support`
+    it does not register, so a held-back parent holds its whole subtree back. Each held-back group is named
+    with its reason, for the caller to say out loud.
+
+    Anything ELSE that stops a command rendering is not migration state and is refused, naming the group, the
+    command and the cause: a body that does not import, a `with:` value with no literal, a pinned parameter
+    also described in `params:`. Counted as held back it would be dropped without a word (si#1059 review).
     """
-    if not groups:
-        return
-    covered = _selected(manifest, groups)
-    held_back = {group for group, _ in unrenderable(manifest)}
-    lost = {group: names for group, names in manifest.groups.items()
-            if names and group not in covered and group not in held_back}
-    if lost:
-        commands = ", ".join(f"`{group.replace('.', ' ')} {name}`"
-                             for group, names in sorted(lost.items()) for name in names)
-        # TaskRefused, a ValueError still: `support tasks generate` prints it as its message alone with rc 1, and a
-        # product's own drift test calling `check` keeps catching a ValueError.
-        raise TaskRefused(
-            f"`generate:` leaves out group(s) {', '.join(sorted(lost))}, so the generated module registers none "
-            f"of {commands}, and a CLI assembled from it drops them without a word (si#1059). Naming a parent "
-            f"group does not cover a group nested under it. Add {', '.join(sorted(lost))} to `generate:` and "
-            f"regenerate; a group stays out only while a body in it cannot be rendered yet")
+    blocked: dict[str, list[str]] = {}
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, TaskCommand):
+                continue
+            where = f"`{group.replace('.', ' ')} {name}`"
+            # Not caught: each refusal below already names the command (`where`) and its cause, and is counted
+            # where it is raised. Caught, it would have to be re-raised as a refusal of its own.
+            body = task.body_of(spec, where=where)
+            reason = _held_back_by(body, spec.with_ or {}, where=where)
+            if reason is None:
+                _params(body, spec.with_ or {}, spec.params or {}, where=where)
+            if reason is not None:
+                blocked.setdefault(group, []).append(reason)
+    held_back: dict[str, tuple[str, ...]] = {}
+    selected: set[str] = set()
+    for group, names in manifest.groups.items():
+        if not names:
+            continue
+        parts = group.split(".")
+        reasons = [reason for depth in range(1, len(parts) + 1)
+                   for reason in blocked.get(".".join(parts[:depth]), [])]
+        if reasons:
+            held_back[group] = tuple(reasons)
+        else:
+            selected.add(group)
+    return Selection(frozenset(selected), held_back)
 
 
 def write(manifest: Manifest, target: Path, *, source: str, product: str,
           groups: frozenset[str] | None = None) -> bool:
-    """Render the module to `target`. Returns True iff the bytes changed. Refuses a module that leaves a group
-    holding commands to no mechanism (`refuse_left_out`, si#1059)."""
-    refuse_left_out(manifest, groups)
+    """Render the module to `target`. Returns True iff the bytes changed."""
     text = render(manifest, source=source, product=product, groups=groups)
     if target.exists() and target.read_text() == text:
         return False
@@ -500,11 +529,7 @@ def check(manifest: Manifest, target: Path, *, source: str, product: str,
 
     A MISSING target is a diff, not an error: a fresh checkout that never generated must be told what to
     run, and a gate that raises there reads as a broken gate rather than as drift.
-
-    A group `groups` leaves out with nothing holding it back is NOT drift and is refused (`refuse_left_out`,
-    si#1059): the committed module and the manifest agree on it, and that agreement is exactly what hid it.
     """
-    refuse_left_out(manifest, groups)
     text = render(manifest, source=source, product=product,
                   groups=groups).splitlines(keepends=True)
     current = target.read_text().splitlines(keepends=True) if target.exists() else []

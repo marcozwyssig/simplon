@@ -14,7 +14,6 @@ import textwrap
 import pytest
 
 from simplon.manifest import context
-from simplon.manifest.context import TaskRefused
 from simplon.tasks import taskverbs
 
 # `stamp` rather than any of the catalogue's own git verbs: the catalogue PLACES commit/push/... under
@@ -29,10 +28,8 @@ support:
     git:
       commands:
         stamp: { task: "stamp" }
-generate: [support.git, support.tasks, support.manifest, support.claude, support.github, support.firn]
+generate: [support.git]
 """
-# Every group holding commands is named, the catalogue's own included: a group `generate:` leaves out is
-# refused (si#1059), and the refusal names any group the catalogue comes to place.
 
 
 @pytest.fixture
@@ -108,16 +105,49 @@ def test_check_reports_drift_as_a_failing_exit_code_and_writes_nothing(product):
     assert target.read_text(encoding="utf-8") == "# hand-edited\n"
 
 
-def test_a_group_generate_leaves_out_is_refused_by_name_and_nothing_is_written(product):
-    # arrange: the list as a product kept it before a kernel bump placed `support.claude` (si#1059)
-    product.manifest_path.write_text(
-        _MANIFEST.replace(", support.claude", ""), encoding="utf-8")
+def test_a_group_the_catalogue_places_is_generated_with_no_manifest_edit(product):
+    # arrange: the manifest names `support.git` only; the catalogue places `support.claude` (si#867), which a
+    # hand-kept list left out and a kernel bump therefore dropped (si#1059, netctl#2240)
+    # act
+    rc = taskverbs.generate("pkg/_generated_cli.py")
 
-    # act / assert: both verbs, loud, naming the group; neither leaves a module that drops it
-    for check in (False, True):
-        with pytest.raises(TaskRefused, match=r"leaves out group\(s\) support\.claude, "):
-            taskverbs.generate("pkg/_generated_cli.py", check=check)
-    assert not (product.root / "pkg" / "_generated_cli.py").exists()
+    # assert
+    assert rc == 0
+    module = (product.root / "pkg" / "_generated_cli.py").read_text(encoding="utf-8")
+    assert '("support.claude", "md")' in module
+    assert '("support.git", "stamp")' in module
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_held_back_group_is_named_on_generate_and_on_check(product, capsys, check):
+    # arrange: a command whose body still carries Typer in its signature (netctl#1444's migration state)
+    import typer as _typer
+    import simplon.test_impls as impls
+
+    def legacy(dry_run: bool = _typer.Option(False, "--dry-run")):
+        """A body that still has Typer in it."""
+
+    impls.legacy = legacy
+    try:
+        product.manifest_path.write_text(_MANIFEST.replace(
+            '  stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }\n',
+            '  stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }\n'
+            '  old: { impl: "simplon.test_impls:legacy", help: "Old." }\n').replace(
+            '        stamp: { task: "stamp" }\n',
+            '        stamp: { task: "stamp" }\n        old: { task: "old" }\n'), encoding="utf-8")
+        if check:
+            taskverbs.generate("pkg/_generated_cli.py")
+            capsys.readouterr()
+
+        # act
+        taskverbs.generate("pkg/_generated_cli.py", check=check)
+
+        # assert: the group left out is said, with the body that holds it back
+        out = capsys.readouterr().out
+        assert "`support git` is held back from pkg/_generated_cli.py" in out
+        assert "OptionInfo" in out
+    finally:
+        del impls.legacy
 
 
 def test_check_reports_a_module_that_was_never_generated_rather_than_creating_it(product):
