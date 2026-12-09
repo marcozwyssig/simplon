@@ -372,3 +372,39 @@ def test_generate_writes_the_chain_through_the_task(tmp_path, monkeypatch):
     assert workflows_task.generate(check=True) == 0
     written = yaml.safe_load((tmp_path / _MANUAL).read_text(encoding="utf-8"))
     assert list(written["jobs"]) == [_JOB]
+
+
+@pytest.mark.parametrize("axis, written", [("platforms", "platforms: [linux-x64]"), ("python", 'python: ["3.14"]')])
+def test_an_aggregate_with_an_axis_as_a_gate_member_is_refused(axis, written):
+    """Marco's ruling on #1025 (option a): a matrix aggregate inside a gate aggregate would run its leaves both in
+    the gated job and, ungated, in its own matrix job - refused, as `_refuse_nested_axis` refuses one in a chain."""
+    text = _HEAD + textwrap.dedent(f"""
+        ci:
+          build:
+            commands:
+              a: {{ task: ship, unattended: true }}
+              inner: {{ depends_on: [a], help: "Inner.", ci: {{ {written} }} }}
+              lab: {{ depends_on: [inner], help: "Lab.", ci: {{ gate: {{ label: needs-lab }} }} }}
+          test:
+            commands:
+              unit: {{ task: ship, unattended: true }}
+        """)
+    with pytest.raises(ValueError, match=rf"'build inner' is a member of the gate of `build lab`, and declares "
+                                         rf"`ci: {axis}:`"):
+        cipipeline.gates(_load(text))
+
+
+def test_a_python_chain_alone_says_its_run_has_no_main_job_for_its_matrix_job():
+    """Review minor: the orphan note named only platform cells, which a `python:` chain is not."""
+    text = _HEAD + textwrap.dedent("""
+        ci:
+          build:
+            commands:
+              a: { task: ship, unattended: true }
+              b: { task: ship, unattended: true }
+              build: { depends_on: [a, b], help: "The chain.", ci: { python: ["3.14"] } }
+        """)
+    _, rendered = _files(text)[_CI]
+    said = _comments(rendered)
+    assert "every leaf it runs is a platform cell" not in said
+    assert "this run has no main job, because every leaf it runs is in a matrix job" in said

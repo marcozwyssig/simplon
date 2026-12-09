@@ -1463,6 +1463,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.
     ("cipipeline", "_refuse_nested_axis", "a member of an aggregate with a matrix axis carries none"): DIAGNOSIS,
+    # Marco's ruling on #1025 (option a): an aggregate with a matrix axis inside a gate would run its leaves in the
+    # gated job and again, ungated, in its own matrix job.
+    ("cipipeline", "_refuse_axis_in_gate", "so the gate would not decide when they run"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_crossings", "an artifact does not cross into a matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_crossings", "once per cell - one run hands an artifact over once"): DIAGNOSIS,
     ("cipipeline", "_refuse_chains_nobody_derives", "so the key would shape nothing and its members would run"):

@@ -299,7 +299,9 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
             words = _words(group, name)
             path = GATE_PATH.format(stem=words.replace(" ", "-"))
             members: dict[str, Leaf] = {}
-            for node in manifest.plan_tree_for(name, group=group).leaves():
+            tree = manifest.plan_tree_for(name, group=group)
+            _refuse_axis_in_gate(tree, words)
+            for node in tree.leaves():
                 assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
                 _refuse_member(member, words, path)
@@ -478,6 +480,23 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
 def _axis(matrix: CiMatrix) -> str:
     """The `ci:` key an aggregate's matrix is written under (decision F1: one axis per command)."""
     return "platforms" if matrix.platforms else "python"
+
+
+def _refuse_axis_in_gate(tree: "PlanNode", gate: str) -> None:
+    """Marco's ruling on #1025 (option a): an aggregate with a matrix axis is no member of a gate aggregate. Its
+    leaves would run in the gated job and again, ungated, in its own matrix job on every run of its file, so the
+    gate would not decide when they run. A DIAGNOSIS, `_refuse_nested_axis`'s for a gate."""
+    stack = list(tree.children)
+    while stack:
+        node = stack.pop()
+        if isinstance(node.spec, AggregateCommand) and node.spec.matrix is not None:
+            words = node.path.replace(".", " ")
+            axis = _axis(node.spec.matrix)
+            raise ValueError(
+                f"derived CI: '{words}' is a member of the gate of `{gate}`, and declares `ci: {axis}:` - its "
+                f"leaves would run in the gated job and again, ungated, in its own matrix job, so the gate would "
+                f"not decide when they run. Take `ci: {axis}:` off '{words}', or take it out of `{gate}`")
+        stack.extend(node.children)
 
 
 def _refuse_nested_axis(tree: "PlanNode", chain: str, axis: str) -> None:
@@ -1438,7 +1457,8 @@ def _orphan_note(selection: Selection, cadence: str, last: Sequence[Leaf]) -> st
     """What a run with no main job would otherwise lose without a word (si#860): the derived note's cadence and
     left-out leaves, and each `after_all` leaf that has no main job to end and so does not run."""
     lines = ["si#858: derived from this product's command tree, which declares no `workflows: ci:`. si#860: this "
-             "run has no main job, because every leaf it runs is a platform cell."]
+             "run has no main job, because every leaf it runs is in a matrix job: a leaf's platform cells, or "
+             "(si#993) an aggregate's matrix axis."]
     lines += [f"`{leaf.words}` runs after all the other leaves (`after_all`), in the main job, so it does not run "
               "here; a cell carries no report." for leaf in last]
     return "\n".join(textwrap.fill(line, width=95) for line in lines) + _left_out(selection, cadence)
