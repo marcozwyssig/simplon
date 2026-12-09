@@ -16,7 +16,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 | a .NET library | `build:nuget-pack`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
 | a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
-| a Python wheel | `build:wheel`, `test:wheel`, then `release:pypi` | `pip install`, from PyPI |
+| a Python wheel (your own build) | `test:wheel`, then `release:pypi` | `pip install`, from PyPI |
 
 Each reads the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
 no new top-level key, and that is a decision: a section is cheap to add and expensive to remove, and a
@@ -259,7 +259,7 @@ gh auth refresh -h github.com -s read:packages,write:packages
 `read:packages` is the one a **consumer** needs, which is worth knowing because the first person to hit
 it is usually not the person who published.
 
-## Why there is no Maven task, and why the PyPI task came late {#why-there-is-no-maven-task-and-no-pypi-task}
+## Why there is no Maven task, and why the PyPI task came late
 
 The obvious next question about this chapter is why it has two rows and not four. .NET gets a task, C++
 gets a task, and the two languages with the biggest package ecosystems on earth get nothing - which

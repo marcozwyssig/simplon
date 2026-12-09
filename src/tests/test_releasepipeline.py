@@ -667,7 +667,7 @@ def test_simplons_producers_on_tag_are_wheel_image_and_its_test():
     words = [leaf.words for leaf in releasepipeline.producers_on_tag(manifest, data)]
 
     # assert
-    assert words == ["build wheel", "build image", "test image"]
+    assert words == ["build wheel", "build image", "test image", "test wheel"]   # si#916: `release pypi`'s evidence
 
 
 def test_the_artifacts_job_builds_without_ci_params():
@@ -679,7 +679,8 @@ def test_the_artifacts_job_builds_without_ci_params():
     # assert
     assert runs == ["exec ./simplon.sh build wheel",
                     'exec ./simplon.sh build image --tag "$RELEASE_VERSION"',
-                    'exec ./simplon.sh test image --tag "$RELEASE_VERSION"']
+                    'exec ./simplon.sh test image --tag "$RELEASE_VERSION"',
+                    "exec ./simplon.sh test wheel"]
     assert not any("--platform" in run for run in runs)
 
 
@@ -754,7 +755,7 @@ def test_an_artifact_the_release_workflow_produces_is_not_rebuilt():
 
     # assert
     assert "build homebrew-formula" not in words and "test homebrew-formula" not in words
-    assert words == ["build wheel", "build image", "test image"]
+    assert words == ["build wheel", "build image", "test image", "test wheel"]   # si#916: `release pypi`'s evidence
 
 
 def test_the_jobs_stand_in_the_order_release_artifacts_declared_website():

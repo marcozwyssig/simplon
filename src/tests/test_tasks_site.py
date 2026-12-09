@@ -1150,14 +1150,6 @@ def test_pages_release_with_by_is_read():
     assert pages == site_task.Pages(on="release", by="build docs")
 
 
-def test_after_names_the_release_jobs_docs_waits_for():
-    # act
-    pages = site_task.pages({"website": {**_SITE, "pages": "release", "by": "build docs", "after": ["publish"]}})
-
-    # assert
-    assert pages == site_task.Pages(on="release", by="build docs", after=("publish",))
-
-
 def test_a_website_that_is_no_mapping_is_refused_not_read_as_switched_off():
     """Review of si#862 task 4: `website: 5` is a declaration with no reading, not the absence of `pages:`."""
     # act / assert

@@ -245,7 +245,7 @@ def _is_file(section: Mapping, name: str) -> bool:
     """Whether the entry `name` is a `kind: file` (si#343) - or of a kind that refines it."""
     body = section.get(name)
     return isinstance(body, Mapping) and artifactsection.accepts(
-        artifactschema.REFINES, artifactschema.PushedEntry.KIND, str(body.get("kind", "")))
+        artifactschema.REFINES, artifactschema.FileEntry.KIND, str(body.get("kind", "")))
 
 
 def _file_contexts(section: Mapping, declared: tuple[str, ...], where: str) -> tuple[tuple[str, str], ...]:
@@ -1272,7 +1272,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
 
 
 def _record_path(document: Mapping[str, Any], record: str) -> Path:
-    """The path of the `file` artifact `record` names (si#916). Handed the DOCUMENT, so the refusal census walks
+    """The path of the `pushed` artifact `record` names (si#916). Handed the DOCUMENT, so the refusal census walks
     it (si#928)."""
     ctx = context.current()
     section = document.get(SECTION) or {}

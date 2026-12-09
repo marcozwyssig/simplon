@@ -16,6 +16,7 @@ moving tag under a launcher, a version that stops being derived, or a Dockerfile
 
 AAA throughout; nothing here builds, pushes or reaches a network.
 """
+import inspect
 import re
 import subprocess
 
@@ -396,15 +397,16 @@ def test_every_release_publishes_the_image_after_the_wheel_and_ci_never_does():
     """Marco, 2026-10-10: a release publishes the pip package AND the image. Until then the image went out
     on demand, and firn#198 found it four releases stale. CI still only BUILDS it: a push is not a release."""
     # arrange
-    job = _release_jobs()["image"]
+    job = _release_jobs()["push-image"]
     ci_steps = [step.command for step in _ci_steps()]
     ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
     # act
     runs = [step.get("run", "") for step in job["steps"]]
 
-    # assert: after the wheel; since si#789 it builds nothing and pushes what `artifacts` built
-    assert job["needs"] == ["publish", "artifacts"]
+    # assert: after the wheel; since si#789 it builds nothing and pushes what `artifacts` built, and since
+    # si#916 the job is derived and waits for `pypi` through the `published` record it consumes
+    assert job["needs"] == ["artifacts", "pypi"]
     assert job["permissions"]["packages"] == "write"
     assert not any(r.startswith(("exec ./simplon.sh build image", "exec ./simplon.sh test image")) for r in runs)
     published = next(i for i, r in enumerate(runs)
@@ -414,21 +416,22 @@ def test_every_release_publishes_the_image_after_the_wheel_and_ci_never_does():
 
 
 def test_the_pin_moves_only_after_the_publish_and_only_through_a_pull_request():
+    """si#916: the pin is `release pin-pr`'s, in a derived job of its own that needs the push. What the body does
+    (repin.sh on a branch off main, the bot commit, the push, the pull request) is pinned on the body itself in
+    `test_release_bodies_pypi_pin`; here, that the workflow runs it after the push and nothing pushes by hand."""
     # arrange
-    runs = [step.get("run", "") for step in _release_jobs()["image"]["steps"]]
+    jobs = _release_jobs()
 
     # act
-    published = next(i for i, r in enumerate(runs) if r.startswith("exec ./simplon.sh release push-image"))
-    pinned = next(i for i, r in enumerate(runs) if "deploy/image/repin.sh" in r)
-    pushed = next(i for i, r in enumerate(runs) if r.startswith("exec ./simplon.sh release push-pin"))
-    asked = next(i for i, r in enumerate(runs) if "gh pr create --base main" in r)
-    raw_pushes = [line.strip() for r in runs for line in r.splitlines() if line.strip().startswith("git push")]
+    runs = [step.get("run", "") for step in jobs["pin-pr"]["steps"]]
+    raw_pushes = [line.strip() for job in jobs.values() for step in job["steps"]
+                  for line in str(step.get("run", "")).splitlines() if line.strip().startswith("git push")]
 
-    # assert: after the read-back, on its own branch, and handed to a person as a pull request. si#622: the
-    # push is `release push-pin`, which brings the token itself, and no step pushes with plain git.
-    assert published < pinned < pushed < asked
-    assert runs[pushed] == 'exec ./simplon.sh release push-pin --tag "$RELEASE_VERSION"'
-    assert 'branch="pin/kernel-image-${RELEASE_VERSION}"' in runs[pinned]  # the branch push-pin names
+    # assert: after the read-back, on a real run only, from the record push-image hands on
+    assert jobs["pin-pr"]["needs"] == "push-image"
+    assert 'exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"' in runs
+    real = runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"')
+    assert jobs["pin-pr"]["steps"][real]["if"] == "${{ !inputs.dry_run }}"
     assert raw_pushes == []
 
 
@@ -479,20 +482,17 @@ def test_repin_refuses_a_reference_or_digest_of_the_wrong_shape(tmp_path, ref, d
 
 def test_the_pin_branch_gets_a_ci_run_because_nothing_a_github_token_pushes_starts_one():
     """si#365: #364, the first pin pull request, carried no `self-build` - a GITHUB_TOKEN push starts no
-    workflow. `workflow_dispatch` is the exception, so ci.yml has to accept it and the job has to use it."""
+    workflow. `workflow_dispatch` is the exception, so ci.yml has to accept it and the job has to be allowed
+    to use it; `release pin-pr` dispatches it (si#916, pinned on the body in `test_release_bodies_pypi_pin`)."""
     # arrange
-    job = _release_jobs()["image"]
-    runs = [step.get("run", "") for step in job["steps"]]
+    job = _release_jobs()["pin-pr"]
 
     # act
-    pushed = next(i for i, r in enumerate(runs) if r.startswith("exec ./simplon.sh release push-pin"))
-    dispatched = next(i for i, r in enumerate(runs) if 'gh workflow run ci.yml --ref "$PIN_BRANCH"' in r)
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 
-    # assert: dispatched on the pushed branch, by a job allowed to, into a workflow that accepts it
-    assert dispatched > pushed
+    # assert: a job allowed to dispatch, into a workflow that accepts it
     assert job["permissions"]["actions"] == "write"
     # si#787: the manifest writes no `on:` any more, so the trigger is read where it lands - the generated file
-    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     assert "workflow_dispatch" in ci[True]                             # YAML 1.1 reads a bare `on` as True
 
 
@@ -504,7 +504,6 @@ def test_the_kernel_image_is_published_for_arm64_too_and_ci_builds_amd64_only():
     jobs = _release_jobs()
     steps = jobs["artifacts"]["steps"]
     runs = [step.get("run", "") for step in steps]
-    pinning = [step.get("run", "") for step in jobs["image"]["steps"]]
 
     # act
     ci_build = next(s for s in ci_steps if s.command == "build image")
@@ -512,14 +511,15 @@ def test_the_kernel_image_is_published_for_arm64_too_and_ci_builds_amd64_only():
     built = next(i for i, r in enumerate(runs) if r.startswith("exec ./simplon.sh build image"))
 
     # assert: both declared; CI stays native; the release's `artifacts` job (si#789) registers the emulator
-    # before it builds, the `image` job needs none, and the pin is the INDEX digest read from the registry,
+    # before it builds, the `push-image` job needs none, and the pin is the INDEX digest read from the registry,
     # not a local image's (which holds one platform)
     assert kernel["platforms"] == ["linux/amd64", "linux/arm64"]
     assert ci_build.params == {"platform": "linux/amd64"}
     assert emulator < built
     assert steps[emulator]["with"]["image"] == image.BINFMT_IMAGE
-    assert not any("setup-qemu-action" in str(s.get("uses", "")) for s in jobs["image"]["steps"])
-    assert "docker buildx imagetools inspect" in next(r for r in pinning if "deploy/image/repin.sh" in r)
+    assert not any("setup-qemu-action" in str(s.get("uses", "")) for s in jobs["push-image"]["steps"])
+    # si#916: the digest the pin records is the INDEX's, read back from the registry by `release push-image`
+    assert "--descriptor" in inspect.getsource(image._read_back_digest)
 
 
 def test_buildx_is_in_the_image_because_a_container_route_build_needs_buildkit():

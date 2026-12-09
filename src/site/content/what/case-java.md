@@ -378,7 +378,7 @@ reason and not because anything is missing.
 the six products that install this kernel, none publishes a language package at all - the family's one
 publishing Java product is an Eclipse/p2 tree with no Maven build. What that measurement found, and why a
 fourth publishing task would make the tally worse rather than better, is in
-[Handing a package over](../handing-a-package-over/#why-there-is-no-maven-task-and-no-pypi-task).
+[Handing a package over](../handing-a-package-over/#why-there-is-no-maven-task-and-why-the-pypi-task-came-late).
 
 ## deploy
 

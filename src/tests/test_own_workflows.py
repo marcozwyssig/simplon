@@ -268,6 +268,9 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
     si#639 added `build handoff-canary` and `test handoff-canary`, the two halves of the job hand-off canary.
     Run bare on 2026-11-13: the first exits 0 and writes `build/handoff-canary.txt`, under the ignored
     `build/`; the second exits 0 after it, and 1 without it ("is not there - nothing handed it over").
+
+    si#916 added `test wheel`: it installs the wheel `build wheel` wrote into a fresh venv and runs `simplon
+    --help`. Run bare on 2026-12-08 after `build wheel`: exits 0 and writes `build/test/wheel.json`.
     """
     derived = workflowgen.derive(_loaded(), ["build", "test"], where="measurement")
 
@@ -275,7 +278,7 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
         "build wheel", "build handoff-canary", "build reference", "build acceptance", "build site", "build image",
         "build homebrew-formula", "build model", "test suite", "test typecheck-python",
         "test release-notes",
-        "test report", "test generated", "test image", "test homebrew-formula",
+        "test report", "test generated", "test image", "test wheel", "test homebrew-formula",
         "test handoff-canary", "test model", "test manifest-model"]
 
 

@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context
 from simplon.manifest import results as results_mod
@@ -65,10 +65,11 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
     reference = path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else str(path)
     if record is not None:
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps({
+        # Redacted: `problem` carries what pip or the command printed, which no rule keeps free of a secret.
+        record.write_text(secrets.redact(json.dumps({
             "wheel": path.name, "verdict": verdict,
             "runs": [{"reference": reference, "id": digest, "argv": argv, "expect": expect, "verdict": verdict,
-                      "problem": why}]}, indent=2) + "\n", encoding="utf-8")
+                      "problem": why}]}, indent=2) + "\n"), encoding="utf-8")
     if verdict == 0:
         log.ok(f"{path.name} installs into a clean venv and `{argv}` answers{f' {expect!r}' if expect else ''}")
     else:

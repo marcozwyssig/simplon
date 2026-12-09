@@ -227,9 +227,10 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # transport would have been the weaker shape. What it adds beyond nuget is the read-back, because a
     # `gradle publish` with no publication configured exits 0 having uploaded nothing.
     # `open-vsx` (si#549) publishes a checked VS Code extension to Open VSX and reads the version back.
+    # `pypi` and `pin-pr` (si#916) moved simplon's hand-written publish and pin steps into the kernel.
     assert sorted(cat.namespace("release")) == ["artifact", "asset", "check", "conan", "github-attach",
                                                "github-draft", "github-publish", "github-unpublished", "homebrew-tap", "image",
-                                               "maven", "notes", "nuget", "open-vsx", "tag"]
+                                               "maven", "notes", "nuget", "open-vsx", "pin-pr", "pypi", "tag"]
 
 
 def test_an_unplaced_coordinate_reaches_the_generated_reference_and_a_placed_one_does_not():
