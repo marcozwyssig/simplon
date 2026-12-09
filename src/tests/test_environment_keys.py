@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from simplon.adapters import estates
 from simplon.manifest import context, environments, manifestmodel
 from simplon.tasks import carrier, completiongen, deploy, env
 
@@ -48,6 +49,8 @@ READERS = {
     "tasks.carrier": lambda doc: (carrier._backends(doc), carrier.variable_roles(doc)),
     "tasks.completiongen": lambda doc: completiongen.environments_of(doc),
     "tasks.env": _env_listing,
+    # si#883 beside si#880: the derived run line's `--estate` reads an environment's `estate:`.
+    "adapters.estates": lambda doc: estates.ci_estate(doc, estates.EstateSpec(env_var="E", paths={}), None),
 }
 
 
@@ -107,7 +110,7 @@ def test_every_derived_key_is_taken(key):
     # arrange: a value each reader takes without needing another key beside it
     values = {"backend": "x", "description": "d", "carrier": "", "stack": "", "repository": None,
               "required": [], "optional": [], "secret": [], "deploys": "latest", "directories": None,
-              "container": None}
+              "container": None, "estate": "a"}
     document = {"cd": {"environments": {"e": {"backend": "x", key: values[key]}}, "default": "e"}}
 
     # act / assert

@@ -133,6 +133,10 @@ class Environment(NamedTuple):
     #: `${{ inputs.version }}` interpolated into a shell command in a job holding deployment credentials,
     #: which is the classic Actions injection - and the kernel would be the one writing it.
     deploys: str = ""
+    #: si#883: the estate a derived run line names for this environment (`--estate`), "" when it names none;
+    #: `adapters.estates.ci_estate` checks it against `cd: estates: paths:`. Read here so the derived key list
+    #: (`environment_keys`, si#880) takes it.
+    estate: str = ""
     #: THE HOST DIRECTORIES THIS ENVIRONMENT'S STACK BINDS (si#782), on the environment and not on the
     #: carrier. A bind mount belongs to the stack, and the stack is the environment's: biz-cockpit's `test`
     #: and `prod` share ONE carrier and are separated by their data trees, so a list on the carrier would
@@ -601,6 +605,7 @@ def parse_data(data: Mapping[str, object],
         envs[str(name)] = Environment(str(name), backend, str(spec.get("description", "")),
                                       carrier=carrier, stack=stack, repository=repository,
                                       required=required, optional=optional, deploys=deploys,
+                                      estate=str(spec.get("estate") or "").strip(),
                                       directories=directories, secret=secret,
                                       container=_container(spec.get("container"), f"environment '{name}'"))
     if not envs:
