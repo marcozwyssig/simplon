@@ -755,7 +755,15 @@ def _provision(server: Server, root: Path, where: str) -> int | None:
         raise TaskRefused(f"{where}: {server.name}: `venv` requirements {server.venv.requirements} does not "
                           f"exist at {requirements}, so there is nothing to install into "
                           f"{server.venv.path}")
-    venv = pyvenv.ensure_venv(cwd / server.venv.path)
+    # `ensure_venv` rebuilds whatever is not a healthy venv by DELETING it first, so a path that names an
+    # existing directory which is no venv at all (`path: .`, the server's cwd; a source directory) would
+    # cost the product its tree. A venv, even a moved or half-built one, carries `pyvenv.cfg`.
+    target = cwd / server.venv.path
+    if target.is_dir() and any(target.iterdir()) and not (target / "pyvenv.cfg").is_file():
+        raise TaskRefused(f"{where}: {server.name}: `venv` path {server.venv.path} is {target}, an existing "
+                          f"directory that is not a venv (it has no pyvenv.cfg), and building the venv there "
+                          f"would delete it; name a directory of its own, such as `path: .venv`")
+    venv = pyvenv.ensure_venv(target)
     stamp = venv / VENV_STAMP
     digest = unittests._digest(requirements)
     if stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == digest:

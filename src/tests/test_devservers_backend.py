@@ -6,6 +6,7 @@ server's `venv:` is provisioned through `pyvenv.ensure_venv` and a pip install g
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -261,6 +262,22 @@ def test_a_missing_requirements_file_is_refused_naming_it(tmp_path: Path, monkey
     with pytest.raises(TaskRefused, match=r"web: `venv` requirements .*requirements.txt does not exist"):
         devservers.DevServersBackend().deploy(_dev(), LOCAL)
     assert not venv.exists()
+
+
+@pytest.mark.parametrize("path", [".", "src"])
+def test_a_venv_path_that_is_not_a_venv_is_refused_and_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  path: str) -> None:
+    # `pyvenv.ensure_venv` rebuilds a directory that is not a healthy venv by deleting it first: pointed at
+    # the server's cwd (`path: .`) or a source directory, that deleted the product's tree (measured on the
+    # PR before this test: `path: .` left only the new venv in the server's cwd).
+    _venv_product(tmp_path, monkeypatch)
+    _product(tmp_path, monkeypatch, _VENV_MANIFEST.replace("path: env", f"path: {path}"))
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("keep me\n")
+    with pytest.raises(TaskRefused, match=rf"web: `venv` path {re.escape(path)} is .* not a venv"):
+        devservers.DevServersBackend().deploy(_dev(), LOCAL)
+    assert (tmp_path / "src" / "app.py").read_text() == "keep me\n"
+    assert (tmp_path / "requirements.txt").is_file()
 
 
 # --- one server form (si#881, decision F6): the command selects, the environment declares ------------------
