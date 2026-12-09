@@ -88,10 +88,13 @@ class Container:
         return said
 
 
-def containers_of(inspected: object) -> tuple[Container, ...]:
-    """The containers a `docker inspect` JSON document describes, in its order. Pure, for the tests."""
+def containers_of(inspected: object) -> tuple[Container, ...] | None:
+    """The containers a `docker inspect` JSON document describes, in its order. None when the document is not
+    the list docker answers with: no reading, never "no container". Pure, for the tests."""
+    if not isinstance(inspected, list):
+        return None
     out: list[Container] = []
-    for entry in inspected if isinstance(inspected, list) else []:
+    for entry in inspected:
         if not isinstance(entry, Mapping):
             continue
         state = entry.get("State") or {}

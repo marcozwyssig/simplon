@@ -101,8 +101,27 @@ def test_a_container_is_in_trouble_only_when_it_is_not_running_as_it_should(entr
     assert container.trouble == trouble
 
 
-def test_a_document_that_is_not_a_list_reads_as_no_container():
-    assert composestack.containers_of({"message": "no such object"}) == ()
+def test_a_document_that_is_not_a_list_is_no_reading_not_no_container():
+    assert composestack.containers_of({"message": "no such object"}) is None
+
+
+def test_an_unreadable_inspect_is_said_as_such_never_as_a_healthy_stack(monkeypatch, capsys):
+    # arrange: compose lists a container, and `docker inspect` answers with a document that is not a list
+    def fake(argv, **_):
+        if argv[-3:] == ["ps", "-a", "-q"]:
+            return Result(0, "abc123\n", "")
+        return Result(0, '{"message": "no such object"}', "")
+
+    monkeypatch.setattr(composestack, "run", fake)
+
+    # act
+    found = composestack.diagnose(["docker", "compose", "-f", "c.yaml"], "c.yaml", "deploy:compose")
+
+    # assert: no verdict, said as one; never "all 0 running as they should"
+    said = capsys.readouterr()
+    assert found is None
+    assert "could not inspect" in said.out + said.err
+    assert "running as they should" not in said.out + said.err
 
 
 # --- the derivation: agile-cockpit's nightly, shaped as a gate ------------------------------------------
