@@ -7,6 +7,7 @@ runs as the caller, when a green hugo still counts as a failure) rather than tha
 end-to-end measurements - including what a run WITHOUT `--user` leaves behind - are in the task report.
 AAA throughout.
 """
+import contextlib
 import os
 
 import pytest
@@ -1287,6 +1288,26 @@ def test_a_failed_fetch_is_red_and_says_which_include(monkeypatch, tmp_path, cap
     # assert
     assert rc == 1
     assert "ghcr.io/owner/app-updatesite:latest into p2/ failed" in capsys.readouterr().err
+
+
+def test_the_github_login_lands_in_a_scoped_docker_config(monkeypatch, tmp_path):
+    """si#443, as `release:artifact`: the login with the run's token lives in a config the block removes, never
+    in the self-hosted runner's own, which outlives the job."""
+    # arrange
+    seen = _fetching(monkeypatch, tmp_path, _included())
+
+    @contextlib.contextmanager
+    def scoped():
+        seen.append(("enter",))
+        yield tmp_path / "scoped"
+        seen.append(("exit",))
+    monkeypatch.setattr(site_task.githubpackages, "scoped_credentials", scoped)
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 0 and [call[0] for call in seen] == ["enter", "login", "fetch", "exit"]
 
 
 def test_another_registry_is_handed_no_github_token(monkeypatch, tmp_path):
