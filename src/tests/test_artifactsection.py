@@ -20,7 +20,7 @@ from test_manifest import _OK
 
 PARENTS = artifactschema.REFINES
 PRODUCTS = sorted(p.stem for p in (realmanifests.FIXTURES / "golden").glob("*.json"))
-KINDS = "artifact, image, directory, file, homebrew-formula, vsix, site, nuget, maven, conan, test-result, release-notes, tag, release, github-release, release-assets"
+KINDS = "artifact, image, directory, file, homebrew-formula, vsix, site, nuget, maven, conan, test-result, release-notes, tag, release, github-release, release-assets, published, pushed"
 
 
 @pytest.mark.parametrize("wanted,kind,accepted", [

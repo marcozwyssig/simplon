@@ -1,0 +1,258 @@
+"""si#916 slice 2 (Marco, 2026-12-08): the PyPI release, the formula after it, and what a promotion job does beyond
+running its one command.
+
+- `release:pypi` is a promotion like any other, and its job adds the pypa upload as a kernel step on a real run, in
+  the GitHub environment `pypi`, with `id-token: write` from the catalogue (decision 1). The record it writes leaves
+  the job only after that upload (`workflowgen.Step.holds_handoff`).
+- A producer that consumes a promotion's output runs in the job of the promotion that consumes it, before its step
+  (decision 2), with the parameters a rehearsal and a real run bind differently (decision 3, `BRANCHED`).
+- `docs` waits for the jobs that write a `published` artefact and for no other promotion (decision 6, and si#638).
+- Rule 6 asks no test result that can be written only after the release published (`ports._downstream`), and still
+  refuses a release with no test before it - the wheel's is `test:wheel`.
+
+AAA throughout.
+"""
+import pytest
+import yaml
+
+from conftest import ROOT
+from simplon.manifest import artifactsection
+from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import load as manifest_mod
+from simplon.model import artifactschema
+from simplon.tasks import cipipeline, releasepipeline, workflowgen
+
+_PRODUCT = """
+product: app
+artifacts:
+  dist: { kind: directory, path: dist }
+  wheel-check: { kind: test-result, path: build/test/wheel.json }
+  pypi-out: { kind: published, path: build/release/pypi.json }
+  formula: { kind: homebrew-formula, path: build/homebrew/app.rb }
+  formula-check: { kind: test-result, path: build/test/formula.json }
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+  app-tag: { kind: tag }
+  app-release: { kind: release }
+tasks:
+  pack: { impl: "simplon.test_impls:nullary", help: pack, unattended: true, output: { out: { accepts: directory } } }
+ci:
+  build:
+    commands:
+      wheel: { task: pack, produces: { out: dist } }
+      formula: { task: "build:homebrew-formula", consumes: { wheel: dist, published: pypi-out },
+                 produces: { formula: formula }, ci: { skip: "after PyPI" } }
+  test:
+    commands:
+      wheel: { task: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+               with: { argv: "app --help" } }
+      formula: { task: "test:homebrew-formula", consumes: { formula: formula, wheel: dist },
+                 produces: { test-result: formula-check }, ci: { skip: "after PyPI" } }
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      pypi: { task: "release:pypi", consumes: { wheel: dist, evidence: [wheel-check] }, produces: { published: pypi-out } }
+      tap: { task: "release:homebrew-tap", consumes: { formula: formula, evidence: [formula-check] },
+             with: { repository: owner/homebrew-tap } }
+      all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: app-release },
+             stop_on_failure: true, help: 'The release.' }
+"""
+
+
+def _load(text: str):
+    return manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+def _jobs(text: str = _PRODUCT) -> dict:
+    loaded = _load(text)
+    data = yaml.safe_load(text)
+    entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="app")}["release"]
+    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="app", source="app.yaml",
+                                             artifacts=artifactsection.declared(data)))["jobs"]
+
+
+def _runs(job: dict, words: str) -> list[dict]:
+    return [step for step in job["steps"] if f"app.sh {words}" in str(step.get("run", ""))]
+
+
+# --- decision 1: the PyPI upload ---------------------------------------------------------------------------------
+
+
+def test_the_catalogue_gives_release_pypi_the_oidc_scope():
+    # act / assert
+    assert artifactschema.PERMISSIONS["release:pypi"] == {"id-token": "write"}
+
+
+def test_the_pypi_job_runs_in_the_pypi_environment_with_the_oidc_scope():
+    # act
+    job = _jobs()["pypi"]
+
+    # assert
+    assert job["environment"] == releasepipeline.PYPI_ENVIRONMENT == "pypi"
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert job["needs"] == "artifacts"
+
+
+def test_the_pypi_job_uploads_with_the_pypa_action_after_the_check_on_a_real_run_only():
+    # act
+    steps = _jobs()["pypi"]["steps"]
+    upload = next(at for at, step in enumerate(steps) if step.get("uses") == releasepipeline.PYPI_PUBLISH_ACTION)
+    real = next(at for at, step in enumerate(steps)
+                if step.get("run", "").endswith('release pypi --tag "$RELEASE_VERSION"'))
+
+    # assert
+    assert real < upload
+    assert steps[upload]["if"] == "${{ !inputs.dry_run }}"
+    assert steps[upload]["with"] == {"packages-dir": "dist", "skip-existing": True}
+
+
+def test_the_pypi_record_leaves_the_job_only_after_the_upload():
+    # act
+    steps = _jobs()["pypi"]["steps"]
+    upload = next(at for at, step in enumerate(steps) if step.get("uses") == releasepipeline.PYPI_PUBLISH_ACTION)
+    handed = next(at for at, step in enumerate(steps) if "simplon-handoff-pypi-out" in str(step.get("run", ""))
+                  or "app-handoff-pypi-out" in str(step.get("run", "")))
+
+    # assert: a failed upload stops the job before the record is uploaded for the jobs after it
+    assert upload < handed
+
+
+def test_the_pypi_rehearsal_checks_and_records_with_dry_run():
+    # act
+    runs = _runs(_jobs()["pypi"], "release pypi")
+
+    # assert
+    assert [step["if"] for step in runs] == ["${{ inputs.dry_run }}", "${{ !inputs.dry_run }}"]
+    assert runs[0]["run"].endswith("--dry-run")
+
+
+def test_the_wheels_test_runs_on_the_tag_and_its_record_reaches_the_pypi_job():
+    # act
+    jobs = _jobs()
+
+    # assert
+    assert _runs(jobs["artifacts"], "test wheel")
+    assert any("handoff-wheel-check" in str(step.get("run", "")) for step in jobs["pypi"]["steps"])
+
+
+# --- decisions 2 and 3: producers after a promotion, bound per branch ---------------------------------------------
+
+
+def test_a_producer_of_a_promotions_output_runs_in_the_consuming_promotions_job_before_it():
+    # act
+    jobs = _jobs()
+    tap = jobs["tap"]["steps"]
+    at = {words: next(i for i, step in enumerate(tap) if f"app.sh {words}" in str(step.get("run", "")))
+          for words in ("build formula", "test formula", "release tap")}
+
+    # assert
+    assert at["build formula"] < at["test formula"] < at["release tap"]
+    assert not _runs(jobs["artifacts"], "build formula") and not _runs(jobs["artifacts"], "test formula")
+    assert jobs["tap"]["needs"] == ["artifacts", "pypi"]
+
+
+def test_the_kernel_binds_source_and_online_per_branch():
+    # act
+    tap = _jobs()["tap"]
+
+    # assert
+    built = _runs(tap, "build formula")
+    tested = _runs(tap, "test formula")
+    assert [(step["if"], step["run"].split("build formula ")[1]) for step in built] == [
+        ("${{ inputs.dry_run }}", "--source local"), ("${{ !inputs.dry_run }}", "--source pypi")]
+    assert [(step["if"], step["run"].split("test formula ")[1]) for step in tested] == [
+        ("${{ inputs.dry_run }}", "--online false"), ("${{ !inputs.dry_run }}", "--online true")]
+
+
+def test_every_branched_parameter_is_one_its_task_takes():
+    # act
+    takes = {task: {port_or_param for port_or_param in releasepipeline.BRANCHED[task]}
+             for task in releasepipeline.BRANCHED}
+
+    # assert: a table entry naming a parameter the catalogue does not declare would bind nothing
+    catalogue = catalogue_mod.load()
+    for task, names in takes.items():
+        declared = set(catalogue.tasks[task]["params"])
+        assert names <= declared, (task, names - declared)
+
+
+def test_a_producer_after_a_promotion_that_needs_a_person_is_refused():
+    # arrange
+    text = _PRODUCT.replace('ci: { skip: "after PyPI" } }\n  test:',
+                            'ci: { skip: "after PyPI" }, unattended: false }\n  test:', 1)
+    assert text != _PRODUCT
+
+    # act / assert
+    with pytest.raises(ValueError, match="runs in that job before it .si#916., and it declares `unattended: false`"):
+        _jobs(text)
+
+
+# --- decision 6: the website waits for `published` --------------------------------------------------------------
+
+
+def _simplons_release() -> dict:
+    """simplon's release.yml rendered from simplon.yaml now, not read from the committed file, so a change to the
+    derivation shows here (the committed file is held equal by `support github workflows --check`)."""
+    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path=str(ROOT / "simplon.yaml"))
+    data = yaml.safe_load(text)
+    entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="simplon")}["release"]
+    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="simplon", source="simplon.yaml",
+                                             artifacts=artifactsection.declared(data)))["jobs"]
+
+
+def test_simplons_docs_job_waits_for_pypi_and_for_no_other_promotion():
+    # act
+    jobs = _simplons_release()
+
+    # assert: si#638 - a red image push, pin or tap does not skip the site
+    assert jobs["docs"]["needs"] == ["release", "pypi"]
+
+
+# --- simplon's own release: nothing hand-written is left ---------------------------------------------------------
+
+
+def test_simplon_declares_no_release_job_and_every_promotion_is_derived():
+    # arrange
+    data = yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+
+    # act
+    jobs = _simplons_release()
+
+    # assert
+    assert "jobs" not in data["workflows"]["release"]
+    assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages"]
+    assert jobs["push-image"]["needs"] == ["artifacts", "pypi"]
+    assert jobs["pin-pr"]["needs"] == "push-image"
+    assert jobs["pin-pr"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
+
+
+# --- rule 6: no evidence from after the publish -----------------------------------------------------------------
+
+
+def test_a_test_that_runs_after_the_publish_is_not_asked_as_its_evidence():
+    # act: the formula's test is about `dist` too, and can run only after `pypi-out` exists
+    loaded = _load(_PRODUCT)
+
+    # assert
+    assert loaded.spec_for("release", "pypi").consumes["evidence"] == ("wheel-check",)
+
+
+def test_a_release_with_only_a_test_after_it_is_still_refused():
+    # arrange
+    text = _PRODUCT.replace("consumes: { wheel: dist, evidence: [wheel-check] }", "consumes: { wheel: dist }").replace(
+        """      wheel: { task: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+               with: { argv: "app --help" } }
+""", "")
+
+    # act / assert
+    with pytest.raises(ValueError, match="releases 'dist', and no test produces a result about it"):
+        _load(text)
+
+
+def test_the_image_record_is_a_kind_of_its_own_that_rule_6_does_not_ask_about():
+    # act / assert: decision 2 of the second round - `pushed`, not `published`, so the site does not wait for it
+    from simplon.manifest import ports
+    assert "pushed" in ports.OWN_KINDS and "published" in ports.OWN_KINDS
+    assert next(p for p in artifactschema.PORTS["release:image"] if p.name == "record").accepts == "pushed"

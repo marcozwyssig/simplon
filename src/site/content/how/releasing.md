@@ -233,20 +233,23 @@ So: documentation changes go out with the next release, and if a documentation f
 to ship it is to cut a release.
 
 **The Homebrew formula follows PyPI, and only after it.** `brew install marcozwyssig/tap/simplon` installs
-the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-tap`. The `publish` job runs, in this
-order: build the wheel, upload it to PyPI (`skip-existing: true`), `./simplon.sh build homebrew-formula`
-and `./simplon.sh test homebrew-formula`. The `homebrew-tap` job waits for `publish`, receives the formula
-and its test result from it, and runs `./simplon.sh release homebrew-tap`. The formula is generated, and
-its URL and sha256 are PyPI's, so the tap has to come after the upload: a formula must never name a URL
-that is not live. The flags differ by kind of run. A real run builds with `--source pypi` and tests with
-`--online true`. A dry run builds with `--source local` and tests with `--online false`, and its
-`homebrew-tap` job receives the formula and skips `release homebrew-tap`.
+the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-tap`. Every release job is derived
+(si#916): the `pypi` job runs `./simplon.sh release pypi`, which checks that each file in `dist/` was built
+as the tag's version and is the one `test wheel` installed and ran, then uploads it to PyPI by Trusted
+Publishing (`skip-existing: true`) and hands on the `published` record. The `homebrew-tap` job waits for
+`pypi`, runs `./simplon.sh build homebrew-formula` and `./simplon.sh test homebrew-formula` (the formula
+consumes the `published` record, which is what places it after the upload), then
+`./simplon.sh release homebrew-tap`. The formula is generated, and its URL and sha256 are PyPI's, so the tap
+has to come after the upload: a formula must never name a URL that is not live. The flags differ by kind of
+run, and the kernel binds them per branch. A real run builds with `--source pypi` and tests with
+`--online true`. A dry run builds with `--source local` and tests with `--online false`, and skips
+`release homebrew-tap`.
 
 **A failed tap holds back nothing but itself** (si#638). The tap is a job of its own, and neither `docs`
-nor `image` waits for it: they wait for `publish`, which ends once the formula is tested. Until v0.43.0
-the commit ran inside `publish`, so a missing App secret (si#574) turned `publish` red after the PyPI
+nor `push-image` waits for it: they wait for `pypi`, the job that writes the `published` record. Until
+v0.43.0 the commit ran inside the PyPI job, so a missing App secret (si#574) turned it red after the PyPI
 upload and skipped the site and the image with it. A red `homebrew-tap` job is finished like any other
-failed publish: fix the cause and rerun that job. Its hand-off from `publish` is kept for the upload step's
+failed publish: fix the cause and rerun that job. Its hand-off from `artifacts` and `pypi` is kept for the upload step's
 `retention-days` in `release.yml` (si#944); a rerun after that finds nothing to download, and the way out is the one by hand below.
 
 **The site is built in one job and deployed in another** (si#851). `docs` runs `./simplon.sh build docs`
@@ -297,10 +300,13 @@ $ ./simplon.sh release homebrew-tap
 ```
 
 **The container image follows the tag too, and its pin follows in a pull request.** After the wheel is
-on PyPI, the release workflow builds `ghcr.io/marcozwyssig/simplon:vX.Y.Z`, pushes it with the run's own
-token and reads it back. Then it opens a pull request that moves `deploy/image/image.pin` to that image.
-Merge it: until you do, a machine with no python3 still runs the previous image. The tagged commit cannot
-pin its own image, because the image does not exist yet when the tag is cut.
+on PyPI, the `push-image` job pushes `ghcr.io/marcozwyssig/simplon:vX.Y.Z` with the run's own token, reads
+its digest back and records it (a `pushed` record). Then the `pin-pr` job runs `./simplon.sh release pin-pr`
+on that record: it runs `deploy/image/repin.sh` on a branch off `main`, and when the tree changed it pushes
+the branch, dispatches CI on it and opens a pull request that moves `deploy/image/image.pin` to that image
+(a tree that already pins it is green and opens nothing). Merge it: until you do, a machine with no python3
+still runs the previous image. The tagged commit cannot pin its own image, because the image does not exist
+yet when the tag is cut.
 
 ## A **minor** has a second question
 
@@ -379,10 +385,11 @@ $ ./myctl.sh release tag v1.4.0        # the release
 ```
 
 In a product that ships a Homebrew formula, the tasks `build:homebrew-formula`, `test:homebrew-formula`
-and `release:homebrew-tap` follow the tag, in that order and after the PyPI upload. Nothing derives these
-steps: the product's own jobs place them, under whatever command words its manifest gives them
-(simplon's are above, the tap in a job of its own). They run in the release workflow, not from a checkout: the last one needs the App
-token.
+and `release:homebrew-tap` follow the tag, in that order and after the PyPI upload. The release workflow
+derives them (si#916): `release:homebrew-tap` gets a job of its own, the formula's build and test run in
+it because they consume that job's input, and they come after the upload because the formula consumes the
+`published` record of `release:pypi`. They run in the release workflow, not from a checkout: the last one
+needs the App token.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 

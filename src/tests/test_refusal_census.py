@@ -1613,6 +1613,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#986: ... or by a job the kernel derives itself (`release`, `artifacts`, the website's, `rollout`). Measured
     # over the reachable manifests (2026-12-08): no release-group member bears one of those names.
     ("releasepipeline", "_promotion_jobs", "is the derived job that"): DIAGNOSIS,
+    # si#916 slice 2 (decision 2): a producer that must run in a promotion's job and needs a person - the promotion
+    # would consume what nothing in the run makes.
+    ("releasepipeline", "_placed", "declares `unattended: false` - the promotion would consume"): DIAGNOSIS,
+    # si#916 slice 2 (decision 1): the upload step publishes the directory the `wheel` port consumes, and a binding
+    # with no path names nothing to upload.
+    ("releasepipeline", "_wheel_path", "is uploaded by the kernel's step after it"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two
@@ -1651,11 +1657,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "refuse_pages_nobody_derives", "so nothing would deploy it"): DIAGNOSIS,
     ("releasepipeline", "_docs_job", "cannot run in the docs job unattended"): DIAGNOSIS,
     ("releasepipeline", "_docs_job", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
-    # si#995 (Marco, 2026-12-08, option A + M1): `pages: push` derives pages.yml, which has no release for `after:`
-    # to wait for, and which a `workflows: pages:` entry switches off; `website: include:` fetches a registry
-    # artifact into the site, and an entry it cannot build a reference for (no `registry:`, `repository:` or
-    # `tag:`, undeclared, no directory) or a key with no reading would fetch nothing. All diagnoses.
-    ("site", "pages", "where there is no release to wait for"): DIAGNOSIS,
+    # si#995 (Marco, 2026-12-08, option A + M1): `pages: push` derives pages.yml, which a `workflows: pages:` entry
+    # switches off (its refusal of `after:` beside `push` went with si#916's retirement of `after:` everywhere);
+    # `website: include:` fetches a registry artifact into the site, and an entry it cannot build a reference for
+    # (no `registry:`, `repository:` or `tag:`, undeclared, no directory) or a key with no reading would fetch
+    # nothing. All diagnoses.
     ("releasepipeline", "refuse_pages_where_declared", "which switches the derived one off"): DIAGNOSIS,
     # F3 (Marco, 2026-12-08): pages.yml follows a green CI (`workflow_run`), so a product with no CI workflow would
     # have nothing to follow.
@@ -1665,11 +1671,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("site", "includes", "and an include unpacks a"): DIAGNOSIS,
     ("site", "includes", "so there is no reference to fetch"): DIAGNOSIS,
     ("releasepipeline", "_website", "derives a job named '{name}' - rename yours"): DIAGNOSIS,
-    # si#862 review: `website: after:` (Marco, 2026-11-26) names the declared release jobs the docs job waits for. A
-    # name that is no declared job would be a `needs:` GitHub refuses, and a value that is no list of keys has no
-    # reading; a `website:` that is no mapping is a section with no reading, not the absence of `pages:`.
-    ("releasepipeline", "_website", "which is no job declared beside the release"): DIAGNOSIS,
-    ("site", "pages", "`after:` is a list of job keys"): DIAGNOSIS,
+    # si#916 F10 (Marco, 2026-12-08): `website: after:` is retired - the `published` kind is the one way to order the
+    # site after a publish. An EXPRESSION rule: an `after:` naming a declared job would have worked. Measured before
+    # it shipped: only simplon wrote one, and none of the other nine reachable manifests declares `pages:`.
+    # A `website:` that is no mapping is a section with no reading, not the absence of `pages:`.
+    ("site", "pages", "`after:` is retired (si#916)"): EXPRESSION,
     ("site", "pages", "must be a mapping (the pinned hugo image"): DIAGNOSIS,
     # si#862: `website: by:` names the command that builds the site as `<group> <name>`, resolved against the
     # command tree like a step's `command:` - the same walk, so the same three refusals. The release plan's
@@ -1816,6 +1822,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewtap", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
+    # si#916 slice 2: the bodies of release:pypi, release:pin-pr and test:wheel, and release:image's record, each
+    # naming an artifact the manifest does not declare or binding none.
+    ("image", "_record_path", "no artifact '{record}'"): DIAGNOSIS,
+    ("pypi", "_entry", "which artifact?"): DIAGNOSIS,
+    ("pypi", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("pinpr", "_entry", "which artifact?"): DIAGNOSIS,
+    ("pinpr", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("wheeltest", "_entry", "which artifact?"): DIAGNOSIS,
+    ("wheeltest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "not a `test-result`"): DIAGNOSIS,
     ("results", "_test_result", "declares no `path:`"): DIAGNOSIS,
@@ -2046,6 +2061,9 @@ REACH: dict[tuple[str, str, str], str] = {
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
+    # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.yaml
+    # is the one manifest that wrote `after:`; it moved to the `published` kind in the same change.
+    ("site", "pages", "`after:` is retired (si#916)"): REACH_MERGED,
 }
 
 

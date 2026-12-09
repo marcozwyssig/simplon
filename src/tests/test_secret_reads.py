@@ -362,6 +362,7 @@ PLAIN: dict[str, str] = {
     "GITHUB_REF": _ACTIONS,
     "GITHUB_REPOSITORY": _ACTIONS,
     "GITHUB_SERVER_URL": _ACTIONS,
+    "GITHUB_RUN_ID": "set by GitHub Actions: the run's number, named in the pin commit's message (si#916)",
     "GITHUB_STEP_SUMMARY": "set by GitHub Actions: the path of the step summary file the list is appended to",
     "GITHUB_USERNAME": "the account name a registry login is made as",
     "GIT_CONFIG_COUNT": "git's count of `GIT_CONFIG_*` pairs",
@@ -610,6 +611,11 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.image", "write_bake"): _GENERATED,
     ("simplon.tasks.imagefile", "check"): _RECORD,
     ("simplon.tasks.junitsummary", "summary"): _RECORD,
+    # si#916: the release records and the pin-pr summary carry versions, file names, digests, references,
+    # branch names and a pull request URL - the run's own facts.
+    ("simplon.tasks.image", "_recorded"): _RECORD,
+    ("simplon.tasks.pypi", "release"): _RECORD,
+    ("simplon.tasks.pinpr", "_summary"): _RECORD,
     ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
     # si#930: the throwaway project the editor's aggregate is rendered in, from firn.toml names and folders

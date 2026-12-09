@@ -1200,7 +1200,7 @@ def _indented(result: Result) -> str:
 
 
 def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = False,
-            also: list[str] | None = None) -> int:
+            also: list[str] | None = None, record: str = "") -> int:
     """Publish the container image `name` declares: log in, push, and CHECK THE REGISTRY HAS IT.
 
     Builds nothing. `build` and `release` are two of the five verbs and stay two commands, so a product
@@ -1218,12 +1218,20 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     so `latest` beside `sha-<7>` is one build, one test and one evidence check, not a second bake whose
     platform digests would differ (si#789's measurement). The evidence rule (si#938) is asked about the one
     reference it ran; an alias names no new bytes.
+
+    `record` (si#916) names the `file` artifact the reference and the index digest the registry holds are
+    written to once the push is read back, for `release:pin-pr`. A rehearsal writes it too, marked as one and
+    without a digest, so the hand-off to the next job holds on a dry run. An earlier run's record is removed
+    first, so a failed push leaves none behind.
     """
     aliases = list(dict.fromkeys(also or ()))
+    out = _record_path(context.current().manifest_data(), record) if record else None
+    if out is not None:
+        out.unlink(missing_ok=True)
     if archive:
         cfg, root = _declared_for(name, "release:image")
         archive_dir = _archive_directory(context.current().manifest_data(), archive, root, "release:image")
-        return _release_archive(cfg, name, root, tag, archive_dir, dry_run, aliases)
+        return _release_archive(cfg, name, root, tag, archive_dir, dry_run, aliases, out)
     docker.ensure_docker()
     cfg, root = _declared_for(name, "release:image")
     # The same derivation the build used, so the two commands name one reference without the number being
@@ -1267,9 +1275,12 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     if dry_run:
         log.ok(f"dry run: {ref} is built, recorded and tested as a push needs it; nothing was pushed"
                + _also_said(cfg, aliases))
-        return 0
-    return _credentialed(cfg, ref, githubpackages.docker_login,
-                         lambda: _push(cfg, name, root, ref, derived) or _also(cfg, ref, aliases))
+        return _recorded(out, ref, "", rehearsal=True)
+    pushed = _credentialed(cfg, ref, githubpackages.docker_login,
+                           lambda: _push(cfg, name, root, ref, derived) or _also(cfg, ref, aliases))
+    if pushed != 0 or out is None:
+        return pushed
+    return _recorded(out, ref, _read_back_digest(ref), rehearsal=False)
 
 
 #: si#994: an OCI tag (the distribution spec's grammar), which is what each `also:` entry is set as.
@@ -1300,9 +1311,23 @@ def _also_said(cfg: Image, aliases: Sequence[str]) -> str:
     return f", and {', '.join(reference(cfg, alias) for alias in aliases)} would name the same digest"
 
 
+def _record_path(document: Mapping[str, Any], record: str) -> Path:
+    """The path of the `pushed` artifact `record` names (si#916). Handed the DOCUMENT, so the refusal census walks
+    it (si#928)."""
+    ctx = context.current()
+    section = document.get(SECTION) or {}
+    if record not in section:
+        raise ValueError(f"no artifact '{record}' in {ctx.manifest_path.name}'s `{SECTION}:` section; "
+                         f"declared are: {', '.join(sorted(section)) or '(none)'}")
+    entry = artifactsection.entry(section, record, artifactschema.PushedEntry, ctx.manifest_path.name,
+                                  "release:image", param="record")
+    return ctx.root / str(entry.path)
+
+
 def _read_back_digest(ref: str) -> str:
     """The digest the registry serves for `ref`, asked with oras (provisioned before the push); "" when it could
-    not be read. Spelled as si#916 slice 2 spells it (branch si916-slice2), so the two meet as one function."""
+    not be read, which `_recorded` refuses rather than writing a record without one (si#916) and `_also` refuses
+    rather than setting an alias by tag (si#994)."""
     fetched = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
     try:
         return str(json.loads(fetched.out).get("digest") or "") if fetched.ok else ""
@@ -1341,6 +1366,25 @@ def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
                       f"alias does not serve what was published under {ref}")
             return 1
     log.ok(f"{', '.join(reference(cfg, alias) for alias in aliases)} name {digest}, the bytes of {ref}")
+
+    return 0
+
+
+def _recorded(out: Path | None, ref: str, digest: str, *, rehearsal: bool) -> int:
+    """si#916: write the `record` artifact after a push or a rehearsal that succeeded; 0, or 1 after saying why.
+
+    A real push whose digest could not be read back writes no record and is red: a pin moved to "some digest" is
+    the defect the record exists to prevent. Nothing to write (`out` None) is 0."""
+    if out is None:
+        return 0
+    if not rehearsal and not digest:
+        log.error(f"{ref} is published, but its digest could not be read back, so no record was written for the "
+                  f"pin - read it with `oras manifest fetch --descriptor {ref}` and rerun")
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"reference": ref, "digest": digest, "rehearsal": rehearsal}, indent=2) + "\n",
+                   encoding="utf-8")
+    log.info(f"recorded {'the rehearsal of ' if rehearsal else ''}{ref}{'@' + digest if digest else ''} in {out}")
     return 0
 
 
@@ -2082,7 +2126,7 @@ def _untested_in_archive(name: str, ref: str, platforms: Sequence[str],
 
 
 def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Path, dry_run: bool,
-                     aliases: Sequence[str] = ()) -> int:
+                     aliases: Sequence[str] = (), out: Path | None = None) -> int:
     """`release` from the archive `build:image` wrote (si#789, design 4.4): check it offline, then push it as it
     is with oras and hold the registry's index against the recorded one.
 
@@ -2121,9 +2165,11 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
     if dry_run:
         log.ok(f"dry run: {tar} holds the index {index} for {', '.join(cfg.platforms)}, as recorded and as "
                f"tested, and oras is here to push it; nothing was pushed to {ref}" + _also_said(cfg, aliases))
-        return 0
-    return _credentialed(cfg, ref, githubpackages.login,
-                         lambda: _push_archive(cfg, root, ref, tar, index) or _also(cfg, ref, aliases))
+        return _recorded(out, ref, "", rehearsal=True)
+    pushed = _credentialed(cfg, ref, githubpackages.login,
+                           lambda: _push_archive(cfg, root, ref, tar, index) or _also(cfg, ref, aliases))
+    # `_push_archive` read the index back and held it equal to this one, so it is what the registry serves.
+    return pushed if pushed != 0 else _recorded(out, ref, index, rehearsal=False)
 
 
 def _push_archive(cfg: Image, root: Path, ref: str, tar: Path, index: str) -> int:

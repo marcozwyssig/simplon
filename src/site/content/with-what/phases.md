@@ -145,8 +145,8 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 16 |
-| `test` | phase, agnostic | 18 |
-| `release` | phase, agnostic | 15 |
+| `test` | phase, agnostic | 19 |
+| `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
 | `support` | not a phase | 22 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Ninety-four coordinates: eighty carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+Ninety-seven coordinates: eighty-three carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -241,7 +241,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify them.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 18 tasks.**
+**In the catalogue today: 19 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -261,6 +261,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:typecheck-python`
 - `test:unit`
 - `test:walk`
+- `test:wheel`
 
 **What a product brings itself.** A `suites:` section naming its levels, and a `mypy.ini` if it wants
 the type gate. `test:gate` is the clearest case in the catalogue of one body under several names: a
@@ -349,7 +350,7 @@ runs pytest from there, and that is the directory to declare. Without that, the 
 *Publish them.* The point where a mistake stops being local: a tag can be deleted but not un-seen, and a
 pushed image is somebody else's dependency by the time you notice.
 
-**In the catalogue today: 15 tasks.**
+**In the catalogue today: 17 tasks.**
 
 - `release:artifact`
 - `release:asset`
@@ -365,6 +366,8 @@ pushed image is somebody else's dependency by the time you notice.
 - `release:notes`
 - `release:nuget`
 - `release:open-vsx`
+- `release:pin-pr`
+- `release:pypi`
 - `release:tag`
 
 **What a product brings itself.** An `artifacts:` entry of the kind the task reads, or an `assets:` section, and - for

@@ -291,4 +291,5 @@ def test_the_tasks_held_to_evidence_at_load_are_the_bodies_that_compare_it():
 
     # assert: the marker in the model is exactly the set of bodies that call `results.untested`
     assert {task for task, _ in artifactschema.COMPARES_EVIDENCE} == comparing
-    assert comparing == {"release:image", "release:github-attach", "release:homebrew-tap", "release:open-vsx"}
+    assert comparing == {"release:image", "release:github-attach", "release:homebrew-tap", "release:open-vsx",
+                         "release:pypi"}   # si#916

@@ -459,6 +459,15 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_homebrewtap typeOf simplon.architecture.Module {
     path = "tasks.homebrewtap"
   }
+  module m_tasks_pypi typeOf simplon.architecture.Module {
+    path = "tasks.pypi"
+  }
+  module m_tasks_wheeltest typeOf simplon.architecture.Module {
+    path = "tasks.wheeltest"
+  }
+  module m_tasks_pinpr typeOf simplon.architecture.Module {
+    path = "tasks.pinpr"
+  }
   module m_tasks_releasenotes typeOf simplon.architecture.Module {
     path = "tasks.releasenotes"
   }

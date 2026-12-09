@@ -31,7 +31,6 @@ from simplon import cli as simplon_cli
 from simplon.kernel import log
 from simplon.kernel.product import StepFactoryContext
 from simplon.kernel.run import run
-from simplon.tasks import gitops, release
 
 from . import environments
 from . import paths
@@ -122,31 +121,6 @@ def doctor() -> int:
             ok = False
     log.info(f"python {sys.version.split()[0]}")
     return 0 if ok else 1
-
-
-def push_pin(tag: str = "") -> int:
-    """Force-push the kernel-image pin branch of release `tag` to origin with the run's GITHUB_TOKEN (si#622).
-
-    release.yml's `image` job commits the pin on `pin/kernel-image-<tag>`, made from origin/main. No
-    generated checkout keeps the job's token in `.git/config`, so the push brings its own through
-    `gitops.push_branch` (`gitops.remote_auth`, for that one git call). Force, because a rerun of the job
-    remakes the branch from origin/main. The branch is named HERE, from the tag, so the one force-push in
-    this repository cannot be pointed at a branch somebody works on.
-    """
-    # The release a pin branch is named after, by the kernel's one version rule (si#660).
-    if not release.VERSION.fullmatch(tag):
-        log.error(f"push-pin: '{tag}' is not a release tag vX.Y.Z, so nothing is pushed")
-        return 2
-    branch = f"pin/kernel-image-{tag}"
-    gitops.configure(ROOT)
-    pushed = gitops.push_branch(branch, force=True)
-    for stream in (pushed.out, pushed.err):
-        if stream.strip():
-            print(stream.rstrip(), flush=True)
-    if not pushed.ok:
-        log.error(f"push-pin: git could not push {branch} to origin (rc {pushed.rc}); what git said is above")
-        return 1
-    return 0
 
 
 def _canary_path(file: str, verb: str) -> Path | None:

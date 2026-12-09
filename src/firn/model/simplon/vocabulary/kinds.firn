@@ -199,3 +199,17 @@ github_release typeOf simplon.pipeline.ArtifactKind {
 release_assets typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.release
 }
+// si#916 (Marco, 2026-12-08, decision 5): the record a promotion writes of what it published - or, on a
+// rehearsal, of what it would have published. A promotion job that consumes one waits for the job that wrote
+// it, so the order between promotions is an artefact edge and never an `after:`. Written on a rehearsal too,
+// so the hand-off holds on a dry run.
+published typeOf simplon.pipeline.ArtifactKind {
+  refines = simplon.vocabulary.artifact
+}
+// si#916 (Marco, 2026-12-08): the record `release:image` writes of the reference and index digest it pushed,
+// which `release:pin-pr` pins. Its own kind and not a `published`, because the website waits for every job that
+// writes a `published` artefact, and a red image push must not skip the site (si#638). Like `published`, it is
+// a release's own record, so rule 6 asks no test about it.
+pushed typeOf simplon.pipeline.ArtifactKind {
+  refines = simplon.vocabulary.artifact
+}

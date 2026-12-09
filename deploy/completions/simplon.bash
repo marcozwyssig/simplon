@@ -22,8 +22,8 @@ _simplon_nodes() {
     case "$1" in
         '') _simplon_reply=('build' 'test' 'release' 'support') ;;
         'build') _simplon_reply=('wheel' 'handoff-canary' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model') ;;
-        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'generated' 'walk' 'image' 'homebrew-formula' 'handoff-canary' 'all' 'model' 'manifest-model') ;;
-        'release') _simplon_reply=('check' 'notes' 'tag' 'push-image' 'push-pin' 'homebrew-tap' 'all') ;;
+        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'generated' 'walk' 'image' 'wheel' 'homebrew-formula' 'handoff-canary' 'all' 'model' 'manifest-model') ;;
+        'release') _simplon_reply=('check' 'notes' 'tag' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
         'support') _simplon_reply=('claude' 'firn' 'github' 'git' 'tasks' 'manifest' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'ci-privileges' 'ci-disk-hygiene' 'ci-arm64' 'ci-disk-preflight' 'ci-disk-cleanup' 'ci-docker-preflight' 'workflows-census') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;
         'support.firn') _simplon_reply=('editor') ;;

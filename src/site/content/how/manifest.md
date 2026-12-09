@@ -476,20 +476,21 @@ website:
   image: "hugomods/hugo:exts-0.148.2"
   pages: release      # deploy to this repository's GitHub Pages after each release
   by: "build docs"    # the command that builds the whole site, as you type it
-  after: [publish]    # optional: the jobs declared beside the release the build waits for
 ```
 
 `support github workflows` then adds the jobs `docs` and `pages` to release.yml. `docs` runs on the release job's machine, waits
-for `release` and for the jobs `after:` names (keys of jobs declared under `workflows: release: jobs:`; name
-the one that publishes what the site documents, so it never documents a version nobody can install), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
+for `release` and for every derived job that writes an artefact of kind `published` (si#916: give the command
+that publishes what the site documents a `produces: { published: ... }`, so the site never documents a version
+nobody can install), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
 and uploads `output` as its last step. `pages` deploys that upload in a job of its own on GitHub-hosted
 Ubuntu, with `pages: write` and `id-token: write`, and skips only the deploy on a dry run. The split is
 si#851's: in one job `deploy-pages` listed the artifacts a second after the upload and found none, and
 "Re-run failed jobs" now reruns the deploy alone. A full rerun of the run needs its `github-pages` artifacts
 deleted first, or the deploy finds two.
 
-Without `after:` the build waits for `release` alone, so a declared job that fails for a reason of its own (a
-missing secret, si#638) does not skip the site. A name in `after:` that is no declared job is refused.
+Without a `published` artefact the build waits for `release` alone, so a job that fails for a reason of its own
+(a missing secret, si#638) does not skip the site. `after:`, the key that once named jobs to wait for, is retired
+(si#916) and refused with the `published` way out: one way to say "the site comes after a publish".
 
 `pages:` takes two values (si#995). `release` is the one above. `push` makes the site follow the repository
 instead of the release: `support github workflows` derives a `pages.yml` of its own. `push` means after a
@@ -497,7 +498,7 @@ green CI on the default branch, never a raw push: pages.yml listens to `workflow
 (completed, on the default branch) and to `workflow_dispatch`, with no `paths:` filter, and its `docs` job runs
 only on a dispatch or on a CI run that succeeded and was no pull request's. A product with no CI workflow is
 refused. The `docs` job runs `by:` on the product's `runner:` and uploads `output` last, and its `pages` job
-deploys as above; no tag is cut or required, and `after:` is refused, because there is no release to wait for. Declaring `workflows: pages:` yourself switches
+deploys as above, and no tag is cut or required. Declaring `workflows: pages:` yourself switches
 the derived file off, so beside `pages: push` it is refused.
 
 `by:` must plan a `docs:site` leaf (an aggregate that also writes generated pages first is the usual answer)
@@ -589,7 +590,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names; where a project carries Java functions, the workspace names the product binary of the aggregate project `editor/` that `support firn editor` writes and `build:editor-binary` builds (si#930). An unknown name is refused, and an absent list turns everything here off |
-| `website:` | `docs:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release`, `by:` and `after:` deploy it to this repository's GitHub Pages after each release, `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
+| `website:` | `docs:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916), `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
 | `workflows:` | `release:workflows` | one entry per generated CI file |
 
 A key that is **mistyped** is therefore not the silent no-op it looks like. Most of the sections a
@@ -1283,7 +1284,8 @@ release` and read `inputs.version` and `inputs.dry_run`), with the workflow's `p
 and `note:`; an entry with only those and no `jobs:` is fine, so `permissions: { id-token: write }` alone
 reaches the `release` job. It is the one key the [switch rule](#a-product-with-no-workflows-ci) reads differently: declaring
 it does not switch the derived file off, because PyPI's Trusted Publishing is bound to the file name
-release.yml and a publish job has to live in it. **`handwritten:`** under `release` does switch it off, and
+release.yml. A publish job no longer has to live in it: a publishing command in the release group, outside the
+aggregate, gets a derived job of its own (si#916), and simplon's entry carries only `name:` and `note:`. **`handwritten:`** under `release` does switch it off, and
 a `ci:` key on the release aggregate is then refused, because nothing would read it. Without a release
 aggregate, `workflows: release:` is an ordinary declared workflow. Two release aggregates are refused (an
 expression rule): each would derive release.yml.

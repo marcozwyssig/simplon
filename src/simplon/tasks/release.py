@@ -50,7 +50,7 @@ from simplon.tasks import gitops
 #: leading zero, no suffix. `release:check` is the only refusal built on it, so only a product with
 #: `workflows: release:` meets it; `release:tag` keeps git's own rule and nothing more. It is also the one
 #: answer to "is this tag a release version" for every other reader (si#660): `releasenotes.version_of`
-#: and simplon's own `release push-pin` ask it rather than carrying a looser regex of their own.
+#: and `release:pin-pr` (si#916) ask it rather than carrying a looser regex of their own.
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 

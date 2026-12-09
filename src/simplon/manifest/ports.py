@@ -416,8 +416,10 @@ def _check_fans(manifest: "Manifest", aggregate: str, node: PlanNode, made: Mapp
 #: results about every OTHER artifact a release command consumes: the notes, the tag, the bundle and the
 #: evidence itself are not what a release publishes. Matched by REFINEMENT, so `github-release` (which refines
 #: `release`, si#486) is one too: the first command that consumes a GitHub Release is asked no test result
-#: about it - recorded on si#449, whose package managers would be that consumer.
-OWN_KINDS = ("test-result", "release-notes", "tag", "release")
+#: about it - recorded on si#449, whose package managers would be that consumer. `published` and `pushed` (si#916)
+#: are the records a promotion writes of what it published; the next promotion consumes them for its order and
+#: its input, and they are not what it publishes.
+OWN_KINDS = ("test-result", "release-notes", "tag", "release", "published", "pushed")
 
 
 def _top(group: str) -> str:
@@ -455,6 +457,19 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
     return about
 
 
+def _downstream(manifest: "Manifest", release: "Command | None") -> set[str]:
+    """si#916: every artifact made, at any distance, from what `release` produces - the results a test can write
+    only after this command has published. No such result can be evidence for it."""
+    reach = {a for names in _bound(release, "produces").values() for a in names}
+    while True:
+        more = {a for members in manifest.commands.values() for spec in members.values()
+                if any(a in reach for names in _bound(spec, "consumes").values() for a in names)
+                for names in _bound(spec, "produces").values() for a in names} - reach
+        if not more:
+            return reach
+        reach |= more
+
+
 def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],
                    kinds: Mapping[str, str], about: Mapping[str, set[str]]) -> None:
     """Rule 6 (spec C.3, C.5): a command under `ci: release:` that consumes an artifact X consumes every test
@@ -467,6 +482,11 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
     evidence ran before it publishes. Which ports declare it is the generated table, listed on the kinds page
     (with-what/kinds.md); simplon's own case is `build image`'s OCI archive beside the image it tests. On any other
     port, product tasks included, rule 6 is as strict as without the widening.
+
+    One narrowing (si#916, Marco 2026-12-08): a result its test can write only after this command published - its
+    producer consumes, at any distance, what this command produces (`_downstream`) - is not asked of it, because
+    no run could bind it before. simplon's formula test is about the wheel and runs after the PyPI upload; the
+    wheel's evidence for `release pypi` is `test wheel`'s. "No test about X" is still refused.
 
     And one extension (si#938): a command under `ci: release:` whose task's evidence port declares
     `compares_evidence` (`artifactschema.COMPARES_EVIDENCE`: the body holds what it publishes against what the
@@ -488,10 +508,11 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
             evidence = {a for a in consumed if artifactsection.accepts(kinds, "test-result", declared[a].kind)}
             verified = {a for port, names in _bound(spec, "consumes").items() for a in names
                         if (getattr(spec, "task", ""), port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
+            after = _downstream(manifest, spec)
             for subject in consumed:
                 if any(artifactsection.accepts(kinds, own, declared[subject].kind) for own in OWN_KINDS):
                     continue
-                wanted = set(about.get(subject, set()))
+                wanted = set(about.get(subject, set())) - after
                 if subject in verified:
                     for sibling in together.get(subject, set()) & set(consumed):
                         wanted |= about.get(sibling, set())

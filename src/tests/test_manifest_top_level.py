@@ -171,6 +171,9 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.homebrewformula": ("artifacts",),
     "tasks.imagefile": ("artifacts",),
     "tasks.homebrewtap": ("artifacts",),
+    "tasks.pypi": ("artifacts",),       # si#916: its `wheel` and `published` entries
+    "tasks.wheeltest": ("artifacts",),  # si#916: its `wheel` and `results` entries
+    "tasks.pinpr": ("artifacts",),      # si#916: the `pushed` record
     "tasks.buildfiles": ("build",),
     "tasks.claudeplugins": ("claude", "toolchains"),   # si#525: toolchains through profiles.declared_toolchains
     "tasks.claudemd": ("claude", "toolchains"),   # si#525: through claudeplugins.effective

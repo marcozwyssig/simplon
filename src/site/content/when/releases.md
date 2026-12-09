@@ -4565,7 +4565,7 @@ jar, no nupkg, no Conan package. The two tasks that do exist are placed by nobod
 what it moves. The asymmetry runs the other way: two languages have two *extra* tasks nothing uses.
 
 The reasoning is now on the site rather than in a ticket:
-[Handing a package over](../../what/handing-a-package-over/#why-there-is-no-maven-task-and-no-pypi-task).
+[Handing a package over](../../what/handing-a-package-over/#why-there-is-no-maven-task-and-why-the-pypi-task-came-late).
 
 **Nothing to do.** No coordinate was added or removed.
 

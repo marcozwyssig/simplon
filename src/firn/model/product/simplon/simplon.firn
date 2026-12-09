@@ -45,6 +45,7 @@ simplon typeOf simplon.manifest.Product {
       task = simplon.catalogue.build_homebrew_formula
       produces = product.simplon.simplon.a_simplon_formula
       consumes = product.simplon.simplon.a_dist
+      consumes = product.simplon.simplon.a_pypi_published
     }
     command model typeOf simplon.pipeline.TaskCommand {
       key = "model"
@@ -83,6 +84,12 @@ simplon typeOf simplon.manifest.Product {
       task = simplon.catalogue.test_image
       produces = product.simplon.simplon.a_kernel_checked
       consumes = product.simplon.simplon.a_kernel
+    }
+    command wheel typeOf simplon.pipeline.TaskCommand {
+      key = "wheel"
+      task = simplon.catalogue.test_wheel
+      produces = product.simplon.simplon.a_wheel_checked
+      consumes = product.simplon.simplon.a_dist
     }
     command homebrew_formula typeOf simplon.pipeline.TaskCommand {
       key = "homebrew-formula"
@@ -131,16 +138,26 @@ simplon typeOf simplon.manifest.Product {
       produces = product.simplon.simplon.a_kernel_tag
       consumes = product.simplon.simplon.a_kernel_notes
     }
+    command pypi typeOf simplon.pipeline.TaskCommand {
+      key = "pypi"
+      task = simplon.catalogue.release_pypi
+      produces = product.simplon.simplon.a_pypi_published
+      consumes = product.simplon.simplon.a_dist
+      consumes = product.simplon.simplon.a_wheel_checked
+    }
     command push_image typeOf simplon.pipeline.TaskCommand {
       key = "push-image"
       task = simplon.catalogue.release_image
+      produces = product.simplon.simplon.a_kernel_pushed
       consumes = product.simplon.simplon.a_kernel
       consumes = product.simplon.simplon.a_kernel_oci
       consumes = product.simplon.simplon.a_kernel_checked
+      consumes = product.simplon.simplon.a_pypi_published
     }
-    command push_pin typeOf simplon.pipeline.TaskCommand {
-      key = "push-pin"
-      task = product.simplon.simplon.t_push_pin
+    command pin_pr typeOf simplon.pipeline.TaskCommand {
+      key = "pin-pr"
+      task = simplon.catalogue.release_pin_pr
+      consumes = product.simplon.simplon.a_kernel_pushed
     }
     command homebrew_tap typeOf simplon.pipeline.TaskCommand {
       key = "homebrew-tap"
@@ -326,10 +343,6 @@ simplon typeOf simplon.manifest.Product {
       param = "file"
     }
   }
-  tasks t_push_pin typeOf simplon.pipeline.Task {
-    key = "push-pin"
-    body = "orchestrator.cli:push_pin"
-  }
   tasks t_doctor typeOf simplon.pipeline.Task {
     key = "doctor"
     body = "orchestrator.cli:doctor"
@@ -371,6 +384,21 @@ simplon typeOf simplon.manifest.Product {
     key = "simplon-formula-checked"
     kind = simplon.vocabulary.test_result
     path = "build/test/homebrew-formula.json"
+  }
+  artifacts a_wheel_checked typeOf simplon.pipeline.TestResult {
+    key = "wheel-checked"
+    kind = simplon.vocabulary.test_result
+    path = "build/test/wheel.json"
+  }
+  artifacts a_pypi_published typeOf simplon.pipeline.Artifact {
+    key = "pypi-published"
+    kind = simplon.vocabulary.published
+    path = "build/release/pypi.json"
+  }
+  artifacts a_kernel_pushed typeOf simplon.pipeline.Artifact {
+    key = "kernel-pushed"
+    kind = simplon.vocabulary.pushed
+    path = "build/release/kernel-image.json"
   }
   artifacts a_handoff_canary typeOf simplon.pipeline.Artifact {
     key = "handoff-canary"
