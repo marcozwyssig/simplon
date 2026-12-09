@@ -217,7 +217,7 @@ STACK_ONLY_BACKENDS = (PORTAINER, DEVCONTAINER)
 #: `volume:` would start the container without its data and report it healthy.
 CONTAINER_KEYS = ("name", "ports", "volumes", "health_budget_s")
 
-_CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]+")
 
 
 class Container(NamedTuple):
@@ -275,7 +275,7 @@ def _container(raw: object, where: str) -> "Container | None":
         raise ValueError(
             f"{where}: `container: name:` is {name or '(nothing)'!r}; it names the container `deploy up` "
             f"starts and `deploy down` removes, so it is a docker container name: letters, digits, `_`, "
-            f"`.` and `-`, starting with a letter or digit")
+            f"`.` and `-`, starting with a letter or digit, at least two characters")
     budget = raw.get("health_budget_s")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0):
         raise ValueError(

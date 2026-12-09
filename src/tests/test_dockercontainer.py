@@ -60,7 +60,7 @@ def test_the_kernels_docker_backend_may_declare_values_without_a_stack():
 def test_an_unknown_container_key_is_refused():
     # act / assert
     with pytest.raises(ValueError) as refused:
-        _env(container={"name": "c", "health_budget_s": 5, "volume": ["d:/data"]})
+        _env(container={"name": "cc", "health_budget_s": 5, "volume": ["d:/data"]})
 
     assert "`container:` does not take volume" in str(refused.value)
 
@@ -68,7 +68,7 @@ def test_an_unknown_container_key_is_refused():
 def test_a_port_yaml_has_already_turned_into_a_number_is_refused():
     # act / assert: `22:22` unquoted is 1342 by the time it arrives
     with pytest.raises(ValueError) as refused:
-        _env(container={"name": "c", "health_budget_s": 5, "ports": [1342]})
+        _env(container={"name": "cc", "health_budget_s": 5, "ports": [1342]})
 
     assert "must be quoted" in str(refused.value)
 
@@ -77,12 +77,14 @@ def test_a_port_yaml_has_already_turned_into_a_number_is_refused():
 def test_a_budget_that_is_not_a_whole_number_above_zero_is_refused(budget):
     # act / assert
     with pytest.raises(ValueError) as refused:
-        _env(container={"name": "c", "health_budget_s": budget})
+        _env(container={"name": "cc", "health_budget_s": budget})
 
     assert "health_budget_s" in str(refused.value)
 
 
-@pytest.mark.parametrize("name", ["", "-c", "my app"])
+# "c": docker 29.10.1 answers `docker create --name c` with "name must be at least 2 characters" (measured
+# 2026-12-09), so a one-character name would pass the load and fail at `docker run`
+@pytest.mark.parametrize("name", ["", "c", "-c", "my app"])
 def test_a_name_docker_would_not_take_is_refused(name):
     # act / assert
     with pytest.raises(ValueError) as refused:
@@ -270,7 +272,7 @@ def test_a_budget_on_the_floor_is_taken(docker_host):
 
 def test_an_absent_budget_is_read_as_absent():
     # act
-    env = _env(container={"name": "c"})
+    env = _env(container={"name": "cc"})
 
     # assert: not 0, which the gate would read as "disabled"
     assert env.container is not None and env.container.health_budget_s is None
@@ -313,6 +315,23 @@ def test_an_image_without_a_healthcheck_is_refused_before_docker_run(docker_host
 
     assert "declares no HEALTHCHECK" in str(refused.value)
     assert "run" not in docker_host.verbs()
+
+
+@pytest.mark.parametrize("inspected", [
+    Result(1, "", "Error response from daemon: No such image: ghcr.io/o/app:latest"),
+    Result(-9, "", "", timed_out=True),
+], ids=["answered-no", "timed-out"])
+def test_an_image_whose_healthcheck_could_not_be_read_is_refused_before_docker_run(docker_host, inspected):
+    # arrange: "could not ask" is neither a floor nor "no HEALTHCHECK" - and never a pass
+    docker_host.answers["image"] = inspected
+
+    # act / assert
+    with pytest.raises(context.TaskRefused) as refused:
+        dockercontainer.DockerContainerBackend().deploy(_env(), _BUILT)
+
+    assert "could not be inspected for its HEALTHCHECK" in str(refused.value)
+    assert "run" not in docker_host.verbs()
+    assert docker_host.gated == []
 
 
 def test_the_floor_uses_dockers_defaults_where_the_dockerfile_left_them_out(docker_host):
