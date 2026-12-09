@@ -226,6 +226,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_interact typeOf simplon.architecture.Module {
     path = "adapters.interact"
   }
+  module m_adapters_estates typeOf simplon.architecture.Module {
+    path = "adapters.estates"
+  }
   module m_adapters_labegress typeOf simplon.architecture.Module {
     path = "adapters.labegress"
   }

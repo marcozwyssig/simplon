@@ -1957,15 +1957,16 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             # bash, which waits out its foreground child on SIGINT and dies alone on SIGTERM, orphaning
             # the kernel and its pytest with no junit. Safe because this `run:` is one command with
             # nothing after it; an `if: always()` follow-up is a step of its own, in a shell of its own.
+            # The parameters first: a step that passes one its command does not take is refused on the
+            # manifest alone, before `--estate` reaches for the document (si#883).
+            parameters = _parameters(manifest, group, name, step.params, where=f"{where}, step {index + 1}",
+                                     env=workflow_env | _names(job.extras.get("env"))
+                                     | _names(step.modifiers.get("env")))
             option = (estate or _CiEstate(None)).option(manifest, group, step,
                                                          where=f"{where}, step {index + 1}")
             line = (f"{'exec ' if _execs(_shell(step.modifiers, job.extras, workflow_extras)) else ''}"
                     f"{job.entry or launcher(product)} {group.replace('.', ' ')}{option} {name}")
-            body = {**step.modifiers,
-                    "run": line + _parameters(manifest, group, name, step.params,
-                                              where=f"{where}, step {index + 1}",
-                                              env=workflow_env | _names(job.extras.get("env"))
-                                              | _names(step.modifiers.get("env")))}
+            body = {**step.modifiers, "run": line + parameters}
             lines += _dumped_step(body, "      ")
         else:
             lines += _dumped_step(step.verbatim or {}, "      ")
