@@ -29,7 +29,8 @@ it is the one section held only to existing.
 generated` reports drift: the derived `ci.yml` cancels a superseded pull-request run (si#990), the release
 job's permissions are derived from its tasks (si#984), every hand-off is kept 30 days (si#944), a derived
 release can carry promotion jobs (si#916) and a `rollout` job (si#786), a bool `false` renders the way the
-CLI reads it (si#681), and every job with a reap step reclaims its workspace before the checkout (si#991).
+CLI reads it (si#681), every job with a reap step reclaims its workspace before the checkout (si#991), and
+the derived jobs no longer run `support install` unless `ci: prepare:` names it (si#1003, below).
 Beyond that, check these where a product relies on the old behaviour:
 
 - **`release push-image` refuses a stale test record beside a current one** (si#938). Until now one current
@@ -83,15 +84,19 @@ else is refused at load. `deploy:dev-servers` takes an optional `ready: { http: 
 for each once after the start, within 60 s (si#934): a reload parent outliving a worker that died at import
 was counted as up.
 
-### The derived jobs' preparation, named by the product (si#992)
+### The derived jobs' preparation, named by the product (si#992, si#1003)
 
 `ci: prepare:` lists the commands every derived job runs before its leaves, as command words resolved against
-the merged tree (`ci: { prepare: [support install] }`), one step each, in the order written, in the main,
-cadence, gate and cell jobs. It runs whether or not `toolchains:` is declared. Without the key nothing
-changes: `support install` runs where `toolchains:` is declared and the catalogue's body is placed, and the
-note for an overridden install now names `ci: prepare:` as the way out. A value that is not a non-empty list
-of command words, or a word the merged tree does not hold, is refused at load. The release job does not read
-the key.
+the merged tree (`ci: { prepare: [support install] }`), one step each, in the order written. It applies to
+every derived job that runs a product command: the main, cadence, gate and cell jobs of `ci.yml`, and in
+`release.yml` the `release` job (before the cut, so a failed preparation stops the release before the tag),
+`artifacts`, every promotion job and `docs`. A value that is not a non-empty list of command words, or a word
+the merged tree does not hold, is refused at load.
+
+The key is now the only source of a preparation step (si#1003). The derived `support install` step that
+si#858 added where `toolchains:` is declared is gone: under `CI=true` it provisioned only oras, which is
+provisioned on demand anyway. A product without the key gets no preparation step; one that needs a step
+(netctl's lab substrate, for example) names it in `ci: prepare:`.
 
 ### The firn editor runs the product binary of an aggregate project (si#930)
 
@@ -100,7 +105,8 @@ showed false `E181`s. `support firn editor` writes an aggregate project in `edit
 function-bearing project (rendered by firn itself, so a hand-edited file is kept; `--check` writes nothing),
 `build:editor-binary` builds its binary in the command's firn-builder image, and `support install`'s
 workspace gate then points the editor at `editor/build/firn/firn` and skips the runtime gate. The gate stays
-red, naming the build command, until the binary exists.
+red, naming the build command, until the binary exists. The design waited on the `.vsix` publish of si#549,
+released in 0.53.0.
 
 ### New tasks
 
