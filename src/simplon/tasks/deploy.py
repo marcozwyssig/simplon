@@ -35,7 +35,7 @@ from pathlib import Path
 
 import typer
 
-from simplon.adapters import backend, devcontainer, githubpackages, portainer
+from simplon.adapters import backend, devcontainer, estates, githubpackages, portainer
 from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
@@ -88,6 +88,14 @@ def _environment() -> environments.Environment:
             f"environment '{name}' is not in this manifest's `environments:` section; it declares: "
             f"{', '.join(sorted(matrix.environments)) or '(none)'}")
     return env
+
+
+def _estate() -> Path | None:
+    """The estate file this deployment names, or None when the manifest declares no `cd: estates:` - the one
+    case where a deployment has no estate, so None cannot also mean "none was named": that refuses."""
+    if estates.declared(context.current().manifest_data()) is None:
+        return None
+    return estates.current()
 
 
 def _install_root(source: deployment.Source, version: deployment.Version) -> Path:
@@ -161,9 +169,13 @@ def up(version: str = "") -> int:
     # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
     # declared values; it lives beside Portainer because that was their first reader.
     portainer.stack_values(env)
+    # si#883: on a manifest that declares `cd: estates:`, no deployment without a named one - refused here,
+    # before any backend runs. The file is already exported for the backend (`estates.ESTATE_FILE_ENV`).
+    estate = _estate()
     # si#879: `local` resolves to no tag, so the line names the selector instead of printing nothing
     what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
-    log.info(f"deploying {what} to {env.name} ({env.backend})")
+    log.info(f"deploying {what} to {env.name} ({env.backend})"
+             + (f", estate {os.environ[estates.ESTATE_ENV]} ({estate})" if estate is not None else ""))
     return backend.resolve(env, drivable_backends()).deploy(env, resolved)
 
 

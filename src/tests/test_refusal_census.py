@@ -1846,6 +1846,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("labinstance", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     ("labinstance", "_spec", "must be an integer"): DIAGNOSIS,
     ("labinstance", "_spec", "must be >= 1"): DIAGNOSIS,
+    # si#883: each names a `cd: estates:` no estate could be resolved from
+    ("estates", "ci_estate", "is not declared in `{SAID}: paths`"): DIAGNOSIS,
+    ("estates", "_spec", "must be a mapping with `paths:`"): DIAGNOSIS,
+    ("estates", "_spec", "must map at least one estate name to its file"): DIAGNOSIS,
+    ("estates", "_spec", "must be a file path"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's

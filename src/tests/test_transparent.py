@@ -250,7 +250,7 @@ def test_an_unknown_key_under_cd_names_both_lists():
         _load(text)
     assert str(caught.value) == (
         "`cd: rollout:` is neither a phase group nor a data key. Under `cd:` stand the phase "
-        "groups deploy, monitor and the data keys default, environments, site")
+        "groups deploy, monitor and the data keys default, environments, estates, site")
 
 
 def test_an_area_that_is_not_a_mapping_is_refused():

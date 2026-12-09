@@ -482,10 +482,14 @@ def _lab_workflows(text: str):
 
 
 def _lab_rendered(text: str | None = None, path: str = _LAB_PATH) -> str:
+    import yaml
     from simplon.tasks import workflowgen
-    loaded, files = _lab_workflows(text or _lab_text())
+    text = text or _lab_text()
+    loaded, files = _lab_workflows(text)
+    # si#883: a `deploy` member's run line reads `cd: estates:` from the manifest; handed here rather than read
+    # from whatever ProductContext an earlier test left registered.
     return workflowgen.render(files[path], manifest=loaded, product="netctl", source="netctl.yaml", artifacts={},
-                              reports="tests/reports")
+                              reports="tests/reports", environments=yaml.safe_load(text))
 
 
 def _lab_doc(text: str | None = None) -> dict:

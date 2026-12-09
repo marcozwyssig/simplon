@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 532 | nothing - the declaration had no working meaning |
+| diagnosis | 536 | nothing - the declaration had no working meaning |
 | expression rule | 68 | something it could otherwise have said |
-| **all load-time refusals** | **600** | |
+| **all load-time refusals** | **604** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -110,6 +110,10 @@ bound on `build:image` or `release:image` beside an image that declares no `plat
 when it ran (a single-platform build makes no index to archive), after a generation that was green and a CI
 that would have been red on every push. The message names the way out, `platforms: [linux/amd64]` on the
 image's entry.
+
+si#883 added four diagnoses with `cd: estates:`: a section that is not a mapping, `paths:` missing or empty,
+a path that is not a file path, and an environment's `estate:` naming an estate `paths:` does not declare.
+Each names a manifest from which no run could resolve the estate it asks for.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
