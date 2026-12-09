@@ -241,10 +241,15 @@ def find_stack(target: PortainerTarget) -> dict | None:
 
     Name AND endpoint: the same name can exist on two endpoints, and overwriting a foreign one would be
     the worst conceivable outcome.
+
+    AN ANSWER THAT IS NOT A LIST IS NOT "NO STACK": read as None it made `describe` say "not deployed" and
+    `deploy` create a stack beside one that may well be there. It raises, as `has_registry` does (si#785).
     """
     stacks = _request(target, "GET", "/stacks")
     if not isinstance(stacks, list):
-        return None
+        raise PortainerError(
+            f"Portainer at {target.url} answered GET /stacks with {type(stacks).__name__} rather than a "
+            f"list, so this run cannot tell whether stack {target.stack_name} is there")
     for stack in stacks:
         if stack.get("Name") == target.stack_name and stack.get("EndpointId") == target.endpoint_id:
             return stack

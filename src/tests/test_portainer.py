@@ -74,6 +74,20 @@ def test_a_stack_of_the_same_name_on_another_endpoint_is_not_ours(monkeypatch, t
     assert found is None
 
 
+def test_a_stacks_answer_that_is_not_a_list_is_no_verdict(monkeypatch, target) -> None:
+    """"Could not tell" read as "no stack" made `describe` print "not deployed" and `deploy` try to create
+    a stack beside the one that may well be there. Not asked is neither present nor absent: it raises, as
+    `has_registry` does (si#785)."""
+    # arrange
+    monkeypatch.setattr(portainer, "_request", Recorder({"/stacks": {"message": "unexpected"}}))
+
+    # act / assert
+    with pytest.raises(portainer.PortainerError, match="cannot tell"):
+        portainer.find_stack(target)
+    with pytest.raises(portainer.PortainerError, match="cannot tell"):
+        portainer.describe(target)
+
+
 def test_an_unknown_stack_is_created(monkeypatch, target) -> None:
     recorder = Recorder({"/stacks": []})
     monkeypatch.setattr(portainer, "_request", recorder)
