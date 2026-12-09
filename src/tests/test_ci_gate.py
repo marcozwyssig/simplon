@@ -12,7 +12,7 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from simplon.model.command import AggregateCommand, CiGate, CiMatrix
+from simplon.model.command import AggregateCommand, CiGate, CiMatrix, CiRunner
 
 from conftest import ROOT
 from ghstub import calls_made, gh_on_path
@@ -99,6 +99,39 @@ def test_the_retired_gate_env_is_refused_naming_ci_env():
 def test_an_unknown_gate_key_is_refused_naming_the_keys():
     with pytest.raises(ValueError, match="key path.*paths, label -"):
         _loaded("ci: { gate: { path: [x], label: y } }")
+
+
+def test_a_gate_reads_its_runner_beside_it():
+    """si#1049 (Marco, 2026-12-10, option 2): the gated job's machine is `ci: runner:` beside `gate:`, the release
+    aggregate's form, read by `runners.resolve`."""
+    gate = _gate("ci: { gate: { label: needs-lab }, timeout_minutes: 140, "
+                 "runner: { kind: self-hosted-debian, labels: [self-hosted, lab] } }")
+    assert gate.runner == CiRunner(kind="self-hosted-debian", labels=("self-hosted", "lab"))
+    assert _gate("ci: { gate: { label: needs-lab } }").runner is None
+
+
+def test_a_gate_runner_is_refused_as_runners_resolve_refuses_it():
+    with pytest.raises(ValueError, match=r"'test all' ci:: 'self-hosted-debian' carries no label of its own"):
+        _loaded("ci: { gate: { label: x }, runner: self-hosted-debian }")
+
+
+@pytest.mark.parametrize("written", ["runner: github-ubuntu", "routes: [direct], runner: github-ubuntu",
+                                     "platforms: [linux], runner: github-ubuntu", "cadence: nightly, runner: github-ubuntu"])
+def test_a_runner_on_an_aggregate_without_a_gate_is_refused(written):
+    """si#1049: only a gate's file has a job of the aggregate's own on a machine the product does not name; a matrix
+    job's cells run where their axis puts them, so `runner:` there would shape nothing."""
+    with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: runner:` without `gate:`.*"
+                                         r"would shape nothing"):
+        _loaded(f"ci: {{ {written} }}")
+
+
+@pytest.mark.parametrize("key", ["runner: github-ubuntu", "timeout_minutes: 5"])
+def test_a_job_key_inside_the_gate_names_where_it_goes(key):
+    """si#1049: the ticket's own example wrote `timeout_minutes:` and `runner:` inside `gate:`; the refusal says
+    they sit beside it."""
+    with pytest.raises(ValueError, match=r"The keys this kernel reads under a gate are paths, label.*"
+                                         r"`" + key.split(":")[0] + r":` sits beside `gate:`"):
+        _loaded("ci: { gate: { label: y, " + key + " } }")
 
 
 def test_a_gate_that_is_not_a_mapping_is_refused():
@@ -549,6 +582,43 @@ def test_deploy_members_prepare():
     assert runs == ["support ci-docker-preflight", "support ci-disk-preflight", "support install", "deploy down",
                     "deploy up", "deploy seed", "test system", "test acceptance-dataplane", "test report",
                     "support ci-disk-cleanup"]
+
+
+_LAB_RUNNER = "runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }"
+
+
+def test_a_gate_runner_moves_the_gated_job_and_not_the_decide_job():
+    """si#1049 (Marco, 2026-12-10): the gated job runs on the gate aggregate's `ci: runner:`, the decide job (a
+    seconds-long path check) stays on the product's machine."""
+    doc = _lab_doc(_lab_text(more="timeout_minutes: 140\n          " + _LAB_RUNNER))
+    assert doc["jobs"]["test-lab"]["runs-on"] == ["self-hosted", "lab"]
+    assert doc["jobs"]["decide"]["runs-on"] == "ghr-1"
+    assert doc["jobs"]["test-lab"]["timeout-minutes"] == 140
+
+
+def test_a_gated_job_on_a_hosted_runner_gets_that_machines_kernel_steps():
+    """si#1049: the docker and disk steps are asked of the gated job's machine: a hosted one keeps nothing between
+    jobs, so it gets no disk preflight or cleanup, though the product's self-hosted machine does."""
+    doc = _lab_doc(_lab_text(more="runner: github-ubuntu"))
+    runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
+    assert "support ci-disk-preflight" not in runs and "support ci-disk-cleanup" not in runs
+    assert doc["jobs"]["test-lab"]["runs-on"] == "ubuntu-latest"
+    assert doc["jobs"]["decide"]["runs-on"] == "ghr-1"
+
+
+def _setup_python(job: dict) -> list[str]:
+    return [step["with"]["python-version"] for step in job["steps"] if "setup-python" in str(step.get("uses", ""))]
+
+
+def test_a_gated_job_on_its_own_runner_takes_no_python_from_the_product_runner():
+    """si#1049, as si#997 for a release on its own machine: the product runner's `python:` describes that machine."""
+    product = 'runner: { kind: github-ubuntu, python: "3.14" }'
+    own = _lab_text(more="runner: github-ubuntu").replace("runner: { kind: self-hosted-debian, labels: ghr-1 }",
+                                                          product)
+    assert _setup_python(_lab_doc(own)["jobs"]["test-lab"]) == []
+    shared = _lab_text(more="cadence: nightly").replace("runner: { kind: self-hosted-debian, labels: ghr-1 }",
+                                                        product)
+    assert _setup_python(_lab_doc(shared)["jobs"]["test-lab"]) == ["3.14"]
 
 
 def test_decide_job_shape():
