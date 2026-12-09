@@ -333,10 +333,12 @@ def test_a_param_the_task_does_not_take_is_refused_at_load_naming_it_and_the_par
         manifest.load(text, catalogue=catalogue.load(), validate_with=True)
 
 
-# si#862: `runner:` is a release aggregate's key; the release aggregate's own tests are in test_release_bundle.
+# si#862: `runner:` is a release aggregate's key; the release aggregate's own tests are in test_release_bundle. Since
+# si#1049 it is a gate aggregate's too (test_ci_gate), and on an aggregate without a gate the refusal names both.
 
 def test_runner_on_a_non_release_aggregate_names_the_release_aggregate():
-    with pytest.raises(ValueError, match="belong on the release aggregate under `ci release`"):
+    with pytest.raises(ValueError, match=r"without `gate:`.*would shape nothing.*on the release aggregate under "
+                                         r"`ci release` it is the release job's machine"):
         manifest.load(textwrap.dedent("""
             tasks:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship." }

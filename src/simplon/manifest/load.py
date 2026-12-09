@@ -1128,7 +1128,8 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             raise ValueError(
                 f"aggregate '{where}' declares `ci: runner:` without `gate:`{beside}, and `runner:` on an "
                 f"aggregate is the machine of its gate's gated job: with no gate it would shape nothing - add a "
-                f"`gate:`, or drop `runner:` and let the product's `runner:` name the machine")
+                f"`gate:`, or drop `runner:` and let the product's `runner:` name the machine (on the release "
+                f"aggregate under `ci release` it is the release job's machine)")
         if not (isinstance(raw, Mapping) and ("gate" in raw or axes)):
             raise ValueError(
                 f"aggregate '{where}' declares {said} without `gate:` or a matrix axis, and an aggregate's `ci:` "
