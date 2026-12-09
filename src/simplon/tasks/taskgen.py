@@ -21,6 +21,7 @@ from typing import Callable, NamedTuple
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from simplon.manifest.context import TaskRefused
 from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures
 from simplon.manifest import sources as declared_sources
 from simplon.model import task
@@ -444,9 +445,47 @@ def _function_names(manifest: Manifest) -> dict[tuple[str, str], str]:
     return out
 
 
+def refuse_left_out(manifest: Manifest, groups: frozenset[str] | None) -> None:
+    """Refuse a group holding commands that `groups` leaves out with nothing holding it back (si#1059).
+
+    A product that assembles its CLI from the generated module ALONE (netctl and asbundle do, by their own
+    `cli.py`) has no other way in for a group the module does not register: its commands are gone, and nothing
+    says so - the drift gate compares the module with the same list it was rendered from and agrees with
+    itself. That is how a kernel
+    bump lost netctl's `support claude md` and `support claude plugins` (netctl#2240): si#867 moved them into a
+    NEW subgroup, and naming `support` does not cover `support.claude`.
+
+    A group may stay out only while a body in it cannot be rendered (`unrenderable`): that is the migration
+    state `generate:` was made for (netctl#1444), held back by a real body rather than by forgetfulness, and the
+    reflective assembly still registers it. `None` renders every group and an empty selection is a product with
+    no `generate:` list, which assembles reflectively; neither leaves a group to no mechanism.
+
+    Called by `write` and `check`, never by `render`: a render of a chosen subset is legitimate in itself, and
+    it is the module a product COMMITS and gates on that must not drop a group.
+    """
+    if not groups:
+        return
+    covered = _selected(manifest, groups)
+    held_back = {group for group, _ in unrenderable(manifest)}
+    lost = {group: names for group, names in manifest.groups.items()
+            if names and group not in covered and group not in held_back}
+    if lost:
+        commands = ", ".join(f"`{group.replace('.', ' ')} {name}`"
+                             for group, names in sorted(lost.items()) for name in names)
+        # TaskRefused, a ValueError still: `support tasks generate` prints it as its message alone with rc 1, and a
+        # product's own drift test calling `check` keeps catching a ValueError.
+        raise TaskRefused(
+            f"`generate:` leaves out group(s) {', '.join(sorted(lost))}, so the generated module registers none "
+            f"of {commands}, and a CLI assembled from it drops them without a word (si#1059). Naming a parent "
+            f"group does not cover a group nested under it. Add {', '.join(sorted(lost))} to `generate:` and "
+            f"regenerate; a group stays out only while a body in it cannot be rendered yet")
+
+
 def write(manifest: Manifest, target: Path, *, source: str, product: str,
           groups: frozenset[str] | None = None) -> bool:
-    """Render the module to `target`. Returns True iff the bytes changed."""
+    """Render the module to `target`. Returns True iff the bytes changed. Refuses a module that leaves a group
+    holding commands to no mechanism (`refuse_left_out`, si#1059)."""
+    refuse_left_out(manifest, groups)
     text = render(manifest, source=source, product=product, groups=groups)
     if target.exists() and target.read_text() == text:
         return False
@@ -461,7 +500,11 @@ def check(manifest: Manifest, target: Path, *, source: str, product: str,
 
     A MISSING target is a diff, not an error: a fresh checkout that never generated must be told what to
     run, and a gate that raises there reads as a broken gate rather than as drift.
+
+    A group `groups` leaves out with nothing holding it back is NOT drift and is refused (`refuse_left_out`,
+    si#1059): the committed module and the manifest agree on it, and that agreement is exactly what hid it.
     """
+    refuse_left_out(manifest, groups)
     text = render(manifest, source=source, product=product,
                   groups=groups).splitlines(keepends=True)
     current = target.read_text().splitlines(keepends=True) if target.exists() else []

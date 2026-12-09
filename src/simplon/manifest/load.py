@@ -73,6 +73,7 @@ class Manifest(NamedTuple):
     # The groups a product assembles from its GENERATED module rather than reflectively (netctl#1444).
     # Migration state, and deliberately in the model: the diff of this list per wave is the ratchet, and
     # a group left out of it must be held back by a body that cannot be rendered (taskgen.unrenderable).
+    # `taskgen.refuse_left_out` holds that when the module is written or checked (si#1059).
     generate: frozenset[str] = frozenset()
     # The area each phase group stands in (si#344): group -> "ci" / "cd". `support` and a product's own
     # groups are absent. Read off the merged tree, so it is the catalogue's statement and not a table.

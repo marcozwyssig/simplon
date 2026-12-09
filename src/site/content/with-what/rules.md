@@ -72,12 +72,26 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 557 | nothing - the declaration had no working meaning |
-| expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **629** | |
+| expression rule | 73 | something it could otherwise have said |
+| **all load-time refusals** | **630** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
 would render a preparation step that fails on every run, with every leaf after it skipped.
+
+si#1059 added one **expression rule** where a task module is generated: `support tasks generate` (and
+`--check`) refuses a group holding commands that `generate:` leaves out, naming the group and each of its
+commands, unless a body in it cannot be rendered yet. The cause is measured: the reachable manifests that
+name `generate:` (netctl and asbundle) assemble their CLI from the generated module alone, so a group
+left out is gone from it, and the drift gate agrees with the list it was rendered from. A kernel bump that
+moved two commands into the new subgroup `support.claude` lost both from netctl with nothing reporting it
+(netctl#2240): naming `support` does not cover a group nested under it. It is an expression rule because a
+product still running the reflective assembly beside the module would have worked. What it costs, measured
+2026-12-09 over the ten reachable manifests: nothing today. Eight name no `generate:`, so the rule returns
+before ruling. netctl names all 12 groups it holds (its list without `support.claude` and `support.github`,
+as it stood before netctl#2240, leaves exactly those two out). asbundle pins simplon 0.3.0 and its manifest
+does not load at this kernel for an older reason (the `groups:` form si#344 replaced); when it migrates, any
+group the catalogue now places that its list does not name is refused by name, one word in `generate:` each.
 
 si#1010 brought the rendering of a workflow into the count. A workflow is rendered from the validated
 manifest, which neither seam hands on, so what the kernel refuses while it writes one was invisible to the
@@ -451,7 +465,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 64 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 65 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

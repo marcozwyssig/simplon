@@ -1261,6 +1261,112 @@ support:
     assert _sub(root, "test") is None
 
 
+# --- si#1059: a group `generate:` leaves out is reported, never dropped -----------------------------------
+
+# The bump netctl#2240 measured: the product listed `support` and `support.git`, then the kernel moved two
+# commands into a NEW subgroup `support.claude`. Naming a parent does not cover a child, so the regenerated
+# module registered neither command, the drift gate agreed with itself, and both vanished from the CLI.
+_BUMPED = """
+tasks:
+  commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
+  md: { impl: "simplon.test_impls:nullary", help: "Write CLAUDE.md." }
+  plugins: { impl: "simplon.test_impls:nullary", help: "Install the plugins." }
+  unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
+
+ci:
+  test:
+    commands:
+      unit: { task: "unit" }
+support:
+  groups:
+    git:
+      commands:
+        commit: { task: "commit" }
+    claude:
+      commands:
+        md: { task: "md" }
+        plugins: { task: "plugins" }
+"""
+_LISTED_BEFORE_THE_BUMP = frozenset({"test", "support", "support.git"})
+
+
+def test_check_refuses_a_group_that_generate_leaves_out_and_names_it(tmp_path):
+    # arrange: the module as it was generated before the bump, so the drift gate has something to agree with
+    m = _load(_BUMPED)
+    target = tmp_path / "_generated_cli.py"
+    target.write_text(taskgen.render(m, source="demo.yaml", product="sample", groups=_LISTED_BEFORE_THE_BUMP))
+
+    # act / assert: loud, naming the group and each command that would have gone, not "agrees with"
+    with pytest.raises(ValueError) as refused:
+        taskgen.check(m, target, source="demo.yaml", product="sample", groups=_LISTED_BEFORE_THE_BUMP)
+    assert "support.claude" in str(refused.value)
+    assert "`support claude md`" in str(refused.value)
+    assert "`support claude plugins`" in str(refused.value)
+
+
+def test_write_refuses_a_group_that_generate_leaves_out_and_writes_nothing(tmp_path):
+    # arrange
+    target = tmp_path / "_generated_cli.py"
+
+    # act / assert: no module without the commands, so nothing can be committed that drops them
+    with pytest.raises(ValueError, match=r"support\.claude"):
+        taskgen.write(_load(_BUMPED), target, source="demo.yaml", product="sample",
+                      groups=_LISTED_BEFORE_THE_BUMP)
+    assert not target.exists()
+
+
+def test_listing_the_left_out_group_is_the_way_out(tmp_path):
+    # arrange
+    m = _load(_BUMPED)
+    groups = _LISTED_BEFORE_THE_BUMP | {"support.claude"}
+    target = tmp_path / "_generated_cli.py"
+
+    # act
+    taskgen.write(m, target, source="demo.yaml", product="sample", groups=groups)
+
+    # assert: written, in agreement, and the commands are registered
+    assert taskgen.check(m, target, source="demo.yaml", product="sample", groups=groups) is None
+    assert '("support.claude", "md")' in target.read_text()
+
+
+def test_a_group_held_back_by_a_body_that_cannot_be_rendered_may_stay_out(tmp_path):
+    # arrange: the hybrid `generate:` was made for (netctl#1444) - a group left to the reflective assembly
+    # because a body in it still carries Typer in its signature, so it COULD not go into the module
+    import typer as _typer
+
+    def legacy(dry_run: bool = _typer.Option(False, "--dry-run")):
+        """A body that still has Typer in it."""
+
+    import simplon.test_impls as impls
+    impls.legacy = legacy
+    try:
+        m = _load(_BUMPED.replace('md: { impl: "simplon.test_impls:nullary"',
+                                  'md: { impl: "simplon.test_impls:legacy"'))
+        target = tmp_path / "_generated_cli.py"
+
+        # act
+        changed = taskgen.write(m, target, source="demo.yaml", product="sample",
+                                groups=_LISTED_BEFORE_THE_BUMP)
+
+        # assert: written, and it is the held-back group that stayed out
+        assert changed is True
+        assert ("support.claude", "md") in taskgen.unrenderable(m)
+        assert "support.claude" not in target.read_text()
+    finally:
+        del impls.legacy
+
+
+def test_without_a_generate_list_nothing_is_left_out(tmp_path):
+    # arrange: a product that assembles reflectively names no group, and `None` renders every group - neither
+    # leaves a group to no mechanism, so neither is refused
+    m = _load(_BUMPED)
+
+    # act / assert
+    assert taskgen.write(m, tmp_path / "none.py", source="demo.yaml", product="sample", groups=None) is True
+    assert taskgen.write(m, tmp_path / "empty.py", source="demo.yaml", product="sample",
+                         groups=frozenset()) is True
+
+
 # --- unrenderable(): which bodies still hold the migration back ---------------------------------------
 
 def test_unrenderable_names_the_commands_whose_bodies_cannot_be_written():

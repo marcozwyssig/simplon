@@ -14,6 +14,7 @@ import textwrap
 import pytest
 
 from simplon.manifest import context
+from simplon.manifest.context import TaskRefused
 from simplon.tasks import taskverbs
 
 # `stamp` rather than any of the catalogue's own git verbs: the catalogue PLACES commit/push/... under
@@ -28,8 +29,10 @@ support:
     git:
       commands:
         stamp: { task: "stamp" }
-generate: [support.git]
+generate: [support.git, support.tasks, support.manifest, support.claude, support.github, support.firn]
 """
+# Every group holding commands is named, the catalogue's own included: a group `generate:` leaves out is
+# refused (si#1059), and the refusal names any group the catalogue comes to place.
 
 
 @pytest.fixture
@@ -103,6 +106,18 @@ def test_check_reports_drift_as_a_failing_exit_code_and_writes_nothing(product):
     # assert
     assert rc == 1
     assert target.read_text(encoding="utf-8") == "# hand-edited\n"
+
+
+def test_a_group_generate_leaves_out_is_refused_by_name_and_nothing_is_written(product):
+    # arrange: the list as a product kept it before a kernel bump placed `support.claude` (si#1059)
+    product.manifest_path.write_text(
+        _MANIFEST.replace(", support.claude", ""), encoding="utf-8")
+
+    # act / assert: both verbs, loud, naming the group; neither leaves a module that drops it
+    for check in (False, True):
+        with pytest.raises(TaskRefused, match=r"leaves out group\(s\) support\.claude, "):
+            taskverbs.generate("pkg/_generated_cli.py", check=check)
+    assert not (product.root / "pkg" / "_generated_cli.py").exists()
 
 
 def test_check_reports_a_module_that_was_never_generated_rather_than_creating_it(product):
