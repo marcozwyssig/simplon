@@ -75,6 +75,7 @@ def test_a_release_with_every_result_about_its_artifact_loads():
 #: si#789: `build image` writes the image's OCI archive beside the image in one bake, and the release pushes the
 #: archive. A test of the image is about the archive its producer wrote with it, when the release takes both.
 ARCHIVED = CHAIN.replace("artifacts:\n", "artifacts:\n  app-oci: { kind: directory, path: build/image }\n", 1) \
+    .replace("  app: { kind: image,", "  app: { kind: image, platforms: [linux/amd64],", 1) \
     .replace("produces: { image: app } }", "produces: { image: app, archive: app-oci } }", 1) \
     .replace("consumes: { image: app, evidence: [app-checked] } }",
              "consumes: { image: app, archive: app-oci, evidence: [app-checked] } }", 1)

@@ -36,9 +36,9 @@ from __future__ import annotations
 import re
 import shlex
 import textwrap
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.manifest import artifactsection, runners, signatures, sources
 from simplon.manifest import load as manifest_load
@@ -47,6 +47,9 @@ from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import CiRelease, EnvValue, ReleaseCommand, TaskCommand
 from simplon.tasks import cipipeline, site, workflowgen
 from simplon.tasks.docs_site import DocsSite
+
+if TYPE_CHECKING:
+    from simplon.tasks import automerge
 
 #: The kernel steps of the release job, in the model as `Step.kernel_step` and written by `to_workflow`.
 PASS_SECRETS_CHECK = "pass-secrets-check"
@@ -72,6 +75,8 @@ DRY_RUN_PARAM = "dry_run"
 DOCS_JOB = "docs"
 PAGES_JOB = "pages"
 PAGES_ENVIRONMENT = "github-pages"
+#: si#995: the workflow `website: pages: push` derives, and the `workflows:` key that would switch it off.
+PAGES_KEY = "pages"
 #: One deploy at a time per repository, never cancelled: Pages has one site, whatever workflow deploys it.
 PAGES_CONCURRENCY = "pages"
 DEPLOYMENT_ID = "deployment"
@@ -86,6 +91,11 @@ WORKFLOW_PARAM = "workflow"
 #: One API call per rollout; a dispatch that hangs is no verdict. The reap step's bound (`workflowgen`), for the
 #: same reason: a short step that must end.
 ROLLOUT_TIMEOUT_MINUTES = 5
+
+#: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
+#: a command, and the step's one parameter, the command words.
+PREPARE = "prepare"
+PREPARE_PARAM = "command"
 
 #: The dry-run tail's one parameter: the path of the notes the release would have published, if a leaf writes any.
 NOTES_PARAM = "notes"
@@ -118,6 +128,10 @@ kernel and its dependencies from PyPI. Here it happens in a step with no token i
 nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
 manifest and prints the command list; a launcher that cannot provision is red here, before the cut."""
 
+#: Said above a job's first preparation step (F5).
+PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so this job runs them, in that order,
+before any command of its own. A failed one fails the job: nothing after it runs."""
+
 PASS_SECRETS_CHECK_NAME = "Check the secrets every `env: pass:` step needs"
 
 #: si#862: the derived jobs' own prose, written above each in release.yml.
@@ -130,6 +144,14 @@ DOCS_AFTER = ("It waits for `release` and for {jobs} (`website: after:`), so the
               "they have not published.")
 DOCS_ALONE = ("It waits for `release` alone (`website: after:` names none), so a job declared beside it that fails "
               "for its own reason does not skip the site.")
+#: si#995: the docs job of pages.yml, which `website: pages: push` derives.
+DOCS_PUSH = ("It runs after a green CI on the default branch and on dispatch (`website: pages: push`, F3: never on "
+             "a raw push, and not after a pull request's CI), with no `paths:` filter and no tag: the site follows "
+             "the repository, not the release.")
+#: si#995: said where `website: include:` hands the command the run's token.
+DOCS_INCLUDE = ("The command fetches each `website: include:` from its registry into the site before the upload, "
+                "with the run's GITHUB_TOKEN and `packages: read`; a failed fetch is red, so no site is deployed "
+                "without it.")
 
 PAGES_NOTE = """The deploy of what `docs` uploaded, in a job of its own (si#851). In one job with the
 upload, `deploy-pages` listed the run's artifacts one second after the upload, found no `github-pages`
@@ -362,7 +384,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     - a leaf whose task `publishes:` is skipped on a dry run (si#490 decision 5);
     - a `token: github` leaf, and only that one, gets the run's GITHUB_TOKEN (decision 4);
     - a leaf whose command declares `env: pass:` gets those names from the secrets of the same names, in its
-      own `env:`, and the job checks first that each is set (si#836, `_passed_secrets`);
+      own `env:`, and the job checks first that each is set (si#836, `cipipeline.passed_secrets`);
     - a leaf taking a passed parameter unpinned gets it as `"$RELEASE_VERSION"`, the CLI's own reading of
       `passes:` (si#433), so `release all --tag v1.4.0` and the workflow hand the same leaves the version;
     - a first leaf that is `release:check` runs BEFORE the cut and the stamp (si#487). Left after them, a
@@ -398,7 +420,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     notes = ""
     # si#916 (Marco, 2026-12-08): a promotion's secrets are checked here, before the cut, so a missing one stops
     # the release before the tag rather than in the promotion job after it.
-    passes_secrets = any(_passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
+    passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
                          for leaf in _promotions(manifest, (words, spec), entry))
     for line, leaf in leaves:
         if leaf.unattended is not True:
@@ -414,7 +436,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
-    steps.insert(0, workflowschema.Step(kernel_step=PROVISION))
+    steps[0:0] = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
     if passes_secrets:
@@ -449,6 +471,14 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                                    permission=_permissions(workflow_scopes))
 
 
+def _prepare(manifest: Manifest) -> list[workflowschema.Step]:
+    """F5 (si#992, Marco, 2026-12-08): the preparation steps of a derived release job that runs a command, one per
+    command `ci: prepare:` names, in that order; none without the key. Kernel steps, not command steps, so nothing
+    that reads a job's commands (its secrets, a promotion's note) takes one for the job's own."""
+    return [workflowschema.Step(kernel_step=PREPARE, params=(
+        workflowschema.StepParam(param_name=PREPARE_PARAM, param_value=words),)) for words in manifest.prepare]
+
+
 def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschema.Job,
                       rollouts: Sequence[str]) -> tuple[workflowschema.Job, ...]:
     """si#786 (Marco, 2026-12-07, option A): the `rollout` job, or none without a rollout.
@@ -470,24 +500,22 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
             for path in rollouts)),)
 
 
-def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
+def _leaf_step(leaf: TaskCommand, line: str, where: str, tag_env: str = workflowgen.RELEASE_ENV) -> workflowschema.Step:
     """One release-workflow leaf as a model step, the same in `release` and `artifacts` (si#789):
     - skipped on a dry run where its task `publishes:` (si#490 decision 5);
     - the run's GITHUB_TOKEN for a `token: github` leaf, and only that one (decision 4);
-    - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `_passed_secrets`);
-    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433).
+    - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `cipipeline.passed_secrets`);
+    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433),
+      or to `tag_env` where the tag comes from elsewhere (si#994: a publish's `$PUBLISH_TAG`).
     No `ci: params:`: those narrow a CI run, and the release builds what it publishes."""
-    env = [workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN))
-           ] if leaf.token == "github" else []
-    passed = _passed_secrets(leaf, line, where)
-    env += [workflowschema.RunnerEnv(env_name=secret, env_value=value) for secret, value in passed.items()]
+    env = cipipeline.leaf_env(leaf, line, where)
     # The takers are read off the body's signature, as `cli.receivers` reads them, so the command line
     # and the workflow hand the same leaves the version (final review of si#490, Important 3).
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
-    params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
+    params = ((workflowschema.StepParam(param_name="tag", param_env=tag_env),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
-                               env=tuple(env), params=params)
+                               env=env, params=params)
 
 
 def _passes_secrets(step: workflowschema.Step) -> bool:
@@ -512,7 +540,7 @@ def _release_steps(manifest: Manifest, data: Mapping[str, object]) -> tuple[work
                                                 for step in job.steps),
              *(workflowgen.Step(command=leaf.words) for leaf in _promotions(manifest, found[0], entry))]
     pages = site.pages(data)
-    if pages is not None:
+    if pages is not None and pages.on == site.PAGES_RELEASE:
         steps.append(workflowgen.Step(command=pages.by))
     return tuple(steps)
 
@@ -557,11 +585,13 @@ def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[Le
     return _on_tag(manifest, data)[1]
 
 
-def _on_tag(manifest: Manifest, data: Mapping[str, object]
-            ) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
-    """`producers_on_tag` and `left_off_the_tag`, from one walk."""
-    pairs = [pair for step in _release_steps(manifest, data)
-             for pair in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}'")]
+def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[workflowgen.Step] | None = None,
+            key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+    """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
+    `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
+    aggregate's."""
+    pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
+             for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
         return (), ()
     candidates: list[cipipeline.Leaf] = []
@@ -653,6 +683,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseComm
     steps = [workflowschema.Step(kernel_step=PROVISION)]
     if spec.ci.emulates:
         steps.append(workflowschema.Step(kernel_step=EMULATION))
+    steps += _prepare(manifest)
     if any(_passes_secrets(step) for step in leaves):
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
@@ -818,7 +849,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         real = _leaf_step(leaf.spec, leaf.words, where)
         _refuse_unbound_on_tag(leaf, real, where)
         takes = {p.name for p in signatures.bindable(task.body_of(leaf.spec, where=f"{where}, '{leaf.words}'"))}
-        steps = [workflowschema.Step(kernel_step=PROVISION),
+        steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
         if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in leaf.spec.with_:
@@ -857,8 +888,10 @@ def _promotion_note(job: workflowschema.Job, release: str) -> str:
 def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
     """si#862: `website: { pages: release }` where no release.yml is derived - no ReleaseCommand, or a
     `handwritten:` release. The switch would deploy nothing. A DIAGNOSIS, as `refuse_ci_where_handwritten` is for
-    the ReleaseCommand's `ci:`; `why` names which of the two."""
-    if site.pages(data) is None:
+    the ReleaseCommand's `ci:`; `why` names which of the two. `pages: push` deploys from pages.yml (si#995), which
+    needs no release."""
+    pages = site.pages(data)
+    if pages is None or pages.on != site.PAGES_RELEASE:
         return
     raise ValueError(
         f"'{site.SECTION}: pages: {site.PAGES_RELEASE}' deploys the site from the derived release.yml, and {why}, "
@@ -881,16 +914,41 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
     Every refusal is a DIAGNOSIS: an `after:` name that is no declared job (GitHub refuses a `needs:` naming no
     job in the file), `by:` naming nothing (`workflowgen.resolve_command`), a leaf of it that would
     stop or be skipped with nobody watching, a plan with no `docs:site` leaf (the upload would publish a directory
-    nothing built), and a declared job named `docs` or `pages` (the derived job's name, as for `release`)."""
+    nothing built), and a declared job named `docs` or `pages` (the derived job's name, as for `release`).
+
+    `pages: push` derives no job here: its two jobs are pages.yml's (`derive_pages`, si#995)."""
     pages = site.pages(data)
-    if pages is None:
+    if pages is None or pages.on != site.PAGES_RELEASE:
         return ()
-    where = f"'{site.SECTION}: by: {pages.by}'"
     for name in (DOCS_JOB, PAGES_JOB):
         if entry is not None and any(job.name == name for job in entry.jobs):
             raise ValueError(
                 f"workflow '{entry.key}': declares a job '{name}', and `{site.SECTION}: pages: {pages.on}` derives "
                 f"a job named '{name}' - rename yours, or take `pages:` out of `{site.SECTION}:` and keep your own")
+    declared = [job.name for job in entry.jobs] if entry is not None else []
+    for after in pages.after:
+        if after not in declared:
+            raise ValueError(
+                f"'{site.SECTION}: after:' names '{after}', which is no job declared beside the release - declared: "
+                f"{', '.join(declared) or '(none)'}; name a job under `{workflowgen.SECTION}: "
+                f"{workflowgen.RELEASE_KEY}: jobs:`, or take it out of `after:`")
+    # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
+    docs = _docs_job(manifest, data, pages, runner=release.runner, timeout_minutes=release.timeout_minutes,
+                     needs=(release,), env=(_VERSION_ENV,),
+                     opening=(workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
+                              workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)))
+    return docs, _pages_job(docs, condition=_NOT_DRY_RUN)
+
+
+def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages, *, runner: workflowschema.Runner,
+              timeout_minutes: int | None, needs: tuple[workflowschema.Job, ...],
+              env: tuple[workflowschema.RunnerEnv, ...], opening: tuple[workflowschema.Step, ...]
+              ) -> workflowschema.Job:
+    """The `docs` job of release.yml (si#862) and of pages.yml (si#995): `opening`, the `website: by:` command, and
+    the upload of the declared output LAST (si#851). With `website: include:` (si#995) the command step gets the
+    run's GITHUB_TOKEN and the job `packages: read`, which `docs:site` fetches the included artifacts with; without
+    one, neither. The refusals are `_website`'s, which it documents."""
+    where = f"'{site.SECTION}: by: {pages.by}'"
     group, name = workflowgen.resolve_command(manifest, pages.by, where=where)
     leaves = workflowgen._leaves(manifest, workflowgen.Step(command=pages.by), where)
     for line, leaf in leaves:
@@ -906,24 +964,23 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
             f"directory nothing built - name the command that builds the site (a `{DocsSite.KEY}` leaf, "
             f"or an aggregate that plans one)")
     output = site.declared(data).output
-    declared = [job.name for job in entry.jobs] if entry is not None else []
-    for after in pages.after:
-        if after not in declared:
-            raise ValueError(
-                f"'{site.SECTION}: after:' names '{after}', which is no job declared beside the release - declared: "
-                f"{', '.join(declared) or '(none)'}; name a job under `{workflowgen.SECTION}: "
-                f"{workflowgen.RELEASE_KEY}: jobs:`, or take it out of `after:`")
-    docs = workflowschema.Job(
-        key=DOCS_JOB, runner=release.runner, needs=(release,), needs_declared=pages.after,
-        # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
-        timeout_minutes=release.timeout_minutes,
-        permission=_permissions({"contents": "read"}), env=(_VERSION_ENV,),
-        step=(workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
-              workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
-              workflowschema.Step(command=manifest.commands[group][name], command_words=pages.by),
+    fetching = bool(site.includes(data))
+    token = (workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
+    return workflowschema.Job(
+        key=DOCS_JOB, runner=runner, needs=needs, needs_declared=pages.after, timeout_minutes=timeout_minutes,
+        permission=_permissions({"contents": "read", **({"packages": "read"} if fetching else {})}), env=env,
+        # si#718: the launcher's first run, its pip install, in a step of its own before the token is handed over.
+        step=(*_prepare(manifest), *opening, *((workflowschema.Step(kernel_step=PROVISION),) if fetching else ()),
+              workflowschema.Step(command=manifest.commands[group][name], command_words=pages.by,
+                                  env=token if fetching else ()),
               workflowschema.Step(kernel_step=PAGES_UPLOAD,
                                   params=(workflowschema.StepParam(param_name=PATH_PARAM, param_value=output),))))
-    deploy = workflowschema.Job(
+
+
+def _pages_job(docs: workflowschema.Job, *, condition: str = "") -> workflowschema.Job:
+    """The `pages` job after `docs` (si#851): on GitHub-hosted Ubuntu, no checkout, no container; the deploy under
+    `condition` (release.yml's skips it on a rehearsal; pages.yml has none)."""
+    return workflowschema.Job(
         key=PAGES_JOB, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS["github-ubuntu"],
                                                     labels=tuple(runners.TABLE["github-ubuntu"].labels)),
         needs=(docs,), no_checkout=True, starts_no_container=True, concurrency=PAGES_CONCURRENCY,
@@ -931,8 +988,72 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
         environment=workflowschema.DeployEnvironment(environment_name=PAGES_ENVIRONMENT,
                                                      url=f"${{{{ steps.{DEPLOYMENT_ID}.outputs.page_url }}}}"),
         step=(workflowschema.Step(kernel_step=PAGES_CONFIGURE),
-              workflowschema.Step(kernel_step=PAGES_DEPLOY, step_id=DEPLOYMENT_ID, condition=_NOT_DRY_RUN)))
-    return docs, deploy
+              workflowschema.Step(kernel_step=PAGES_DEPLOY, step_id=DEPLOYMENT_ID, condition=condition)))
+
+
+#: si#995, F3 (Marco, 2026-12-08): `push` means after a green CI on the default branch, never a raw push. The docs
+#: job runs on a dispatch, or on a CI run that succeeded and was no pull request's (`workflow_run.branches` filters
+#: on the head branch, which a fork's pull request from its own `main` would also match).
+AFTER_GREEN_CI = ("github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' "
+                  "&& github.event.workflow_run.event != 'pull_request')")
+
+
+def derive_pages(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workflow | None,
+                 read: "automerge.Reader | None" = None
+                 ) -> workflowschema.Workflow | None:
+    """si#995 (Marco, 2026-12-08, option A, F3): pages.yml, the workflow `website: pages: push` derives, or None for
+    any other `pages:`. On `workflow_run` of the CI workflow `ci` (derived or declared; a hand-written one's `name:`
+    is read by `read`, as auto-merge reads it), completed on the default branch, and on dispatch, with no `paths:`
+    filter: the site follows the repository after a green CI, and a dispatch is how a publish of an included
+    artifact brings it up to date. A `docs` job on the product runner under `AFTER_GREEN_CI`, bounded as
+    release.yml's is by default, then `pages` as `_website` builds them; no tag is cut or required, because no
+    version is documented. The refusals are `_website`'s (`_docs_job`), and a DIAGNOSIS where there is no CI
+    workflow to follow."""
+    from simplon.tasks import automerge  # it builds on cipipeline, which imports this module lazily
+    pages = site.pages(data)
+    if pages is None or pages.on != site.PAGES_PUSH:
+        return None
+    if ci is None:
+        raise ValueError(
+            f"'{site.SECTION}: pages: {site.PAGES_PUSH}' deploys the site after a green CI on the default branch, "
+            f"and the product has no CI workflow - none is derived and none is declared under "
+            f"`{workflowgen.SECTION}: {cipipeline.KEY}:` - so nothing would start pages.yml but a dispatch. Place a "
+            f"push leaf, declare your CI workflow, or deploy with `pages: {site.PAGES_RELEASE}`")
+    name = automerge._trigger(ci, "the CI workflow pages.yml follows", read).name
+    kind, labels = cipipeline.runner_of(data)
+    runner = workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[kind.kind], labels=labels,
+                                   python=cipipeline.python_of(data))
+    docs = replace(_docs_job(manifest, data, pages, runner=runner,
+                             timeout_minutes=workflowgen.RELEASE_TIMEOUT_MINUTES, needs=(), env=(), opening=()),
+                   condition=AFTER_GREEN_CI)
+    return workflowschema.Workflow(
+        path=f"{workflowgen.DIRECTORY}/{PAGES_KEY}.yml", title=PAGES_KEY,
+        trigger=(workflowschema.Trigger(event="workflow_run_main", workflows=(name,), types=("completed",)),
+                 workflowschema.Trigger(event="dispatch")),
+        job=(docs, _pages_job(docs)), permission=_permissions({"contents": "read"}))
+
+
+def pages_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mapping[str, object], *,
+                   product: str) -> workflowgen.Workflow:
+    """si#995: the model `derive_pages` built, as the `workflowgen.Workflow` the renderer writes."""
+    return workflowgen.Workflow(
+        key=PAGES_KEY, path=model.path, name=model.title, on=cipipeline._on(model.trigger),
+        extras={"permissions": {p.scope: p.access for p in model.permission}},
+        jobs=tuple(_to_job(job, manifest, data, None, product=product) for job in model.job), derived=True)
+
+
+def refuse_pages_where_declared(data: Mapping[str, object], own: Set[str]) -> None:
+    """si#995: `website: pages: push` beside a `workflows: pages:` entry. The entry switches the derived pages.yml
+    off (si#860's one switch rule), so `pages: push` would deploy nothing. A DIAGNOSIS, as
+    `refuse_pages_nobody_derives` is for `pages: release`."""
+    pages = site.pages(data)
+    if pages is None or pages.on != site.PAGES_PUSH or PAGES_KEY not in own:
+        return
+    raise ValueError(
+        f"'{site.SECTION}: pages: {site.PAGES_PUSH}' derives {workflowgen.DIRECTORY}/{PAGES_KEY}.yml, and "
+        f"`{workflowgen.SECTION}: {PAGES_KEY}:` declares that workflow, which switches the derived one off - so "
+        f"nothing would deploy the site. Take `pages:` and `by:` out of `{site.SECTION}:` and keep your own, or "
+        f"take `{workflowgen.SECTION}: {PAGES_KEY}:` out")
 
 
 def _raised(base: Mapping[str, str], *needs: Mapping[str, str]) -> dict[str, str]:
@@ -949,29 +1070,6 @@ def _raised(base: Mapping[str, str], *needs: Mapping[str, str]) -> dict[str, str
 
 def _permissions(scopes: Mapping[str, str]) -> tuple[workflowschema.Permission, ...]:
     return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
-
-
-def _passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
-    """si#836: the `env:` a release leaf's `env: pass:` names get - each from the secret of the same name.
-
-    A name the kernel already fills for this leaf keeps that mechanism and is left out here: GITHUB_TOKEN
-    for a `token: github` leaf (the run's own token, si#490 decision 4) and GH_APP_TOKEN for a `token: app`
-    leaf (the token the derived step mints, si#534). Any other `GITHUB_*` name is refused, a DIAGNOSIS: GitHub
-    refuses a secret by that name, so the check would be red on every run with nothing that could be set, and
-    GITHUB_TOKEN itself reaches only a leaf that declares `token: github`."""
-    filled = {"github": {_GITHUB_TOKEN}, "app": {workflowgen.APP_TOKEN_ENV}}.get(str(leaf.token), set())
-    out: dict[str, str] = {}
-    for name in leaf.env_pass:
-        if name in filled:
-            continue
-        if name.upper().startswith("GITHUB_"):
-            raise ValueError(
-                f"{where}: '{words}' passes {name} in `env: pass:`, and the release workflow fills such a name "
-                f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
-                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
-                f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")
-        out[name] = _SECRET.format(name=name)
-    return out
 
 
 def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mapping[str, object],
@@ -1017,7 +1115,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
                    derived=True)
 
 
-def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand, *,
+def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand | None, *,
             product: str, checked: Sequence[workflowschema.Job] = (), promotion: bool = False) -> workflowgen.Job:
     """One model job as the renderer's job. The kernel steps are written here, and the command steps carry the
     model's `if:`, `env:` and `id:` in the order GitHub's own documentation writes them. The machine is the
@@ -1036,18 +1134,20 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 if env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name):
                     needed.setdefault(env.env_name, []).append(step.command_words)
     steps: list[workflowgen.Step] = []
-    for step in job.step:
+    for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
                 step.command_words for other in checked for step in other.step if step.command is not None)))
         elif step.kernel_step == EMULATION:
-            steps.append(workflowgen.emulation_step(spec.ci.emulates)._replace(note=(
+            steps.append(workflowgen.emulation_step(spec.ci.emulates if spec is not None else ())._replace(note=(
                 f"si#570: the release aggregate's `ci: {workflowgen.EMULATES_KEY}:`, registered before anything in "
                 f"the job runs.")))
         elif step.kernel_step == PROVISION:
             steps.append(workflowgen.Step(verbatim={"name": "Provision the launcher before any step holds a token",
                                                     "run": f"{workflowgen.launcher(product)} help"},
-                                          note=PROVISION_NOTE))
+                                          # pages.yml (si#995, no release aggregate) cuts no tag
+                                          note=PROVISION_NOTE if spec is not None
+                                          else PROVISION_NOTE.replace("before the cut", "before the build")))
         elif step.kernel_step == RELEASE_CUT:
             # The release job cuts on every run; the docs job only on a rehearsal (si#862), with the note.
             cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB
@@ -1070,7 +1170,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "with": {"enablement": True}}))
         elif step.kernel_step == PAGES_DEPLOY:
             steps.append(workflowgen.Step(verbatim={"id": step.step_id, "uses": workflowgen.DEPLOY_PAGES_ACTION,
-                                                    "if": step.condition}))
+                                                    **({"if": step.condition} if step.condition else {})}))
         elif step.kernel_step == RELEASE_STAMP:
             steps.append(workflowgen.Step(verbatim={"name": "The build will be stamped with the version",
                                                     "run": workflowgen.RELEASE_STAMP}))
@@ -1083,6 +1183,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "run": tail}))
         elif step.kernel_step == REPORT:
             steps.extend(archive)
+        elif step.kernel_step == PREPARE:
+            first = not any(other.kernel_step == PREPARE for other in job.step[:at])
+            steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
+                                                       if p.param_name == PREPARE_PARAM),
+                                          note=PREPARE_NOTE if first else ""))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         else:
@@ -1116,8 +1221,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     job_env = {**{env.env_name: env.env_value for env in job.env}, **runner.env}
     if job_env:
         extras["env"] = job_env
-    note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, DOCS_JOB: _docs_note(job),
-            PAGES_JOB: PAGES_NOTE, ROLLOUT_JOB: ROLLOUT_NOTE}
+    note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE,
+            DOCS_JOB: _docs_note(job) if job.key == DOCS_JOB else "",
+            PAGES_JOB: PAGES_NOTE if spec is not None else PAGES_NOTE.replace("the release's machine",
+                                                                              "the docs job's machine"),
+            ROLLOUT_JOB: ROLLOUT_NOTE}
     # si#997: the product runner's interpreter, for a job that checks out the launcher it builds the venv for.
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
                            python="" if job.no_checkout else job.runner.python,
@@ -1142,10 +1250,13 @@ def _dispatch_step(workflow: str) -> workflowgen.Step:
 
 def _docs_note(job: workflowschema.Job) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
-    by = next((step.command_words for step in job.step if step.command is not None), "")
+    command = next(step for step in job.step if step.command is not None)
     jobs = ", ".join(f"`{name}`" for name in job.needs_declared)
-    waits = DOCS_AFTER.format(jobs=jobs) if jobs else DOCS_ALONE
-    return "\n".join(textwrap.wrap(DOCS_NOTE.format(by=by, waits=waits).replace("\n", " "), 104,
+    # si#995: pages.yml's docs job needs nothing; release.yml's needs `release` at least.
+    waits = DOCS_PUSH if not job.needs else DOCS_AFTER.format(jobs=jobs) if jobs else DOCS_ALONE
+    if command.env:
+        waits += " " + DOCS_INCLUDE
+    return "\n".join(textwrap.wrap(DOCS_NOTE.format(by=command.command_words, waits=waits).replace("\n", " "), 104,
                                    break_on_hyphens=False))
 
 

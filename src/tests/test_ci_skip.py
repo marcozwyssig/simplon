@@ -152,6 +152,8 @@ def test_the_manifest_chapter_s_variant_example_loads_and_names_every_platform_c
         "lab": CiVariant(timeout_minutes=95),
         "foreign": CiVariant(emulates=("linux/arm64",)),
         "system": CiVariant(params={"name": "system"}),
+        "routed": CiVariant(routes=("venv", "container")),
+        "slow": CiVariant(env={"COCKPIT_TESTLAB_READY_MINUTES": "35"}),
     }
 
 

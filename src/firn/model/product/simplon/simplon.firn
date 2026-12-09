@@ -214,6 +214,10 @@ simplon typeOf simplon.manifest.Product {
       key = "ci-docker-preflight"
       task = simplon.catalogue.support_ci_docker_preflight
     }
+    command workflows_census typeOf simplon.pipeline.TaskCommand {
+      key = "workflows-census"
+      task = simplon.catalogue.docs_workflows_census
+    }
     group claude typeOf simplon.pipeline.Group {
       key = "claude"
       area = simplon.pipeline.Area.support

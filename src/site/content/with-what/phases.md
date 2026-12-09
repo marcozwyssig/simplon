@@ -147,15 +147,15 @@ the number that says whether a rib is filled:
 | `build` | phase, agnostic | 16 |
 | `test` | phase, agnostic | 18 |
 | `release` | phase, agnostic | 15 |
-| `deploy` | phase, env-first | 4 |
+| `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 21 |
+| `support` | not a phase | 22 |
 | `vcs` | family | 6 |
-| `docs` | family | 4 |
+| `docs` | family | 5 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-seven coordinates: seventy-four carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Ninety-four coordinates: eighty carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -438,12 +438,17 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 *Put them into an environment.* Env-first: the environment is the outer token, before the group.
 
-**In the catalogue today: 4 tasks.**
+**In the catalogue today: 9 tasks.**
 
 - `deploy:carrier`
+- `deploy:compose`
 - `deploy:dev-servers`
 - `deploy:down`
+- `deploy:run`
+- `deploy:start`
+- `deploy:stop`
 - `deploy:up`
+- `deploy:version`
 
 **And one of them makes the thing `up` and `down` deploy onto** (si#5). `deploy:carrier` reads the
 `carriers:` section an environment points at and builds what it names: the machine on Proxmox, then the
@@ -516,6 +521,71 @@ deploy:
   Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, so closing the terminal ends the servers too. The last line
   names who ended the run and how.
 
+**`deploy:compose` brings a stack a suite runs against up and down** (si#1019). One task, two actions bound
+with `with:`, so a system suite that needs a compose stack (agile-cockpit's GitLab test lab) needs no product
+code and no hand-written workflow. Both ends are members of a gate aggregate (`ci: gate:`, with `cadence:`
+beside it for a nightly):
+
+```yaml
+cd:
+  deploy:
+    commands:
+      testlab-up:   { task: deploy:compose, with: { action: up, file: deploy/testlab/compose.yaml } }
+      testlab-down: { task: deploy:compose, with: { action: down, file: deploy/testlab/compose.yaml }, after_all: true }
+ci:
+  test:
+    commands:
+      nightly:
+        depends_on: [testlab-up, system, report, testlab-down]
+        ci: { gate: { label: systemtests }, cadence: nightly, timeout_minutes: 75 }
+```
+
+- **`up`** is `docker compose -f <file> up -d --wait --wait-timeout <timeout>` (default 900 s). In the gated
+  job it runs like a preparation step: every later member waits for its success, so a stack that did not
+  come up skips the suite instead of failing it a second time.
+- **`down`** carries `after_all: true` on its command, so it runs last and `if: always()`, after a red suite
+  too. It names every container of the stack with its state, prints the last lines of the log of each one
+  not running as it should (OOMKilled, exited non-zero, unhealthy, restarting, restarted), and then runs
+  `down -v --remove-orphans`. The diagnosis comes before the removal because nothing is left to ask after
+  it, and `down` prints it whatever the suite said: it is handed no verdict, and "every container was
+  running" is an answer too. A failed `up` prints the same diagnosis.
+- **Probed, not assumed:** `docker compose version` must answer first. The kernel image carries the docker
+  CLI and no compose plugin, so on the container route the refusal says so and names the venv route.
+- **A stack that is not up** is said as such by `down`, and is green: the goal state.
+
+**Four of them operate a stack Portainer already holds** (si#922), and each refuses an environment whose
+backend is not `portainer`. `deploy:stop` and `deploy:start` stop and start it without removing it - where
+`deploy:down` removes it. Measured against portainer-ce 2.45.0: Portainer's stop removes the stack's
+containers and network (compose `down`) and keeps its definition, its values and its volumes; stopping a
+stopped stack and starting a running one are said as "nothing was changed", not as failures.
+`deploy:version` prints the version the stack runs, read from the `SIMPLON_VERSION` every `deploy:up` sends,
+and refuses a stack that is still deploying, whose last deployment failed, or that carries none.
+`deploy:run` is `docker compose run --rm --no-deps`: a one-off command in a new container of one service,
+built from the document Portainer deployed and the values Portainer holds - so the image is the running
+version's and the environment and mounts are the service's - and removed afterwards. Its `stopped:` names
+services that must not be running; while one is, the run is refused with the command that stops it.
+biz-cockpit's backup and restore are two bindings:
+
+```yaml
+deploy:
+  commands:
+    backup:
+      task: deploy:run
+      with: { service: backend, argv: [python, -m, app.backup, create] }
+    restore:          # ./biz-cockpit.sh prod deploy restore <snapshot>
+      task: deploy:run
+      with: { service: backend, argv: [python, -m, app.backup, restore], cwd: /backups, stopped: [backend] }
+    stop:  { task: deploy:stop }
+    start: { task: deploy:start }
+```
+
+The one-off reproduces what lives in the document: `image`, `environment`, `volumes` (a bind with an
+absolute source, a named volume as `<stack>_<name>` or its declared `name:`, a tmpfs), `user`, `working_dir`
+and `entrypoint`. It refuses what lives beside it - `env_file:`, `secrets:`, `configs:`, a relative bind
+source - and a named volume the carrier does not have, which Docker would otherwise create empty. It joins no
+network. Its output is written when it has ended, and a run past `timeout:` (900 s by default) is killed,
+removed and red.
+
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the
 half no product had: *which* version is going out, whether it exists, and - for a server - handing it to
@@ -539,7 +609,7 @@ environment.
 
 *Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 21 tasks.**
+**In the catalogue today: 22 tasks.**
 
 - `support:install`
 - `support:nexus`
@@ -562,6 +632,7 @@ environment.
 - `support:docker-preflight`
 - `support:toolchain`
 - `support:sources`
+- `support:default-branch`
 
 **What a product brings itself.** Nothing, for the tasks here the catalogue **places**: `support:install`,
 `support:sources`, `support:toolchain`, `support:completion`, `support:launchers`, `support:claude-plugins`, `support:claude-md`,
@@ -693,12 +764,13 @@ The catalogue places all six under `support git`.
 
 ### `docs`
 
-**In the catalogue today: 4 tasks.**
+**In the catalogue today: 5 tasks.**
 
 - `docs:render`
 - `docs:site`
 - `docs:reference`
 - `docs:acceptance`
+- `docs:workflows-census`
 
 This family is the standing example of why placement is the product's call: simplon files three of
 them - `docs:reference`, `docs:acceptance` and `docs:site` - under `build`, and a product that publishes

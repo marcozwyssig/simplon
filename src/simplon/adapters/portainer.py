@@ -43,6 +43,7 @@ import ssl
 import tarfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, replace
 from typing import IO, TYPE_CHECKING, Callable, Mapping
@@ -240,10 +241,15 @@ def find_stack(target: PortainerTarget) -> dict | None:
 
     Name AND endpoint: the same name can exist on two endpoints, and overwriting a foreign one would be
     the worst conceivable outcome.
+
+    AN ANSWER THAT IS NOT A LIST IS NOT "NO STACK": read as None it made `describe` say "not deployed" and
+    `deploy` create a stack beside one that may well be there. It raises, as `has_registry` does (si#785).
     """
     stacks = _request(target, "GET", "/stacks")
     if not isinstance(stacks, list):
-        return None
+        raise PortainerError(
+            f"Portainer at {target.url} answered GET /stacks with {type(stacks).__name__} rather than a "
+            f"list, so this run cannot tell whether stack {target.stack_name} is there")
     for stack in stacks:
         if stack.get("Name") == target.stack_name and stack.get("EndpointId") == target.endpoint_id:
             return stack
@@ -701,6 +707,394 @@ def describe(target: PortainerTarget) -> str:
     origin = existing.get("GitConfig") or {}
     where = f" from {origin.get('URL')} ({origin.get('ReferenceName')})" if origin else ""
     return f"{target.stack_name}: stack {existing.get('Id')} on endpoint {target.endpoint_id}{where}"
+
+
+# --- operating a deployed stack: stop, start, its version, a one-off command (si#922) ----------------
+#
+# MEASURED 2026-12-08 against portainer-ce 2.45.0 (by digest) on Docker 29.1, with a string-route stack of
+# two services, a bind mount and a named volume - before a line of this was written:
+#
+#   - `POST /stacks/{id}/stop` answers 200 and the stack's `Status` becomes 2. ITS CONTAINERS ARE REMOVED
+#     (compose `down`, not compose `stop`): `docker ps -a` lists none of them, and the project's network
+#     is gone. The stack's definition, its stored `Env` and its named volumes stay.
+#   - a second stop answers 400 "Stack is already inactive"; `POST /stacks/{id}/start` answers 200 with
+#     `Status` 1 and the containers already up; a second start answers 409 "Stack is already active".
+#   - `GET /stacks/{id}/file` answers `StackFileContent`, the document Portainer deployed.
+#   - the compose PROJECT is the stack's name even when the document says `name:` - the containers carry
+#     `com.docker.compose.project=<stack>` and a named volume `cache` is `<stack>_cache`.
+#
+# The first finding is why a one-off cannot copy a container of the service: on a stopped stack - exactly
+# when a restore runs - there is none. It is built from the document Portainer holds, resolved against the
+# values Portainer holds, which is what `docker compose run --no-deps` does with the same two inputs.
+
+#: `Status` of a stack Portainer stopped (see the measurement above).
+STATUS_INACTIVE = 2
+
+#: The labels compose writes on a service's containers; how "is service X running" is asked.
+_PROJECT_LABEL = "com.docker.compose.project"
+_SERVICE_LABEL = "com.docker.compose.service"
+_ONEOFF_LABEL = "com.docker.compose.oneoff"
+#: The label a one-off this module starts carries, so a container left by a killed run can be found.
+ONEOFF_LABEL = "simplon.oneoff"
+
+#: Service keys whose effect a one-off cannot reproduce from the document alone: their content lives in
+#: files beside the document in Portainer's checkout, which the API does not hand out.
+_UNREPRODUCIBLE = ("env_file", "secrets", "configs")
+
+#: How long a one-off may run by default, in seconds; a run past it is killed, removed and red.
+RUN_TIMEOUT_S = 900.0
+
+
+def _existing(target: PortainerTarget) -> dict:
+    """The stack, or the refusal `remove` gives: an absent stack is not "nothing to do"."""
+    stack = find_stack(target)
+    if stack is None:
+        raise PortainerError(
+            f"there is no stack named '{target.stack_name}' on endpoint {target.endpoint_id}. This Portainer "
+            f"carries: {_names(target) or '(no stacks)'}")
+    return stack
+
+
+def stop(target: PortainerTarget) -> str:
+    """Stop the stack without removing it. Portainer removes its containers and keeps the rest.
+
+    "Was already stopped" is its own outcome and says so; it is not "stopped", and it is not a failure.
+    """
+    stack = _existing(target)
+    if stack.get("Status") == STATUS_INACTIVE:
+        return f"stack {target.stack_name} was already stopped; nothing was changed"
+    _request(target, "POST", f"/stacks/{stack['Id']}/stop?endpointId={target.endpoint_id}")
+    after = find_stack(target)
+    if after is None or after.get("Status") != STATUS_INACTIVE:
+        raise PortainerError(
+            f"Portainer accepted the stop of stack {target.stack_name}, and it reports status "
+            f"{(after or {}).get('Status')!r} rather than stopped ({STATUS_INACTIVE})")
+    return (f"stack {target.stack_name} stopped: its containers are removed, its definition, values and "
+            f"volumes are kept")
+
+
+def start(target: PortainerTarget) -> str:
+    """Start a stopped stack again, and wait until Portainer says whether it came up."""
+    stack = _existing(target)
+    if stack.get("Status") == STATUS_UP:
+        return f"stack {target.stack_name} was already running; nothing was changed"
+    _request(target, "POST", f"/stacks/{stack['Id']}/start?endpointId={target.endpoint_id}")
+    _settled(target, find_stack(target), "started")
+    return f"stack {target.stack_name} started"
+
+
+def stack_env(stack: dict) -> dict[str, str]:
+    """The values Portainer holds for the stack: what every deployment sent it."""
+    pairs = stack.get("Env") or []
+    return {str(pair["name"]): str(pair.get("value") or "") for pair in pairs
+            if isinstance(pair, dict) and pair.get("name")} if isinstance(pairs, list) else {}
+
+
+def running_version(stack: dict, stack_name: str) -> str:
+    """The version the stack carries in `VERSION_VAR`, or a refusal that says why there is none.
+
+    NO FALLBACK. A stack that is still deploying or whose last deployment failed names a version that is not
+    the one its containers run, and a stack deployed without the variable names none: each is said, never
+    replaced with a guess - a one-off started from a guessed image could migrate a database to a schema the
+    service does not know.
+    """
+    _refuse_unsettled(stack, stack_name)
+    version = stack_env(stack).get(VERSION_VAR, "").strip()
+    if not version:
+        raise PortainerError(
+            f"stack {stack_name} carries no {VERSION_VAR}, so Portainer cannot say which version it runs. "
+            f"It was not deployed by the kernel's `deploy:up`; deploy a version once and it can")
+    return version
+
+
+def _refuse_unsettled(stack: dict, stack_name: str) -> None:
+    """Refuse a stack whose stored document and values are not what its containers run: one still
+    deploying, or one whose last deployment failed."""
+    status = stack.get("Status")
+    if status == STATUS_DEPLOYING:
+        raise PortainerError(
+            f"stack {stack_name} is being deployed right now; which version it runs afterwards is not "
+            f"settled yet. Wait until Portainer is done, then ask again")
+    if status == STATUS_FAILED:
+        raise PortainerError(
+            f"the last deployment of stack {stack_name} failed, so the version it names is not the one "
+            f"that runs: {_message(stack) or 'Portainer reports no reason'}")
+
+
+def _docker_json(target: PortainerTarget, method: str, path: str, body: "dict | None" = None) -> object:
+    """One Docker API call through Portainer's proxy, its JSON answer, and a sentence when it fails."""
+    try:
+        with _docker(target, method, path, None if body is None else json.dumps(body).encode()) as answer:
+            payload = answer.read()
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(f"Docker on endpoint {target.endpoint_id} answered {method} {path.split('?')[0]}: "
+                             f"{_said(error)}") from error
+    return json.loads(payload) if payload else None
+
+
+def running_services(target: PortainerTarget) -> set[str]:
+    """The services of the stack that have a running container now (one-offs of `compose run` excluded).
+
+    An answer that could not be had RAISES: "could not tell" read as "nothing runs" would let a restore
+    replace a database under a running service.
+    """
+    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"], "status": ["running"]})
+    listed = _docker_json(target, "GET", "/containers/json?filters=" + urllib.parse.quote(filters))
+    if not isinstance(listed, list):
+        raise PortainerError(f"Docker on endpoint {target.endpoint_id} did not list the containers of "
+                             f"stack {target.stack_name}, so whether a service runs cannot be told")
+    return {str(labels[_SERVICE_LABEL]) for labels in (c.get("Labels") or {} for c in listed)
+            if labels.get(_SERVICE_LABEL) and labels.get(_ONEOFF_LABEL, "False") != "True"}
+
+
+def stack_services(content: object) -> "set[str]":
+    """The service names of the deployed document `GET /stacks/{id}/file` answered with."""
+    document = content.get("StackFileContent") if isinstance(content, dict) else None
+    if not isinstance(document, str):
+        raise PortainerError("Portainer did not hand out the stack's document")
+    parsed = yaml.safe_load(document) or {}
+    services = parsed.get("services") if isinstance(parsed, dict) else None
+    return {str(name) for name in services} if isinstance(services, dict) else set()
+
+
+def _interpolated(text: str, values: "Mapping[str, str]", where: str) -> str:
+    """`text` with compose's variables replaced from `values`, the way compose replaces them.
+
+    `${X:?msg}`/`${X?msg}` with no value refuse, as compose does; an unset `${X}` is empty, as compose
+    makes it. A form this does not read (`${X:+alt}`) is refused rather than half-read.
+    """
+    def one(match: "re.Match[str]") -> str:
+        if match.group("dollar"):
+            return "$"
+        name = match.group("braced") or match.group("bare")
+        op, default = match.group("op") or "", match.group("default") or ""
+        present, value = name in values, values.get(name, "")
+        if not op and default:
+            raise PortainerError(f"{where}: `{match.group(0)}` is a compose interpolation this run does not "
+                                 f"read")
+        if op == ":-":
+            return value if value else _interpolated(default, values, where)
+        if op == "-":
+            return value if present else _interpolated(default, values, where)
+        if (op == ":?" and not value) or (op == "?" and not present):
+            raise PortainerError(f"{where}: the stack carries no value for {name}: {default}")
+        return value
+    return _VARIABLE.sub(one, text)
+
+
+def _resolved_tree(node: object, values: "Mapping[str, str]", where: str) -> object:
+    if isinstance(node, str):
+        return _interpolated(node, values, where)
+    if isinstance(node, list):
+        return [_resolved_tree(item, values, where) for item in node]
+    if isinstance(node, dict):
+        return {key: _resolved_tree(item, values, where) for key, item in node.items()}
+    return node
+
+
+def _volume_name(name: str, declared: "Mapping[str, object]", project: str) -> str:
+    """The Docker volume a service's `name:/path` means: the declared `name:`, an external one as written,
+    else `<project>_<name>` (measured: the project is the stack's name)."""
+    entry = declared.get(name)
+    entry = entry if isinstance(entry, dict) else {}
+    if entry.get("name"):
+        return str(entry["name"])
+    return name if entry.get("external") else f"{project}_{name}"
+
+
+def _mount(volume: object, declared: "Mapping[str, object]", project: str, where: str) -> "dict | None":
+    """One `volumes:` entry of the service as a Docker `Mounts` entry, or None for an anonymous volume."""
+    if isinstance(volume, str):
+        parts = volume.split(":")
+        if len(parts) == 1:
+            return None
+        source, target, mode = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
+        kind = "bind" if source.startswith(("/", ".", "~")) else "volume"
+        read_only = "ro" in mode.split(",")
+    elif isinstance(volume, dict):
+        kind, source, target = str(volume.get("type", "volume")), str(volume.get("source") or ""), \
+            str(volume.get("target") or "")
+        read_only = bool(volume.get("read_only"))
+        if kind == "tmpfs":
+            return {"Type": "tmpfs", "Target": target}
+        if kind == "volume" and not source:
+            return None
+    else:
+        raise PortainerError(f"{where}: a `volumes:` entry reads as {volume!r}")
+    if kind not in ("bind", "volume"):
+        raise PortainerError(f"{where}: a `{kind}` mount is not one this run reproduces")
+    if kind == "bind" and not source.startswith("/"):
+        raise PortainerError(
+            f"{where}: `{source}` is relative to Portainer's own checkout of the document, which the "
+            f"one-off cannot reach; write the source as an absolute path on the carrier")
+    if kind == "volume":
+        source = _volume_name(source, declared, project)
+    return {"Type": kind, "Source": source, "Target": target, "ReadOnly": read_only}
+
+
+def one_off_container(document: str, values: "Mapping[str, str]", service: str, project: str) -> dict:
+    """The Docker `containers/create` body of a one-off in `service`: its image, environment, mounts, user,
+    working directory and entrypoint, resolved from the deployed `document` against the stack's `values`.
+
+    THE SHAPE OF `docker compose run --rm --no-deps <service>`, and only the part of it a one-off needs: no
+    ports, no networks, no restart policy, no dependency started. A key whose effect lives in a file beside
+    the document (`env_file:`, `secrets:`, `configs:`) is refused by name, because a run without it would
+    run with less than the service has and could not say so.
+    """
+    where = f"service '{service}' of stack {project}"
+    parsed = yaml.safe_load(document) or {}
+    services = parsed.get("services") if isinstance(parsed, dict) else None
+    services = services if isinstance(services, dict) else {}
+    if service not in services or not isinstance(services[service], dict):
+        raise PortainerError(f"stack {project} has no service '{service}'; its document declares: "
+                             f"{', '.join(sorted(map(str, services))) or '(none)'}")
+    spec = _resolved_tree(services[service], values, where)
+    assert isinstance(spec, dict)
+    declared = _resolved_tree(parsed.get("volumes") or {}, values, where)
+    declared = declared if isinstance(declared, dict) else {}
+    unreproducible = [key for key in _UNREPRODUCIBLE if key in spec]
+    if unreproducible:
+        raise PortainerError(
+            f"{where} declares {', '.join(f'`{key}:`' for key in unreproducible)}, whose content lives beside "
+            f"the document in Portainer's checkout; a one-off would run without it")
+    image = spec.get("image")
+    if not isinstance(image, str) or not image:
+        raise PortainerError(f"{where} names no `image:`, so there is nothing deployed to run")
+    environment = spec.get("environment") or {}
+    if isinstance(environment, dict):
+        pairs = [f"{key}={'' if value is None else value}" for key, value in environment.items()
+                 if value is not None]
+    else:
+        pairs = [str(item) for item in environment if "=" in str(item)]
+    mounts = [mount for volume in spec.get("volumes") or []
+              if (mount := _mount(volume, declared, project, where)) is not None]
+    body: dict = {"Image": image, "Env": pairs, "HostConfig": {"Mounts": mounts},
+                  "Labels": {ONEOFF_LABEL: f"{project}/{service}"},
+                  "AttachStdout": True, "AttachStderr": True, "Tty": False}
+    if spec.get("user") is not None:
+        body["User"] = str(spec["user"])
+    if spec.get("working_dir"):
+        body["WorkingDir"] = str(spec["working_dir"])
+    if spec.get("entrypoint") is not None:
+        entrypoint = spec["entrypoint"]
+        body["Entrypoint"] = [str(part) for part in entrypoint] if isinstance(entrypoint, list) \
+            else ["/bin/sh", "-c", str(entrypoint)]
+    return body
+
+
+def _ensure_volumes(target: PortainerTarget, body: dict, service: str) -> None:
+    """Every named volume the one-off mounts is THERE. Docker creates a missing one, empty, without a
+    word - and a backup of an empty volume reports a snapshot written."""
+    for mount in body["HostConfig"]["Mounts"]:
+        if mount["Type"] != "volume":
+            continue
+        try:
+            with _docker(target, "GET", f"/volumes/{mount['Source']}"):
+                pass
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise PortainerError(
+                    f"service '{service}' mounts the volume {mount['Source']} and the carrier has none of that "
+                    f"name; Docker would create it empty, so the one-off is not started") from error
+            raise PortainerError(f"could not tell whether volume {mount['Source']} exists: "
+                                 f"{_said(error)}") from error
+        except OSError as error:
+            raise PortainerError(f"could not tell whether volume {mount['Source']} exists: "
+                                 f"{_said(error)}") from error
+
+
+def _ensure_image(target: PortainerTarget, image: str) -> None:
+    """The image is on the carrier, pulled through Portainer when it is not (a stopped stack keeps it)."""
+    try:
+        with _docker(target, "GET", f"/images/{image}/json"):
+            return
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise PortainerError(f"could not tell whether {image} is on the carrier: {_said(error)}") from error
+    except OSError as error:
+        raise PortainerError(f"could not tell whether {image} is on the carrier: {_said(error)}") from error
+    name, _, digest = image.partition("@")
+    repository, tag = (name, digest) if digest else (name.rsplit(":", 1) if ":" in name.rsplit("/", 1)[-1]
+                                                       else (name, "latest"))
+    query = urllib.parse.urlencode({"fromImage": repository, "tag": tag})
+    try:
+        with _docker(target, "POST", f"/images/create?{query}", b"") as answer:
+            said = [json.loads(line) for line in answer.read().splitlines() if line.strip()]
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(f"could not pull {image} on the carrier: {_said(error)}") from error
+    failed = next((entry.get("error") for entry in said if isinstance(entry, dict) and entry.get("error")), None)
+    if failed:
+        raise PortainerError(f"could not pull {image} on the carrier: {failed}")
+
+
+def _demuxed(raw: bytes) -> str:
+    """The text of a non-TTY container's log stream: Docker frames it in 8-byte headers per chunk."""
+    out = bytearray()
+    while len(raw) >= 8:
+        size = int.from_bytes(raw[4:8], "big")
+        out += raw[8:8 + size]
+        raw = raw[8 + size:]
+    return out.decode(errors="replace")
+
+
+def run_once(target: PortainerTarget, service: str, argv: "list[str]", *, cwd: str = "",
+             timeout: float = RUN_TIMEOUT_S, write: "Callable[[str], object]" = print,
+             now: "Callable[[], float]" = time.monotonic,
+             sleep: "Callable[[float], None]" = time.sleep) -> int:
+    """Run `argv` once in a new container of `service`, with the image, environment and mounts the stack
+    gives it, and remove the container afterwards whatever happened. Returns the command's exit code.
+
+    The output is written when the command has ended, in one piece; a run past `timeout` is killed, its
+    output written, and it is red with a sentence saying it ran out of time rather than that it failed.
+    """
+    stack = _existing(target)
+    _refuse_unsettled(stack, target.stack_name)
+    version = stack_env(stack).get(VERSION_VAR) or f"no {VERSION_VAR}"
+    content = _request(target, "GET", f"/stacks/{stack['Id']}/file?endpointId={target.endpoint_id}")
+    document = content.get("StackFileContent") if isinstance(content, dict) else None
+    if not isinstance(document, str):
+        raise PortainerError(f"Portainer did not hand out the document of stack {target.stack_name}")
+    body = one_off_container(document, stack_env(stack), service, target.stack_name)
+    body["Cmd"] = list(argv)
+    if cwd:
+        body["WorkingDir"] = cwd
+    _ensure_volumes(target, body, service)
+    _ensure_image(target, body["Image"])
+    from simplon.kernel import log
+
+    log.info(f"{target.stack_name} ({version}): running `{' '.join(argv)}` once in a new {service} container "
+             f"off {body['Image']}")
+    created = _docker_json(target, "POST", "/containers/create", body)
+    container = str((created or {}).get("Id", "")) if isinstance(created, dict) else ""
+    if not container:
+        raise PortainerError(f"Docker did not say which container it created for the one-off in {service}")
+    try:
+        _docker_json(target, "POST", f"/containers/{container}/start")
+        deadline = now() + timeout
+        while True:
+            state = (_docker_json(target, "GET", f"/containers/{container}/json") or {})
+            state = state.get("State") or {} if isinstance(state, dict) else {}
+            if not state.get("Running"):
+                break
+            if now() >= deadline:
+                _docker_json(target, "POST", f"/containers/{container}/kill")
+                with _docker(target, "GET", f"/containers/{container}/logs?stdout=1&stderr=1") as answer:
+                    write(_demuxed(answer.read()))
+                raise PortainerError(f"the one-off in {service} ran past {timeout:.0f}s and was killed; "
+                                     f"what it wrote is above")
+            sleep(_POLL_S / 2)
+        with _docker(target, "GET", f"/containers/{container}/logs?stdout=1&stderr=1") as answer:
+            text = _demuxed(answer.read())
+        if text:
+            write(text.rstrip("\n"))
+        return int(state.get("ExitCode", 1))
+    finally:
+        try:
+            with _docker(target, "DELETE", f"/containers/{container}?force=1"):
+                pass
+        except (urllib.error.HTTPError, OSError) as error:
+            log.warn(f"the one-off container {container[:12]} could not be removed: {_said(error)}; it carries "
+                     f"the label {ONEOFF_LABEL}")
 
 
 # --- the backend the kernel ships (si#5 slice 3) -----------------------------------------------------

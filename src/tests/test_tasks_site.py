@@ -7,6 +7,7 @@ runs as the caller, when a green hugo still counts as a failure) rather than tha
 end-to-end measurements - including what a run WITHOUT `--user` leaves behind - are in the task report.
 AAA throughout.
 """
+import contextlib
 import os
 
 import pytest
@@ -1174,19 +1175,173 @@ def test_without_pages_nothing_is_switched_on(data):
 
 
 @pytest.mark.parametrize("keys, said", [
-    ({"pages": "push", "by": "build docs"}, "`pages: push` - the one value is `release`"),
-    ({"pages": "push", "by": "build docs"}, "cleon's pages.yml"),
+    ({"pages": "nightly", "by": "build docs"}, "`pages: nightly` - the values are `release`"),
+    ({"pages": "push", "by": "build docs", "after": ["publish"]}, "there is no release to wait for"),
     ({"pages": "release"}, "`pages: release` needs `by:`"),
+    ({"pages": "push"}, "`pages: push` needs `by:`"),
     ({"by": "build docs"}, "no `pages:` says when it is deployed"),
     ({"pages": "release", "by": "docs"}, "`by: docs` must name a group and a command"),
     ({"pages": "release", "by": ["build", "docs"]}, "must name a group and a command"),
     ({"pages": "release", "by": "build docs", "after": "publish"}, "`after:` is a list of job keys"),
     ({"pages": "release", "by": "build docs", "after": [3]}, "`after:` is a list of job keys"),
     ({"after": ["publish"]}, "no `pages:` says when it is deployed"),
-], ids=["push", "push-trigger", "no-by", "no-pages", "one-word", "not-a-string", "after-string", "after-number",
-        "after-alone"])
+], ids=["unknown-value", "push-after", "no-by", "push-no-by", "no-pages", "one-word", "not-a-string",
+        "after-string", "after-number", "after-alone"])
 def test_a_pages_switch_with_no_reading_is_refused(keys, said):
     # act / assert
     with pytest.raises(ValueError) as refused:
         site_task.pages({"website": {**_SITE, **keys}})
     assert said in str(refused.value)
+
+
+def test_pages_push_is_read():
+    # act
+    pages = site_task.pages({"website": {**_SITE, "pages": "push", "by": "build  docs"}})
+
+    # assert
+    assert pages == site_task.Pages(on="push", by="build docs")
+
+
+# --- si#995: `website: include:` fetches a registry artifact into the built site ------------------------------
+
+#: cleon's update site, with the `tag:` the include fetches.
+_UPDATESITE = {"kind": "directory", "registry": "ghcr.io/owner", "repository": "app-updatesite", "tag": "latest"}
+
+
+def _included(include=None, artifact=None):
+    return {"website": {**_SITE, "include": {"p2": "updatesite"} if include is None else include},
+            "artifacts": {"updatesite": dict(_UPDATESITE if artifact is None else artifact)}}
+
+
+def test_an_include_names_the_directory_and_the_reference_at_the_declared_tag():
+    # act
+    found = site_task.includes(_included())
+
+    # assert
+    assert found == (site_task.Include(directory="p2", artifact="updatesite", registry="ghcr.io/owner",
+                                       reference="ghcr.io/owner/app-updatesite:latest"),)
+
+
+def test_a_site_section_without_include_fetches_nothing():
+    # act / assert
+    assert site_task.includes({"website": dict(_SITE)}) == () and site_task.includes({}) == ()
+
+
+@pytest.mark.parametrize("data, said", [
+    (_included(artifact={k: v for k, v in _UPDATESITE.items() if k != "registry"}), "declares no `registry:`"),
+    (_included(artifact={k: v for k, v in _UPDATESITE.items() if k != "tag"}), "declares no `tag:`"),
+    (_included(artifact={k: v for k, v in _UPDATESITE.items() if k != "repository"}), "declares no `repository:`"),
+    (_included(include={"p2": "nosuch"}), "names 'nosuch', which is no entry of `artifacts:` - declared: updatesite"),
+    (_included(artifact={"kind": "file", "registry": "r", "repository": "x", "tag": "t"}), "of kind 'file'"),
+    (_included(include={"../p2": "updatesite"}), "'..' is not a directory name"),
+    (_included(include=["p2"]), "is a mapping of a directory under the site's output"),
+], ids=["no-registry", "no-tag", "no-repository", "undeclared", "not-a-directory", "escapes", "not-a-mapping"])
+def test_an_include_with_no_reference_is_refused(data, said):
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        site_task.includes(data)
+    assert said in str(refused.value), str(refused.value)
+
+
+def _fetching(monkeypatch, tmp_path, data, *, fails=False):
+    """A registry that unpacks one file into the target, or refuses the pull; and the calls it saw."""
+    seen = []
+    (tmp_path / "website").mkdir(exist_ok=True)
+    monkeypatch.setattr(context, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
+    monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)
+    monkeypatch.setattr(site_task.githubpackages, "login", lambda registry: seen.append(("login", registry)))
+
+    def fetch(reference, target):
+        seen.append(("fetch", reference, os.path.relpath(target, tmp_path)))
+        if fails:
+            raise site_task.githubpackages.PackageError(f"oras pull {reference} failed (rc=1)")
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "site.xml").write_text("<site/>", encoding="utf-8")
+        return target
+    monkeypatch.setattr(site_task.githubpackages, "fetch_directory", fetch)
+    _docker(monkeypatch)
+    _stub_run(monkeypatch, rc=0, writes=["index.html"])
+    return seen
+
+
+def test_the_build_fetches_each_include_into_the_built_site(monkeypatch, tmp_path):
+    # arrange
+    seen = _fetching(monkeypatch, tmp_path, _included())
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 0
+    assert seen == [("login", "ghcr.io/owner"), ("fetch", "ghcr.io/owner/app-updatesite:latest", "build/website/p2")]
+    assert (tmp_path / "build/website/p2/site.xml").is_file() and (tmp_path / "build/website/index.html").is_file()
+
+
+def test_a_failed_fetch_is_red_and_says_which_include(monkeypatch, tmp_path, capsys):
+    """Decision: a failed fetch never deploys without `/p2/` (cleon's pages.yml made it a warning)."""
+    # arrange
+    _fetching(monkeypatch, tmp_path, _included(), fails=True)
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 1
+    assert "ghcr.io/owner/app-updatesite:latest into p2/ failed" in capsys.readouterr().err
+
+
+def test_the_github_login_lands_in_a_scoped_docker_config(monkeypatch, tmp_path):
+    """si#443, as `release:artifact`: the login with the run's token lives in a config the block removes, never
+    in the self-hosted runner's own, which outlives the job."""
+    # arrange
+    seen = _fetching(monkeypatch, tmp_path, _included())
+
+    @contextlib.contextmanager
+    def scoped():
+        seen.append(("enter",))
+        yield tmp_path / "scoped"
+        seen.append(("exit",))
+    monkeypatch.setattr(site_task.githubpackages, "scoped_credentials", scoped)
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 0 and [call[0] for call in seen] == ["enter", "login", "fetch", "exit"]
+
+
+def test_another_registry_is_handed_no_github_token(monkeypatch, tmp_path):
+    # arrange
+    seen = _fetching(monkeypatch, tmp_path, _included(artifact={**_UPDATESITE, "registry": "registry.example/team"}))
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 0 and [call[0] for call in seen] == ["fetch"]
+
+
+def test_an_include_over_a_directory_hugo_wrote_is_red(monkeypatch, tmp_path, capsys):
+    # arrange
+    seen = _fetching(monkeypatch, tmp_path, _included())
+    _stub_run(monkeypatch, rc=0, writes=["index.html", "p2/index.html"])
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 1 and seen == []
+    assert "the two would be mixed" in capsys.readouterr().err
+
+
+def test_without_docker_nothing_is_fetched_and_the_run_says_so(monkeypatch, tmp_path, capsys):
+    # arrange
+    seen = _fetching(monkeypatch, tmp_path, _included())
+    _docker(monkeypatch, present=False)
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    assert rc == 0 and seen == []
+    assert "nothing was fetched into it: updatesite" in capsys.readouterr().out

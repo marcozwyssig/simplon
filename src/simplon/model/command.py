@@ -127,13 +127,17 @@ class CiVariant:
     `workflowschema.PLATFORMS` and `python` interpreter versions, each in the order written; `emulates` is
     buildx's `<os>/<arch>[/<variant>]` spelling. `timeout_minutes` is None when the leaf states no limit.
     `params` (si#863) maps a parameter name to what the derived step hands the command, a scalar's text or an
-    `EnvValue`, as a declared step's `params:` holds them; empty when unwritten."""
+    `EnvValue`, as a declared step's `params:` holds them; empty when unwritten. `routes` (si#1018) names the
+    launcher routes (`venv`, `container`) the leaf runs on, a cell each, in the order written; `env` holds
+    literals for the leaf's own step, every value a string as GitHub would read it; both empty when unwritten."""
     cadence: str = ""
     platforms: tuple[str, ...] = ()
     python: tuple[str, ...] = ()
     timeout_minutes: int | None = None
     emulates: tuple[str, ...] = ()
     params: "Mapping[str, str | EnvValue]" = field(default_factory=dict)
+    routes: tuple[str, ...] = ()
+    env: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,21 @@ class CiGate:
     paths: tuple[str, ...] = ()
     label: str = ""
     env: Mapping[str, str] = field(default_factory=dict)
+    cadence: str = ""
+    timeout_minutes: int | None = None
+
+
+@dataclass(frozen=True)
+class CiMatrix:
+    """si#993: how a derived CI runs the members of one aggregate per cell, from its command's matrix axis (decision
+    F1: `ci: { platforms: }` or `ci: { python: }`, one of them; si#1018 adds `routes`). The members run as the
+    steps of one matrix job, a cell per value of the axis in the order written (a `platforms` name is a cell of
+    `workflowschema.PLATFORMS`, a `python` value an interpreter on GitHub-hosted Ubuntu), so every member of a cell
+    sees what the members before it left in that cell's checkout. `cadence` and `timeout_minutes` are the si#860
+    keys, read the same way ("" and None when unwritten): the cadence places the job in a derived workflow, the
+    limit is the job's."""
+    platforms: tuple[str, ...] = ()
+    python: tuple[str, ...] = ()
     cadence: str = ""
     timeout_minutes: int | None = None
 
@@ -283,6 +302,12 @@ class AggregateCommand(Command):
     #: si#861: `ci: { gate: }` on an aggregate under `ci build` or `ci test`; None when unwritten. A
     #: `ReleaseCommand` is under `ci release`, so it never carries one.
     gate: CiGate | None = None
+    #: si#993: a matrix axis on an aggregate under `ci build` or `ci test`; None when unwritten. Never beside `gate`.
+    matrix: CiMatrix | None = None
+    #: si#994 (Marco, 2026-12-08, option A): `ci: { publish: [push, dispatch] }` on an aggregate under
+    #: `ci release` that names no release bundle - the triggers of the publish workflow derived for it
+    #: (`publishpipeline`), in the order written; () when unwritten.
+    publish: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

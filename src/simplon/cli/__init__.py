@@ -31,7 +31,7 @@ import typer.core
 
 import simplon
 from simplon.manifest import bound, clitaxonomy, outputs, signatures
-from simplon.adapters import labinstance
+from simplon.adapters import estates, labinstance
 from simplon.kernel import log, runhost, secrets
 from simplon.manifest.context import (ENVIRONMENT_ENV, ManifestRefused, ProductContext, TaskRefused,
                                       environment_name, launcher)
@@ -768,6 +768,53 @@ def consume_no_tui(argv: list[str]) -> bool:
     return asked
 
 
+def consume_estate(argv: list[str], taxonomy: clitaxonomy.CommandTaxonomy, context: ProductContext,
+                   environ: "os._Environ[str] | dict[str, str]") -> str | None:
+    """Take `--estate <name>` off the argv IN PLACE, right after an env-first group, and export it (si#883).
+
+    A KERNEL OPTION AT GROUP LEVEL: `<product> dev deploy --estate lab up`. Taken off the line rather than
+    registered on the group's sub-app, because a group's sub-app is not always the kernel's: a product that
+    renders its CLI with `taskgen` owns its groups in a module of its own (netctl's is), and an option on one
+    mechanism only would be an option half the products do not have. `consume_no_tui` is the same choice.
+
+    Exported as the name and as the resolved file, so the `./<product>.sh <leaf>` subprocesses a plan is made
+    of read the same estate without being told again. Returns the name, or None when the line names none -
+    which is not a refusal here: a command that never reads the estate needs none, and the one that does
+    refuses in `estates.current`.
+
+    The manifest is read only when the flag is there, so a run without it pays nothing. A flag after an
+    agnostic group is left to Click, whose "No such option" is already the diagnosis.
+    """
+    index = 1
+    if index >= len(argv) or taxonomy.resolve_path(argv[index]) is None:
+        return None
+    path = argv[index]
+    while index + 1 < len(argv) and taxonomy.resolve_path(f"{path}.{argv[index + 1]}") is not None:
+        index += 1
+        path = f"{path}.{argv[index]}"
+    at = index + 1
+    if at >= len(argv) or not taxonomy.group_requires_env(path):
+        return None
+    token = argv[at]
+    if token == estates.FLAG:
+        if at + 1 >= len(argv) or argv[at + 1].startswith("-"):
+            raise TaskRefused(f"{estates.FLAG} needs an estate name after it")
+        name, taken = argv[at + 1], 2
+    elif token.startswith(estates.FLAG + "="):
+        name, taken = token.split("=", 1)[1], 1
+    else:
+        return None
+    spec = estates.declared(context.manifest_data())
+    if spec is None:
+        raise TaskRefused(f"{estates.FLAG} names an estate, and {context.manifest_path} declares no "
+                          f"'{estates.SAID}:'")
+    resolved = estates.resolve(name.strip(), spec, context.root, environ)
+    del argv[at:at + taken]
+    environ[estates.ESTATE_ENV] = name.strip()
+    environ[estates.ESTATE_FILE_ENV] = str(resolved)
+    return name.strip()
+
+
 def _render(pipeline: Pipeline) -> int:
     """Draw `pipeline` in the Textual UI. The import is here, inside the call, because Textual is optional:
     a missing install raises ImportError, which `steps.dispatch` answers with the headless runner."""
@@ -865,6 +912,13 @@ def main(*, app: typer.Typer, context: ProductContext,
         root = typer.main.get_command(app)
         _help_on_stderr(root.make_context(launcher(context.name), [], resilient_parsing=True))
         raise SystemExit(2)
+
+    # si#883: `--estate` after an env-first group, once the env token is gone and the group token is first.
+    # A ValueError here is the `cd: estates:` section's own refusal or the name's, each the whole diagnosis.
+    try:
+        consume_estate(sys.argv, taxonomy, context, os.environ)
+    except ValueError as refused:
+        log.die(str(refused))
 
     # The env-gate reads the command's GROUP (from the manifest taxonomy): an agnostic group rejects an
     # explicit env; a CD group (deploy/operate/monitor) gates on the active backend so a non-local target

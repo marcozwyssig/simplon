@@ -377,6 +377,7 @@ PLAIN: dict[str, str] = {
     "RUNNER_TOOL_CACHE": _PATH,
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",
+    "SIMPLON_ESTATE": "the estate a run named with `--estate` (si#883): a name from `cd: estates: paths:`",
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,
@@ -398,6 +399,7 @@ READS_DYNAMIC: dict[tuple[str, str], str] = {
         "both halves of a pair, only tested for being set (`.strip()` of the value, never kept)",
     ("simplon.adapters.labegress", "enabled"): "a switch the product names: `0` turns egress hardening off",
     ("simplon.adapters.labinstance", "resolve"): "the product's lab-instance variable: an instance name",
+    ("simplon.adapters.estates", "resolve"): "the manifest's `cd: estates: env_var:`: the operator's directory",
     ("simplon.adapters.nexusproxy", "api_base"): "the manifest's `base_url_env`: the Nexus base URL",
     ("simplon.adapters.portainer", "_ensure_registry"):
         "both halves of the GHCR pair, only tested for being set; the pair is read through "
@@ -623,6 +625,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.unittests", "_venv"): _RECORD,
     ("simplon.tasks.walk", "save_state"): _RECORD,
     ("simplon.tasks.workflowgen", "write"): _GENERATED,
+    ("simplon.tasks.workflowscensus", "census"): f"{_FETCHED}: repository names, workflow paths and manifest "
+        "reasons read over the GitHub API (si#1022); the token goes in a request header and never into the file",
     ("simplon.test_impls", "pinned_rc"): _RECORD,
     ("simplon.ui.tui", "_begin_details"): _PANE,
     ("simplon.ui.tui", "_on_line"): _PANE,

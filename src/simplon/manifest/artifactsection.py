@@ -123,15 +123,18 @@ class Declared(NamedTuple):
     kind: str
     registry: bool
     path: str
+    #: si#1016: whether the entry declares `platforms:` - an image without them has no index to archive.
+    platforms: bool = False
 
 
 def declared(document: Mapping[str, object]) -> dict[str, Declared]:
-    """Each `artifacts:` entry -> its kind, whether it names a `registry:`, and its `path:` ("" for none).
-    `check` has refused an entry without a kind before this is asked."""
+    """Each `artifacts:` entry -> its kind, whether it names a `registry:`, its `path:` ("" for none) and whether
+    it declares `platforms:`. `check` has refused an entry without a kind before this is asked."""
     section = document.get(SECTION)
     if not isinstance(section, Mapping):
         return {}
-    return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""))
+    return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
+                                bool(body.get("platforms")))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 

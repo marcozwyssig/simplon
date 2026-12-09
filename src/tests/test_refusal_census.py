@@ -26,7 +26,8 @@ which modules to look in. That was a tuple of three paths, typed.
 
     si#53 stopped repairing the list and derived it. The definition is in the block on `LOADER_ENTRY`
     below; the short form is that a manifest enters this kernel at two seams and the population is
-    everything raised on the way from either of them to a decision, with no tool consulted in between.
+    everything raised on the way from either of them to a decision, with no tool consulted in between
+    (since si#1010 the walk also starts where a workflow or a task module is generated, `GENERATION_ENTRIES`).
     That found SIX more modules: `nexusproxy`, `tasks/claudeplugins.py`, `tasks/image.py`,
     `tasks/site.py`, `workflowgen`, and `docker.pinned_image` reached from `site.declared`.
 
@@ -43,7 +44,8 @@ funnel, and `test_the_only_excluded_raise_is_the_funnel_that_re_raises_the_model
 NOT COUNTED BY RULING, and named so nobody adds it back: `workflowgen._refuse_foreign_files` (si#858), the
 refusal to overwrite a file at the derived ci.yml's path that this kernel did not generate. It is decided by
 a file on disk, not by the manifest, so it is not a manifest decision with no tool consulted; the walk does
-not reach `workflowgen.write` or `check` from either seam, and a key for it would match nothing. Beside it, for
+not reach `workflowgen.write` or `check` from either seam or from `render` (it is one call above it), and a key
+for it would match nothing. Beside it, for
 the same reason, `automerge.read_handwritten` (si#874): a hand-written trigger workflow's `name:` and `on:`, read
 from its file under the product root (no file, a file outside the root, no workflow, no `name:`).
 `workflows.assemble` (src/simplon/tasks/workflows.py) hands it in as a reader, so the walk from
@@ -72,8 +74,15 @@ Two more changed what the walk sees. A hand-off through a local bound to the doc
 two narrowings, reached from `tasks.deploy`. And "reads inline" is asked per FUNCTION, not per module: a
 module that held one entry point used to be excused whole, which hid `tasks.image._archive_directory`.
 What that still cannot see: a function that fetches the document, hands it on, and refuses on what came
-BACK - `tasks.workflowgen._rollout` refuses a stage naming no environment of the matrix `parse_data` returned.
-It reads nothing inline, so it is neither walked nor listed; found by si#928, left for its own ticket.
+BACK. si#928 found one, `tasks.workflowgen._rollout` (a stage naming no environment of the matrix `parse_data`
+returned), and left it for its own ticket; si#1010 reaches it from the other side, because `render` calls it.
+
+si#1010 ADDED A THIRD STARTING POINT, `GENERATION_ENTRIES` (`workflowgen.render`, `taskgen.render`). A workflow
+and a product's task modules are rendered from the validated Manifest, which no seam hands on as the document,
+so everything decided while rendering - the artifact hand-off, a step's `params:` against its command, the App
+token step, the read-back, a command name with no Python identifier - stood outside the count. The callers of
+the `render`s are computed (`_generation_callers`) and add only the foreign-file refusal above. Every
+generator fed by the manifest is an entry (Marco, 2026-12-09).
 
 CLASS B IS OUTSIDE THE POPULATION BY RULE. A task body takes its `with:` and `params:` values as arguments,
 and a refusal decided on one of them is decided on the command's own declaration when the command runs. It
@@ -168,6 +177,28 @@ from conftest import ROOT
 #: reach its tool, an image without a pin") named one of them as the counter-example. The image pin is
 #: decided on a manifest string with no docker running. It was never run time.
 LOADER_ENTRY = ("manifest.load", "load")
+
+#: THE THIRD PLACE THE WALK STARTS: where a workflow, or a task module, is generated (si#1010).
+#:
+#: A workflow is rendered from the loaded Manifest and the sections already read, and what `render` refuses
+#: is decided on that manifest with no tool consulted - the definition above, word for word. But neither seam
+#: reaches it: `support github workflows` hands the validated Manifest to `workflowgen.write`/`check`, not
+#: the document, so the walk from `manifest_data()` stopped at `assemble` and never entered the rendering.
+#: Measured on PR #1008: `handoff.plan` refused nine ways and the census had no site in `handoff` at all,
+#: and that PR added a tenth the census could not see - si#61's shape, at the generation step.
+#:
+#: The same holds for the other generator fed by the validated Manifest, `taskgen.render`, which writes a
+#: product's task modules: its refusals (a command name with no Python identifier, a value with no literal,
+#: two commands rendering one function) are decided on the manifest with nothing running, and no seam reaches
+#: them. Decision (Marco, 2026-12-09, on si#1010): every generator fed by the manifest is an entry.
+#:
+#: Why the `render`s and not their callers. `write`, `check` and `lost_support` call them, and the task bodies
+#: call those; they are the OTHER generation entries, and they are computed rather than listed
+#: (`_generation_callers`). Walked, they add exactly the refusals decided on a file on disk -
+#: `_refuse_foreign_files`, NOT COUNTED BY RULING in the module docstring - and nothing else;
+#: `test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk` holds that, so a manifest
+#: refusal written in one of them goes red there instead of staying outside the count.
+GENERATION_ENTRIES = (("tasks.workflowgen", "render"), ("tasks.taskgen", "render"))
 
 #: The accessor a product's manifest DOCUMENT leaves `simplon.manifest.context` through. Read off the call sites
 #: rather than assumed: a rename here changes the entry points and `test_the_walk_finds_refusals_at_both
@@ -577,6 +608,43 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_quoted", "must be quoted"): EXPRESSION,
     ("environments", "parse_data", "no machine for them to be created on"): DIAGNOSIS,
 
+    # --- environments.py, the keys an environment takes and the kernel `docker` backend (si#880) ---------
+    # Eight. Five diagnosis and three expression rules.
+    #
+    # THE EXPRESSION RULES:
+    #   - an UNKNOWN ENVIRONMENT KEY (`requird:`): it used to be dropped without a word, and the environment
+    #     deployed without what the key meant. Decided by Marco 2026-12-08. THE LIST IT RULES AGAINST IS
+    #     DERIVED, not typed (decision F8): `environments.environment_keys` runs `parse_data` over a spec that
+    #     records what it reads, so a key is taken the moment a reader reads it and the rule can never refuse
+    #     a key the kernel acts on. The readers outside `parse_data` are held to the same list by
+    #     `test_environment_keys.py`, over every module that calls `matrix_section`.
+    #   - an UNKNOWN `container:` KEY (`volume:`): ignored, the container would start without its data and
+    #     the health gate would report it ready. The rule `_directories` and `_repository` carry.
+    #   - an UNQUOTED `ports:`/`volumes:` entry: `"5000:5000"` and `5000:5000` both survive YAML as strings,
+    #     but measured with the kernel's PyYAML 2026-12-08, `22:22` arrives as 1342 and `3000:30` as 180030
+    #     - base-60 integers - and a parsed number cannot say which port was written.
+    # The three questions, answered for all three:
+    #   - does it forbid something a product might legitimately want? Measured 2026-12-08 over all ten
+    #     reachable manifests through the GitHub API: the environment keys in use are backend, description,
+    #     carrier, stack, repository, required, optional and secret, all read by `parse_data`; no
+    #     environment declares `container:`. So none of the ten is refused.
+    #   - would deleting be cheaper than guarding? No: the dropped key is the defect, and the list is
+    #     the one place that says what an environment takes.
+    #   - what would the fix cost a product that violated it? A key spelled right, or two quotes.
+    #
+    # Diagnosis: `container:` that is not a mapping, a `name:` that is no docker container name (docker
+    # would refuse `docker run --name`), a `health_budget_s:` that is not a whole number above 0 (the gate
+    # disables itself at 0 and would report a dead container ready), and `ports:`/`volumes:` that is not a
+    # list or holds an empty entry.
+    ("environments", "parse_data", "an environment takes"): EXPRESSION,
+    ("environments", "_container", "must be a mapping with a `name:`"): DIAGNOSIS,
+    ("environments", "_container", "`container:` does not take"): EXPRESSION,
+    ("environments", "_container", "it names the container `deploy up` starts"): DIAGNOSIS,
+    ("environments", "_container", "it is the seconds the health gate waits"): DIAGNOSIS,
+    ("environments", "_docker_words", "must be a list of strings"): DIAGNOSIS,
+    ("environments", "_docker_words", "must be quoted"): EXPRESSION,
+    ("environments", "_docker_words", "has an empty entry"): DIAGNOSIS,
+
     # --- environments.py, a `directories:` path written as `${NAME}` (si#809) -------------------------
     # Two. One diagnosis and one expression rule. LOAD TIME checks the template's shape and its names;
     # what the path resolves to is `deploy up`'s, which puts the resolved string through `carrier_path`
@@ -773,11 +841,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): EXPRESSION,
     ("load", "_ci_skip", "but `ci:` on a command is a mapping"): DIAGNOSIS,
     ("load", "_ci_skip", "The keys this kernel reads under a command's `ci:` are"): DIAGNOSIS,
-    # si#861: an aggregate's `ci:` holds `gate:`, with `cadence:` and `timeout_minutes:` beside it. Any other key
-    # (a leaf's variant key, `skip:`) or a `cadence:` with no `gate:` shapes nothing on an aggregate: diagnoses.
+    # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis (decision F1), with `cadence:` and `timeout_minutes:`
+    # beside either. Any other key (a leaf's variant key, `skip:`) or a `cadence:` with neither shapes nothing on
+    # an aggregate, and so would one of `gate:` and `platforms:` together, since no derived workflow runs a gated
+    # matrix: diagnoses.
     ("load", "_ci_skip", "a derived CI runs leaves, so declare any other key"): DIAGNOSIS,
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
-    ("load", "_ci_skip", "without `gate:`, and an aggregate's `ci:` holds"): DIAGNOSIS,
+    ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
+    ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
+    # si#1018 F4 beside si#993: `env:` on an aggregate is its gated job's; its matrix job does not read it.
+    ("load", "_ci_skip", "an aggregate's `env:` is its gated job's"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
     # si#860: the variant keys beside `skip:`. A value of the wrong shape has no reading (a cadence that is
     # no word and no five-field cron, a platform cell the kernel does not carry, an unquoted version YAML has
@@ -813,6 +886,23 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #     `ci:` on a command, so zero. What reopens either: a product asking for that combination.
     ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): EXPRESSION,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): EXPRESSION,
+    # si#1018: a third on the same ground, the executor's call: a route cell runs on the product's machine and a
+    # `platforms:` or `python:` cell on a hosted one, so both on one leaf is a cross product nobody asked for. What
+    # it costs: measured 2026-12-09 over the ten reachable manifests, none writes `routes:` (it is new here), so
+    # zero. Reopens when a product asks for routes crossed with platforms or interpreters.
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): EXPRESSION,
+    # si#1018: DELIVERY_ROUTE in the leaf's env beside `routes:` puts every cell on one route (a step's env wins
+    # over its job's): the cells would all verify the same thing under different names - a diagnosis.
+    ("load", "_ci_variant", "and the leaf's own env wins over its cell's"): DIAGNOSIS,
+    # si#1018: a route list of no reading, or a route no cell can name (`auto` and `inside` are the launcher's own).
+    ("load", "_ci_routes", "`ci: routes:` is a non-empty list of distinct launcher routes"): DIAGNOSIS,
+    ("load", "_ci_routes", "which is no route a cell can name"): DIAGNOSIS,
+    # si#1018 (F4, Marco 2026-12-08): one env form. `ci: gate: env:` is retired, and with nothing reading it the
+    # key would otherwise fall to the unknown-gate-key refusal with no word of where the mapping went - so this is
+    # si#862's `_refuse_retired_keys` reasoning, a diagnosis that names `ci: env:`. The retirement itself is
+    # Marco's decision; what it costs, measured 2026-12-09: none of the ten reachable manifests declares a
+    # `ci: gate:` at all, so nobody migrates.
+    ("load", "_ci_gate", "which is retired (si#1018)"): DIAGNOSIS,
     # si#861: a gate sits on an aggregate only (Marco, 2026-11-23, #861): an EXPRESSION rule, since a gate on a
     # single leaf could have been rendered, as a gated job of one member. What it costs: zero: #860's 2026-11-23
     # measurement found no `ci:` on any command in the reachable manifests, and `gate:` is new in #861. The way
@@ -824,13 +914,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_gate", "The keys this kernel reads under a gate"): DIAGNOSIS,
     ("load", "_ci_gate", "`paths:` is a non-empty list of non-empty globs"): DIAGNOSIS,
     ("load", "_ci_gate", "`label:` is the name of a pull request label"): DIAGNOSIS,
-    ("load", "_ci_gate", "`env:` is a mapping of variable names"): DIAGNOSIS,
-    ("load", "_ci_gate", "which is no environment variable name"): DIAGNOSIS,
-    ("load", "_ci_gate", "An env value is a scalar"): DIAGNOSIS,
+    # si#1018: the env literals moved into `_ci_env`, one reader for an aggregate's `ci: env:` and a leaf's.
+    ("load", "_ci_env", "`env:` is a mapping of variable names"): DIAGNOSIS,
+    ("load", "_ci_env", "which is no environment variable name"): DIAGNOSIS,
+    ("load", "_ci_env", "An env value is a scalar"): DIAGNOSIS,
     # YAML 1.1 coerces silently (3.10 -> 3.1, a key `on` -> True): quote it, as si#860's unquoted python.
-    ("load", "_ci_gate", "which YAML read as a number"): DIAGNOSIS,
-    ("load", "_ci_gate", "which YAML read as a {type(name).__name__}"): DIAGNOSIS,
-    ("load", "_ci_gate", "secrets reach a job through the secrets module (si#833)"): DIAGNOSIS,
+    ("load", "_ci_env", "which YAML read as a number"): DIAGNOSIS,
+    ("load", "_ci_env", "which YAML read as a {type(name).__name__}"): DIAGNOSIS,
+    ("load", "_ci_env", "secrets reach a job through the secrets module (si#833)"): DIAGNOSIS,
     ("load", "_ci_gate", "GitHub would evaluate it in the decide job"): DIAGNOSIS,
     ("load", "_ci_gate", "never runs on a pull request"): DIAGNOSIS,
     # si#861 final review: `!`, `?`, `+` and `[...]` mean something in GitHub's filter syntax the decide step
@@ -971,6 +1062,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#419: measured on the runner - a consumer in one branch of a fan starts with the producer in another,
     # even where its own branch lists the producer first. Zero of the eight live manifests says `parallel:`.
     ("ports", "_check_fans", "a fan starts its branches at once"): DIAGNOSIS,
+    # si#1016: `archive:` beside an image without `platforms:` on `build:image` / `release:image`. The body refused
+    # it at run time ("a single-platform build makes no index to archive"), so the manifest had no working meaning:
+    # diagnosis, moved from run time to load.
+    ("ports", "_check_index_archive", "a single-platform build makes no index to archive"): DIAGNOSIS,
     # si#344 C.3. A test result with no `path:` has nowhere to be written: diagnosis. One produced outside
     # `ci: test:` would have worked - it is an expression rule, and it rules on the merged tree.
     ("ports", "_check_results", "a test result is what the test writes"): DIAGNOSIS,
@@ -1447,6 +1542,26 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#887: a derived leaf whose task cannot run without a parameter that neither `with:` nor `ci: { params: }`
     # binds would be red in every run; the refusal names the command, the parameter and both ways out.
     ("cipipeline", "_refuse_unbound_required", "its step would be red in every run"): DIAGNOSIS,
+    # si#993 (decision A, Marco 2026-12-08): an aggregate's `ci: platforms:` runs its members as the steps of one
+    # matrix job. The diagnoses mirror the gate's: a member that may not run unwatched, opts out of a main job it
+    # is not in, or carries a placement the matrix job already decides (a macOS or Windows cell also has no binfmt
+    # for `emulates:`); a matrix job that would run nothing because every member is `after_all`; an artifact
+    # handed into the job (each cell builds on its own tree) or out of it (produced once per cell, handed over
+    # once); and a matrix job whose file is the product's own, where the key would shape nothing.
+    ("cipipeline", "_refuse_chain_member", "so it runs in a matrix job with nobody watching"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_member", "the skip would not keep it out of the matrix job"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_member", "the aggregate's matrix job decides when and where it runs"): DIAGNOSIS,
+    ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
+    # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
+    # matrix jobs, and the outer axis would not be the one it names.
+    ("cipipeline", "_refuse_nested_axis", "a member of an aggregate with a matrix axis carries none"): DIAGNOSIS,
+    # Marco's ruling on #1025 (option a): an aggregate with a matrix axis inside a gate would run its leaves in the
+    # gated job and again, ungated, in its own matrix job.
+    ("cipipeline", "_refuse_axis_in_gate", "so the gate would not decide when they run"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_crossings", "an artifact does not cross into a matrix job"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chain_crossings", "once per cell - one run hands an artifact over once"): DIAGNOSIS,
+    ("cipipeline", "_refuse_chains_nobody_derives", "so the key would shape nothing and its members would run"):
+        DIAGNOSIS,
     # si#874: `merge: auto` derives auto-merge.yml from the CI workflow and each gate's. With no CI workflow nothing
     # gates the merge; one without `workflow_dispatch` cannot be dispatched on the base after it (the policy's last
     # rule). A hand-written one is read from its file, and those refusals are NOT COUNTED BY RULING (module
@@ -1461,7 +1576,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "derive", "passes no `tag`, so the version would reach no command"): DIAGNOSIS,
     ("releasepipeline", "derive", "and a dispatch carries only the version"): DIAGNOSIS,
     ("releasepipeline", "derive", "cannot run in the release job unattended"): DIAGNOSIS,
-    ("releasepipeline", "_passed_secrets", "GitHub refuses a secret named GITHUB_*"): DIAGNOSIS,
+    ("cipipeline", "passed_secrets", "GitHub refuses a secret named GITHUB_*"): DIAGNOSIS,
     # si#862: what `workflows: release:` may not say beside the derived release, moved here from si#490's
     # `workflowgen._release_key` because only the manifest knows whether a ReleaseCommand derives one. Two cost a
     # statement a product could have made and that would have run - a second trigger, its own concurrency - and
@@ -1504,18 +1619,44 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
+    # si#994 (Marco, 2026-12-08, option A): `ci: { publish: [push, dispatch] }` derives a publish workflow per
+    # aggregate. Every refusal is a diagnosis: a trigger the derivation has no reading for (or none, or one twice), a
+    # `ci:` key beside `publish:` that would shape nothing, a workflow that would publish nothing or hand no leaf
+    # its tag, a push publish with no CI workflow to wait for, a leaf a publish would skip, two jobs GitHub keeps
+    # one of, and a file a `workflows:` entry already owns (Marco's collision diagnosis).
+    ("load", "_ci_publish", "names the triggers of the publish workflow derived for it"): DIAGNOSIS,
+    ("load", "_ci_skip", "holds `publish:` alone"): DIAGNOSIS,
+    ("publishpipeline", "derive", "passes no `tag`, so the publish tag"): DIAGNOSIS,
+    ("publishpipeline", "derive", "cannot run in the publish workflow unattended"): DIAGNOSIS,
+    ("publishpipeline", "derive", "plans no leaf whose task publishes"): DIAGNOSIS,
+    ("publishpipeline", "derive", "and the product has no CI workflow"): DIAGNOSIS,
+    ("publishpipeline", "_promotion_jobs", "the workflow already has a job of that name"): DIAGNOSIS,
+    ("publishpipeline", "refuse_declared", "one file has one owner"): DIAGNOSIS,
     # si#862 task 4: `website: { pages: release, by: }` switches on the derived `docs` and `pages` jobs (si#851's
-    # boundary). Every one is a diagnosis: a switch value the derivation has no reading for (`pages: push` is the
-    # reopening trigger, cleon's per-push deploy, not a rule against it), half of a pair that is useless alone, a
+    # boundary). Every one is a diagnosis: a switch value the derivation has no reading for (si#995 added `push`),
+    # half of a pair that is useless alone, a
     # `by:` that is no command line, a switch where no release.yml is derived, a leaf that would stop or be skipped
     # with nobody watching, a plan that builds no site for the upload, a job name the derivation already takes.
-    ("site", "pages", "the one value is `{PAGES_RELEASE}`"): DIAGNOSIS,
+    ("site", "pages", "the values are `{PAGES_RELEASE}`"): DIAGNOSIS,
     ("site", "pages", "and no `pages:` says when it is deployed"): DIAGNOSIS,
     ("site", "pages", "needs `by:`, the command that builds the site"): DIAGNOSIS,
     ("site", "pages", "must name a group and a command (`build docs`)"): DIAGNOSIS,
     ("releasepipeline", "refuse_pages_nobody_derives", "so nothing would deploy it"): DIAGNOSIS,
-    ("releasepipeline", "_website", "cannot run in the docs job unattended"): DIAGNOSIS,
-    ("releasepipeline", "_website", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
+    ("releasepipeline", "_docs_job", "cannot run in the docs job unattended"): DIAGNOSIS,
+    ("releasepipeline", "_docs_job", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
+    # si#995 (Marco, 2026-12-08, option A + M1): `pages: push` derives pages.yml, which has no release for `after:`
+    # to wait for, and which a `workflows: pages:` entry switches off; `website: include:` fetches a registry
+    # artifact into the site, and an entry it cannot build a reference for (no `registry:`, `repository:` or
+    # `tag:`, undeclared, no directory) or a key with no reading would fetch nothing. All diagnoses.
+    ("site", "pages", "where there is no release to wait for"): DIAGNOSIS,
+    ("releasepipeline", "refuse_pages_where_declared", "which switches the derived one off"): DIAGNOSIS,
+    # F3 (Marco, 2026-12-08): pages.yml follows a green CI (`workflow_run`), so a product with no CI workflow would
+    # have nothing to follow.
+    ("releasepipeline", "derive_pages", "and the product has no CI workflow"): DIAGNOSIS,
+    ("site", "includes", "is a mapping of a directory under the site's output"): DIAGNOSIS,
+    ("site", "includes", "which is no entry of"): DIAGNOSIS,
+    ("site", "includes", "and an include unpacks a"): DIAGNOSIS,
+    ("site", "includes", "so there is no reference to fetch"): DIAGNOSIS,
     ("releasepipeline", "_website", "derives a job named '{name}' - rename yours"): DIAGNOSIS,
     # si#862 review: `website: after:` (Marco, 2026-11-26) names the declared release jobs the docs job waits for. A
     # name that is no declared job would be a `needs:` GitHub refuses, and a value that is no list of keys has no
@@ -1539,6 +1680,109 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # as `toolchain._cwd` reads it) names no folder for the workspace (nor for `toolchain:run`); decided on the
     # manifest alone, so it is checked where the pin is read, not past a tool.
     ("firnrelease", "firn_commands", "which is not a folder name"): DIAGNOSIS,
+
+    # --- si#1010: where a task module is generated (`taskgen.render`, Marco 2026-12-09) ---------------------
+    # Every one is a diagnosis: the module it refuses would not parse, would not import, would dispatch the
+    # wrong body, or would describe a parameter nowhere. A command name with no Python identifier, and a value
+    # with no Python literal (or a YAML-typed date, which needs an import the module lacks), give source that
+    # does not run. Two commands rendering one function shadow each other silently. A parameter pinned by
+    # `with:` and described in `params:` has no command line for the description: rendered nowhere. A group
+    # selection naming an undeclared group generates nothing for it, and a `passes:` aggregate's dispatcher
+    # in a generated module takes a command name only, so the values passed would be dropped.
+    ("signatures", "identifier", "does not yield a legal Python identifier"): DIAGNOSIS,
+    ("signatures", "literal", "cannot be written into generated source"): DIAGNOSIS,
+    ("signatures", "literal", "has no literal form in Python source"): DIAGNOSIS,
+    ("taskgen", "_function_names", "so one would silently shadow the other"): DIAGNOSIS,
+    ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
+    ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
+    ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
+
+    # --- si#1010: where a workflow is generated (`GENERATION_ENTRIES`) -------------------------------------
+    # None of these is a new rule: each was raised by `workflowgen.render` before, and neither seam reached it.
+    # The hand-off (si#344 C.4, si#789, si#1004). All but one are diagnoses: the workflow it refuses would fail on
+    # a missing file (no producer in the workflow, a consumer before its producer, a pathless artifact with no
+    # archive, a path tar stores elsewhere), hand over whichever of several uploads finished last (an artifact made
+    # in two jobs or in a matrix job: `_send` uploads with `overwrite: true`, so GitHub does not refuse the second
+    # upload, the last writer wins and the consumer gets a file nobody chose), be refused by GitHub (jobs that need
+    # each other), go green over nothing (a producer skipped by an `if:` its consumer does not share skips the
+    # consumer, and a skipped job is not red), or push an archive whose image is not the one the evidence tested
+    # (si#1004, Marco's exact rule: the release gate would be green over bytes no test saw).
+    ("handoff", "plan", "before '{maker}' (step {made_at + 1})"): DIAGNOSIS,
+    ("handoff", "plan", "and no job in this workflow produces it"): DIAGNOSIS,
+    ("handoff", "plan", "which is produced in more than one job"): DIAGNOSIS,
+    ("handoff", "plan", "runs once per matrix entry"): DIAGNOSIS,
+    # THE ONE EXPRESSION RULE in the hand-off (review of #1023, Marco's choice C on 2026-12-09). The measured cause
+    # is upload-artifact's reject list, `" : < > | * ? \ /`; `_SAFE_NAME` is narrower than that, so `app+checked`,
+    # `app@checked` and `app checked` are legal artifact names that would cross (the archive path is double-quoted
+    # in the `tar` line) and are refused. Some refused inputs work, so as written this is an expression rule.
+    # The three questions, measured 2026-12-09 over the ten reachable manifests: none of their artifact names
+    # (the top-level `artifacts:` sections, read with a YAML parser) falls outside `[A-Za-z0-9._-]`, so it has
+    # refused nothing. Deleting is not cheaper than narrowing it to its cause, which is si#1024; that narrowing
+    # makes it a diagnosis again.
+    ("handoff", "plan", "handed over only under a name of letters"): EXPRESSION,
+    ("handoff", "plan", "is absolute or leaves the checkout"): DIAGNOSIS,
+    ("handoff", "plan", "and a skipped job is not a red one"): DIAGNOSIS,
+    ("handoff", "_refuse_untested_archive", "declares no `path:`, so there is no file to hand over"): DIAGNOSIS,
+    ("handoff", "_refuse_untested_archive", "holds a build that was not tested"): DIAGNOSIS,
+    ("handoff", "visit", "form the loop; remove one of them"): DIAGNOSIS,
+    ("handoff", "visit", "is produced by a job that waits for it"): DIAGNOSIS,
+    # A `short:` on a parameter that renders as a positional renders nothing: a flag that does nothing where it
+    # is written. Reached here through `_parameters` (a `false` flag's `--no-` form).
+    ("signatures", "shape", "renders as a POSITIONAL argument"): DIAGNOSIS,
+    # si#40/si#471/si#789: a step's `params:` against the command it runs. A parameter the command does not take,
+    # a flag given something other than true or false, and a `false` the command line cannot say would each be
+    # a usage error on a runner, or a step run the other way, with the manifest looking correct.
+    ("workflowgen", "_parameters", "declares no parameter"): DIAGNOSIS,
+    ("workflowgen", "_parameters", "has no `--no-{flag}`"): DIAGNOSIS,
+    ("workflowgen", "_parameters", "as a flag: give it true or false"): DIAGNOSIS,
+    # AN EXPRESSION RULE AS WRITTEN (review of #1023, Marco's choice C on 2026-12-09). A `$VAR` that expands to
+    # nothing is the cause, but `GITHUB_SETS` knows only `GITHUB_*`, `RUNNER_*` and `CI`: `{ env: HOME }` is
+    # refused, and HOME is set on every runner, as are PATH, a self-hosted runner's own environment and a variable
+    # an earlier step wrote to `$GITHUB_ENV`. Some refused inputs work. The three questions, measured 2026-12-09
+    # over the ten reachable manifests: five `params:` values read the environment (simplon three, firn two),
+    # all `{ env: RELEASE_VERSION }`, which an `env:` of the release workflow sets, so it has refused nothing. The
+    # fix costs a product a line of `env:`. Narrowing it to its cause is si#1024, which makes it a diagnosis again.
+    ("workflowgen", "_parameters", "is set by no `env:` of this step"): EXPRESSION,
+    # A rollout stage naming no environment of the matrix, or one whose environment says no version: no
+    # `deploy up --version` line could be written (the refusal si#928 found and left for its own ticket).
+    ("workflowgen", "_rollout", "names no declared environment"): DIAGNOSIS,
+    ("workflowgen", "_rollout", "does not say what it receives"): DIAGNOSIS,
+    # si#267: `derive:` naming a group the manifest does not declare, or groups with no leaf a machine may run (a
+    # job with no steps is a green tick over nothing).
+    ("workflowgen", "derive", "which this manifest does not declare. It has"): DIAGNOSIS,
+    ("workflowgen", "derive", "produced no step at all"): DIAGNOSIS,
+    # The rendering's own guards: a hand-written entry has nothing to render, a value with no single-line YAML
+    # form cannot be written where one is needed, and `validate` reads the text back as GitHub would - a file
+    # that is no mapping, no YAML, or lacks `name:`, `on:`, jobs, a job's `runs-on` or its steps never runs.
+    ("workflowgen", "render", "there is nothing to render"): DIAGNOSIS,
+    ("workflowgen", "_scalar", "as a single-line YAML scalar"): DIAGNOSIS,
+    ("workflowgen", "validate", "is not valid YAML"): DIAGNOSIS,
+    ("workflowgen", "validate", "the rendered workflow is not a mapping"): DIAGNOSIS,
+    ("workflowgen", "validate", "carries no `name:`"): DIAGNOSIS,
+    ("workflowgen", "validate", "carries no `on:` trigger"): DIAGNOSIS,
+    ("workflowgen", "validate", "trigger is empty"): DIAGNOSIS,
+    ("workflowgen", "validate", "declares no jobs"): DIAGNOSIS,
+    ("workflowgen", "validate", "job '{name}' is not a mapping"): DIAGNOSIS,
+    ("workflowgen", "validate", "has no `runs-on`"): DIAGNOSIS,
+    ("workflowgen", "validate", "has no steps"): DIAGNOSIS,
+    # si#534: the GitHub App token step before a `token: app` leaf. Three are diagnoses: a `repository` that is no
+    # `<owner>/<repo>` names nothing to mint for, an `env:` that is no mapping cannot carry the token, and a
+    # secret prefix GitHub refuses to store (a leading digit, `GITHUB_`) could never be set.
+    ("workflowgen", "_app_token", "so there is no one repository to mint its token for"): DIAGNOSIS,
+    ("workflowgen", "_app_token", "not a mapping, so the kernel cannot add"): DIAGNOSIS,
+    ("workflowgen", "_app_token", "GitHub refuses a secret name that starts with a digit"): DIAGNOSIS,
+    # TWO ARE EXPRESSION RULES, and both would have produced a working file. An aggregate step holding the
+    # `token: app` leaf among others would run: one `run:` line hands the token to every leaf, and only the one
+    # that asked reads it. si#534's decision (its spec, 2026-10-18, and the commit 527a43af) is that the token
+    # reaches the one leaf and no `run:` line carries it; this rule is that decision applied to an aggregate. A
+    # step that sets GH_APP_TOKEN in its own `env:` beside `token: app` runs too: the minted token replaces the
+    # product's value, as `_with_runner_env`'s "already sets" above - a fact said twice, one value winning
+    # silently. The three questions: measured 2026-12-08 over the ten reachable manifests, no manifest writes
+    # `token: app` or GH_APP_TOKEN at all; the one `token: app` leaf is the catalogue's `release:homebrew-tap`,
+    # which simplon's own release.yml runs as its own step, so neither rule has refused anything. Deleting is
+    # not cheaper: the token would reach commands that never asked for it. The way out is in each message.
+    ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): EXPRESSION,
+    ("workflowgen", "_app_token", "so which value wins would be hidden"): EXPRESSION,
 
     # --- si#928: the task fronts, read through a named reader instead of inline -----------------------------
     # Each of these was a refusal decided on a manifest section a task body read INLINE, so the walk never
@@ -1652,6 +1896,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("labinstance", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     ("labinstance", "_spec", "must be an integer"): DIAGNOSIS,
     ("labinstance", "_spec", "must be >= 1"): DIAGNOSIS,
+    # si#883: each names a `cd: estates:` no estate could be resolved from
+    ("estates", "ci_estate", "is not declared in `{SAID}: paths`"): DIAGNOSIS,
+    ("estates", "_spec", "must be a mapping with `paths:`"): DIAGNOSIS,
+    ("estates", "_spec", "must map at least one estate name to its file"): DIAGNOSIS,
+    ("estates", "_spec", "must be a file path"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's
@@ -1680,6 +1929,8 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#860: MERGED by the same path - `_ci_variant` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): REACH_MERGED,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): REACH_MERGED,
+    # si#1018: MERGED by the same path - `_ci_variant` is handed every placed command's spec.
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): REACH_MERGED,
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.
@@ -1700,6 +1951,14 @@ REACH: dict[tuple[str, str, str], str] = {
     # the kernel's own CI job every time the workflows are generated.
     ("workflowgen", "_machine", "declares both"): REACH_MERGED,
     ("workflowgen", "_with_runner_env", "already sets"): REACH_MERGED,
+    # si#1010. MERGED: every workflow the kernel renders goes through `_app_token`, simplon's own release.yml
+    # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
+    ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
+    ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
+    # si#1010 review. MERGED: every workflow the kernel renders goes through both, simplon's own included - its
+    # release.yml hands artifacts between jobs and reads `{ env: RELEASE_VERSION }` in `params:`.
+    ("handoff", "plan", "handed over only under a name of letters"): REACH_MERGED,
+    ("workflowgen", "_parameters", "is set by no `env:` of this step"): REACH_MERGED,
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
     # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
     # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.
@@ -1723,6 +1982,10 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "_directories", "is not a uid or uid:gid"): REACH_MERGED,
     ("environments", "_quoted", "must be quoted"): REACH_MERGED,
     ("environments", "carrier_path", "may only use letters, digits"): REACH_MERGED,
+    # si#880, the same claim about the same parser: simplon's own `cd:` goes through `parse_data` too.
+    ("environments", "parse_data", "an environment takes"): REACH_MERGED,
+    ("environments", "_container", "`container:` does not take"): REACH_MERGED,
+    ("environments", "_docker_words", "must be quoted"): REACH_MERGED,
     # si#809, the same claim about the same parser.
     ("environments", "directory_path", "name a value only as"): REACH_MERGED,
     ("layout", "declared", "does not take"): REACH_MERGED,
@@ -2514,12 +2777,49 @@ def _raise_sites(bodies) -> list[tuple[str, str, str]]:
 
 @functools.lru_cache(maxsize=None)
 def _all_refusals() -> tuple[tuple[str, str, str], ...]:
-    """The whole population, as (module file stem, enclosing function, the source of its message)."""
-    found = [site for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))
+    """The whole population, as (module file stem, enclosing function, the source of its message): everything
+    reached from the two seams and from where a workflow or a task module is generated (`GENERATION_ENTRIES`,
+    si#1010)."""
+    found = [site for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))
              if FUNNEL not in site[2]]
     if not found:
         raise ValueError("the walk found no refusals at all - it is broken, not the kernel")
     return tuple(found)
+
+
+def _calls_to(function, module: _Module, targets: set[tuple[str, str]]) -> bool:
+    """Does `function` call one of `targets` - bare, through a `from ... import`, or as `module.function`?"""
+    for call in ast.walk(function):
+        if not isinstance(call, ast.Call):
+            continue
+        called = call.func
+        if isinstance(called, ast.Name):
+            if (module.dotted, called.id) in targets or module.names.get(called.id) in targets:
+                return True
+        elif isinstance(called, ast.Attribute) and isinstance(called.value, ast.Name):
+            if (module.imports.get(called.value.id), called.attr) in targets:
+                return True
+    return False
+
+
+@functools.lru_cache(maxsize=None)
+def _generation_callers() -> tuple[tuple[str, str], ...]:
+    """Every kernel function that reaches one of `GENERATION_ENTRIES` through its callers, transitively - the
+    other generation entries, computed rather than listed (si#1010)."""
+    reached = set(GENERATION_ENTRIES)
+    grew = True
+    while grew:
+        grew = False
+        for dotted in _kernel_modules():
+            module = _module(dotted)
+            for name, bodies in module.funcs.items():
+                if (dotted, name) not in reached and any(_calls_to(body, module, reached) for body in bodies):
+                    reached.add((dotted, name))
+                    grew = True
+    callers = tuple(sorted(reached - set(GENERATION_ENTRIES)))
+    if not callers:
+        raise ValueError(f"nothing calls {GENERATION_ENTRIES} - the derivation is broken, not the kernel")
+    return callers
 
 
 # --- class B: refusals decided on a `with:`/param value, OUTSIDE the population by rule (si#928) -------------
@@ -2777,6 +3077,49 @@ def test_a_refusal_reached_through_a_bare_imported_name_is_counted():
     # assert: both of `param_value`'s refusals are reached from the loader, and so counted
     assert len([site for site in sites if site[:2] == ("command", "param_value")]) == 2
     assert len([site for site in _all_refusals() if site[:2] == ("command", "param_value")]) == 2
+
+
+def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
+    """si#1010: `handoff.plan` and `taskgen`'s refusals are decided on the manifest with no tool consulted, and
+    neither seam reaches them - the tasks hand each `render` the validated Manifest, not the document. So the
+    walk starts at `GENERATION_ENTRIES` too, and their refusals are in the population."""
+    # arrange: neither seam alone reaches them, which is why the third starting point exists
+    seams = {site[:2] for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))}
+    assert ("handoff", "plan") not in seams
+    assert ("taskgen", "render") not in seams
+
+    # act
+    population = {site[:2] for site in _all_refusals()}
+
+    # assert: the hand-off, the workflow rendering and the task-module rendering are counted
+    assert ("handoff", "plan") in population
+    assert ("workflowgen", "render") in population
+    assert ("taskgen", "render") in population
+
+
+def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk():
+    """The other generation entries, said rather than assumed (si#1010). The `render`s are called by `write`,
+    `check` and `lost_support`, and those by the task bodies; walked, they reach the refusal to overwrite a file
+    the kernel did not generate - decided on disk, NOT COUNTED BY RULING (module docstring) - and nothing else.
+    A manifest refusal written in one of them lands here, outside the population, and goes red."""
+    # arrange
+    callers = _generation_callers()
+    print(f"\nthe other generation entries: {', '.join(f'{d}.{n}' for d, n in callers)}")
+
+    # act
+    added = {site[:2] for site in _raise_sites(_closure(callers))
+             if FUNNEL not in site[2]} - {site[:2] for site in _all_refusals()}
+
+    # assert
+    assert added == {("workflowgen", "_refuse_foreign_files")}, (
+        f"a caller of {GENERATION_ENTRIES} refuses outside the population: {sorted(added)}. Decided on the "
+        "manifest: move it under a `render` (or make it a generation entry) and classify it. Decided on "
+        "disk: add it to this ruling and to the module docstring's NOT COUNTED BY RULING")
+
+    # assert: and the callers of both entries were found, so the line above ruled on something
+    for caller in [("tasks.workflowgen", "write"), ("tasks.workflowgen", "check"),
+                   ("tasks.taskgen", "write"), ("tasks.taskgen", "check")]:
+        assert caller in callers, caller
 
 
 def test_every_module_that_reads_the_manifest_is_accounted_for():
@@ -3702,3 +4045,7 @@ def test_refusals_decided_on_disk_are_outside_the_population():
     # assert
     assert reached == []
     assert inspect.getsource(automerge.read_handwritten).count("raise ValueError(") >= 4
+
+    # assert: and walking from where a workflow is generated (si#1010) does not pull in the foreign-file refusal,
+    # which sits one call above `render`
+    assert [site for site in _all_refusals() if site[:2] == ("workflowgen", "_refuse_foreign_files")] == []

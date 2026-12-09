@@ -167,6 +167,7 @@ def test_an_artifact_without_a_path_across_a_job_boundary_is_refused_whatever_it
 #: si#789: `build image` writes the image's OCI archive beside the image, and the push takes both - the image for
 #: its declaration, the archive for its bytes.
 ARCHIVED = TEXT.replace("  left: { kind: directory", "  app-oci: { kind: directory, path: build/image }\n  left: { kind: directory", 1) \
+    .replace("  app: { kind: image,", "  app: { kind: image, platforms: [linux/amd64],", 1) \
     .replace("produces: { image: app } }", "produces: { image: app, archive: app-oci } }", 1) \
     .replace("consumes: { image: app, evidence: [app-checked] } }",
              "consumes: { image: app, archive: app-oci, evidence: [app-checked] } }", 1)
