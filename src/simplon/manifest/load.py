@@ -37,7 +37,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from simplon.manifest import artifactsection, launcherenv, merge, ports, runners, sources, yamlkeys
 from simplon.model import task, workflowschema
-from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiRelease, CiVariant, Command, Deploy, EnvValue, ParamPresentation,
+from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiPublish, CiRelease, CiRunner, CiSection, CiVariant, Command,
+                                    Deploy, EnvValue, ParamPresentation,
                                     ReleaseCommand, TaskCommand, param_value)
 from simplon.model.artifactschema import Port
 from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, merge_trees
@@ -1232,17 +1233,18 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
     """si#862: the machine, emulation and time limit of the job a derived release runs in, from the `ci:` keys
     `_ci_skip` has let stand on a release aggregate. Each value is read by the reader a leaf's or a workflow's
     own uses (`_ci_emulates`, `_ci_timeout`, `runners.resolve`), so a value has one message wherever it is
-    written. `runner_kind` and `runner_labels` are "" and () when the aggregate writes no `runner:`.
+    written. `runner` is None when the aggregate writes no `runner:`, else the kind and the labels
+    `runners.resolve` accepted.
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
     raw = spec.ci
     if not isinstance(raw, Mapping):
         return CiRelease()
-    kind, labels = ("", ()) if "runner" not in raw else (lambda r: (r[0].kind, r[1]))(
+    runner = None if "runner" not in raw else (lambda r: CiRunner(kind=r[0].kind, labels=r[1]))(
         runners.resolve(raw["runner"], f"'{where}' ci:"))
     return CiRelease(emulates=_ci_emulates(raw.get("emulates"), where),
-                     timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), runner_kind=kind, runner_labels=labels)
+                     timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), runner=runner)
 
 
 #: si#994: the triggers `ci: { publish: }` may name - after a green CI run of a push to the default branch, and by
@@ -1279,9 +1281,9 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
     Every refusal is a diagnosis: a value of no reading, or a gate that could never fire. `paths:` are the
     `*`/`**` subset of GitHub's filter syntax (the derivation translates them); a glob that starts with `!` or
     holds `?`, `+`, `[` or `]` is refused, since GitHub gives those a meaning the decide step does not implement
-    and the gate would silently never match. `cadence:` and `timeout_minutes:` beside `gate:` are the si#860 keys,
-    read by the same readers, and so is `env:` (si#1018, F4: one env form, `_ci_env`, on an aggregate as on a
-    leaf), the gated job's literals. `ci: gate: env:`, the form si#861 gave them, is retired and refused naming
+    and the gate would silently never match. `cadence:`, `timeout_minutes:` and `env:` beside `gate:` are the
+    aggregate's, read into its `CiMatrix` by `_ci_matrix` (si#1018, F4: one env form, `_ci_env`, on an aggregate as
+    on a leaf). `ci: gate: env:`, the form si#861 gave the gated job's literals, is retired and refused naming
     `ci: env:` - a retired form fails loudly rather than being kept as an alias (CLAUDE.md); measured
     2026-12-09, none of the ten reachable manifests declares a `ci: gate:` at all, so nobody migrates.
 
@@ -1328,15 +1330,12 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
         raise ValueError(
             f"'{where}' declares `ci: gate: label:` with a `${{{{` expression. GitHub would evaluate it in the decide "
             f"job, and the gate would never open on the label written: name the label as it is spelt on GitHub")
-    literals = _ci_env(raw.get("env"), where, "ci: env")
     if not paths and not label:
         raise ValueError(
             f"'{where}' declares a `ci: gate:` with no start: a gate with neither `paths:` "
             f"nor `label:` never runs on a pull request. Name the paths that start it, the label that starts "
             f"it, or both")
-    return CiGate(paths=tuple(path.strip() for path in paths or ()), label=(label or "").strip(), env=literals,
-                  cadence=_ci_cadence(raw.get("cadence"), where),
-                  timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where))
+    return CiGate(paths=tuple(path.strip() for path in paths or ()), label=(label or "").strip())
 
 
 #: si#993 decision F1 (Marco, 2026-12-08): the matrix axes, each allowed on a leaf or on an aggregate without a gate,
@@ -1346,19 +1345,23 @@ _AXES_SAID = ", ".join(f"`{axis}:`" for axis in MATRIX_AXES)
 
 
 def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
-    """si#993: the cells a derived CI runs this aggregate's members in, as the steps of one matrix job, from the
-    matrix axis (`MATRIX_AXES`) `_ci_skip` has let stand on an aggregate. None when the aggregate writes no axis.
-    Each value is read by the reader a leaf's own uses, so a value has one message wherever it is written, and two
-    axes on one aggregate are `_ci_variant`'s si#860 refusal, as on a leaf; this reader refuses nothing of its own.
+    """The `ci:` of an aggregate under `ci build` or `ci test` (si#1021): its gate (`_ci_gate`, si#861) or the cells
+    a derived CI runs its members in, as the steps of one matrix job (si#993), from the matrix axis (`MATRIX_AXES`)
+    `_ci_skip` has let stand, with `cadence:`, `timeout_minutes:` and the gated job's `env:` beside either. None
+    when the aggregate writes neither a gate nor an axis. Each value is read by the reader a leaf's own uses, so a
+    value has one message wherever it is written, and two axes on one aggregate are `_ci_variant`'s si#860
+    refusal, as on a leaf; this reader refuses nothing of its own.
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
     raw = spec.ci
-    if not isinstance(raw, Mapping) or not any(axis in raw for axis in MATRIX_AXES):
+    gate = _ci_gate(spec, where)
+    if not isinstance(raw, Mapping) or (gate is None and not any(axis in raw for axis in MATRIX_AXES)):
         return None
-    return CiMatrix(platforms=_ci_platforms(raw.get("platforms"), where), python=_ci_python(raw.get("python"), where),
-                    cadence=_ci_cadence(raw.get("cadence"), where),
-                    timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where))
+    return CiMatrix(gate=gate, platforms=_ci_platforms(raw.get("platforms"), where),
+                    python=_ci_python(raw.get("python"), where), cadence=_ci_cadence(raw.get("cadence"), where),
+                    timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
+                    env=_ci_env(raw.get("env"), where, "ci: env"))
 
 
 def _ci_env(value: object, where: str, key: str) -> dict[str, str]:
@@ -1582,8 +1585,9 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
                                      "keep_awake": spec.keep_awake}
         if not spec.produces:
             words = f"{group.replace('.', ' ')} {name}"
-            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, words), matrix=_ci_matrix(spec, words),
-                                    publish=_ci_publish(spec, words) if publishing else ())
+            publish = _ci_publish(spec, words) if publishing else ()
+            ci_of: CiSection | None = CiPublish(publish=publish) if publish else _ci_matrix(spec, words)
+            return AggregateCommand(**common, **aggregate, ci=ci_of)
         # Rule 8 (spec C.4): a `ReleaseCommand` holds ONE bundle by name, so a `produces:` it cannot hold is
         # refused here, where the written map is still in hand. Placement first: a misplaced aggregate's
         # fix is to drop `produces:`, and naming its shape first would send the reader to reshape it (final
@@ -1601,7 +1605,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 publishes=spec.publishes, after_all=spec.after_all, token=spec.token, env_pass=env_pass,
-                ci_skip=ci_skip, ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
+                ci=CiVariant(skip=ci_skip) if ci_skip else ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,
                                                  metavar=p.metavar, short_first=p.short_first)

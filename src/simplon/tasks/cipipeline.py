@@ -24,7 +24,7 @@ from simplon.manifest import artifactsection, merge, runners, signatures, source
 from simplon.manifest.load import ROUTE_VARIABLE, Manifest
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
-from simplon.model.command import AggregateCommand, CiGate, CiMatrix, Deploy, EnvValue, TaskCommand
+from simplon.model.command import AggregateCommand, CiMatrix, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
 from simplon.tasks import handoff, workflowgen
@@ -178,10 +178,10 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
                 # si#993: a member runs in its aggregate's matrix job, and `chains` has ruled on its keys.
                 skipped.append(Skipped(words, _in_chain(chained[words])))
                 continue
-            if spec.ci_skip:
+            if spec.ci.skip:
                 # Opted out by the product: skipped even where `unattended:` is undeclared, which only
                 # matters to a leaf that would run.
-                skipped.append(Skipped(words, spec.ci_skip))
+                skipped.append(Skipped(words, spec.ci.skip))
                 continue
             workflowgen.require_unattended(spec, words, "derived CI")
             if not spec.unattended:
@@ -277,7 +277,8 @@ class GateRun(NamedTuple):
     leaves in plan order, a member aggregate's leaves among them, each once) and the file they run in."""
 
     words: str
-    gate: CiGate
+    #: The gated aggregate's `ci:` (si#1021), its `gate` written.
+    ci: CiMatrix
     members: tuple[Leaf, ...]
     path: str
 
@@ -295,7 +296,7 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
     out: list[GateRun] = []
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
-            if not isinstance(spec, AggregateCommand) or spec.gate is None:
+            if (gated_ci := gate_of(spec)) is None:
                 continue
             words = _words(group, name)
             path = GATE_PATH.format(stem=words.replace(" ", "-"))
@@ -313,7 +314,7 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
                     f"{', '.join(f'`{m}`' for m in members)} all run after all the others (`after_all`), so its "
                     f"gated job in {_key_of(path)}.yml would verify nothing and only report on it. Make a command "
                     f"that runs in order a member of `{words}`, or take `ci: gate:` off it")
-            out.append(GateRun(words, spec.gate, tuple(members.values()), path))
+            out.append(GateRun(words, gated_ci, tuple(members.values()), path))
     return tuple(out)
 
 
@@ -359,7 +360,7 @@ def _refuse_member(member: Leaf, gate: str, path: str) -> None:
         raise ValueError(
             f"{said} with nobody watching, and it declares `unattended: false`. Take it out of `{gate}`, or "
             f"declare `unattended: true` if it can run unwatched")
-    if member.spec.ci_skip:
+    if member.spec.ci.skip:
         raise ValueError(
             f"{said}, and declares `ci: skip:` - membership already keeps it out of the main job, and the skip "
             f"would not keep it out of the gated one. Take `ci: skip:` off, or take it out of `{gate}`")
@@ -420,8 +421,8 @@ def _runs_where(manifest: Manifest, group: str, spec: TaskCommand, words: str, g
         return _behind(gated[words]).removeprefix("it ")
     if group not in _ci_groups(manifest):
         return f"is not run by any derived CI (it is in the '{group}' group)"
-    if spec.ci_skip:
-        return f"is not run by any derived CI ({spec.ci_skip})"
+    if spec.ci.skip:
+        return f"is not run by any derived CI ({spec.ci.skip})"
     if not spec.unattended:
         return f"is not run by any derived CI ({ATTENDED})"
     return f"runs in {_key_of(_path_of(spec.ci.cadence))}.yml"
@@ -456,26 +457,39 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
     out: list[ChainRun] = []
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
-            if not isinstance(spec, AggregateCommand) or spec.matrix is None:
+            if (matrix := matrix_of(spec)) is None:
                 continue
             words = _words(group, name)
             members: dict[str, Leaf] = {}
             tree = manifest.plan_tree_for(name, group=group)
-            _refuse_nested_axis(tree, words, _axis(spec.matrix))
+            _refuse_nested_axis(tree, words, _axis(matrix))
             for node in tree.leaves():
                 assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
-                _refuse_chain_member(member, words, _axis(spec.matrix))
+                _refuse_chain_member(member, words, _axis(matrix))
                 if not member.spec.after_all:
                     members.setdefault(member.words, member)
             if not members:
                 raise ValueError(
                     f"derived CI: every member of `{words}` runs after all the others (`after_all`), and such a "
                     f"leaf ends the main run rather than a cell, so the matrix job of `{words}` would run nothing. "
-                    f"Make a command that runs in order a member of `{words}`, or take `ci: {_axis(spec.matrix)}:` "
+                    f"Make a command that runs in order a member of `{words}`, or take `ci: {_axis(matrix)}:` "
                     f"off it")
-            out.append(ChainRun(words, spec.matrix, order(tuple(members.values()))))
+            out.append(ChainRun(words, matrix, order(tuple(members.values()))))
     return tuple(out)
+
+
+def gate_of(spec: object) -> CiMatrix | None:
+    """The `ci:` of an aggregate that writes `gate:` (si#861), else None."""
+    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    return ci if isinstance(ci, CiMatrix) and ci.gate is not None else None
+
+
+def matrix_of(spec: object) -> CiMatrix | None:
+    """The `ci:` of an aggregate that writes a matrix axis (si#993), else None. A `CiMatrix` holds a gate or an
+    axis, never both (`load._ci_skip`)."""
+    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    return ci if isinstance(ci, CiMatrix) and ci.gate is None else None
 
 
 def _axis(matrix: CiMatrix) -> str:
@@ -490,9 +504,9 @@ def _refuse_axis_in_gate(tree: "PlanNode", gate: str) -> None:
     stack = list(tree.children)
     while stack:
         node = stack.pop()
-        if isinstance(node.spec, AggregateCommand) and node.spec.matrix is not None:
+        if (found_matrix := matrix_of(node.spec)) is not None:
             words = node.path.replace(".", " ")
-            axis = _axis(node.spec.matrix)
+            axis = _axis(found_matrix)
             raise ValueError(
                 f"derived CI: '{words}' is a member of the gate of `{gate}`, and declares `ci: {axis}:` - its "
                 f"leaves would run in the gated job and again, ungated, in its own matrix job, so the gate would "
@@ -507,9 +521,9 @@ def _refuse_nested_axis(tree: "PlanNode", chain: str, axis: str) -> None:
     stack = list(tree.children)
     while stack:
         node = stack.pop()
-        if isinstance(node.spec, AggregateCommand) and node.spec.matrix is not None:
+        if (found_matrix := matrix_of(node.spec)) is not None:
             words = node.path.replace(".", " ")
-            inner = _axis(node.spec.matrix)
+            inner = _axis(found_matrix)
             raise ValueError(
                 f"derived CI: '{words}' is a member of `{chain}`, which declares `ci: {axis}:`, and declares "
                 f"`ci: {inner}:` - a member of an aggregate with a matrix axis carries none of its own, or its "
@@ -525,7 +539,7 @@ def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
         raise ValueError(
             f"{said}, so it runs in a matrix job with nobody watching, and it declares `unattended: false`. Take "
             f"it out of `{chain}`, or declare `unattended: true` if it can run unwatched")
-    if member.spec.ci_skip:
+    if member.spec.ci.skip:
         raise ValueError(
             f"{said}, and declares `ci: skip:` - membership already keeps it out of the main job, and the skip "
             f"would not keep it out of the matrix job. Take `ci: skip:` off, or take it out of `{chain}`")
@@ -589,7 +603,7 @@ def _refuse_chain_crossings(manifest: Manifest, run: ChainRun, artifacts: "Mappi
         for name, spec in manifest.commands[group].items():
             consumer = _words(group, name)
             # Only a leaf a derived run would run hands anything over: a skipped or attended one runs nowhere here.
-            if (consumer in inside or consumer in elsewhere or not isinstance(spec, TaskCommand) or spec.ci_skip
+            if (consumer in inside or consumer in elsewhere or not isinstance(spec, TaskCommand) or spec.ci.skip
                     or spec.unattended is False):
                 continue
             for artifact in handoff._bound(spec.consumes):
@@ -930,10 +944,10 @@ def _cadences(manifest: Manifest) -> list[str]:
     found: list[str] = []
     for group in _ci_groups(manifest):
         for spec in manifest.commands[group].values():
-            if isinstance(spec, TaskCommand) and not spec.ci_skip and spec.unattended and spec.ci.cadence:
+            if isinstance(spec, TaskCommand) and not spec.ci.skip and spec.unattended and spec.ci.cadence:
                 found.append(spec.ci.cadence)
-            elif isinstance(spec, AggregateCommand) and spec.matrix is not None and spec.matrix.cadence:
-                found.append(spec.matrix.cadence)
+            elif (matrix := matrix_of(spec)) is not None and matrix.cadence:
+                found.append(matrix.cadence)
     return list(dict.fromkeys(found))
 
 
@@ -1125,7 +1139,9 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
     selection = Selection(tuple(members), tuple(regenerated))
     runner, labels = runner_of(data)
     kernel, _ = _kernel_steps(manifest, data, runner)
-    gate = run.gate
+    ci = run.ci
+    gate = ci.gate
+    assert gate is not None  # `gates` keeps an aggregate that writes one
     decide = workflowschema.Job(
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
@@ -1133,10 +1149,10 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
                                  pattern=glob_pattern(gate.paths) if gate.paths else ""))
     gated = dataclasses.replace(
         _job(manifest, data, run.words.replace(" ", "-"), selection, runner, labels, kernel, run.path),
-        needs=(decide,), condition=GATE_OPEN, timeout_minutes=gate.timeout_minutes,
-        env=tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in gate.env.items()))
+        needs=(decide,), condition=GATE_OPEN, timeout_minutes=ci.timeout_minutes,
+        env=tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in ci.env.items()))
     events = (workflowschema.Trigger(event="pull_request_gate"),
-              *(workflowschema.Trigger(event="schedule", cron=cron) for cron in _gate_cron(gate.cadence)),
+              *(workflowschema.Trigger(event="schedule", cron=cron) for cron in _gate_cron(ci.cadence)),
               workflowschema.Trigger(event="dispatch"))
     model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(decide, gated), trigger=events)
     return Derivation(model, selection, run)
@@ -2039,7 +2055,7 @@ def _publish_workflows(manifest: Manifest, data: Mapping[str, object], out: Sequ
     for words, spec in publishing:
         publishpipeline.refuse_declared(words, [workflow for workflow in out if not workflow.derived])
         name = (automerge._trigger(ci, "the CI workflow", read).name
-                if ci is not None and publishpipeline.PUSH in spec.publish else "")
+                if ci is not None and publishpipeline.PUSH in publishpipeline.triggers_of(spec) else "")
         made.append(publishpipeline.to_workflow(publishpipeline.derive(manifest, data, words, spec, ci, name),
                                                 words, data, product=product))
     return tuple(made)
@@ -2134,7 +2150,7 @@ def _refuse_variants_nobody_derives(manifest: Manifest, cadence_files: bool, gat
     """
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
-            if not isinstance(spec, TaskCommand) or spec.ci_skip or not spec.unattended or spec.ci.cadence:
+            if not isinstance(spec, TaskCommand) or spec.ci.skip or not spec.unattended or spec.ci.cadence:
                 continue
             if (spec.after_all and cadence_files) or _words(group, name) in gated:
                 continue

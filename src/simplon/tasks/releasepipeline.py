@@ -233,9 +233,9 @@ it: it declares `unattended: false`, so it needs a person. Run it by hand once t
 def runner_of(ci: CiRelease) -> tuple[runners.Runner, tuple[str, ...]] | None:
     """si#862: the `(Runner, labels)` a release aggregate's `ci: { runner: }` named, as `runners.resolve` returns
     them, or None when it named none (the derivation's default machine is then its own choice)."""
-    if not ci.runner_kind:
+    if ci.runner is None:
         return None
-    return runners.resolve({"kind": ci.runner_kind, "labels": list(ci.runner_labels)}, "release ci:")
+    return runners.resolve({"kind": ci.runner.kind, "labels": list(ci.runner.labels)}, "release ci:")
 
 
 #: si#862: every ReleaseCommand as `(<command words>, spec)`, in manifest order; the loader's walk, shared.
@@ -357,7 +357,7 @@ def refuse_ci_where_handwritten(manifest: Manifest, entry: workflowgen.Workflow)
     """si#862: with `workflows: release: { handwritten: }` the kernel derives no release.yml, so a ReleaseCommand's
     `ci:` key would shape nothing. A DIAGNOSIS, as `cipipeline._refuse_variants_nobody_derives` is for a CI leaf."""
     for words, spec in release_commands(manifest):
-        written = [key for key, value in (("runner", spec.ci.runner_kind), ("emulates", spec.ci.emulates),
+        written = [key for key, value in (("runner", spec.ci.runner), ("emulates", spec.ci.emulates),
                                           ("timeout_minutes", spec.ci.timeout_minutes)) if value not in ("", (), None)]
         if written:
             raise ValueError(
@@ -604,8 +604,8 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
             words = cipipeline._words(group, name)
             if not in_ci:
                 why[words] = f"it is in the '{group}' group, not a build or test group of `ci:`"
-            elif spec.ci_skip:
-                why[words] = f"`ci: {{ skip: }}`: {spec.ci_skip}"
+            elif spec.ci.skip:
+                why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}"
             else:
                 candidates.append(cipipeline.Leaf(words, spec))
     own = {artifact for _, step in pairs for names in step.produces.values() for artifact in names}

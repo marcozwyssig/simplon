@@ -1,0 +1,78 @@
+template Command {
+
+  // src/simplon/model/command.py (si#1021, Marco 2026-12-09 decision 4): the WHOLE module. What a command's `ci:`
+  // says is generated, one frozen dataclass per `simplon.pipeline.Ci*` class and a field per property, named as the
+  // manifest's key; the hand-written parts (EnvValue, param_value, ParamPresentation and the command kinds) sit in
+  // two protected regions, the pattern the task classes use (tasks.firnt).
+  //
+  // A field's type follows its range and cardinality, as workflowschema.firnt's do: a literal is `str`/`bool`/`int`,
+  // 1..1 has no default, 0..1 defaults to empty or None, 0..N and 1..N are tuples defaulting to (). A Composition of
+  // another Ci class is that class or None. A Composition of CiParam or CiEnv entries is a mapping by the entry's
+  // name, the form the loader and the derivations read; those two classes are entries and get no dataclass.
+  function pyField(p) {
+    if p.range.fullName() == "firn.core.StringLiteral" {
+      if p.subjectCardinality == "Cardinality1_1" {
+        |    ${p.name}: str
+      }
+      if p.subjectCardinality == "Cardinality0_1" {
+        |    ${p.name}: str = ""
+      }
+      if p.subjectCardinality == "Cardinality0_N" or p.subjectCardinality == "Cardinality1_N" {
+        |    ${p.name}: tuple[str, ...] = ()
+      }
+    }
+    if p.range.fullName() == "firn.core.IntegerLiteral" {
+      if p.subjectCardinality == "Cardinality1_1" {
+        |    ${p.name}: int
+      }
+      if p.subjectCardinality == "Cardinality0_1" {
+        |    ${p.name}: int | None = None
+      }
+    }
+    if p.range.fullName() == "firn.core.BooleanLiteral" {
+      if p.subjectCardinality == "Cardinality1_1" {
+        |    ${p.name}: bool
+      }
+      if p.subjectCardinality == "Cardinality0_1" {
+        |    ${p.name}: bool = False
+      }
+    }
+    if p.range.fullName() == "simplon.pipeline.CiParam" {
+      |    ${p.name}: Mapping[str, str | EnvValue] = field(default_factory=dict)
+    }
+    if p.range.fullName() == "simplon.pipeline.CiEnv" {
+      |    ${p.name}: Mapping[str, str] = field(default_factory=dict)
+    }
+    if p.range.fullName().startsWith("simplon.pipeline.Ci") and p.range.name != "CiParam" and p.range.name != "CiEnv" {
+      |    ${p.name}: ${p.range.name} | None = None
+    }
+  }
+
+  file "model/command.py" language python {
+    |# GENERATED from src/firn/model/simplon/pipeline/pipeline.firn (the Ci* classes) by `./simplon.sh build model`.
+    |# Edit only inside the protected regions; firn rewrites everything else on every run. If this file is missing
+    |# or empty, every `./simplon.sh` command stops at import: `git checkout -- src/simplon/model/command.py`.
+    protected "command.head" {
+    }
+    |
+    |
+    for c : `firn.core.Class`[.fullName().startsWith("simplon.pipeline.Ci") and .name != "CiParam" and .name != "CiEnv"] {
+      if c.extends.name == "NamedResource" {
+        |@dataclass(frozen=True, kw_only=True)
+        |class ${c.name}:
+      }
+      if c.extends.name != "NamedResource" {
+        |@dataclass(frozen=True, kw_only=True)
+        |class ${c.name}(${c.extends.name}):
+      }
+      |    """simplon.pipeline.${c.name}: what pipeline.firn says it is, a field per manifest key."""
+      for p : c.property {
+        |${@pyField(p)}
+      }
+      |
+      |
+    }
+    protected "command.kinds" {
+    }
+  }
+}
