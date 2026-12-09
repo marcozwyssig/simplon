@@ -574,6 +574,13 @@ support:
     # si#623, load-bearing for the same reason: the generated `ci.yml` starts the self-hosted job with it.
     ci-docker-preflight: { task: "support:ci-docker-preflight" }
 
+    # si#1022: the per-product table of derived, declared, exception and foreign workflows, written where the
+    # site's `with-what/workflows` page reads it. Placed here, by hand, until the nightly leaf that opens a pull
+    # request has a token that may read the owner's private repositories and write one (see the PR).
+    workflows-census:
+      task: "docs:workflows-census"
+      with: { output: "src/site/data/workflow-census.json" }
+
 # The documentation website's data (#2). Five values since si#344 B1. `source:` was ABSENT from si#183 on,
 # so this manifest was the first consumer of the kernel's `docs/site` default; it names `src/site` now,
 # because firn writes into the site (the kinds reference page is generated) and may only write below its

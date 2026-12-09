@@ -1,0 +1,291 @@
+{
+  "measured": "2026-12-09",
+  "owner": "marcozwyssig",
+  "population": "every repository marcozwyssig owns with a root `<stem>.sh` beside a root `<stem>.yaml`",
+  "classes": [
+    "derived",
+    "declared",
+    "exception",
+    "foreign",
+    "missing"
+  ],
+  "counts": {
+    "derived": 2,
+    "declared": 5,
+    "exception": 1,
+    "foreign": 12,
+    "missing": 0
+  },
+  "products": [
+    {
+      "repository": "marcozwyssig/agile-cockpit",
+      "manifest": "agile-cockpit.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 0,
+        "exception": 0,
+        "foreign": 2,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/systemtests-nightly.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/asbundle",
+      "manifest": "asbundle.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 0,
+        "exception": 0,
+        "foreign": 4,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/build-matrix.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/release-macos.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/release.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/biz-cockpit",
+      "manifest": "biz-cockpit.yaml",
+      "counts": {
+        "derived": 1,
+        "declared": 0,
+        "exception": 1,
+        "foreign": 0,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "derived",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/publish.yml",
+          "cls": "exception",
+          "key": "publish",
+          "reason": "traegt einen workflow_dispatch-Eingabewert und eine Tag-Bedingung (#277)",
+          "tickets": [
+            "#277"
+          ]
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/cleon",
+      "manifest": "cleon.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 0,
+        "exception": 0,
+        "foreign": 3,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/pages.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/release.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/cleon-firn",
+      "manifest": "cleon-firn.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 0,
+        "exception": 0,
+        "foreign": 0,
+        "missing": 0
+      },
+      "workflows": []
+    },
+    {
+      "repository": "marcozwyssig/firn",
+      "manifest": "firn.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 2,
+        "exception": 0,
+        "foreign": 0,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "declared",
+          "key": "ci",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/release.yml",
+          "cls": "declared",
+          "key": "release",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/netctl",
+      "manifest": "netctl.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 0,
+        "exception": 0,
+        "foreign": 3,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/auto-merge.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/lab.yml",
+          "cls": "foreign",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/secure-windows-images",
+      "manifest": "swi.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 1,
+        "exception": 0,
+        "foreign": 0,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "declared",
+          "key": "ci",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/simplon",
+      "manifest": "simplon.yaml",
+      "counts": {
+        "derived": 1,
+        "declared": 2,
+        "exception": 0,
+        "foreign": 0,
+        "missing": 0
+      },
+      "workflows": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "cls": "derived",
+          "key": "",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/handoff-canary.yml",
+          "cls": "declared",
+          "key": "handoff-canary",
+          "reason": "",
+          "tickets": []
+        },
+        {
+          "path": ".github/workflows/release.yml",
+          "cls": "declared",
+          "key": "release",
+          "reason": "",
+          "tickets": []
+        }
+      ]
+    },
+    {
+      "repository": "marcozwyssig/smcctl",
+      "manifest": "smcctl.yaml",
+      "counts": {
+        "derived": 0,
+        "declared": 0,
+        "exception": 0,
+        "foreign": 0,
+        "missing": 0
+      },
+      "workflows": []
+    }
+  ]
+}
