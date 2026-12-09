@@ -127,13 +127,17 @@ class CiVariant:
     `workflowschema.PLATFORMS` and `python` interpreter versions, each in the order written; `emulates` is
     buildx's `<os>/<arch>[/<variant>]` spelling. `timeout_minutes` is None when the leaf states no limit.
     `params` (si#863) maps a parameter name to what the derived step hands the command, a scalar's text or an
-    `EnvValue`, as a declared step's `params:` holds them; empty when unwritten."""
+    `EnvValue`, as a declared step's `params:` holds them; empty when unwritten. `routes` (si#1018) names the
+    launcher routes (`venv`, `container`) the leaf runs on, a cell each, in the order written; `env` holds
+    literals for the leaf's own step, every value a string as GitHub would read it; both empty when unwritten."""
     cadence: str = ""
     platforms: tuple[str, ...] = ()
     python: tuple[str, ...] = ()
     timeout_minutes: int | None = None
     emulates: tuple[str, ...] = ()
     params: "Mapping[str, str | EnvValue]" = field(default_factory=dict)
+    routes: tuple[str, ...] = ()
+    env: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

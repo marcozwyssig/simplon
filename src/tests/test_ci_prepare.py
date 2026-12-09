@@ -148,6 +148,14 @@ def test_a_cell_job_runs_the_named_commands_too():
     assert _prepared(cell) == [("prepare_install", "support install")]
 
 
+def test_a_route_cell_job_runs_every_named_command_too():
+    """si#1018: a route job is prepared as the main job is, so every command `ci: prepare:` names, in order."""
+    text = _text("prepare: [support warm, support install]").replace('python: ["3.12"]', "routes: [venv, container]")
+    jobs, _ = _jobs(text)
+    assert _prepared(jobs["test-two-routes"]) == [("prepare_install", "support warm"),
+                                                  ("prepare_install_2", "support install")]
+
+
 def test_a_cadence_job_runs_the_named_commands_too():
     text = _text("prepare: [support install]").replace(
         'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',

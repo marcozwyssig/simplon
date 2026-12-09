@@ -1745,8 +1745,8 @@ that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: {
 
 #### Variant keys: how a leaf runs
 
-**`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `timeout_minutes:`,
-`emulates:` and `params:` under the same `ci:` say how** (si#860, si#863). Each is
+**`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `routes:`, `timeout_minutes:`,
+`emulates:`, `params:` and `env:` under the same `ci:` say how** (si#860, si#863, si#1018). Each is
 read at load, and a value of the wrong shape is refused with the form it should take:
 
 ```yaml
@@ -1757,10 +1757,23 @@ ci:
       weekly:   { task: "test:gate", ci: { cadence: "17 3 * * 1" } }
       cells:    { task: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
       newest:   { task: "test:gate", ci: { python: ["3.14"] } }
+      routed:   { task: "test:gate", ci: { routes: [venv, container] } }
       lab:      { task: "test:gate", ci: { timeout_minutes: 95 } }
       foreign:  { task: "test:gate", ci: { emulates: [linux/arm64] } }
       system:   { task: "test:gate", ci: { params: { name: system } } }
+      slow:     { task: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
+
+`platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
+cells, `<command words>-<axis>`, and the axis decides what happens to its run in the main job:
+
+| axis | a cell per | where a cell runs | the main job's run |
+| --- | --- | --- | --- |
+| `platforms:` | platform cell | that cell's hosted machine | replaced |
+| `python:` | Python version | GitHub-hosted Ubuntu | kept, one cell more |
+| `routes:` | launcher route | the product's own `runner:` | replaced |
+
+An axis on an aggregate, its members as the steps of one matrix job, follows with si#993.
 
 - **`cadence:`** takes the leaf out of ci.yml and into a workflow of its own, never run per push:
   `nightly` goes to `.github/workflows/ci-nightly.yml`, run at the kernel's cron `17 2 * * *` (UTC, off
@@ -1789,9 +1802,18 @@ ci:
 - **`python:`** adds cells rather than replacing the run: the leaf still runs in the main job, and once
   more per listed version in `<command words>-python`, on GitHub-hosted Ubuntu with `setup-python`
   whatever the product's `runner:` is. Quote a version: `3.10` unquoted is the number 3.1, and refused.
-- **A cell job carries no report.** Its result is its colour, one per cell; it runs the commands
-  `ci: prepare:` names, and no disk preflight or docker probe, since a hosted machine's
-  disk does not persist. A cell job runs beside the main job, never after it, so an `after_all` leaf with
+- **`routes:`** runs the leaf once per named launcher route, `venv` or `container`, and nowhere else (si#1018).
+  The cells run on the product's own `runner:`, prepared as the main job is (docker probe, disk preflight
+  and cleanup where that machine's disk persists), and each sets `DELIVERY_ROUTE` to its route for every
+  launcher line of the job. `auto` and `inside` are refused: the first resolves to one of the two on the
+  machine, the second is the container route's own. The `container` cell first points `DOCKER_CONFIG` at an
+  empty directory under the runner's temp: on that route the host's docker only pulls and starts the public
+  kernel image, and a stale login the runner holds makes ghcr.io deny the pull (firn#1039). The `venv`
+  cell keeps the runner's docker config, which its toolchain containers may need.
+- **A platform or python cell job carries no report.** Its result is its colour, one per cell; it gets
+  the commands `ci: prepare:` names, and no disk preflight or docker probe, since a hosted machine's disk does
+  not persist. A route cell carries no report either. A cell job runs beside the main job, never after it, so
+  an `after_all` leaf with
   `python:` or `platforms:` gets cells that run while the main job's leaves still run, not after them.
   A cell leaf that produces an artifact another leaf consumes is refused: its cells would produce it once
   each, and a run hands an artifact over once. Take the variant off the producer, or give the artifact a
@@ -1809,16 +1831,22 @@ ci:
   both. Each value takes a declared workflow step's `params:` form and is rendered exactly as one is
   (si#368, si#471, si#488): a parameter the task takes positionally goes after `--`, any other as its
   `--name`, a scalar shell-quoted, `{ env: NAME }` as `"$NAME"`. A variable must be one the job sets (a
-  gate's `env:`) or GitHub does (`GITHUB_SHA`); any other is refused when the workflow is generated, since
+  gate's or the leaf's own `env:`) or GitHub does (`GITHUB_SHA`); any other is refused when the workflow is generated, since
   it would expand to nothing. A name the task does not take is refused, naming the task's parameters, as
   a `with:` key is. Simplon's own
   `build image` and `test image` carry `params: { platform: linux/amd64 }` (si#368): the kernel image
   declares arm64 too, and the release builds both, but a push should not pay for an emulated stage.
+- **`env:`** is literals for the leaf's own step, in every derived workflow it runs in, cells included. A
+  value is read as GitHub reads it (`3` is `"3"`, `true` is `"true"`); a `${{ ... }}` value is refused, since a
+  secret reaches a job through the secrets module (si#833), and so is `DELIVERY_ROUTE` beside `routes:`,
+  which would put every cell on one route. It is the one env form: an aggregate's `ci: env:` is the same
+  reader (si#1018).
 
-`skip:` beside any of them is refused, since the leaf does not run. Two pairs are refused on one leaf:
+`skip:` beside any of them is refused, since the leaf does not run. Three pairs are refused on one leaf:
 `platforms:` with `python:` (a cross product of cells and versions nobody has asked for; put the versions
-on a leaf of their own) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
-native cell instead). Both would have rendered, so both are expression rules on
+on a leaf of their own), `routes:` with `platforms:` or `python:` (the same cross product, the product's
+machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
+native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
 
 #### `gate:`: an aggregate that runs only when it is asked for
@@ -1827,7 +1855,7 @@ native cell instead). Both would have rendered, so both are expression rules on
 request touches the paths or carries the label** (si#861). It is for the long verdict a push should not
 pay for: netctl's containerlab lab, tens of minutes long, run when the lab's own files change or somebody
 asks. `gate:` sits on an aggregate only (a leaf is gated by wrapping it in one, `depends_on: [<leaf>]`), and
-the aggregate's `ci:` holds `gate:` with `cadence:` and `timeout_minutes:` beside it, nothing else.
+the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:` and `env:` beside it, nothing else.
 
 ```yaml
 ci:
@@ -1840,7 +1868,7 @@ ci:
           gate:
             paths: ["src/sidecar/api/grpc/**", "deploy/env/*/lab.yml", "**/Dockerfile"]
             label: needs-lab
-            env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }
+          env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }
           cadence: nightly
           timeout_minutes: 95
 ```
@@ -1852,8 +1880,9 @@ ci:
   it derives the file; the decide step matches the changed files against it. **`label:`** is the label's
   name as spelt on GitHub, a `${{` expression is refused. A gate names `paths:`, `label:` or both: with neither it never starts on a
   pull request, and the load refuses it.
-- **`env:`** is literals for the gated job. A `${{ ... }}` value is refused: a secret reaches a job through
-  the secrets module (si#833), not through the manifest.
+- **`env:`** beside the gate is literals for the gated job, read as a leaf's `env:` is. A `${{ ... }}` value
+  is refused: a secret reaches a job through the secrets module (si#833), not through the manifest.
+  `ci: gate: env:`, the form si#861 gave it, is retired (si#1018) and refused naming `ci: env:`.
 - **`cadence:`** beside the gate adds a schedule to the gate's own file (`nightly` is `17 2 * * *`, a cron
   string itself, `manual` nothing beyond dispatch). The gate never moves into `ci-nightly.yml`.
   **`timeout_minutes:`** is the gated job's `timeout-minutes`.
