@@ -1362,6 +1362,31 @@ deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
     help = "the servers, name -> {argv, cwd, port, env, prepare}; bind them with `with:`"
   }
 }
+// si#1019: a compose stack a suite runs against (agile-cockpit's GitLab test lab), brought up before the suite
+// and taken down after it, as members of a gate aggregate. ONE TASK, TWO ACTIONS bound with `with:`: `up` runs
+// in order and every later member waits for it (a Deploy member prepares, si#861 decision 6); `down` is the
+// teardown and its COMMAND carries `after_all: true`, so a derived job runs it last and `if: always()`. Not on
+// the task: a pre-clean `down` before `up` runs in order. `down` names every container with its state and
+// prints the logs of the troubled ones (OOMKilled, exited non-zero, unhealthy) before `down -v` removes them;
+// a failed `up` prints the same. Under `deploy` because the coordinate rule places a `deploy:` namespace there.
+deploy_compose typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:compose"
+  body = "simplon.tasks.composestack:compose"
+  help = "Bring a compose stack up (`up -d --wait`) or take it down (`down -v`), naming any container in trouble with its log."
+  unattended = true
+  params p_action typeOf simplon.pipeline.TaskParam {
+    key = "action"
+    help = "`up` or `down`; bind it with `with:` (a teardown `down` carries `after_all: true` on its command)"
+  }
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    help = "the compose file, relative to the product root"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds `up` waits for the stack to be running and healthy (default 900); past it the run is red"
+  }
+}
 release_artifact typeOf simplon.pipeline.CatalogueTask {
   key = "release:artifact"
   body = "simplon.tasks.artifact:publish"

@@ -147,7 +147,7 @@ the number that says whether a rib is filled:
 | `build` | phase, agnostic | 16 |
 | `test` | phase, agnostic | 18 |
 | `release` | phase, agnostic | 15 |
-| `deploy` | phase, env-first | 4 |
+| `deploy` | phase, env-first | 5 |
 | `monitor` | phase, env-first | 0 |
 | `support` | not a phase | 21 |
 | `vcs` | family | 6 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-seven coordinates: seventy-four carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-eight coordinates: seventy-five carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -438,9 +438,10 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 *Put them into an environment.* Env-first: the environment is the outer token, before the group.
 
-**In the catalogue today: 4 tasks.**
+**In the catalogue today: 5 tasks.**
 
 - `deploy:carrier`
+- `deploy:compose`
 - `deploy:dev-servers`
 - `deploy:down`
 - `deploy:up`
@@ -515,6 +516,38 @@ deploy:
   server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
   Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, so closing the terminal ends the servers too. The last line
   names who ended the run and how.
+
+**`deploy:compose` brings a stack a suite runs against up and down** (si#1019). One task, two actions bound
+with `with:`, so a system suite that needs a compose stack (agile-cockpit's GitLab test lab) needs no product
+code and no hand-written workflow. Both ends are members of a gate aggregate (`ci: gate:`, with `cadence:`
+beside it for a nightly):
+
+```yaml
+cd:
+  deploy:
+    commands:
+      testlab-up:   { task: deploy:compose, with: { action: up, file: deploy/testlab/compose.yaml } }
+      testlab-down: { task: deploy:compose, with: { action: down, file: deploy/testlab/compose.yaml }, after_all: true }
+ci:
+  test:
+    commands:
+      nightly:
+        depends_on: [testlab-up, system, report, testlab-down]
+        ci: { gate: { label: systemtests }, cadence: nightly, timeout_minutes: 75 }
+```
+
+- **`up`** is `docker compose -f <file> up -d --wait --wait-timeout <timeout>` (default 900 s). In the gated
+  job it runs like a preparation step: every later member waits for its success, so a stack that did not
+  come up skips the suite instead of failing it a second time.
+- **`down`** carries `after_all: true` on its command, so it runs last and `if: always()`, after a red suite
+  too. It names every container of the stack with its state, prints the last lines of the log of each one
+  not running as it should (OOMKilled, exited non-zero, unhealthy, restarting, restarted), and then runs
+  `down -v --remove-orphans`. The diagnosis comes before the removal because nothing is left to ask after
+  it, and `down` prints it whatever the suite said: it is handed no verdict, and "every container was
+  running" is an answer too. A failed `up` prints the same diagnosis.
+- **Probed, not assumed:** `docker compose version` must answer first. The kernel image carries the docker
+  CLI and no compose plugin, so on the container route the refusal says so and names the venv route.
+- **A stack that is not up** is said as such by `down`, and is green: the goal state.
 
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the
