@@ -16,6 +16,8 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
                                              2026-10-28), and a taken name is 422 with `errors: [{resource:
                                              ReleaseAsset, code: already_exists, field: name}]`
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
+    POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
+                                             see `_rename`
     GET   /repos/o/n/contents/<path>?ref=<r> a file (base64 `content`, blob `sha`), or a JSON list when
                                              `path` is a directory of stored paths; `r` is a branch
                                              (default `main`) or a commit sha a PUT answered; 404 for a
@@ -47,6 +49,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import subprocess
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -172,6 +175,9 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             elif method == "PUT" and rest.startswith("/contents/"):
                 assert isinstance(body, dict)
                 self._contents_put(unquote(rest[len("/contents/"):]), body)
+            elif method == "POST" and rest.startswith("/branches/") and rest.endswith("/rename"):
+                assert isinstance(body, dict)
+                self._rename(unquote(rest[len("/branches/"):-len("/rename")]), body["new_name"])
             elif method == "PATCH" and rest.startswith("/releases/"):
                 rid = int(rest[len("/releases/"):])
                 target = next((r for r in releases if r["id"] == rid), None)
@@ -189,6 +195,32 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self._send(200, self._dressed(target))
             else:
                 self._send(404, {"message": "Not Found"})
+
+        def _rename(self, branch: str, new_name: str) -> None:
+            """si#1020, as the REST page documents it: 201 with the Get-a-branch schema (`name`, `commit`,
+            `protected`, `_links`); the page shows no example body, so the fields are its schema's names.
+            With `state["bare"]` set, the rename happens in that bare repository, the way GitHub's would,
+            so a clone of it sees what a clone of the real one would. 404 for a branch that is not there,
+            422 when the new name is taken (the page says only "Validation failed"); both the stand-in's
+            reading, not measured against GitHub."""
+            if branch not in shared["branches"]:
+                self._send(404, {"message": "Branch not found"})
+                return
+            if new_name in shared["branches"]:
+                self._send(422, {"message": "Validation Failed"})
+                return
+            shared["branches"] = (shared["branches"] - {branch}) | {new_name}
+            if shared["repo"].get("default_branch") == branch:
+                shared["repo"]["default_branch"] = new_name
+            if shared.get("bare"):
+                bare = str(shared["bare"])
+                subprocess.run(["git", "-C", bare, "branch", "-m", branch, new_name], check=True)
+                subprocess.run(["git", "-C", bare, "symbolic-ref", "HEAD", f"refs/heads/{new_name}"], check=True)
+            base = self._base()
+            self._send(201, {"name": new_name, "commit": {"sha": "0" * 40, "url": f"{base}/commits/x"},
+                             "protected": False,
+                             "_links": {"self": f"{base}/repos/{REPO}/branches/{new_name}",
+                                        "html": f"https://github.example/{REPO}/tree/{new_name}"}})
 
         def _asset(self, stored: dict) -> dict:
             made = {k: v for k, v in stored.items() if k != "release_id"}

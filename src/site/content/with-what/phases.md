@@ -149,13 +149,13 @@ the number that says whether a rib is filled:
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 21 |
+| `support` | not a phase | 22 |
 | `vcs` | family | 6 |
 | `docs` | family | 4 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Ninety-two coordinates: seventy-nine carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Ninety-three coordinates: eighty carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -609,7 +609,7 @@ environment.
 
 *Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 21 tasks.**
+**In the catalogue today: 22 tasks.**
 
 - `support:install`
 - `support:nexus`
@@ -632,6 +632,7 @@ environment.
 - `support:docker-preflight`
 - `support:toolchain`
 - `support:sources`
+- `support:default-branch`
 
 **What a product brings itself.** Nothing, for the tasks here the catalogue **places**: `support:install`,
 `support:sources`, `support:toolchain`, `support:completion`, `support:launchers`, `support:claude-plugins`, `support:claude-md`,
