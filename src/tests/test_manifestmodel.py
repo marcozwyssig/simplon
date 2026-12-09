@@ -417,7 +417,9 @@ def test_the_export_drops_nothing(name):
     assert len(re.findall(r"^\s+consumes = ", out, re.MULTILINE)) == sum(
         len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.consumes.values())
     assert _count(out, r"artifacts \w+") == len(document.get("artifacts") or {})
-    assert len(re.findall(r"typeOf simplon\.manifest\.(KernelSection|ProductData) \{$", out, re.MULTILINE)) == len(
+    # since si#1021 a kernel section is written as its own class, `section_class` of its key
+    sections = {manifestmodel.section_class(key) for key in manifestmodel.KERNEL_SECTIONS}
+    assert len(re.findall(rf"typeOf simplon\.manifest\.({'|'.join(sections)}|ProductData) \{{$", out, re.MULTILINE)) == len(
         [key for key in document if key not in structure])
 
 

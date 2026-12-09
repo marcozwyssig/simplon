@@ -1,3 +1,7 @@
+# GENERATED from src/firn/model/simplon/pipeline/pipeline.firn (the Ci* classes) by `./simplon.sh build model`.
+# Edit only inside the protected regions; firn rewrites everything else on every run. If this file is missing
+# or empty, every `./simplon.sh` command stops at import: `git checkout -- src/simplon/model/command.py`.
+# Begin Protected Region [[command.head]]
 """si#400 4d: a command of a loaded manifest is an object of a Command class, and the classes mirror
 `simplon.pipeline` one to one - `TaskCommand` and its `Deploy`, `AggregateCommand` and its `ReleaseCommand`,
 all deriving `Command` (Marco's choice list, si#400 comment 6219416834).
@@ -9,6 +13,11 @@ netctl's tests read exactly that (`assert not spec.impl` on an aggregate, `spec.
 command, measured 2026-10-16), so 0.33 answered the other kind's fields with their empty value and a
 warning for one release window. 0.34.0 closed it (si#485): reading another kind's field is an
 `AttributeError` now - ask `isinstance(command, TaskCommand)` instead.
+
+What a command's `ci:` says is GENERATED (si#1021): one dataclass per `simplon.pipeline.Ci*` class, a field per
+manifest key, between the two protected regions. A leaf's is `TaskCommand.ci`, a `CiVariant` (its `skip` too); an
+aggregate's is `AggregateCommand.ci`, a `CiMatrix` under `ci build` or `ci test` and a `CiPublish` on a publishing
+aggregate under `ci release`; a release aggregate's is `ReleaseCommand.ci`, a `CiRelease`.
 """
 from __future__ import annotations
 
@@ -86,8 +95,6 @@ class ParamPresentation(NamedTuple):
     short_first: bool = False
 
 
-
-
 @dataclass(frozen=True)
 class Command:
     """A command of a manifest: `simplon.pipeline.Command`. What every kind has.
@@ -116,72 +123,68 @@ class Command:
     help: str = ""
     hidden: bool = False
     unattended: bool | None = None
+# End Protected Region   [[command.head]]
 
 
-@dataclass(frozen=True)
-class CiVariant:
-    """si#860: how a derived CI runs one leaf, from its command's `ci:` keys. The default runs it per push in
-    the main job, as every leaf ran before si#860.
+@dataclass(frozen=True, kw_only=True)
+class CiSection:
+    """simplon.pipeline.CiSection: what pipeline.firn says it is, a field per manifest key."""
 
-    `cadence` is "", `nightly`, `manual` or a five-field cron string; `platforms` names cells of
-    `workflowschema.PLATFORMS` and `python` interpreter versions, each in the order written; `emulates` is
-    buildx's `<os>/<arch>[/<variant>]` spelling. `timeout_minutes` is None when the leaf states no limit.
-    `params` (si#863) maps a parameter name to what the derived step hands the command, a scalar's text or an
-    `EnvValue`, as a declared step's `params:` holds them; empty when unwritten. `routes` (si#1018) names the
-    launcher routes (`venv`, `container`) the leaf runs on, a cell each, in the order written; `env` holds
-    literals for the leaf's own step, every value a string as GitHub would read it; both empty when unwritten."""
+
+@dataclass(frozen=True, kw_only=True)
+class CiVariant(CiSection):
+    """simplon.pipeline.CiVariant: what pipeline.firn says it is, a field per manifest key."""
+    skip: str = ""
     cadence: str = ""
     platforms: tuple[str, ...] = ()
     python: tuple[str, ...] = ()
     timeout_minutes: int | None = None
     emulates: tuple[str, ...] = ()
-    params: "Mapping[str, str | EnvValue]" = field(default_factory=dict)
+    params: Mapping[str, str | EnvValue] = field(default_factory=dict)
     routes: tuple[str, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CiGate:
-    """si#861: how a derived CI gates the members of one aggregate, from its command's `ci: { gate: }`. The
-    members run in a workflow file of their own, behind a decide job that reads `paths` (the `*`/`**`
-    subset of GitHub's filter syntax) and `label`; at least one of the two is written. `env` holds literals for the gated job, every
-    value a string as GitHub would read it. `cadence` and `timeout_minutes` are the si#860 keys, read the
-    same way ("" and None when unwritten)."""
+    """simplon.pipeline.CiGate: what pipeline.firn says it is, a field per manifest key."""
     paths: tuple[str, ...] = ()
     label: str = ""
-    env: Mapping[str, str] = field(default_factory=dict)
-    cadence: str = ""
-    timeout_minutes: int | None = None
 
 
-@dataclass(frozen=True)
-class CiMatrix:
-    """si#993: how a derived CI runs the members of one aggregate per cell, from its command's matrix axis (decision
-    F1: `ci: { platforms: }` or `ci: { python: }`, one of them; si#1018 adds `routes`). The members run as the
-    steps of one matrix job, a cell per value of the axis in the order written (a `platforms` name is a cell of
-    `workflowschema.PLATFORMS`, a `python` value an interpreter on GitHub-hosted Ubuntu), so every member of a cell
-    sees what the members before it left in that cell's checkout. `cadence` and `timeout_minutes` are the si#860
-    keys, read the same way ("" and None when unwritten): the cadence places the job in a derived workflow, the
-    limit is the job's."""
+@dataclass(frozen=True, kw_only=True)
+class CiMatrix(CiSection):
+    """simplon.pipeline.CiMatrix: what pipeline.firn says it is, a field per manifest key."""
+    gate: CiGate | None = None
     platforms: tuple[str, ...] = ()
     python: tuple[str, ...] = ()
     cadence: str = ""
     timeout_minutes: int | None = None
+    env: Mapping[str, str] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class CiRelease:
-    """si#862: how a derived release runs its one job, from a release aggregate's `ci: { emulates:,
-    timeout_minutes:, runner: }`. `emulates` is buildx's spelling and `timeout_minutes` None when unwritten;
-    `runner_kind` and `runner_labels` are the kind and the labels `runners.resolve` accepted, plain data because the
-    model may not import the manifest layer; "" and () when no `runner:` is written (the default machine is
-    then the derivation's, not this class's). `releasepipeline.runner_of` turns them back into a `Runner`."""
+@dataclass(frozen=True, kw_only=True)
+class CiRunner:
+    """simplon.pipeline.CiRunner: what pipeline.firn says it is, a field per manifest key."""
+    kind: str
+    labels: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class CiRelease(CiSection):
+    """simplon.pipeline.CiRelease: what pipeline.firn says it is, a field per manifest key."""
     emulates: tuple[str, ...] = ()
     timeout_minutes: int | None = None
-    runner_kind: str = ""
-    runner_labels: tuple[str, ...] = ()
+    runner: CiRunner | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class CiPublish(CiSection):
+    """simplon.pipeline.CiPublish: what pipeline.firn says it is, a field per manifest key."""
+    publish: tuple[str, ...] = ()
+
+
+# Begin Protected Region [[command.kinds]]
 @dataclass(frozen=True)
 class TaskCommand(Command):
     """A command that runs one task: `simplon.pipeline.TaskCommand`.
@@ -206,10 +209,8 @@ class TaskCommand(Command):
     #: si#858: inherited from the task like `publishes` - a derived CI job places this leaf after every other
     #: one and runs it `if: always()`, so a failed leaf still leaves its report.
     after_all: bool = False
-    #: si#858: why this command stays out of the derived CI, from its `ci: { skip: "<reason>" }`. Empty means
-    #: it runs there.
-    ci_skip: str = ""
-    #: si#860: the leaf's variant keys (`ci: { cadence:, platforms:, python:, timeout_minutes:, emulates: }`).
+    #: si#858, si#860: the leaf's `ci:`. `ci.skip` is why it stays out of the derived CI, "" when it runs there;
+    #: the other fields are its variant keys, each empty when unwritten.
     ci: CiVariant = CiVariant()
     with_: Mapping[str, object] = field(default_factory=dict)
     params: Mapping[str, ParamPresentation] = field(default_factory=dict)
@@ -299,15 +300,11 @@ class AggregateCommand(Command):
     parallel: bool = False
     keep_awake: bool = False
     passes: tuple[str, ...] = ()
-    #: si#861: `ci: { gate: }` on an aggregate under `ci build` or `ci test`; None when unwritten. A
-    #: `ReleaseCommand` is under `ci release`, so it never carries one.
-    gate: CiGate | None = None
-    #: si#993: a matrix axis on an aggregate under `ci build` or `ci test`; None when unwritten. Never beside `gate`.
-    matrix: CiMatrix | None = None
-    #: si#994 (Marco, 2026-12-08, option A): `ci: { publish: [push, dispatch] }` on an aggregate under
-    #: `ci release` that names no release bundle - the triggers of the publish workflow derived for it
-    #: (`publishpipeline`), in the order written; () when unwritten.
-    publish: tuple[str, ...] = ()
+    #: The aggregate's `ci:`, None when it writes none that shapes anything. Under `ci build` or `ci test` a
+    #: `CiMatrix`: its `gate` (si#861) or one matrix axis (si#993), never both. On an aggregate under `ci release`
+    #: that names no release bundle a `CiPublish` (si#994, Marco 2026-12-08 option A): the triggers of the publish
+    #: workflow derived for it (`publishpipeline`). A `ReleaseCommand`'s is its `CiRelease`.
+    ci: CiSection | None = None
 
 
 @dataclass(frozen=True)
@@ -317,5 +314,7 @@ class ReleaseCommand(AggregateCommand):
     Until 4d the bundle WAS `produces: {release: (<bundle>,)}`; it is `release` now, and nothing else."""
     release: str = ""
     #: si#862: the release job's machine, emulation and time limit, from `ci: { emulates:, timeout_minutes:,
-    #: runner: }`; every field empty when unwritten.
+    #: runner: }`; every field empty when unwritten, `runner` None.
     ci: CiRelease = field(default_factory=CiRelease)
+# End Protected Region   [[command.kinds]]
+# Generated by firn, do not edit outside protected regions. id=[Command:,4d2f3c6e6364623d]

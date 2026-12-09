@@ -1,7 +1,7 @@
 """si#858: `ci: { skip: "<reason>" }` on a command - the opt-out a command uses to stay out of the derived CI.
 
 A derived CI workflow runs every leaf a manifest places under the CI phases. A command that cannot run on a
-hosted runner says so, and says why: the reason is read into `TaskCommand.ci_skip`, so a reader of the
+hosted runner says so, and says why: the reason is read into `TaskCommand.ci.skip`, so a reader of the
 manifest learns why a leaf is absent from the workflow. `ci` is also the name of the manifest's top-level
 area, so a test holds that a command's `ci:` is read as the command key it is.
 
@@ -37,11 +37,11 @@ def _loaded(written: str):
 
 def test_a_skip_with_its_reason_is_read():
     loaded = _loaded('ci: { skip: "  needs the lab " }')
-    assert loaded.commands["test"]["lab"].ci_skip == "needs the lab"
+    assert loaded.commands["test"]["lab"].ci.skip == "needs the lab"
 
 
 def test_a_command_without_ci_runs_in_ci():
-    assert _loaded("help: x").commands["test"]["lab"].ci_skip == ""
+    assert _loaded("help: x").commands["test"]["lab"].ci.skip == ""
 
 
 @pytest.mark.parametrize("written", ['ci: { skip: "" }', "ci: { skip: true }", 'ci: { skip: "  " }'])
@@ -118,7 +118,7 @@ def test_ci_skip_on_a_nested_ci_test_leaf_is_read():
                 commands:
                   smoke: { task: ship, ci: { skip: "needs the lab" } }
         """), catalogue=nested)
-    assert loaded.commands["test.lab"]["smoke"].ci_skip == "needs the lab"
+    assert loaded.commands["test.lab"]["smoke"].ci.skip == "needs the lab"
 
 
 def test_the_manifest_chapter_s_skip_example_loads_as_written():
@@ -129,7 +129,7 @@ def test_the_manifest_chapter_s_skip_example_loads_as_written():
 
     loaded = manifest.load(snippet, catalogue=catalogue.load())
 
-    assert loaded.commands["test"]["lab"].ci_skip == "needs a running lab; run by hand before a release"
+    assert loaded.commands["test"]["lab"].ci.skip == "needs a running lab; run by hand before a release"
 
 
 # --- si#860: the variant keys -------------------------------------------------------------------------
@@ -180,7 +180,7 @@ def test_a_command_without_ci_has_no_variant():
 
 
 def test_a_skip_has_no_variant():
-    assert _ci('{ skip: "needs the lab" }') == CiVariant()
+    assert _ci('{ skip: "needs the lab" }') == CiVariant(skip="needs the lab")
 
 
 def test_a_skip_beside_another_key_is_refused():

@@ -316,7 +316,7 @@ def test_ci_does_not_regenerate_before_the_staleness_gate():
 
     assert ran == []
     assert "build model" not in _ci_steps()
-    assert not _loaded().commands["build"]["model"].ci_skip
+    assert not _loaded().commands["build"]["model"].ci.skip
     assert _flat(f"`build model` - {MODEL_LEFT_OUT}") in _flat(_committed_text("ci.yml"))
 
 

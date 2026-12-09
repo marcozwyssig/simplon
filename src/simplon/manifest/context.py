@@ -97,7 +97,7 @@ def _print_a_refusal_without_its_traceback(previous):
 def _a_name_not_generated_yet(exc: AttributeError | ImportError) -> tuple[str, str] | None:
     """`(module, name)` when `exc` is a name missing from a module `build model` GENERATES (si#919), else
     `None`. Generated means the file says so on its first line (`# GENERATED from ...`): a hand-written
-    `simplon.model` module (`command`, `task`, `carrierspec`) missing a name is a defect, and `build model`
+    `simplon.model` module (`task`, `carrierspec`) missing a name is a defect, and `build model`
     cannot add it, so that keeps its traceback. So does a module whose file cannot be read as text."""
     if isinstance(exc, AttributeError):
         module = getattr(getattr(exc, "obj", None), "__name__", "")

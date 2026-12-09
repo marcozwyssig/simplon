@@ -347,7 +347,7 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path, image, firn_s
         # `[[id]]`; a firn before v0.19.0 reads them as the region `[id]` and orphans every one (W300), and its
         # id line's hash is not the old firn's. A product on such a firn holds that firn's own output, so the
         # markers are put back into the old form and the old firn writes the tree once, before the rename.
-        for path in (project / "simplon" / "tasks").glob("*.py"):
+        for path in [*(project / "simplon" / "tasks").glob("*.py"), project / "simplon" / "model" / "command.py"]:
             path.write_text(re.sub(r"(Begin|End) Protected Region +\[\[([^\]]*)\]\]",
                                    lambda m: f"{m[1]} Protected Region {'' if m[1] == 'Begin' else ' '}[{m[2]}]",
                                    path.read_text()))

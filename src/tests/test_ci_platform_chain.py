@@ -84,13 +84,13 @@ def _comments(text: str) -> str:
 
 def test_platforms_cadence_and_timeout_on_an_aggregate_are_read():
     command = _load(_text(_CELLS + ", cadence: manual, timeout_minutes: 90")).commands["build"]["build"]
-    assert isinstance(command, AggregateCommand) and command.gate is None
-    assert command.matrix == CiMatrix(platforms=("linux-x64", "windows-x64"), cadence="manual", timeout_minutes=90)
+    assert isinstance(command, AggregateCommand)
+    assert command.ci == CiMatrix(platforms=("linux-x64", "windows-x64"), cadence="manual", timeout_minutes=90)
 
 
 def test_an_aggregate_without_platforms_has_no_matrix():
     command = _load(_text("gate: { label: x }")).commands["build"]["build"]
-    assert command.matrix is None
+    assert cipipeline.matrix_of(command) is None and cipipeline.gate_of(command) is not None
 
 
 def test_platforms_beside_a_gate_is_refused():
@@ -135,7 +135,7 @@ def test_a_python_axis_runs_the_chain_once_per_version_on_hosted_ubuntu():
     assert runs == ["exec ./demo.sh build fetch", "exec ./demo.sh build compile", "exec ./demo.sh build package"]
     package = next(step for step in _steps(manual, "build-build-python") if step.get("run", "").endswith("package"))
     assert package["if"] == "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}"
-    assert _load(_text('python: ["3.12"]')).commands["build"]["build"].matrix == CiMatrix(python=("3.12",))
+    assert _load(_text('python: ["3.12"]')).commands["build"]["build"].ci == CiMatrix(python=("3.12",))
 
 
 # --- the matrix job ---------------------------------------------------------------------------------------------

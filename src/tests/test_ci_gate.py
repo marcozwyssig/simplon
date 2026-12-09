@@ -1,6 +1,7 @@
 """si#861: `ci: { gate: { paths, label }, env }` on an aggregate (si#1018 moved `env:` beside `gate:`) under `ci build` or `ci test`.
 
-The gate is read into `AggregateCommand.gate`, a `CiGate`; its members run in a workflow file of their own.
+The gate is read into `AggregateCommand.ci`, a `CiMatrix` whose `gate` is a `CiGate` (si#1021); its members run in a
+workflow file of their own.
 Each refusal here is a diagnosis except the gate on a leaf, which is an expression rule (census).
 """
 from __future__ import annotations
@@ -11,7 +12,7 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from simplon.model.command import AggregateCommand, CiGate
+from simplon.model.command import AggregateCommand, CiGate, CiMatrix
 
 from conftest import ROOT
 from ghstub import calls_made, gh_on_path
@@ -27,14 +28,15 @@ def _loaded(ci: str, placement: str = "ci:\n  test:\n    commands:\n      lab: {
 
 
 def _gate(ci: str):
-    return _loaded(ci).commands["test"]["all"].gate
+    """The aggregate's `ci:`, a `CiMatrix` holding the gate and, beside it, `cadence:`, `timeout_minutes:`, `env:`."""
+    return _loaded(ci).commands["test"]["all"].ci
 
 
 def test_gate_reads_paths_label_env():
     gate = _gate('ci: { gate: { paths: ["src/**", "**/Dockerfile"], label: needs-lab }, '
                  'env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 } }')
-    assert gate == CiGate(paths=("src/**", "**/Dockerfile"), label="needs-lab",
-                          env={"NETCTL_MGMT_SUBNET": "10.128.0.0/24"})
+    assert gate == CiMatrix(gate=CiGate(paths=("src/**", "**/Dockerfile"), label="needs-lab"),
+                            env={"NETCTL_MGMT_SUBNET": "10.128.0.0/24"})
 
 
 def test_gate_takes_cadence_and_timeout():
@@ -49,7 +51,7 @@ def test_gate_env_scalars_are_strings_as_github_reads_them():
 
 def test_an_aggregate_without_a_gate_has_none():
     command = _loaded("hidden: false").commands["test"]["all"]
-    assert isinstance(command, AggregateCommand) and command.gate is None
+    assert isinstance(command, AggregateCommand) and command.ci is None
 
 
 def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
@@ -123,7 +125,7 @@ def test_a_glob_outside_the_star_subset_is_refused_naming_the_subset(glob, char)
 
 
 def test_a_glob_with_other_punctuation_is_read_literally():
-    assert _gate('ci: { gate: { paths: ["x(1)/*", "a.b/**", "a{1}|b^$"] } }').paths == (
+    assert _gate('ci: { gate: { paths: ["x(1)/*", "a.b/**", "a{1}|b^$"] } }').gate.paths == (
         "x(1)/*", "a.b/**", "a{1}|b^$")
 
 
@@ -231,7 +233,7 @@ _IN_LAB = "it runs in ci-test-lab.yml, behind the gate of `test lab`"
 def test_gate_members_are_its_plan_leaves():
     from simplon.tasks import cipipeline
     (run,) = cipipeline.gates(_members())
-    assert run.words == "test lab" and run.gate == CiGate(label="needs-lab")
+    assert run.words == "test lab" and run.ci.gate == CiGate(label="needs-lab")
     # the member aggregate `build all` contributes its leaves; `compile`, named twice, is there once
     assert [leaf.words for leaf in run.members] == [
         "deploy down", "deploy up", "deploy seed", "build compile", "build image", "test system", "test report"]

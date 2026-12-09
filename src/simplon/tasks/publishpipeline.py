@@ -37,7 +37,7 @@ from dataclasses import replace
 from simplon.manifest import runners, sources
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, workflowschema
-from simplon.model.command import AggregateCommand, EnvValue, ReleaseCommand, TaskCommand
+from simplon.model.command import AggregateCommand, CiPublish, Command, EnvValue, ReleaseCommand, TaskCommand
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
 
 #: The `ci:` triggers, as `load.PUBLISH_TRIGGERS` reads them.
@@ -95,11 +95,17 @@ are its task's (the catalogue's) beside `contents: read`. A red publish is rerun
 which reruns this job alone on what was handed over."""
 
 
+def triggers_of(spec: Command) -> tuple[str, ...]:
+    """The triggers an aggregate's `ci: { publish: }` names (si#994), () when its `ci:` is no `CiPublish`."""
+    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    return ci.publish if isinstance(ci, CiPublish) else ()
+
+
 def publish_commands(manifest: Manifest) -> tuple[tuple[str, AggregateCommand], ...]:
     """Every aggregate that declares `ci: { publish: }`, as `(<command words>, spec)`, in manifest order."""
     return tuple((cipipeline._words(group, name), spec) for group, members in manifest.commands.items()
                  for name, spec in members.items()
-                 if isinstance(spec, AggregateCommand) and not isinstance(spec, ReleaseCommand) and spec.publish)
+                 if isinstance(spec, AggregateCommand) and not isinstance(spec, ReleaseCommand) and triggers_of(spec))
 
 
 def key_of(words: str) -> str:
@@ -154,7 +160,7 @@ def derive(manifest: Manifest, data: Mapping[str, object], words: str, spec: Agg
     runner, labels = cipipeline.runner_of(data)
     machine = workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
                                     python=cipipeline.python_of(data))
-    triggers = spec.publish
+    triggers = triggers_of(spec)
     env = (workflowschema.RunnerEnv(env_name=SHA_ENV, env_value=_SHA),
            *((workflowschema.RunnerEnv(env_name=INPUT_ENV, env_value="${{ inputs.tag }}"),)
              if DISPATCH in triggers else ()))
