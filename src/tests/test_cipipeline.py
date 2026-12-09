@@ -285,6 +285,14 @@ toolchains:
 """
 
 
+def _preparing(body: str) -> str:
+    """`body` dedented, its top-level `ci:` naming `support install` in `ci: prepare:` (si#992), the one way a
+    derived job prepares since si#1003."""
+    text = textwrap.dedent(body)
+    assert "\nci:\n" in text, text
+    return text.replace("\nci:\n", "\nci:\n  prepare: [support install]\n", 1)
+
+
 def _rendered(body: str, *extra: str) -> tuple[dict, str]:
     """The derived ci.yml for `_HEAD` + `body` + `extra`, rendered and read back."""
     text = _text(body) + "".join(textwrap.dedent(part) for part in extra)
@@ -335,7 +343,7 @@ def test_every_leaf_after_the_first_runs_unless_cancelled():
 
 
 def test_a_red_preparation_stops_the_leaves():
-    doc, _ = _rendered(_THREE, _SELF_HOSTED, _TOOLCHAINS)
+    doc, _ = _rendered(_preparing(_THREE), _SELF_HOSTED)
     assert _runs(doc)[:3] == ["support ci-docker-preflight", "support ci-disk-preflight", "support install"]
     prepared = [_step(doc, words) for words in _runs(doc)[:3]]
     assert [step["id"] for step in prepared] == ["prepare_docker", "prepare_disk", "prepare_install"]
@@ -364,7 +372,7 @@ def test_a_consumer_is_skipped_when_its_producer_went_red():
 
 
 def test_a_consumer_waits_for_the_preparation_and_its_producer():
-    doc, _ = _rendered(_PORTS, _TOOLCHAINS)
+    doc, _ = _rendered(_preparing(_PORTS))
     assert _step(doc, "build t-consume")["if"] == (
         "${{ !cancelled() && steps.prepare_install.outcome == 'success' && "
         "steps.leaf_build_b_produce.outcome == 'success' }}")
@@ -423,16 +431,18 @@ def test_the_report_runs_last_and_always():
     assert upload["with"]["path"] == "tests/reports/*.html"
 
 
-def test_install_comes_first_when_the_product_declares_toolchains():
-    doc, _ = _rendered(_THREE, _TOOLCHAINS)
+def test_install_comes_first_when_the_product_names_it():
+    doc, _ = _rendered(_preparing(_THREE))
     assert _runs(doc)[0] == "support install"
     assert _step(doc, "support install")["id"] == "prepare_install"
     assert _step(doc, "test two")["if"] == "${{ !cancelled() && steps.prepare_install.outcome == 'success' }}"
 
 
-def test_no_install_without_toolchains():
-    doc, _ = _rendered(_THREE)
+def test_no_install_from_toolchains_alone():
+    """si#1003: declared `toolchains:` and the catalogue's placed `support install` derive no step any more."""
+    doc, text = _rendered(_THREE, _TOOLCHAINS)
     assert "support install" not in _runs(doc)
+    assert "toolchains:" not in text
 
 
 def test_every_skipped_leaf_is_named_with_its_reason_in_the_file():
@@ -1684,8 +1694,8 @@ def test_python_cells_add_a_job_and_keep_the_main_run(tmp_path, monkeypatch):
 
 def test_python_cell_runs_on_github_ubuntu_under_a_self_hosted_runner(tmp_path, monkeypatch):
     """A cell is a hosted machine whatever the product's `runner:` is: no disk preflight, no docker probe, no
-    bootstrap env; `support install` it does get, like the main job, where the product declares toolchains."""
-    files = _generated(tmp_path, monkeypatch, _PYTHON + _top(_SELF_HOSTED, _TOOLCHAINS))
+    bootstrap env; `support install` it does get, like the main job, where the product names it in `ci: prepare:`."""
+    files = _generated(tmp_path, monkeypatch, _preparing(_PYTHON + _top(_SELF_HOSTED)))
 
     push, _ = files[_CI_PATH]
     assert push["jobs"]["ci"]["runs-on"] == "ghr-8"
@@ -1948,7 +1958,7 @@ def test_timeout_is_the_job_limit_in_a_cell_job(tmp_path, monkeypatch):
 def test_emulation_registered_once_before_the_leaves(tmp_path, monkeypatch):
     from simplon.adapters.labhost import BINFMT_IMAGE
 
-    files = _generated(tmp_path, monkeypatch, _EMULATES + _top(_SELF_HOSTED, _TOOLCHAINS))
+    files = _generated(tmp_path, monkeypatch, _preparing(_EMULATES + _top(_SELF_HOSTED)))
 
     # assert: decision 7, one step for the job, every platform once in first-written order, the release's shape
     push, _ = files[_CI_PATH]
@@ -1996,7 +2006,7 @@ def test_no_emulation_on_a_kind_that_cannot(tmp_path, monkeypatch):
     file names the gap rather than a step that cannot work there."""
     container = _SELF_HOSTED.replace("self-hosted-debian", "self-hosted-container")
 
-    files = _generated(tmp_path, monkeypatch, _EMULATES + _top(container, _TOOLCHAINS))
+    files = _generated(tmp_path, monkeypatch, _preparing(_EMULATES + _top(container)))
 
     push, text = files[_CI_PATH]
     assert push["jobs"]["ci"]["runs-on"] == "ghr-8"

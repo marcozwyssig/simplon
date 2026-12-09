@@ -80,7 +80,7 @@ class Manifest(NamedTuple):
     # commands when one declares a secret, because the launcher then forwards that secret.
     sources: tuple[sources.Source, ...] = ()
     # `ci: prepare:` (si#992): the command words every derived job runs before its leaves, in the order written,
-    # each one a command of the merged tree. Empty when unwritten, and then the preparation is `support:install`'s.
+    # each one a command of the merged tree. Empty when unwritten, and then no derived job prepares (si#1003).
     prepare: tuple[str, ...] = ()
 
     def area_of(self, group: str) -> str | None:
