@@ -2608,8 +2608,8 @@ def _ci_leaf(ci: str):
     ("{ routes: venv }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
     ("{ routes: [venv, venv] }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
     ("{ routes: [auto] }", r"auto, which is no route a cell can name"),
-    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one leaf"),
-    ('{ routes: [venv], python: ["3.13"] }', r"`ci: routes:` and `ci: python:` on one leaf"),
+    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one command.*on a leaf of their own"),
+    ('{ routes: [venv], python: ["3.13"] }', r"`ci: routes:` and `ci: python:` on one command.*on a leaf of their own"),
     ("{ routes: [venv, container], env: { DELIVERY_ROUTE: venv } }",
      r"sets DELIVERY_ROUTE in `ci: env:`, .*every cell would run on `venv`"),
     ("{ env: [K] }", r"declares `ci: env: \[\"K\"\]`. `env:` is a mapping"),
@@ -2717,6 +2717,21 @@ def test_an_aggregates_route_cells_run_its_members_on_the_product_machine(tmp_pa
     assert "once on each launcher route its `ci: routes:` names" in _comments(text)
 
 
+def test_a_red_anonymous_pull_stops_every_member_of_a_route_chain(tmp_path, monkeypatch):
+    """The pull is a preparation step of the chain (`_chain_note`): every member after the first waits for it not to
+    have failed. Not for its success: the venv cell skips it, and a skipped pull must not stop that cell."""
+    files = _generated(tmp_path, monkeypatch, _ROUTE_CHAIN % ", ci: { routes: [venv, container] }")
+
+    push, text = files[_CI_PATH]
+    steps = _cell_steps(push, "build-chain-routes")
+    (pull,) = [step for step in steps if "DOCKER_CONFIG" in step.get("run", "")]
+    assert pull["id"] == "prepare_pull"
+    members = [step for step in steps if "./demo.sh build" in step.get("run", "")]
+    assert "if" not in members[0]
+    assert all("steps.prepare_pull.outcome != 'failure'" in step["if"] for step in members[1:])
+    assert "the container cell's anonymous pull or a preparation step went red" in _comments(text)
+
+
 def test_an_aggregates_venv_only_route_cell_keeps_the_runners_login(tmp_path, monkeypatch):
     files = _generated(tmp_path, monkeypatch, _ROUTE_CHAIN % ", ci: { routes: [venv] }")
 
@@ -2758,7 +2773,10 @@ def test_an_aggregates_nightly_env_reaches_the_nightly_file(tmp_path, monkeypatc
     ('{ platforms: [linux-x64], env: { K: "${{ github.sha }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
     ("{ routes: [venv, container], env: { DELIVERY_ROUTE: venv } }",
      r"sets DELIVERY_ROUTE in `ci: env:`, .*every cell would run on `venv`"),
-    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one"),
+    ("{ routes: [venv], platforms: [linux-x64] }",
+     r"`ci: routes:` and `ci: platforms:` on one command.*on an aggregate of their own over the same members"),
+    ('{ platforms: [linux-x64], python: ["3.13"] }',
+     r"`ci: platforms:` and `ci: python:` on one command.*on an aggregate of their own over the same members"),
     ("{ routes: [auto] }", r"auto, which is no route a cell can name"),
     ("{ routes: [venv], gate: { label: lab } }", r"declares `ci: gate:` and `ci: routes:`"),
 ])

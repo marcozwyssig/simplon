@@ -1195,11 +1195,13 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
     platforms = _ci_platforms(raw.get("platforms"), where)
     python = _ci_python(raw.get("python"), where)
     emulates = _ci_emulates(raw.get("emulates"), where)
+    # si#993/si#1018: an aggregate's axes are ruled on here too, so the way out names the command's own kind.
+    own = "an aggregate of their own over the same members" if spec.depends_on else "a leaf of their own"
     if platforms and python:
         raise ValueError(
-            f"'{where}' declares `ci: platforms:` and `ci: python:` on one leaf. A cell runs on its platform's "
+            f"'{where}' declares `ci: platforms:` and `ci: python:` on one command. A cell runs on its platform's "
             f"own interpreter, and a cross product of cells and versions is one no product has asked for - "
-            f"put the versions on a leaf of their own, or ask for the cross product (si#860)")
+            f"put the versions on {own}, or ask for the cross product (si#860)")
     if platforms and emulates:
         raise ValueError(
             f"'{where}' declares `ci: platforms:` and `ci: emulates:` on one leaf. A cell runs on its "
@@ -1209,9 +1211,9 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
     other = "platforms" if platforms else "python" if python else ""
     if routes and other:
         raise ValueError(
-            f"'{where}' declares `ci: routes:` and `ci: {other}:` on one leaf. A route cell runs on the product's "
-            f"own machine and a `{other}:` cell on a hosted one, and a cross product of the two is one no product "
-            f"has asked for - put the routes on a leaf of their own, or ask for the cross product (si#1018)")
+            f"'{where}' declares `ci: routes:` and `ci: {other}:` on one command. A route cell runs on the "
+            f"product's own machine and a `{other}:` cell on a hosted one, and a cross product of the two is one no "
+            f"product has asked for - put the routes on {own}, or ask for the cross product (si#1018)")
     env = _ci_env(raw.get("env"), where, "ci: env")
     if routes and ROUTE_VARIABLE in env:
         raise ValueError(

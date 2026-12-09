@@ -1973,15 +1973,17 @@ ci:
 
 A `routes:` cell runs on the product's own `runner:` and is prepared as a leaf's route cell is (docker
 probe, disk preflight and cleanup where that machine's disk persists, the `container` cell's anonymous pull
-first), with its route as `DELIVERY_ROUTE` for every member. A container route of several leaves, such as
-firn's `container-route` job, is one aggregate:
+first), with its route as `DELIVERY_ROUTE` for every member; every member after the first waits for the pull
+not to have failed. A container route of several leaves, such as firn's `container-route` job, is one
+aggregate. `test vsix` is a member because it consumes the extension `build extension` packages in the job,
+and nothing crosses the job's edge:
 
 ```yaml
 ci:
   test:
     commands:
       container-route:
-        depends_on: [build toolchain, test all, build extension, extension-tests, orchestrator]
+        depends_on: [build toolchain, test all, build extension, extension-tests, orchestrator, vsix]
         ci: { routes: [container] }
 ```
 

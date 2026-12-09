@@ -889,13 +889,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #     and a native linux-arm64 cell makes emulating arm64 there pointless; one form, not a broken one.
     #   - what does a violation cost? Measured 2026-11-23 over the eight reachable manifests: none writes
     #     `ci:` on a command, so zero. What reopens either: a product asking for that combination.
-    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): EXPRESSION,
+    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): EXPRESSION,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): EXPRESSION,
     # si#1018: a third on the same ground, the executor's call: a route cell runs on the product's machine and a
     # `platforms:` or `python:` cell on a hosted one, so both on one leaf is a cross product nobody asked for. What
     # it costs: measured 2026-12-09 over the ten reachable manifests, none writes `routes:` (it is new here), so
     # zero. Reopens when a product asks for routes crossed with platforms or interpreters.
-    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): EXPRESSION,
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one command"): EXPRESSION,
     # si#1018: DELIVERY_ROUTE in the leaf's env beside `routes:` puts every cell on one route (a step's env wins
     # over its job's): the cells would all verify the same thing under different names - a diagnosis.
     ("load", "_ci_variant", "to its own route, so one of the two would be dropped"): DIAGNOSIS,
@@ -1936,10 +1936,10 @@ REACH: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,
     # si#860: MERGED by the same path - `_ci_variant` is handed every placed command's spec, the catalogue's too.
-    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): REACH_MERGED,
+    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): REACH_MERGED,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): REACH_MERGED,
     # si#1018: MERGED by the same path - `_ci_variant` is handed every placed command's spec.
-    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): REACH_MERGED,
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one command"): REACH_MERGED,
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.

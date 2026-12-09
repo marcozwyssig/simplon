@@ -169,7 +169,7 @@ neither `nightly`, `manual` nor a five-field cron, a cron field outside cron's a
 kernel does not carry, an unquoted
 Python version YAML has already read as a number, a time limit that is not a positive whole number, an
 emulation not spelt as buildx spells it), `skip:` beside a variant key, which would shape a leaf that does
-not run, and an empty `ci: {}`, which says nothing. **Expression rules:** `platforms:` with `python:` on one leaf, a cross product of cells and versions
+not run, and an empty `ci: {}`, which says nothing. **Expression rules:** `platforms:` with `python:` on one command (a leaf, or since si#993 an aggregate), a cross product of cells and versions
 nobody has measured a need for, and `platforms:` with `emulates:`, since a macOS or Windows cell has no binfmt
 to register an emulator with and a native `linux-arm64` cell makes emulating arm64 pointless. Both bind the
 kernel's catalogue too. What they cost, measured 2026-11-23 over the eight reachable manifests: nothing, since
