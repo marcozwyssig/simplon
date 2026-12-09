@@ -577,6 +577,43 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_quoted", "must be quoted"): EXPRESSION,
     ("environments", "parse_data", "no machine for them to be created on"): DIAGNOSIS,
 
+    # --- environments.py, the keys an environment takes and the kernel `docker` backend (si#880) ---------
+    # Eight. Five diagnosis and three expression rules.
+    #
+    # THE EXPRESSION RULES:
+    #   - an UNKNOWN ENVIRONMENT KEY (`requird:`): it used to be dropped without a word, and the environment
+    #     deployed without what the key meant. Decided by Marco 2026-12-08. THE LIST IT RULES AGAINST IS
+    #     DERIVED, not typed (decision F8): `environments.environment_keys` runs `parse_data` over a spec that
+    #     records what it reads, so a key is taken the moment a reader reads it and the rule can never refuse
+    #     a key the kernel acts on. The readers outside `parse_data` are held to the same list by
+    #     `test_environment_keys.py`, over every module that calls `matrix_section`.
+    #   - an UNKNOWN `container:` KEY (`volume:`): ignored, the container would start without its data and
+    #     the health gate would report it ready. The rule `_directories` and `_repository` carry.
+    #   - an UNQUOTED `ports:`/`volumes:` entry: `"5000:5000"` and `5000:5000` both survive YAML as strings,
+    #     but measured with the kernel's PyYAML 2026-12-08, `22:22` arrives as 1342 and `3000:30` as 180030
+    #     - base-60 integers - and a parsed number cannot say which port was written.
+    # The three questions, answered for all three:
+    #   - does it forbid something a product might legitimately want? Measured 2026-12-08 over all ten
+    #     reachable manifests through the GitHub API: the environment keys in use are backend, description,
+    #     carrier, stack, repository, required, optional and secret, all read by `parse_data`; no
+    #     environment declares `container:`. So none of the ten is refused.
+    #   - would deleting be cheaper than guarding? No: the dropped key is the defect, and the list is
+    #     the one place that says what an environment takes.
+    #   - what would the fix cost a product that violated it? A key spelled right, or two quotes.
+    #
+    # Diagnosis: `container:` that is not a mapping, a `name:` that is no docker container name (docker
+    # would refuse `docker run --name`), a `health_budget_s:` that is not a whole number above 0 (the gate
+    # disables itself at 0 and would report a dead container ready), and `ports:`/`volumes:` that is not a
+    # list or holds an empty entry.
+    ("environments", "parse_data", "an environment takes"): EXPRESSION,
+    ("environments", "_container", "must be a mapping with a `name:`"): DIAGNOSIS,
+    ("environments", "_container", "`container:` does not take"): EXPRESSION,
+    ("environments", "_container", "it names the container `deploy up` starts"): DIAGNOSIS,
+    ("environments", "_container", "it is the seconds the health gate waits"): DIAGNOSIS,
+    ("environments", "_docker_words", "must be a list of strings"): DIAGNOSIS,
+    ("environments", "_docker_words", "must be quoted"): EXPRESSION,
+    ("environments", "_docker_words", "has an empty entry"): DIAGNOSIS,
+
     # --- environments.py, a `directories:` path written as `${NAME}` (si#809) -------------------------
     # Two. One diagnosis and one expression rule. LOAD TIME checks the template's shape and its names;
     # what the path resolves to is `deploy up`'s, which puts the resolved string through `carrier_path`
@@ -1723,6 +1760,10 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "_directories", "is not a uid or uid:gid"): REACH_MERGED,
     ("environments", "_quoted", "must be quoted"): REACH_MERGED,
     ("environments", "carrier_path", "may only use letters, digits"): REACH_MERGED,
+    # si#880, the same claim about the same parser: simplon's own `cd:` goes through `parse_data` too.
+    ("environments", "parse_data", "an environment takes"): REACH_MERGED,
+    ("environments", "_container", "`container:` does not take"): REACH_MERGED,
+    ("environments", "_docker_words", "must be quoted"): REACH_MERGED,
     # si#809, the same claim about the same parser.
     ("environments", "directory_path", "name a value only as"): REACH_MERGED,
     ("layout", "declared", "does not take"): REACH_MERGED,

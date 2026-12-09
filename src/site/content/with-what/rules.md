@@ -71,13 +71,16 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 470 | nothing - the declaration had no working meaning |
-| expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **533** | |
+| diagnosis | 475 | nothing - the declaration had no working meaning |
+| expression rule | 66 | something it could otherwise have said |
+| **all load-time refusals** | **541** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
 would render a preparation step that fails on every run, with every leaf after it skipped.
+
+si#880 added five diagnoses and three expression rules with `backend: docker`: an environment key no reader
+reads (the list is derived from `parse_data`'s reads), and the shape of the `container:` block.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -390,7 +393,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 55 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 58 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

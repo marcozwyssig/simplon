@@ -37,7 +37,7 @@ from simplon.adapters import backend, devcontainer, githubpackages, portainer
 from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
-from simplon.tasks import carrier, image, release
+from simplon.tasks import carrier, dockercontainer, image, release
 
 
 def drivable_backends() -> dict[str, backend.Backend]:
@@ -46,14 +46,16 @@ def drivable_backends() -> dict[str, backend.Backend]:
     THE ORDER IS THE DECISION. A product's registration wins on a name collision, because a product that
     writes its own `portainer` backend has a reason the kernel cannot know - and the alternative, refusing
     the collision, would mean the kernel shipping a backend could break a product that already had one.
-    The kernel ships TWO: `portainer` (si#5) and `devcontainer` (si#308). Both are here for one reason rather
-    than two - the chain underneath each is already the kernel's, so a product writing them would be
+    The kernel ships THREE: `portainer` (si#5), `devcontainer` (si#308) and `docker` (si#880, one container
+    of the product's image driven by the environment's `container:`). All are here for one reason rather
+    than three - the chain underneath each is already the kernel's, so a product writing them would be
     writing the far end of a pipe the kernel owns both ends of. Everything else is still the product's
-    to register.
+    to register, `local` among them.
     """
     shipped: dict[str, backend.Backend] = {
         portainer.BACKEND: portainer.PortainerBackend(),
         devcontainer.BACKEND: devcontainer.DevcontainerBackend(),
+        dockercontainer.BACKEND: dockercontainer.DockerContainerBackend(),
     }
     return {**shipped, **backend.product_registry()}
 
