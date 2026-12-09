@@ -23,6 +23,102 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.55.0
+
+**What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`) and let
+`test generated` say whether anything moved: every publishing command of the release group outside the
+aggregate now gets a derived job of its own (si#916), and an aggregate can carry `routes:` and `ci: env:`
+on its matrix job (si#1018). Beyond that, check these where a product relies on the old behaviour:
+
+- **`website: after:` is refused** (si#916). The `docs` job now waits for every job that writes a
+  `published` artefact, and the refusal names that kind as the way out. simplon was the only reachable
+  manifest that wrote `after:` when it was measured.
+- **An undeclared environment name in `DELIVERY_ENVIRONMENT` or in the product's own variable is refused**
+  (si#1037). It used to fall back to the manifest default without a word (`NETCTL_ENV=prdo` deployed to the
+  default). The two variables naming different environments are refused too, with both values in the
+  message; the way out is to unset one of them or set both to the same environment. A token on the line
+  still wins over both, and an explicit `DELIVERY_ENVIRONMENT` now beats the product default.
+- **A nested run of another product inherits `DELIVERY_ENVIRONMENT`** (si#1037). Every run exports it, and a
+  child of a different product used to ignore it and take its own default; now it takes the parent's
+  environment, or refuses by name if it does not declare it. No such nesting was found in the kernel;
+  whether a consumer nests another product's launcher is not measured.
+- **`deploy:dev-servers` no longer takes a `with: servers:` mapping** (si#881). An environment's `servers:`
+  is the only place a server set is declared, and `with: servers: [<name>, ...]` picks from it; the old
+  mapping is refused when the command runs, naming the servers it declared and the exact replacement.
+- **The public command model renamed its `ci:` attributes** (si#1021): `TaskCommand.ci_skip` is
+  `ci.skip`, `AggregateCommand.gate`, `.matrix` and `.publish` are one `AggregateCommand.ci`, and
+  `CiRelease.runner_kind` and `runner_labels` are one `runner`. A product's own code that reads them needs
+  the new names.
+
+### The environment a run resolves, decided in one public place (si#1037)
+
+A rollout stage deployed to the default environment, not its own: the stage's step set
+`DELIVERY_ENVIRONMENT`, and `cli.main` overwrote it with the product default. The precedence is now a
+token on the line, then `DELIVERY_ENVIRONMENT` or the product's own variable, then
+`environments.default()`, decided by **`simplon.cli.resolve_environment(argv, environments, groups)`**. It
+is public so that a product can ask before it dispatches (netctl#2246): it returns the name with the same
+precedence and the same refusals, reads `argv` without changing it (looking past a leading `--no-tui`), and
+`main` selects through it. A leading word that is also a group is read as the group, never as an
+environment. `simplon.cli.env_token` answers only the token question.
+
+### Every release job derived (si#916)
+
+The second slice of si#916: simplon's own `publish`, `image` and `homebrew-tap` jobs are derived, and
+`workflows: release:` carries only `name:` and `note:`. New tasks and kinds carry it:
+
+- **`release:pypi`** checks that every file in `dist/` was built as the tag's version and is the bytes
+  `test wheel` installed and ran, then writes a `published` record. The upload is a kernel step after the
+  body (`pypa/gh-action-pypi-publish`, `skip-existing`, real runs only, in the `pypi` environment with
+  `id-token: write`), and the record is handed on only after it, so a failed upload hands nothing on.
+- **`test:wheel`** installs the wheel into a clean venv and runs a smoke command; its record is
+  `release pypi`'s evidence.
+- **`release:pin-pr`** commits the new image pin on a branch off the default branch and opens or reuses the
+  pull request, replacing the inline steps and simplon's own `push-pin`. The pin branch is now
+  `pin/simplon-vX.Y.Z`, derived from the image reference; a rehearsal runs it with `--dry-run`.
+- **`published` and `pushed`** are kinds of their own, outside the test-evidence rule. `release:image`
+  reads the pushed index digest back and records it as `pushed`; a real push without a digest is refused.
+
+In the derivation, a producer that consumes a promotion's output runs inside that promotion's job (the
+Homebrew formula is built and tested in `homebrew-tap`), the kernel binds per-branch parameters, and
+`docs` waits for every job that writes a `published` artefact.
+
+### Routes and env on an aggregate (si#1018)
+
+`routes` is the third matrix axis: an aggregate under `ci build` or `ci test` with `ci: { routes: [...] }`
+renders one matrix job, `<words>-routes`, its cells prepared as a leaf's route cell is and running the
+members in plan order with `DELIVERY_ROUTE` on the job. `ci: env:` beside any axis is the matrix job's env
+(merged with `DELIVERY_ROUTE` on `routes`); the refusal of `env:` beside an axis without `gate:` is gone. A
+member of a `routes:` aggregate may carry no `routes:` of its own, and one whose own `ci: env:` sets
+`DELIVERY_ROUTE` is refused, because it would run on one route in every cell. This closes si#1018.
+
+### A `dev-servers` backend (si#881)
+
+`backend: dev-servers` runs the environment's `servers:` from the source tree under `deploy <env> up
+local`, in the foreground, through the same body as `deploy:dev-servers`. A published version is refused,
+since the servers run the source tree; `down` and `status` say that nothing stays deployed. A server may
+carry `venv: { path, requirements }`: the venv is built, rebuilt when it was moved or copied, and `pip
+install -r` runs only when the requirements' content digest differs from the stamp written after the last
+successful install. A path that is not a venv is refused, never deleted. Refused at load: a `dev-servers`
+environment without `servers:`, and `servers:` on another backend the kernel ships. An environment's
+servers are modelled in firn (#1050).
+
+### Every key a kernel reader reads is in the model (si#1021)
+
+A test walks every nested key a kernel reader reads from a manifest and goes red on one the firn model has
+no property for; the keys 0.54.0 brought with si#880, si#883, si#993, si#994 and si#1018 are modelled
+with it. Every kernel section has a class of its own, a command's `ci:` is modelled as a
+`CiSection`, and `src/simplon/model/command.py` is generated from the model, so a hand edit outside its
+protected regions is red in `test generated`. The renamed attributes are listed above.
+
+### Also in this release
+
+- `healthgate.observe` asks docker about a container (`docker inspect --type=container`), so a volume or
+  network of the same name no longer reads as "could not ask" about a container that does not exist
+  (si#1041).
+- The kernel image is pinned to v0.54.0 (#1048).
+- si#916, si#1018, si#1037 and si#1041 reached main through one batch, #1065, folding #1043, #1051 and
+  #1063. si#881 came through #1045 and #1050, and si#1021 through #1046. These notes came through #1066.
+
 ## 0.54.0
 
 **What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
