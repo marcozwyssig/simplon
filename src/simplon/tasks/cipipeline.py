@@ -1258,8 +1258,11 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
              for name in (SOURCES, DOCKER_PREFLIGHT, DISK_PREFLIGHT, *_install_steps(kernel)) if name in kernel]
     steps += [workflowschema.Step(kernel_step=EMULATION)] if _emulates((*runs, *last)) and kind.can_emulate else []
     # si#860 decision 4: in a job other leaves share, the limit is the leaf's own step's.
+    # si#1017: a `token: github` leaf's token and its `env: pass:` secrets, in its own step only.
     steps += [workflowschema.Step(command=leaf.spec, timeout_minutes=leaf.spec.ci.timeout_minutes,
-                                  params=_params_of(leaf)) for leaf in (*runs, *last)]
+                                  params=_params_of(leaf),
+                                  env=leaf_env(leaf.spec, leaf.words, f"derived workflow '{path}'"))
+              for leaf in (*runs, *last)]
     if any(leaf.spec.task == workflowgen.REPORT_TASK for leaf in last):
         _reports(data)  # refused here, at the decision, rather than when the step is written
         steps.append(workflowschema.Step(kernel_step=REPORT_UPLOAD))
@@ -1307,6 +1310,44 @@ def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
             f"derived CI: '{leaf.words}' runs `{leaf.spec.task}`, which cannot run without {names}, and neither the "
             f"command's `with:` nor `ci: {{ params: }}` binds it - its step would be red in every run. Bind it for "
             f"the derived run with `ci: {{ params: {{ {missing[0]}: ... }} }}`, or {out}")
+
+
+_GITHUB_TOKEN = "GITHUB_TOKEN"
+_SECRET = "${{{{ secrets.{name} }}}}"
+
+
+def passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
+    """si#836: the `env:` a leaf's `env: pass:` names get - each from the secret of the same name. Since si#1017
+    (decision F4) in every derived file, release.yml, ci.yml, a gate's file and a cadence file alike.
+
+    A name the kernel already fills for this leaf keeps that mechanism and is left out here: GITHUB_TOKEN
+    for a `token: github` leaf (the run's own token, si#490 decision 4) and GH_APP_TOKEN for a `token: app`
+    leaf (the token the derived step mints, si#534). Any other `GITHUB_*` name is refused, a DIAGNOSIS: GitHub
+    refuses a secret by that name, so the check would be red on every run with nothing that could be set, and
+    GITHUB_TOKEN itself reaches only a leaf that declares `token: github`."""
+    filled = {"github": {_GITHUB_TOKEN}, "app": {workflowgen.APP_TOKEN_ENV}}.get(str(leaf.token), set())
+    out: dict[str, str] = {}
+    for name in leaf.env_pass:
+        if name in filled:
+            continue
+        if name.upper().startswith("GITHUB_"):
+            raise ValueError(
+                f"{where}: '{words}' passes {name} in `env: pass:`, and a derived workflow fills such a name "
+                f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
+                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
+                f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")
+        out[name] = _SECRET.format(name=name)
+    return out
+
+
+def leaf_env(leaf: TaskCommand, words: str, where: str) -> tuple[workflowschema.RunnerEnv, ...]:
+    """A leaf's own step's `env:`, and no other step's: the run's GITHUB_TOKEN for a `token: github` leaf (si#490
+    decision 4), then its `env: pass:` secrets (`passed_secrets`). The same in release.yml and, since si#1017, in
+    ci.yml, a gate's file and a cadence file."""
+    token = ((workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
+             if leaf.token == "github" else ())
+    return token + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
+                         for name, value in passed_secrets(leaf, words, where).items())
 
 
 def _params_of(leaf: Leaf) -> tuple[workflowschema.StepParam, ...]:
@@ -1368,7 +1409,8 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, *_install_steps(kernel)) if name in kernel]
     # `emulates:` beside `platforms:` is refused at load, so this is a python cell on github-ubuntu, which can.
     steps += [workflowschema.Step(kernel_step=EMULATION)] if leaf.spec.ci.emulates else []
-    steps.append(workflowschema.Step(command=leaf.spec, params=_params_of(leaf)))
+    steps.append(workflowschema.Step(command=leaf.spec, params=_params_of(leaf),
+                                     env=leaf_env(leaf.spec, leaf.words, f"derived job '{_cell_key(leaf)}'")))
     if platforms:
         labels = tuple(workflowschema.PLATFORMS[cell].label for cell in platforms)
     return workflowschema.Job(
@@ -1747,6 +1789,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 modifiers["if"] = gate(line)
             if step.timeout_minutes is not None:
                 modifiers["timeout-minutes"] = step.timeout_minutes
+            if step.env:
+                modifiers["env"] = {env.env_name: env.env_value for env in step.env}
             first = False
             # si#863: the model step's params go through a declared step's `params:` path, so `_parameters`
             # checks and renders them (positional or option, quoted, `{ env: }` against what the job sets) as it

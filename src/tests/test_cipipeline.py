@@ -2390,3 +2390,77 @@ def test_the_job_says_which_members_a_stop_on_failure_aggregate_binds():
             "`stop_on_failure: true` aggregate") in _comments(text)
     _, plain = _rendered(_CHAIN % "")
     assert "si#1013" not in plain
+
+# --- si#1017: `token: github` reaches the leaf's own step outside release.yml too ------------------------
+
+_TOKENED = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              fetch: { task: ship, unattended: true, token: github }
+              late: { task: ship, unattended: true, token: github, ci: { cadence: nightly } }
+              cell: { task: ship, unattended: true, token: github, ci: { python: ["3.12", "3.13"] } }
+              plain: { task: ship, unattended: true }
+              gated: { task: ship, unattended: true, token: github }
+              lab: { depends_on: [plain, gated], help: "Lab.", ci: { gate: { label: lab } } }
+        """
+
+#: What release.yml hands a `token: github` leaf (si#490 decision 4), now in every derived file.
+_TOKEN_ENV = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+
+def _step_env(doc: dict, job: str, words: str) -> object:
+    (step,) = [step for step in doc["jobs"][job]["steps"] if step.get("run") == f"exec ./demo.sh {words}"]
+    return step.get("env")
+
+
+def test_a_token_github_leaf_gets_the_runs_token_in_its_own_step_in_every_derived_file(tmp_path, monkeypatch):
+    # act
+    files = _generated(tmp_path, monkeypatch, _TOKENED)
+
+    # assert: ci.yml - the leaf's step and its python cell, and no other step
+    push, _ = files[_CI_PATH]
+    assert _step_env(push, "ci", "test fetch") == _TOKEN_ENV
+    assert _step_env(push, "test-cell-python", "test cell") == _TOKEN_ENV
+    assert _step_env(push, "ci", "test one") is None
+    # assert: the cadence file
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert _step_env(nightly, "ci", "test late") == _TOKEN_ENV
+    # assert: the gate's file, the member that declares it and not its sibling
+    gate, _ = files[".github/workflows/ci-test-lab.yml"]
+    assert _step_env(gate, "test-lab", "test gated") == _TOKEN_ENV
+    assert _step_env(gate, "test-lab", "test plain") is None
+
+
+def test_env_pass_follows_the_token_into_every_derived_file(tmp_path, monkeypatch):
+    """si#1017 decision F4: `env: pass:` reaches the leaf's own step in ci.yml, a gate's file and a cadence file,
+    beside the token, as it does in release.yml - so both secret paths reach the same jobs."""
+    # arrange
+    passing = _TOKENED.replace("token: github", "token: github, env: { pass: [LAB_KEY] }")
+    both = {**_TOKEN_ENV, "LAB_KEY": "${{ secrets.LAB_KEY }}"}
+
+    # act
+    files = _generated(tmp_path, monkeypatch, passing)
+
+    # assert
+    push, _ = files[_CI_PATH]
+    assert _step_env(push, "ci", "test fetch") == both
+    assert _step_env(push, "test-cell-python", "test cell") == both
+    assert _step_env(push, "ci", "test one") is None
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert _step_env(nightly, "ci", "test late") == both
+    gate, _ = files[".github/workflows/ci-test-lab.yml"]
+    assert _step_env(gate, "test-lab", "test gated") == both
+    assert _step_env(gate, "test-lab", "test plain") is None
+
+
+def test_a_github_name_in_env_pass_is_refused_in_a_derived_ci_file(tmp_path, monkeypatch):
+    # arrange: GitHub refuses a secret named GITHUB_*, in ci.yml as in release.yml
+    _product(tmp_path, monkeypatch, _TOKENED.replace(
+        "one: { task: ship, unattended: true }", "one: { task: ship, unattended: true, env: { pass: [GITHUB_PAT] } }"))
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"'test one' passes GITHUB_PAT in `env: pass:`.*GitHub refuses a secret"):
+        workflows_task.generate()
+
