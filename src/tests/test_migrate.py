@@ -895,7 +895,9 @@ def test_an_artifacts_section_the_loader_would_refuse_is_cannot_migrate_not_curr
 #: not refreshed (fixtures/manifests/README.md), so each kernel command is named here instead.
 NEW_IN_EVERY_PRODUCT = {"support.manifest": ["migrate", "model"],
                         # si#867: the claude helpers and the workflows verb, in subgroups of their own.
-                        "support.claude": ["plugins", "md"], "support.github": ["workflows"]}
+                        "support.claude": ["plugins", "md"], "support.github": ["workflows"],
+                        # si#930: the firn editor's aggregate, placed like `support claude md`.
+                        "support.firn": ["editor"]}
 
 #: A command si#525 placed in an EXISTING group, `support claude-plugins`, so it is not a new group to pop.
 #: The catalogue places it first after `install`; a product that declared its own (netctl) keeps its own

@@ -22,10 +22,11 @@ _simplon_nodes() {
     case "$1" in
         '') _simplon_reply=('build' 'test' 'release' 'support') ;;
         'build') _simplon_reply=('wheel' 'handoff-canary' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model') ;;
-        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'generated' 'walk' 'image' 'homebrew-formula' 'handoff-canary' 'all' 'model' 'manifest-model') ;;
-        'release') _simplon_reply=('check' 'notes' 'tag' 'push-image' 'push-pin' 'homebrew-tap' 'all') ;;
-        'support') _simplon_reply=('claude' 'github' 'git' 'tasks' 'manifest' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'ci-privileges' 'ci-disk-hygiene' 'ci-arm64' 'ci-disk-preflight' 'ci-disk-cleanup' 'ci-docker-preflight') ;;
+        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'generated' 'walk' 'image' 'wheel' 'homebrew-formula' 'handoff-canary' 'all' 'model' 'manifest-model') ;;
+        'release') _simplon_reply=('check' 'notes' 'tag' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
+        'support') _simplon_reply=('claude' 'firn' 'github' 'git' 'tasks' 'manifest' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'ci-privileges' 'ci-disk-hygiene' 'ci-arm64' 'ci-disk-preflight' 'ci-disk-cleanup' 'ci-docker-preflight') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;
+        'support.firn') _simplon_reply=('editor') ;;
         'support.github') _simplon_reply=('workflows') ;;
         'support.git') _simplon_reply=('commit' 'push' 'prune-branches' 'clean' 'submodules' 'auth-scopes') ;;
         'support.tasks') _simplon_reply=('catalogue' 'generate') ;;

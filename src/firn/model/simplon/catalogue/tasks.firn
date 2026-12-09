@@ -536,6 +536,24 @@ support_claude_md typeOf simplon.pipeline.CatalogueTask {
     help = "report drift and write nothing"
   }
 }
+// The firn editor's aggregate project (si#930, firn docs/05 section 7, adr/0138): one product binary over
+// every project with Java functions, so one window's server holds them all. The kernel derives it from
+// firn-workspace.toml and each listed firn.toml and renders its four files through firn (editor.firnt, in the
+// product's pinned firn image); the product commits them. Without the `firn` toolchain it says so and exits 0.
+support_firn_editor typeOf simplon.pipeline.CatalogueTask {
+  key = "support:firn-editor"
+  body = "simplon.tasks.firnaggregate:generate"
+  help = "Write editor/, the firn editor's aggregate project over every project with Java functions, rendered by the product's pinned firn; --check reports drift and writes nothing."
+  unattended = true
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "report drift and write nothing"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+}
 support_environments typeOf simplon.pipeline.CatalogueTask {
   key = "support:environments"
   body = "simplon.tasks.env:environments"
@@ -1208,6 +1226,34 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed"
+  }
+}
+
+// THE EDITOR'S PRODUCT BINARY (si#930): `firn projects run binary` at the product root, in firn-builder, which
+// builds each project's own binary and then the aggregate `editor/` over their jars (firn docs/05 section 7).
+// As `build:model-binary`: the caller's uid, the root at its own host path, no network by default. A tree
+// with no editor/firn.toml is red: a placed build that built nothing is not green.
+build_editor_binary typeOf simplon.pipeline.CatalogueTask {
+  key = "build:editor-binary"
+  body = "simplon.tasks.firnaggregate:build"
+  help = "Build the firn editor's product binary (editor/build/firn/firn) over every project with Java functions, in firn-builder."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn-builder image, v0.21.0 or later"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network the build runs on (default 'none': gradle runs --offline)"
+  }
+  params p_jobs typeOf simplon.pipeline.TaskParam {
+    key = "jobs"
+    help = "projects built at once, firn's --jobs (default: firn's bound from memory and cores)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the whole run may take (default 900); a run past it is red and its container removed"
   }
 }
 

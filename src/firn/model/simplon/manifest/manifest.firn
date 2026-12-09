@@ -48,6 +48,14 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // `ci: prepare:` (si#992), the commands every derived job runs before its leaves, in the order the manifest
+  // writes them: references to commands of the tree, as an aggregate's `member` is. Structure too, excluded
+  // beside `default` by the coverage test: it stands under `ci:`, and the kernel reads no top-level `prepare`.
+  property prepare typeOf firn.core.Association {
+    range = simplon.pipeline.Command
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+  }
   property artifacts typeOf firn.core.Composition {
     range = simplon.pipeline.Artifact
     subjectCardinality = 0..N
