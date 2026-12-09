@@ -50,8 +50,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from simplon.manifest import context, outputs
-from simplon.adapters import docker, hostpath
+from simplon.manifest import artifactsection, context, outputs
+from simplon.adapters import docker, githubpackages, hostpath
 from simplon.kernel import log
 from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel.run import run
@@ -324,15 +324,19 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Site:
                 theme=_pinned_theme(theme, where) if theme else "")
 
 
-#: si#862: the one value `website: pages:` takes. The site is deployed to this repository's GitHub Pages by the
-#: derived release.yml, after the release (Marco, 2026-11-25, Q3 of si#862's decision).
+#: si#862: `website: pages: release` - the site is deployed to this repository's GitHub Pages by the derived
+#: release.yml, after the release (Marco, 2026-11-25, Q3 of si#862's decision).
 PAGES_RELEASE = "release"
+#: si#995 (Marco, 2026-12-08, option A): `website: pages: push` - the site follows the repository, not the release:
+#: a derived pages.yml of its own builds and deploys it on a push to the default branch and on dispatch.
+PAGES_PUSH = "push"
+PAGES_VALUES = (PAGES_RELEASE, PAGES_PUSH)
 
 
 class Pages(NamedTuple):
-    """si#862: `website: { pages:, by: }` - WHEN the site goes to this repository's GitHub Pages (`on`, only
-    `release` so far) and the command that builds it (`by`, `<group> <name>` as a person types it). What the build
-    waits for is no key since si#916 (F10): the jobs that write a `published` artefact (`releasepipeline._website`)."""
+    """si#862: `website: { pages:, by: }` - WHEN the site goes to this repository's GitHub Pages (`on`, `release`
+    or `push`) and the command that builds it (`by`, `<group> <name>` as a person types it). What the build waits
+    for is no key since si#916 (F10): the jobs that write a `published` artefact (`releasepipeline._website`)."""
 
     on: str
     by: str
@@ -352,8 +356,7 @@ def pages(data: Mapping[str, object]) -> Pages | None:
     `after:`, and none of the other nine declares `pages:`.
 
     Every refusal is a DIAGNOSIS: a section or value the derivation has no reading for, or a key that is useless
-    without `pages:`. `pages: push` is the value cleon's per-push deploy would need; it is the trigger that reopens the one
-    value, not a rule against it."""
+    without `pages:`."""
     section, blame, value = context.section(data, SECTION)
     where = f"'{SECTION}'"
     if blame and value is not None:
@@ -376,20 +379,77 @@ def pages(data: Mapping[str, object]) -> Pages | None:
         raise ValueError(
             f"{where}: {said} shape the site's deploy to GitHub Pages, and no `pages:` says when it is deployed - "
             f"add `pages: {PAGES_RELEASE}`, or take {said} out")
-    if on != PAGES_RELEASE:
+    if on not in PAGES_VALUES:
         raise ValueError(
-            f"{where}: `pages: {on}` - the one value is `{PAGES_RELEASE}`: the site is built and deployed to this "
-            f"repository's GitHub Pages by the release workflow, after the release. A deploy on every push (cleon's "
-            f"pages.yml) is not derived yet; that product's move is what would add a second value")
+            f"{where}: `pages: {on}` - the values are `{PAGES_RELEASE}`, deployed to this repository's GitHub Pages "
+            f"by the release workflow after the release, and `{PAGES_PUSH}`, deployed by a pages.yml of its own on "
+            f"every push to the default branch")
     if by is None:
         raise ValueError(
-            f"{where}: `pages: {PAGES_RELEASE}` needs `by:`, the command that builds the site as a person types it "
+            f"{where}: `pages: {on}` needs `by:`, the command that builds the site as a person types it "
             f"(`by: \"build docs\"`) - the kernel does not guess which of the commands that plan `docs:site` "
             f"writes the whole site")
     if not isinstance(by, str) or len(by.split()) < 2:
         raise ValueError(
             f"{where}: `by: {by}` must name a group and a command (`build docs`), as `generated: by:` does")
-    return Pages(on=PAGES_RELEASE, by=" ".join(by.split()))
+    return Pages(on=str(on), by=" ".join(by.split()))
+
+
+#: si#995: the kind an include fetches - the archive `release:artifact` pushes and `fetch_directory` unpacks.
+INCLUDE_KIND = "directory"
+
+
+class Include(NamedTuple):
+    """si#995: one `website: include:` entry - the directory under the site's `output` it lands in, the
+    `artifacts:` entry it names, that entry's `registry:`, and the reference fetched (`<registry>/<repository>:<tag>`)."""
+
+    directory: str
+    artifact: str
+    registry: str
+    reference: str
+
+
+def includes(data: Mapping[str, object]) -> tuple[Include, ...]:
+    """si#995 (Marco, 2026-12-08, M1): `website: include: { <directory>: <artifact> }` - each a registry artifact
+    that `docs:site` fetches at its declared `tag:` into `<output>/<directory>` once hugo has built the site, so the
+    upload after it carries both (cleon's update site under `/p2/`). () when the key is absent.
+
+    The artifact is a `directory` or a kind that refines it: what `release:artifact` pushed as one zip and
+    `githubpackages.fetch_directory` unpacks. Every refusal is a DIAGNOSIS: a key with no reading, a directory
+    outside the output, an artifact that is not declared or is no directory, and an entry with no `registry:`,
+    `repository:` or `tag:`, any of which leaves the fetch without a reference."""
+    section, blame, _ = context.section(data, SECTION)
+    raw = None if blame else section.get("include")
+    if raw is None:
+        return ()
+    where = f"'{SECTION}: include:'"
+    if not isinstance(raw, Mapping) or not raw:
+        raise ValueError(f"{where} is a mapping of a directory under the site's output to an `artifacts:` entry "
+                         f"(`include: {{ p2: updatesite }}`), got {raw!r}")
+    section_ = data.get("artifacts")  # the literal key: the refusal census resolves a section by it
+    declared: Mapping[object, object] = section_ if isinstance(section_, Mapping) else {}
+    out = []
+    for directory, name in raw.items():
+        said = f"{where} '{directory}'"
+        inside = validate_relative_dir(str(directory), said, "give a plain relative directory under the site's "
+                                       "output, e.g. 'p2'", inside="the site's output")
+        body = declared.get(name) if isinstance(name, str) else None
+        if not isinstance(body, Mapping):
+            raise ValueError(f"{said} names '{name}', which is no entry of `{artifactsection.SECTION}:` - declared: "
+                             f"{', '.join(sorted(map(str, declared))) or '(none)'}")
+        kind = str(body.get("kind"))
+        if not artifactsection.is_a(kind, INCLUDE_KIND):
+            raise ValueError(f"{said} names '{name}', of kind '{kind}', and an include unpacks a `{INCLUDE_KIND}` or "
+                             f"a kind that refines it: the one archive `release:artifact` pushes")
+        for key in ("registry", "repository", "tag"):
+            if not body.get(key):
+                raise ValueError(f"{said} names '{name}', which declares no `{key}:`, so there is no reference to "
+                                 f"fetch: an include fetches `<registry>/<repository>:<tag>` - declare `{key}:` on "
+                                 f"'{name}'")
+        registry = str(body["registry"])
+        out.append(Include(directory=inside, artifact=name, registry=registry,
+                           reference=githubpackages.reference(registry, str(body["repository"]), str(body["tag"]))))
+    return tuple(out)
 
 
 def _hugo(cfg: Site, root: Path, argv: list[str]) -> bool:
@@ -660,6 +720,32 @@ def build_site(cfg: Site, root: Path) -> Build:
     return Build(index=index, tool="docker", diagrams=checked, broken=broken)
 
 
+def _include(include: Include, out: Path) -> bool:
+    """si#995: fetch one `website: include:` into `out/<directory>` and say whether it is there. A failed fetch is
+    red, never a site deployed without the directory (cleon's hand-written pages.yml turned it into a warning and
+    deployed without `/p2/`). A directory hugo already wrote is refused rather than merged into: the include
+    would mix with pages of the site's own. The GitHub token goes to GitHub Packages only (si#983, as
+    `release:artifact`); another registry is pulled with the login `oras login` has stored."""
+    target = out / include.directory
+    if target.exists():
+        log.error(f"hugo wrote {target.relative_to(out)}/ into the site, and `website: include:` fetches "
+                  f"'{include.artifact}' there - the two would be mixed; move the pages or the include")
+        return False
+    try:
+        if githubpackages.is_github_packages(include.registry):
+            with githubpackages.scoped_credentials():
+                githubpackages.login(include.registry)
+                githubpackages.fetch_directory(include.reference, target)
+        else:
+            githubpackages.fetch_directory(include.reference, target)
+    except githubpackages.PackageError as failure:
+        log.error(f"fetching {include.reference} into {include.directory}/ failed, so the site is not complete "
+                  f"and this build is red: {failure}")
+        return False
+    log.ok(f"{include.reference} -> {include.directory}/")
+    return True
+
+
 def build() -> int:
     """Build the product's documentation website with Hugo, in the pinned image its manifest names, into
     the destination its manifest declares.
@@ -672,6 +758,7 @@ def build() -> int:
     """
     ctx = context.current()
     cfg = declared(ctx.manifest_data(), source=str(ctx.manifest_path))
+    fetched = includes(ctx.manifest_data())
     # si#319: the output tree must be the CALLER'S, not merely writable. `docker.user_args`'s own head
     # records what an earlier root-run hugo leaves behind - a `build/website/index.html` owned by `0:0`
     # that the caller cannot delete, and a root-owned `.hugo_build.lock` that makes the NEXT run fail on
@@ -682,6 +769,10 @@ def build() -> int:
         return 1
     built = build_site(cfg, ctx.root)
     if built.failed:
+        return 1
+    if fetched and not built.ok:
+        log.warn(f"no site was built, so nothing was fetched into it: {', '.join(i.artifact for i in fetched)}")
+    if built.ok and not all(_include(include, ctx.root / cfg.output) for include in fetched):
         return 1
     if built.ok:
         log.ok(f"site built -> {cfg.output}/")

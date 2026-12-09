@@ -1,6 +1,7 @@
-"""si#861: `ci: { gate: { paths, label, env } }` on an aggregate under `ci build` or `ci test`.
+"""si#861: `ci: { gate: { paths, label }, env }` on an aggregate (si#1018 moved `env:` beside `gate:`) under `ci build` or `ci test`.
 
-The gate is read into `AggregateCommand.gate`, a `CiGate`; its members run in a workflow file of their own.
+The gate is read into `AggregateCommand.ci`, a `CiMatrix` whose `gate` is a `CiGate` (si#1021); its members run in a
+workflow file of their own.
 Each refusal here is a diagnosis except the gate on a leaf, which is an expression rule (census).
 """
 from __future__ import annotations
@@ -11,7 +12,7 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from simplon.model.command import AggregateCommand, CiGate
+from simplon.model.command import AggregateCommand, CiGate, CiMatrix
 
 from conftest import ROOT
 from ghstub import calls_made, gh_on_path
@@ -27,14 +28,15 @@ def _loaded(ci: str, placement: str = "ci:\n  test:\n    commands:\n      lab: {
 
 
 def _gate(ci: str):
-    return _loaded(ci).commands["test"]["all"].gate
+    """The aggregate's `ci:`, a `CiMatrix` holding the gate and, beside it, `cadence:`, `timeout_minutes:`, `env:`."""
+    return _loaded(ci).commands["test"]["all"].ci
 
 
 def test_gate_reads_paths_label_env():
-    gate = _gate('ci: { gate: { paths: ["src/**", "**/Dockerfile"], label: needs-lab, '
-                 'env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 } } }')
-    assert gate == CiGate(paths=("src/**", "**/Dockerfile"), label="needs-lab",
-                          env={"NETCTL_MGMT_SUBNET": "10.128.0.0/24"})
+    gate = _gate('ci: { gate: { paths: ["src/**", "**/Dockerfile"], label: needs-lab }, '
+                 'env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 } }')
+    assert gate == CiMatrix(gate=CiGate(paths=("src/**", "**/Dockerfile"), label="needs-lab"),
+                            env={"NETCTL_MGMT_SUBNET": "10.128.0.0/24"})
 
 
 def test_gate_takes_cadence_and_timeout():
@@ -43,13 +45,13 @@ def test_gate_takes_cadence_and_timeout():
 
 
 def test_gate_env_scalars_are_strings_as_github_reads_them():
-    gate = _gate('ci: { gate: { label: x, env: { A: true, B: 10, C: false } } }')
+    gate = _gate('ci: { gate: { label: x }, env: { A: true, B: 10, C: false } }')
     assert gate.env == {"A": "true", "B": "10", "C": "false"}
 
 
 def test_an_aggregate_without_a_gate_has_none():
     command = _loaded("hidden: false").commands["test"]["all"]
-    assert isinstance(command, AggregateCommand) and command.gate is None
+    assert isinstance(command, AggregateCommand) and command.ci is None
 
 
 def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
@@ -58,15 +60,16 @@ def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
                            "      all: { depends_on: [lab], help: \"All.\", %s }\n")
 
 
-@pytest.mark.parametrize("written", ["cadence: nightly", "timeout_minutes: 5"])
+@pytest.mark.parametrize("written", ["cadence: nightly", "timeout_minutes: 5", "env: { A: b }"])
 def test_cadence_or_timeout_on_an_aggregate_without_a_gate_is_refused(written):
-    with pytest.raises(ValueError, match=r"aggregate 'test all'.*holds `gate:`, and "
-                                         r"`cadence:`/`timeout_minutes:` beside it"):
+    """si#1018: `env:` too - an aggregate without a gate has no job of its own its env could be."""
+    with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:` or a matrix axis.*holds `gate:` or "
+                                         r"a matrix axis \(`platforms:`, `python:`\), `cadence:`/`timeout_minutes:` "
+                                         r"beside either and `env:` beside `gate:`"):
         _loaded(f"ci: {{ {written} }}")
 
 
-@pytest.mark.parametrize("written", ['platforms: [linux-x64]', 'python: ["3.14"]', "emulates: [linux/arm64]",
-                                     'skip: "no"'])
+@pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
 def test_a_leaf_key_on_an_aggregate_is_refused_even_beside_a_gate(written):
     with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: " + written.split(":")[0]
                                          + r":`.*holds `gate:`"):
@@ -80,14 +83,21 @@ def test_a_gate_outside_ci_build_or_test_is_refused():
                 "      all: { depends_on: [lab], help: \"All.\", %s }\n")
 
 
-@pytest.mark.parametrize("written", ["{}", "{ env: { A: b } }"])
+@pytest.mark.parametrize("written", ["{ gate: {} }", "{ gate: {}, env: { A: b } }"])
 def test_a_gate_with_neither_paths_nor_label_is_refused(written):
     with pytest.raises(ValueError, match="a gate with neither `paths:` nor `label:` never runs on a pull request"):
-        _loaded(f"ci: {{ gate: {written} }}")
+        _loaded(f"ci: {written}")
+
+
+def test_the_retired_gate_env_is_refused_naming_ci_env():
+    """si#1018 (F4, Marco 2026-12-08): one env form. The si#861 spelling fails loudly rather than being kept as
+    an alias, and says where the mapping goes."""
+    with pytest.raises(ValueError, match=r"`ci: gate: env:`, which is retired \(si#1018\).*`ci: env:`, beside `gate:`"):
+        _loaded("ci: { gate: { label: y, env: { A: b } } }")
 
 
 def test_an_unknown_gate_key_is_refused_naming_the_keys():
-    with pytest.raises(ValueError, match="key path.*paths, label, env"):
+    with pytest.raises(ValueError, match="key path.*paths, label -"):
         _loaded("ci: { gate: { path: [x], label: y } }")
 
 
@@ -115,7 +125,7 @@ def test_a_glob_outside_the_star_subset_is_refused_naming_the_subset(glob, char)
 
 
 def test_a_glob_with_other_punctuation_is_read_literally():
-    assert _gate('ci: { gate: { paths: ["x(1)/*", "a.b/**", "a{1}|b^$"] } }').paths == (
+    assert _gate('ci: { gate: { paths: ["x(1)/*", "a.b/**", "a{1}|b^$"] } }').gate.paths == (
         "x(1)/*", "a.b/**", "a{1}|b^$")
 
 
@@ -128,23 +138,23 @@ def test_label_must_be_a_non_empty_string(label):
 @pytest.mark.parametrize("name", ['"1A"', '"A-B"', '"A B"'])
 def test_an_env_name_must_be_a_variable_name(name):
     with pytest.raises(ValueError, match="no environment variable name"):
-        _loaded(f"ci: {{ gate: {{ label: y, env: {{ {name}: v }} }} }}")
+        _loaded(f"ci: {{ gate: {{ label: y }}, env: {{ {name}: v }} }}")
 
 
 @pytest.mark.parametrize("value", ["[a]", "{ a: b }", "null"])
 def test_an_env_value_must_be_a_scalar(value):
     with pytest.raises(ValueError, match="An env value is a scalar"):
-        _loaded(f"ci: {{ gate: {{ label: y, env: {{ A: {value} }} }} }}")
+        _loaded(f"ci: {{ gate: {{ label: y }}, env: {{ A: {value} }} }}")
 
 
 def test_an_env_that_is_not_a_mapping_is_refused():
     with pytest.raises(ValueError, match="`env:` is a mapping of variable names"):
-        _loaded("ci: { gate: { label: y, env: [A] } }")
+        _loaded("ci: { gate: { label: y }, env: [A] }")
 
 
 def test_an_env_value_with_an_expression_points_at_the_secrets_module():
     with pytest.raises(ValueError, match=r"secrets reach a job through the secrets module \(si#833\)"):
-        _loaded('ci: { gate: { label: y, env: { A: "${{ secrets.X }}" } } }')
+        _loaded('ci: { gate: { label: y }, env: { A: "${{ secrets.X }}" } }')
 
 
 def test_the_kernels_own_catalogue_and_manifest_declare_no_gate():
@@ -155,12 +165,12 @@ def test_the_kernels_own_catalogue_and_manifest_declare_no_gate():
 
 def test_an_unquoted_float_env_value_is_refused_and_says_quote_it():
     with pytest.raises(ValueError, match=r"V: 3.1.*read as a number.*quote it"):
-        _loaded("ci: { gate: { label: y, env: { V: 3.10 } } }")
+        _loaded("ci: { gate: { label: y }, env: { V: 3.10 } }")
 
 
 def test_an_env_key_yaml_reads_as_a_bool_is_refused_and_says_quote_it():
     with pytest.raises(ValueError, match=r"name true, which YAML read as a bool.*quote it"):
-        _loaded("ci: { gate: { label: y, env: { on: x } } }")
+        _loaded("ci: { gate: { label: y }, env: { on: x } }")
 
 
 @pytest.mark.parametrize(("written", "said"), [("{}", r"`ci: \{\}`"), ("false", "`ci: false`")])
@@ -223,7 +233,7 @@ _IN_LAB = "it runs in ci-test-lab.yml, behind the gate of `test lab`"
 def test_gate_members_are_its_plan_leaves():
     from simplon.tasks import cipipeline
     (run,) = cipipeline.gates(_members())
-    assert run.words == "test lab" and run.gate == CiGate(label="needs-lab")
+    assert run.words == "test lab" and run.ci.gate == CiGate(label="needs-lab")
     # the member aggregate `build all` contributes its leaves; `compile`, named twice, is there once
     assert [leaf.words for leaf in run.members] == [
         "deploy down", "deploy up", "deploy seed", "build compile", "build image", "test system", "test report"]
@@ -415,8 +425,8 @@ _LAB_GLOBS = ["src/sidecar/api/grpc/**", "src/sidecar/src/python/**",
               "src/netctl/src/java/infrastructure/src/main/java/**/rendering/**", "deploy/env/*/lab.yml",
               "deploy/provision/labgen/**", "**/Dockerfile", "test/system/python/**", "test/acceptance/python/**"]
 
-#: netctl-shaped: a self-hosted machine with its preparation placed, toolchains, Deploy members in front of the
-#: verifying ones, the report last. `%(gate)s` is the gate's keys, `%(more)s` the rest of the aggregate's `ci:`.
+#: netctl-shaped: a self-hosted machine with its preparation placed and named in `ci: prepare:` (si#1003),
+#: toolchains, Deploy members in front of the verifying ones, the report last. `%(gate)s` is the gate's keys, `%(more)s` the rest of the aggregate's `ci:`.
 _LAB = """
 tasks:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
@@ -440,6 +450,7 @@ cd:
       up: { task: ship, unattended: true }
       seed: { task: ship, unattended: true }
 ci:
+  prepare: [support install]
   test:
     commands:
       unit: { task: ship, unattended: true }
@@ -451,18 +462,18 @@ ci:
         help: "Lab."
         ci:
           gate: { %(gate)s }
+          env: { %(env)s }
           %(more)s
 %(tail)s"""
 
-_LAB_GATE = ("paths: " + str(_LAB_GLOBS).replace("'", '"') + ", label: needs-lab, "
-             "env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }")
+_LAB_GATE = "paths: " + str(_LAB_GLOBS).replace("'", '"') + ", label: needs-lab"
 _LAB_PATH = ".github/workflows/ci-test-lab.yml"
 _GOLDEN = ROOT / "src/tests/fixtures/workflows/ci-test-lab.golden.yml"
 
 
 def _lab_text(gate: str = _LAB_GATE, more: str = "cadence: nightly\n          timeout_minutes: 95",
-              tail: str = "", system: str = "") -> str:
-    return _LAB % {"gate": gate, "more": more, "tail": tail, "system": system}
+              tail: str = "", system: str = "", env: str = "NETCTL_MGMT_SUBNET: 10.128.0.0/24") -> str:
+    return _LAB % {"gate": gate, "more": more, "tail": tail, "system": system, "env": env}
 
 
 def _lab_workflows(text: str):
@@ -473,10 +484,14 @@ def _lab_workflows(text: str):
 
 
 def _lab_rendered(text: str | None = None, path: str = _LAB_PATH) -> str:
+    import yaml
     from simplon.tasks import workflowgen
-    loaded, files = _lab_workflows(text or _lab_text())
+    text = text or _lab_text()
+    loaded, files = _lab_workflows(text)
+    # si#883: a `deploy` member's run line reads `cd: estates:` from the manifest; handed here rather than read
+    # from whatever ProductContext an earlier test left registered.
     return workflowgen.render(files[path], manifest=loaded, product="netctl", source="netctl.yaml", artifacts={},
-                              reports="tests/reports")
+                              reports="tests/reports", environments=yaml.safe_load(text))
 
 
 def _lab_doc(text: str | None = None) -> dict:
@@ -701,8 +716,7 @@ def test_decide_script_label_named_in_a_longer_label_does_not_count(tmp_path):
 def test_gate_env_clashing_with_the_runner_kind_is_refused():
     with pytest.raises(ValueError, match=r"derived workflow 'ci-test-lab', job 'test-lab'.*"
                                          r"'self-hosted-debian' already sets `DELIVERY_DOCKER_BOOTSTRAP: 1`"):
-        _lab_workflows(_lab_text(gate=_LAB_GATE.replace("NETCTL_MGMT_SUBNET: 10.128.0.0/24",
-                                                        'DELIVERY_DOCKER_BOOTSTRAP: "0"')))
+        _lab_workflows(_lab_text(env='DELIVERY_DOCKER_BOOTSTRAP: "0"'))
 
 
 def test_declared_key_switches_off_the_gate_file():

@@ -23,6 +23,271 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.54.0
+
+**What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`), or `test
+generated` reports drift: the derived `ci.yml` cancels a superseded pull-request run (si#990), the release
+job's permissions are derived from its tasks (si#984), every hand-off is kept 30 days (si#944), a derived
+release can carry promotion jobs (si#916) and a `rollout` job (si#786), a bool `false` renders the way the
+CLI reads it (si#681), every job with a reap step reclaims its workspace before the checkout (si#991), the
+derived jobs no longer run `support install` unless `ci: prepare:` names it (si#1003, below), a member of a
+`stop_on_failure: true` aggregate waits for the success of the member before it (si#1013), and a `token:
+github` or `env: pass:` leaf gets its token and secrets in `ci.yml`, a gate's file and a cadence file too
+(si#1017). Beyond that, check these where a product relies on the old behaviour:
+
+- **An unknown key in an environment of `cd: environments:` is refused by name** (si#880). It used to be
+  dropped without a word. The accepted keys are the ones the environment reader reads, so a misspelt key now
+  stops the load instead of deploying without it. A `container:` key the `docker` backend does not know, and
+  an unquoted `ports:` or `volumes:` entry (YAML reads `22:22` as a number), are refused the same way.
+- **`ci: gate: env:` is retired** (si#1018): write `ci: env:` beside `gate:`, and the refusal names it. None
+  of the reachable manifests declared a gate when it was measured.
+- **`archive:` beside an image without `platforms:` is refused at load** (si#1016), naming `platforms:
+  [linux/amd64]` as the way out. It used to be refused only when `build:image` ran, so the derived CI was red
+  on every push.
+- **On macOS, `support install` reads the Colima VM's size back** (si#889) instead of trusting `colima
+  start`'s exit 0, which colima also gives when it ignores the flags of a running VM. A short VM with nothing
+  inside is stopped and started with the pinned size; one with containers running is red, naming them and
+  the way out. Built from colima v0.10.3's source; not yet measured on a Mac.
+
+- **`release push-image` refuses a stale test record beside a current one** (si#938). Until now one current
+  `test:image` run beside a stale one pushed. Now any record that names the reference with other bytes
+  refuses the push; re-run `test image` with the same `--tag`. A release command whose task has an evidence
+  port must bind a test result to it even without `consumes:` (a new expression rule; none of the reachable
+  manifests violated it when it was measured).
+- **`toolchain:run` sets `UV_PROJECT_ENVIRONMENT`** (si#933) to `<workdir>/<output>/cache/venv/<command>`, so
+  a uv gate in an image no longer shares `<project>/.venv` with a host dev server. A manifest `env:` value
+  still wins.
+- **`deploy up --version latest` resolves to the registry's own `latest` tag** (si#878), else the highest
+  release-shaped tag by number, else a refusal naming both absences. It used to take the last tag listed.
+- **`support launchers` and `support layout` are placed for every product** (si#690, si#936).
+- **An image archive may cross a job boundary only when it holds the build that was tested** (si#1004): the
+  last build of the image before `test image` must also be the archive's last producer in the source job.
+  The hand-off used to judge the archive by the image's first producer and upload the last one's. Any other
+  order is refused at generation, naming which build the test saw and which the archive holds.
+
+### A kernel `docker` backend (si#880)
+
+`backend: docker` runs one container of the product's own image on this machine, driven by the
+environment's `container: { name:, ports:, volumes: }`. The image is what `build:image` tagged for the
+`deploy: source:` entry when the version is `local` (refused, not pulled, when docker does not hold it), else
+`<registry>/<repository>:<tag>`, pulled. `required:` values are passed to `docker run` by name, never as
+values on the command line. The health budget is the image's HEALTHCHECK floor; an explicit
+`health_budget_s:` below it is refused, and so is an image with no HEALTHCHECK. `down` treats a missing
+container as the goal state and says so; `status` answers running and health, `absent`, or docker's own
+error. The backend is called `docker` and not `local`: `local` still means the local tree, and a `docker`
+environment is not `is_local`. A product's own registration of `docker` still wins.
+
+### Estates, and `--estate` after an env-first group (si#883)
+
+`cd: estates:` names the estate files a product deploys against: `paths:` maps a name to a file, opaque to
+the kernel, and the optional `env_var:` names the operator's directory that relative paths are read from
+(the product's root when it is unset). `--estate <name>` goes right after an env-first group (`./netctl.sh
+deploy --estate lab up`), and the plan's leaves get it as `SIMPLON_ESTATE` and `SIMPLON_ESTATE_FILE`. An
+environment's `estate:` beside `deploys:` picks the estate CI deploys, and every derived run line in that
+environment carries it. A manifest without `cd: estates:` reads and derives exactly what it did. Refused at
+load: a section that is not a mapping, `paths:` missing or empty or holding a non-string, and an
+environment's `estate:` that `paths:` does not declare. Refused at run time: an undeclared name, a file that
+is not there, no name on a manifest with estates, and `--estate` on one without them. Recording which estate
+an instance runs is a later part of si#883.
+
+### Operating a deployed Portainer stack (si#922)
+
+Four catalogue tasks a product binds with `with:`, each refusing an environment whose backend is not
+`portainer`. **`deploy:stop`** and **`deploy:start`** stop and start the stack without removing it ("already
+stopped" and "already running" change nothing and say so). **`deploy:version`** prints the version the stack
+runs, read from its `SIMPLON_VERSION`, with no fallback: a stack still deploying, failed, or without the
+variable is refused, saying which. **`deploy:run`** runs a one-off command in a new container of one service,
+built from the document Portainer deployed, at the running version's image with the service's environment
+and mounts, and removes it afterwards; the rc is the command's own. `stopped: [<service>]` makes a stopped
+service the precondition (a restore), naming the product's own stop and start commands while it runs; a
+`stopped:` name the stack lacks, `env_file:`, `secrets:`, `configs:`, a relative bind and a named volume the
+carrier lacks are refused. Measured against portainer-ce 2.45.0: Portainer's stop removes the containers and
+keeps the stack. This takes over the `deploy:version` half of si#693.
+
+### A compose stack around a suite (si#1019)
+
+**`deploy:compose`** brings a compose file up or down, bound with `with:` (`action: up` or `down`, `file:`,
+`timeout:`). `up` is `docker compose up -d --wait` (900 s by default) and, as a gate member, every later member waits for
+its success. `down` names every container of the stack with its state, prints the log of each one in trouble
+(OOM-killed, killed, exited non-zero, unhealthy, restarting), then removes the stack with its volumes; with
+`after_all: true` on its command it runs last with `if: always()`. A stack that is not up is the goal state.
+docker's `OOMKilled` flag was measured unreliable, so an exit 137 counts as killed whatever the flag says. The
+kernel image carries no compose plugin, so on the container route the task refuses and names the venv route.
+
+### Publishing a commit that is not a release (si#994)
+
+**`ci: { publish: [push, dispatch] }`** on an aggregate under `ci: release:` that names no release bundle
+derives a workflow named after it (`release publish` gives `publish.yml`). `push` runs after a green CI run of
+a push to the default branch and checks out that run's commit; `dispatch` takes an optional `tag` input and
+first asks GitHub for a green CI push run of the commit. The tag is `sha-<7>` or the input, read by each step
+as `$PUBLISH_TAG`. An `artifacts` job builds what the publishing leaves consume, then one job per publishing
+leaf runs with `contents: read` and its catalogue scopes; nothing is cut. Refused: an unknown, empty or
+repeated trigger, another `ci:` key beside `publish:`, no CI workflow to wait for, no publishing leaf, a leaf
+with `unattended: false`, and a `workflows:` entry of the same name. **`release:image` takes `also: [<tag>,
+...]`**: after the push is read back, each alias is set on the same digest with `oras tag` and read back
+against it; an alias that is no OCI tag or equals the primary tag is refused before anything is pushed.
+
+### The website without a release: `pages: push` and `include:` (si#995)
+
+**`website: pages: push`** derives `pages.yml`, which runs after a green CI run on the default branch (never
+on a raw push) and on a dispatch: a `docs` job runs `by:` and uploads the site, a `pages` job deploys it, and
+no tag is cut. `pages: release` is unchanged. **`website: include: { <dir>: <artifact> }`** fetches each
+directory artifact at its declared `tag:` into `<output>/<dir>` once hugo has built the site, so a local
+`support site` builds the same tree; the GitHub token goes only to GitHub Packages, and with an include the
+derived docs job gets `packages: read`. A failed fetch is red, so nothing deploys without it. Refused: an
+include whose artifact is undeclared, not a `directory`, or lacks `registry:`, `repository:` or `tag:`; a
+directory hugo already wrote at the include path; `after:` beside `pages: push`; `pages: push` beside a
+`workflows: pages:` entry or with no CI workflow to follow.
+
+### Derived CI: a chain per matrix cell, launcher routes, literal env (si#993, si#1018)
+
+An aggregate under `ci build` or `ci test` may carry one matrix axis, `ci: { platforms: [...] }` or `ci: {
+python: [...] }` (si#993). It renders as one matrix job, `<words>-<axis>`, whose cells run the members as
+steps in plan order on one tree, with nothing uploaded between them. A member that is attended or carries
+`ci: skip:`, an axis, `cadence:` or `emulates:`, an artifact crossing the chain's edge without a
+`registry:`, `gate:` beside an axis, and an axis in a product-written workflow file are refused. A leaf may
+carry `ci: { routes: [venv, container] }` (si#1018): one cell per launcher route with `DELIVERY_ROUTE` set,
+replacing the leaf's run in the main job, the container cell pulling the kernel image anonymously. `ci: {
+env: { K: "literal" } }` puts literals on a leaf's own step wherever it runs; on an aggregate it belongs
+beside `gate:`, and `env:` beside an aggregate's axis with no `gate:` is refused, because the matrix job
+does not read it yet. `routes:` on an aggregate is still to come under si#1018.
+
+### Promotion jobs and a rollout, derived (si#916, si#786)
+
+`release.yml` derives one promotion job per publishing command of the release group that the aggregate
+does not plan and no declared job runs (the first slice of si#916; simplon's own `publish`, `image` and
+`homebrew-tap` jobs are later slices). The catalogue carries each release task's permission scopes, and a
+promotion job gets `contents: read` plus its task's. Its secrets are checked by the `release` job before
+the cut. A publishing command with `unattended: false` gets no job, and the `release` job's note names it.
+A declared job that takes a promotion job's name is refused. The `release` job's own permissions are now
+`contents: read` raised by the scopes of every leaf the aggregate runs (si#984), not a constant. A release
+with both a promotion and a rollout crashed the derivation with `StopIteration`, and a promotion named
+`rollout` beside a rollout derived a second job under the same key; both are fixed, and a clash with a
+derived job's name says so (si#986).
+
+A rollout (`flow:`) is started by a derived last job `rollout` in `release.yml` (si#786): `gh workflow run
+<file> --ref <version>` per rollout, skipped on a dry run. The rollout gains `on: workflow_dispatch`, so
+`flow:` no longer needs an `on:` of its own; one a product wrote is kept and the dispatch is added after it.
+
+### A directory template (si#936)
+
+`simplon init` writes `layout: template: 1` and scaffolds `src/<technology>/<project>/`, `build/...`,
+`tests/acceptance/` and `tests/system/`, with the orchestrator at `src/python/orchestrator/orchestrator/`.
+`layout:` gains `projects`, `project_tests` and `outputs`; a deviation is declared path by path, and nothing
+refuses a tree. Without `template: 1` every path is byte-identical. `support layout` reports each path as
+conformant, declared or undeclared, and always exits 0.
+
+### System packages, one list for the host and the image (si#935)
+
+An optional `system_packages:` section lists packages per manager (`apt:`, `apk:`, `brew:`). `support
+install` meets the list on the host (apt after `apt-get update` and only for exact names, brew on macOS; an
+Alpine host is given the `apk add` line to run), and `build:image` and `release:image` pass
+`SYSTEM_PACKAGES_APT`, `_APK` and `_BREW` as build arguments. A name the manager would read as something
+else is refused at load. `deploy:dev-servers` takes an optional `ready: { http: <url> }` per server and waits
+for each once after the start, within 60 s (si#934): a reload parent outliving a worker that died at import
+was counted as up.
+
+### The derived jobs' preparation, named by the product (si#992, si#1003)
+
+`ci: prepare:` lists the commands every derived job runs before its leaves, as command words resolved against
+the merged tree (`ci: { prepare: [support install] }`), one step each, in the order written. It applies to
+every derived job that runs a product command: the main, cadence, gate and cell jobs of `ci.yml`, and in
+`release.yml` the `release` job (before the cut, so a failed preparation stops the release before the tag),
+`artifacts`, every promotion job and `docs`, the `docs` job of a derived `pages.yml`, the route cells and
+every job of a derived publish workflow. A value that is not a non-empty list of command words, or a word the
+merged tree does not hold, is refused at load.
+
+The key is now the only source of a preparation step (si#1003). The derived `support install` step that
+si#858 added where `toolchains:` is declared is gone: under `CI=true` it provisioned only oras, which is
+provisioned on demand anyway. A product without the key gets no preparation step; one that needs a step
+(netctl's lab substrate, for example) names it in `ci: prepare:`.
+
+### The firn editor runs the product binary of an aggregate project (si#930)
+
+When a project of the firn workspace carries Java functions, the stock firn holds none of them and the editor
+showed false `E181`s. `support firn editor` writes an aggregate project in `editor/` over every
+function-bearing project (rendered by firn itself, so a hand-edited file is kept; `--check` writes nothing),
+`build:editor-binary` builds its binary in the command's firn-builder image, and `support install`'s
+workspace gate then points the editor at `editor/build/firn/firn` and skips the runtime gate. The gate stays
+red, naming the build command, until the binary exists. The design waited on the `.vsix` publish of si#549,
+released in 0.53.0.
+
+### New tasks
+
+- **`test:stale-branch`** (si#678): does HEAD delete a file origin's default branch changed after the fork,
+  or point a submodule at an ancestor of the default branch's commit. A shallow clone or an uninitialised
+  submodule is no verdict, not green. Declared, not placed.
+- **`test:failures`** (si#679) lists the failing tests per suite from the JUnit reports: PASSED, FAILED,
+  INCOMPLETE, or NO VERDICT for a missing or empty report, which is the only exit 1.
+- **`test:kernel-pins`** (si#682) compares the kernel pin in the orchestrator's `requirements.txt` with
+  `image.pin`'s tag. Declared, not placed.
+- **`support:launchers`** (si#690) re-renders `<product>.sh` and `<product>.cmd`; `--check` writes nothing
+  and exits 1 on drift, a missing launcher, other line endings, or a launcher it cannot re-render. It names
+  a derived name the launcher cannot forward, as `simplon init --launchers-only` does (si#824).
+- **`build:model-decorate`** (si#940) runs `firn decorate` with the project's own firn binary and names the
+  outcome from its JSON report: nothing to decorate, changed, or would change under `--check`.
+- **`support:firn-editor`** and **`build:editor-binary`** (si#930), above.
+- **`test:image` takes `caches:`** (si#866), with `toolchain:run`'s shape and its guarantee that a `dir:`
+  cache is made as the caller.
+- **`support:default-branch`** (si#1020) renames origin's default branch to `main` on GitHub and fixes the
+  clone. Without `--force` it is a check that changes nothing and exits 1 when something would change.
+  Lines that name the old branch are listed as warnings, never rewritten. Offered, not placed. The GitHub
+  half was tested against a stand-in, not a real repository.
+- **`docs:workflows-census`** (si#1022) measures, per product the repository's owner owns, which workflows
+  are derived, declared, counted exceptions, foreign or missing, into a data file that the new
+  `with-what/workflows` page renders. Read-only; a failed fetch is red and writes nothing. simplon places it
+  as `support workflows-census`, run by hand; the nightly run waits on a token and a write scope.
+- **`deploy:stop`**, **`deploy:start`**, **`deploy:version`**, **`deploy:run`** (si#922) and
+  **`deploy:compose`** (si#1019), above.
+
+### firn: pinned to v0.21.0, bounded, and its cache bridged (si#926, si#976, si#918)
+
+simplon's `build model`, `test model` and `test manifest-model` pin `firn:v0.21.0`, which carries the editor
+assets (si#926); every generated task class changes only in its region markers. Every firn run now has a
+time limit (a `timeout:` with a kernel default), and a run past it says so by name (si#976). `build:model`
+deletes firn's `.firn-cache/` before every `firn gen` (si#918): a checkout that put back an older generated
+file met a cache record of a newer one, and firn called it a hand edit (W303). The bridge goes when the
+firn release closing firn#1478 is pinned.
+
+### Refusals that print a diagnosis, not a traceback
+
+- A name a generated `simplon.model` module lacks, read before `build model` ran, is named with its module
+  and the bootstrap order (si#919).
+- A manifest that cannot be read, read raw at import, prints the diagnosis alone (si#927).
+- A body's `TaskRefused` inside a step is recorded as a refusal with rc 1, not a crash (si#912).
+- A missing or unserved deploy version is a `TaskRefused` (si#876).
+- `deploy up local` names "the current build" instead of an empty tag (si#879).
+- A failed `support install` ends on one line naming the gates that failed (si#923).
+
+### Also in this release
+
+- `build:image` derives the image context's exclusions from the declared test outputs, in a generated
+  `.dockerignore` beside a copy of the Dockerfile (si#964); simplon's own `.dockerignore` leaves out
+  `.claude/worktrees/` (si#915).
+- `release:artifact` logs in with the GitHub token only to GitHub Packages (si#983).
+- A `vsix` `beside:` file cannot bring a file from outside the product root into the extension (si#943).
+- `release.yml` names an artifact fetched from a registry whose producer is not built on the tag (si#920).
+- The image hand-off refusal names the OCI archive as the other way out, and a hosted job's note says which
+  Python it gets (si#997), and the product's top-level `runner: { python: }` pins the interpreter of every
+  derived job on the product runner that runs the launcher, as an `actions/setup-python` step.
+- `support github workflows` names a `support` command the previous generated workflow ran and the derived
+  one drops, with the way out (`generated:` plus `test:generated`), and the foreign-file refusal says the
+  same before telling a product to delete its file (si#996).
+- `test release-notes` no longer counts a merge of the base into a branch, made to resolve a conflict, as
+  a silent merge; the pull request that carried the branch is still held to its ticket (si#1011).
+- A backend a product registers may declare `required:`/`optional:` without `stack:` (si#877).
+- `environments.Provider` gains `require_backend(name=)`, and `is_local` resolves through the backend
+  registry (si#845).
+- The `.cmd` launcher asks the venv's python before trusting the venv (si#847; not measured on Windows).
+- The refusal census walks a task body's manifest reads (si#928), and from where a workflow is rendered
+  (si#1010).
+- Two tests no longer depend on timing: the hanging-file bound is derived from the kernel's limits (si#914),
+  and the prefixed-output test asserts per-server order (si#954).
+- The kernel image is pinned to v0.53.0 (#942).
+- si#880, si#883, si#889, si#922, si#993, si#994, si#1003, si#1010, si#1013, si#1016, si#1017, si#1018,
+  si#1019, si#1020 and si#1022 reached main through one batch, #1044, folding #1023, #1025, #1029, #1030, #1031, #1032,
+  #1034, #1035, #1036, #1038, #1039, #1040 and #1042. si#995 came through #1033.
+
 ## 0.53.0
 
 **What a product has to do:** nothing, unless it ships a VS Code extension or sets `template: 1`. A product

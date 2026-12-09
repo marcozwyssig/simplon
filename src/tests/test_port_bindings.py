@@ -424,3 +424,47 @@ def test_a_fan_after_its_producer_loads():
               artifacts=CHECKED)
     # assert
     assert m.plan_for("all") == ("make", "check", "other")
+
+
+#: si#1016: `archive:` beside an image, which `build:image` and `release:image` refuse at run time when the image
+#: declares no `platforms:` - a single-platform build makes no index to archive.
+ARCHIVE = ARTIFACTS + "  local-oci: { kind: directory, path: build/oci }\n"
+
+
+def test_an_archive_beside_an_image_without_platforms_is_refused_at_load():
+    # act: biz-cockpit's `backend` declares no `platforms:`, and the promotion refusal's way out binds an archive
+    message = _refusal("  build:\n    commands:\n"
+                       '      image: { task: "build:image", produces: { image: local, archive: local-oci } }\n',
+                       artifacts=ARCHIVE)
+
+    # assert
+    assert message == ("command 'build image' binds 'local-oci' to port 'archive', and its image 'local' declares "
+                       "no `platforms:` - a single-platform build makes no index to archive, so `build:image` "
+                       "refuses it at run time. Declare the platforms it is built for on `artifacts.local` "
+                       "(`platforms: [linux/amd64]`), or drop the `archive:` binding")
+
+
+def test_an_archive_read_beside_an_image_without_platforms_is_refused_at_load():
+    # act: the push reads the archive another build wrote; `release:image` refuses it at run time the same way
+    message = _refusal("  build:\n    commands:\n"
+                       '      image: { task: "build:image", produces: { image: local } }\n'
+                       '      oci: { task: "build:image", produces: { image: kernel, archive: local-oci } }\n'
+                       "  release:\n    commands:\n"
+                       '      image: { task: "release:image", consumes: { image: local, archive: local-oci } }\n',
+                       artifacts=ARCHIVE.replace("  kernel: { kind: image,",
+                                                 "  kernel: { kind: image, platforms: [linux/amd64],", 1))
+
+    # assert
+    assert message.startswith("command 'release image' binds 'local-oci' to port 'archive', and its image 'local' "
+                              "declares no `platforms:`")
+    assert "so `release:image` refuses it at run time" in message
+
+
+def test_an_archive_beside_an_image_with_platforms_loads():
+    # act
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local, archive: local-oci } }\n',
+              artifacts=ARCHIVE.replace("  local: { kind: image,", "  local: { kind: image, platforms: [linux/amd64],", 1))
+
+    # assert
+    assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}

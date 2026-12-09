@@ -185,7 +185,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # reads the product's own `.feature` files and writes the document of what is VERIFIED beside the one
     # saying what can be TYPED. Mechanism again - where the scenarios are and where the page goes are the
     # product's data and arrive as parameters.
-    assert sorted(cat.namespace("docs")) == ["acceptance", "reference", "render", "site"]
+    assert sorted(cat.namespace("docs")) == ["acceptance", "reference", "render", "site", "workflows-census"]
     # The container image, #31's whole subject. Neither half is PLACED (the assertion below walks the
     # tree and would catch it): both read an `images:` section naming the registry, the repository, the
     # Dockerfile and the build context, so a command declared in the catalogue's own `build:` group would

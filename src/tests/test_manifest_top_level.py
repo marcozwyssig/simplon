@@ -118,6 +118,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "manifest.deployment": ("deploy", "artifacts"),
     # reads the document and hands it to `environments.parse_data`, the same shape as tasks.completion
     "tasks.deploy": (),
+    "tasks.dockercontainer": (),
     # hands the document to `environments.parse_data` and `carrierspec.declared`, the same shape as
     # `tasks.deploy` - it declares no key of its own
     "tasks.carrier": (),
@@ -146,6 +147,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "manifest.environments": ("cd", "carriers"),
     "adapters.labegress": ("lab_egress",),
     "adapters.labinstance": ("instance",),
+    # si#883: `cd: estates:`, and an environment's `estate:` through `matrix_section`, both under `cd`
+    "adapters.estates": ("cd",),
     "adapters.nexusproxy": ("nexus",),
     # the backend the kernel ships (si#5): it reaches the document to look up the carrier an environment
     # names, and hands it to `carrierspec.declared`. `carriers:` is not declared here for the reason the

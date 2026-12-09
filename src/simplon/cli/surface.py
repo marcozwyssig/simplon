@@ -159,7 +159,7 @@ LIBRARY = frozenset({
     "adapters.backend", "adapters.cachedir", "adapters.checksum", "adapters.clablifecycle", "adapters.clabrender",
     "adapters.compose", "adapters.credentials", "adapters.devcontainer", "adapters.disk", "adapters.docker",
     "adapters.fetch", "adapters.githubpackages", "adapters.healthgate", "adapters.host", "adapters.hostpath",
-    "adapters.imagenames", "adapters.interact", "adapters.labegress", "adapters.labhost",
+    "adapters.estates", "adapters.imagenames", "adapters.interact", "adapters.labegress", "adapters.labhost",
     "adapters.labinstance", "adapters.labnet", "adapters.linux", "adapters.nexusproxy", "adapters.portainer",
     "adapters.ports", "adapters.pyvenv", "adapters.topology", "adapters.tracker", "cli", "cli.surface",
     "manifest.artifactsection", "model.carrierspec", "manifest.context", "manifest.deployment",

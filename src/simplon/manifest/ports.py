@@ -26,6 +26,11 @@ if TYPE_CHECKING:
 #: The command key that binds each direction's ports.
 SIDE = {"output": "produces", "input": "consumes"}
 
+#: si#1016: the tasks whose body writes (`image.build`) or pushes (`image._release_archive`) the OCI index archive of
+#: the image on their `image` port, and refuses an `archive` beside an image without `platforms:` at run time - a
+#: single-platform build makes no index. Refused here at load, before a green generation.
+INDEX_ARCHIVE = ("build:image", "release:image")
+
 
 def of(ref: str, product_tasks: Mapping[str, object]) -> tuple[Port, ...]:
     """The ports of the task a command's `task:` names: the model's for a coordinate, the task's own
@@ -203,6 +208,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
                             producers.setdefault(artifact, []).append(where)
                         else:
                             consumers.append((where, artifact))
+            _check_index_archive(where, spec, declared)
     for where, artifact in consumers:
         if artifact not in producers and not declared[artifact].registry:
             raise ValueError(
@@ -216,6 +222,22 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
     _check_release_first(manifest, release_commands or {})
     about = _check_results(manifest, declared, kinds)
     _check_release(manifest, declared, kinds, about)
+
+
+def _check_index_archive(where: str, spec: TaskCommand, declared: Mapping[str, "artifactsection.Declared"]) -> None:
+    """si#1016: an `archive` bound beside an image that declares no `platforms:`, on a task of `INDEX_ARCHIVE`, is
+    refused - its body would refuse it at run time, after a generation that was green."""
+    if spec.task not in INDEX_ARCHIVE:
+        return
+    bound = {**spec.consumes, **spec.produces}
+    for archive in bound.get("archive", ()):
+        for image in bound.get("image", ()):
+            if not declared[image].platforms:
+                raise ValueError(
+                    f"command '{where}' binds '{archive}' to port 'archive', and its image '{image}' declares no "
+                    f"`platforms:` - a single-platform build makes no index to archive, so `{spec.task}` refuses it "
+                    f"at run time. Declare the platforms it is built for on `{artifactsection.SECTION}.{image}` "
+                    f"(`platforms: [linux/amd64]`), or drop the `archive:` binding")
 
 
 def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],

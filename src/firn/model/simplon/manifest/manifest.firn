@@ -4,9 +4,13 @@
 // ProductData entry holding its key and nothing else.
 package simplon.manifest
 
-// A section the kernel reads and whose inside is not modelled yet. Parts B and C give a section a real
-// class when they generate from it.
+// A section the kernel reads (si#346). Since si#1021 every section has a class of its own, named as the bridge
+// names it (`manifestmodel.section_class`: the key in PascalCase), and that class has a property for every key a
+// kernel reader reads inside it: `test_firn_manifest_coverage` walks the readers (src/tests/nestedreads.py) and is
+// red on a key with no property. A section a reader reads whole (`assets:`) or as a scalar (`merge: auto`) has a
+// class with no property of its own.
 KernelSection typeOf firn.core.Class extends firn.core.NamedResource {
+  modifier = firn.core.InheritanceModifier.Abstract
   property key typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -49,12 +53,19 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   // `ci: prepare:` (si#992), the commands every derived job runs before its leaves, in the order the manifest
-  // writes them: references to commands of the tree, as an aggregate's `member` is. Structure too, excluded
+  // writes them: references to commands of the tree, as an aggregate's `depends_on` is. Structure too, excluded
   // beside `default` by the coverage test: it stands under `ci:`, and the kernel reads no top-level `prepare`.
   property prepare typeOf firn.core.Association {
     range = simplon.pipeline.Command
     subjectCardinality = 0..N
     objectCardinality = 0..N
+  }
+  // `cd: estates:` (si#883, F9): the estates a deploy may name, beside the matrix. Structure too: it stands under
+  // `cd:`, and the kernel reads no top-level `estates` (the coverage test derives that from the walk).
+  property estates typeOf firn.core.Composition {
+    range = simplon.manifest.Estates
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
   }
   property artifacts typeOf firn.core.Composition {
     range = simplon.pipeline.Artifact
@@ -62,17 +73,17 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     objectCardinality = 0..1
   }
   property assets typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Assets
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property build typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Build
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property carriers typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Carriers
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
@@ -87,92 +98,92 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     objectCardinality = 0..1
   }
   property claude typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Claude
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property deploy typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Deploy
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property doctoolchain_version typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.DoctoolchainVersion
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property env_var typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.EnvVar
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property generate typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Generate
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property generated typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Generated
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property gh typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Gh
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property instance typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Instance
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property lab_egress typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.LabEgress
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property layout typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Layout
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property nexus typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Nexus
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property node typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Node
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property output typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Output
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property releases typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Releases
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property runner typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Runner
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property merge typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Merge
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property sources typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Sources
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property suites typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Suites
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
@@ -182,7 +193,7 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     objectCardinality = 0..1
   }
   property system_packages typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.SystemPackages
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
@@ -192,28 +203,582 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     objectCardinality = 0..1
   }
   property taxonomy typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Taxonomy
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property toolchains typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Toolchains
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property tracker typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Tracker
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property website typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Website
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
   property workflows typeOf firn.core.Composition {
-    range = simplon.manifest.KernelSection
+    range = simplon.manifest.Workflows
     subjectCardinality = 0..1
     objectCardinality = 0..1
+  }
+}
+
+// `assets:` (si#344): the files a release attaches, read whole by `tasks.asset`; no key below it is read by key.
+Assets typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `build:` - the kernel's `build: targets:` (`tasks.buildfiles`); a product's own data nests under it (si#172).
+Build typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property targets typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+
+// `carriers:` (si#781): the machines an environment is deployed onto, by name.
+Carriers typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property carrier typeOf firn.core.Composition {
+    range = simplon.manifest.Carrier
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One carrier: the Proxmox host it is created on, the Portainer that drives it, the runner registered on it.
+// Each block's keys are `carrierspec`'s PROXMOX_KEYS, PORTAINER_KEYS and RUNNER_KEYS, refused when unknown.
+Carrier typeOf firn.core.Class extends firn.core.NamedResource {
+  property proxmox typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierProxmox
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  property portainer typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierPortainer
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  property runner typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierRunner
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+}
+
+// `carriers: <name>: proxmox:`.
+CarrierProxmox typeOf firn.core.Class extends firn.core.NamedResource {
+  property endpoint typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property token_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property insecure typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property node typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property kind typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property template typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property storage typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property cores typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property memory typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property disk typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property ssh_key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `carriers: <name>: portainer:`.
+CarrierPortainer typeOf firn.core.Class extends firn.core.NamedResource {
+  property url_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property endpoint typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property insecure typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `carriers: <name>: runner:` (si#781): the repository its runner registers on.
+CarrierRunner typeOf firn.core.Class extends firn.core.NamedResource {
+  property repository typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property labels typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property token_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `claude:` (si#525): the Claude Code plugins and marketplaces a checkout installs.
+Claude typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property marketplaces typeOf firn.core.Composition {
+    range = simplon.manifest.ClaudeMarketplace
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property plugins typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property requires typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property exclude typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property auto_install typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// One `claude: marketplaces:` entry, by name: where it is fetched from.
+ClaudeMarketplace typeOf firn.core.Class extends firn.core.NamedResource {
+  property source typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property repo typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property ref typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `deploy:` (si#344): what a deployment is made from and where it goes.
+Deploy typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property kind typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property into typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property source typeOf firn.core.Composition {
+    range = simplon.manifest.DeploySource
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+}
+
+// `deploy: source:`: the artifacts a deployment takes, by name.
+DeploySource typeOf firn.core.Class extends firn.core.NamedResource {
+  property artifacts typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+
+// `doctoolchain_version:`, a scalar: the docToolchain the docs are built with.
+DoctoolchainVersion typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `env_var:`, a scalar: the variable the active environment rides in.
+EnvVar typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `generate:`: read whole by its task, no key below it by key.
+Generate typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `generated:` (si#525): each generated file, by name, and the command that writes it.
+Generated typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property entry typeOf firn.core.Composition {
+    range = simplon.manifest.GeneratedEntry
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `generated:` entry: the file and the command that writes it, as a person types it.
+GeneratedEntry typeOf firn.core.Class extends firn.core.NamedResource {
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property by typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `gh:`: the gh CLI extensions a checkout installs.
+Gh typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property extensions typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+
+// `instance:`: how a lab instance is named (`labinstance`).
+Instance typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property env_var typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property default typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property max_id_len typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `lab_egress:`: the variables and the rule tag of a lab's egress isolation (`labegress`).
+LabEgress typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property isolation_env typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property harden_env typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property rule_tag typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `layout:`: where a product's build root, templates and tests stand.
+Layout typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property build_root typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property template typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property tests typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `merge:`, a scalar (si#874): `auto` switches the merge policy on.
+Merge typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `nexus:`: the proxy repositories a lab's Nexus serves, and its port.
+Nexus typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property http_port typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property proxy_repositories typeOf firn.core.Composition {
+    range = simplon.manifest.NexusRepository
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One proxied repository: its name, its format and the upstream it proxies.
+NexusRepository typeOf firn.core.Class extends firn.core.NamedResource {
+  property name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property format typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property api typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `node:`: the Node.js version a product's toolchain pins.
+Node typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property version typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `output:`, a scalar: where the kernel writes what a run produces.
+Output typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `releases:`: where release notes start and the page they are published on.
+Releases typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property complete_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property page typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// The product's machine, the top-level `runner:` (si#267, si#997): a kind, the product's own labels where the kind
+// brings none, and the interpreter the derived jobs set up. A manifest class of its own and not
+// `simplon.workflow.Runner`: the manifest check stages catalogue, manifest, pipeline and vocabulary only
+// (`manifestcheck.M2_PACKAGES`, Marco 2026-12-09, si#1021 decision 2).
+Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property kind typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property labels typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property python typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `sources:`: read whole by `manifest.sources`, no key below it by key.
+Sources typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `suites:`: the test gates and where their reports go.
+Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property gates typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property report typeOf firn.core.Composition {
+    range = simplon.manifest.SuitesReport
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  property reports typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `suites: report:`.
+SuitesReport typeOf firn.core.Class extends firn.core.NamedResource {
+  property merge typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `system_packages:`: the host packages per package manager.
+SystemPackages typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property apt typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property apk typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property brew typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+
+// `toolchains:`: the toolchain images, read by name (`profiles`), no key below it by key.
+Toolchains typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `tracker:`: where a failed run files its issue.
+Tracker typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property kind typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property repo typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property title typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property labels typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property preamble typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `website:` (si#862): the site and its deploy to GitHub Pages. `pages` says when it is deployed (`release` or
+// `push`), `by` the command that builds it, `include` (si#995) the registry artifacts fetched into it. `after` is
+// retired (si#916, F10): the docs job waits for the jobs that write a `published` artefact.
+// Marco 2026-12-09, si#1021 decision 2.
+Website typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property pages typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property by typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property include typeOf firn.core.Composition {
+    range = simplon.manifest.WebsiteInclude
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `website: include:` entry (si#995), by the directory below the site's output: the `artifacts:` entry fetched
+// into it once hugo has built the site.
+WebsiteInclude typeOf firn.core.Class extends firn.core.NamedResource {
+  property artifact typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// `workflows:` (si#857): each declared or hand-written workflow, by name.
+Workflows typeOf firn.core.Class extends simplon.manifest.KernelSection {
+  property workflow typeOf firn.core.Composition {
+    range = simplon.manifest.DeclaredWorkflow
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `workflows:` entry.
+DeclaredWorkflow typeOf firn.core.Class extends firn.core.NamedResource {
+  property name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property note typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property handwritten typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property on typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property runs_on typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property flow typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property jobs typeOf firn.core.Composition {
+    range = simplon.manifest.DeclaredJob
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One job of a declared workflow. `runs_on` is GitHub's `runs-on`, either spelling.
+DeclaredJob typeOf firn.core.Class extends firn.core.NamedResource {
+  property runs_on typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property python typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property checkout typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property note typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property steps typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+// `taxonomy:` (si#562): the product's own namespaces in the command tree, validated as a whole by the loader's
+// model (`_validate_taxonomy`), no key below it read by key.
+Taxonomy typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `cd: estates:` (si#883, F9): where each estate's file stands, by name, and the variable naming the operator's
+// directory they stand in (optional: a product whose estates are its own reads them from its root).
+Estates typeOf firn.core.Class extends firn.core.NamedResource {
+  property env_var typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property paths typeOf firn.core.Composition {
+    range = simplon.manifest.EstatePath
+    subjectCardinality = 1..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `cd: estates: paths:` entry: the estate's name and the path of its file.
+EstatePath typeOf firn.core.Class extends firn.core.NamedResource {
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
   }
 }

@@ -147,15 +147,15 @@ the number that says whether a rib is filled:
 | `build` | phase, agnostic | 16 |
 | `test` | phase, agnostic | 19 |
 | `release` | phase, agnostic | 17 |
-| `deploy` | phase, env-first | 4 |
+| `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 21 |
+| `support` | not a phase | 22 |
 | `vcs` | family | 6 |
-| `docs` | family | 4 |
+| `docs` | family | 5 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Ninety coordinates: seventy-seven carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Ninety-seven coordinates: eighty-three carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -441,12 +441,17 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 *Put them into an environment.* Env-first: the environment is the outer token, before the group.
 
-**In the catalogue today: 4 tasks.**
+**In the catalogue today: 9 tasks.**
 
 - `deploy:carrier`
+- `deploy:compose`
 - `deploy:dev-servers`
 - `deploy:down`
+- `deploy:run`
+- `deploy:start`
+- `deploy:stop`
 - `deploy:up`
+- `deploy:version`
 
 **And one of them makes the thing `up` and `down` deploy onto** (si#5). `deploy:carrier` reads the
 `carriers:` section an environment points at and builds what it names: the machine on Proxmox, then the
@@ -464,38 +469,55 @@ environment through a variable, and a seventh group. None was needed.
 
 **`deploy:dev-servers` deploys nothing anywhere** (si#921). It runs a product's dev servers from the source
 tree on this host as one group, and it sits under `deploy` because it serves an environment: it refuses
-unless the active one's backend is `local`, since the servers serve the local tree and the local data.
+unless the active one's backend is `local` or `dev-servers`, since the servers serve the local tree and the
+local data. The same servers declared on the environment are `backend: dev-servers` (si#881, under
+"backend: dev-servers" on the manifest page), reached with `deploy <env> up local`.
 
-A product names its servers under the command's `with: servers:`, each by the name that prefixes its output:
+**One server form** (si#881, decision F6): a product declares its servers once, under the environment's
+`servers:`, each by the name that prefixes its output, and a `deploy:dev-servers` command only selects
+names from the active environment with `with: { servers: [name, ...] }`, or leaves `servers` out to run
+them all:
 
 ```yaml
-deploy:
-  commands:
+cd:
+  environments:
     dev:
-      task: deploy:dev-servers
-      with:
-        servers:
-          backend:
-            argv: [uv, run, --project, src/backend, uvicorn, --factory, app.main:create_app,
-                   --reload, --reload-dir, src/backend/src, --port, "8000"]
-            port: 8000
-            env: { DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib }
-          frontend:
-            prepare: [sh, -c, "[ node_modules/.package-lock.json -nt package-lock.json ] || exec npm ci"]
-            argv: [npm, run, dev]
-            cwd: src/frontend
-            port: 3000
+      backend: local
+      servers:
+        backend:
+          argv: [uv, run, --project, src/backend, uvicorn, --factory, app.main:create_app,
+                 --reload, --reload-dir, src/backend/src, --port, "8000"]
+          port: 8000
+          env: { DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib }
+        frontend:
+          prepare: [sh, -c, "[ node_modules/.package-lock.json -nt package-lock.json ] || exec npm ci"]
+          argv: [npm, run, dev]
+          cwd: src/frontend
+          port: 3000
+  deploy:
+    commands:
+      dev: { task: deploy:dev-servers }
+      dev-backend: { task: deploy:dev-servers, with: { servers: [backend] } }
 ```
+
+The si#921 form, a whole server mapping under the command's `with: servers:`, is refused when the command
+runs, naming the servers it declared and the form that replaces it. A selected name the environment does
+not declare is refused naming the ones it does.
 
 - **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
   `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
-  `prepare`, a command run before any server starts, and `ready: { http: <url> }`, a URL that must answer
-  200 once the server started (si#934). A malformed entry is refused naming the server and
+  `prepare`, a command run before any server starts, `ready: { http: <url> }`, a URL that must answer
+  200 once the server started (si#934), and `venv: { path: <dir>, requirements: <file> }`, the server's
+  own Python venv (si#881, below). A server's `prepare` is not `ci: prepare:` (si#992): the server's runs
+  once on this host, in the server's `cwd` and environment, before any server starts, and a non-zero rc
+  ends the run; `ci: prepare:` names the commands every derived CI job runs before its leaves. A malformed entry is refused naming the server and
   the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
   the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
   with `toolchain:run` and changes nothing there.
-- **In this order:** the container route and a non-local environment are refused; every `argv` and
-  `prepare` program is probed, and one that is missing is named with its server (for `uv`, `node`, `npm`
+- **In this order:** the retired `with:` mapping, a selection that is not a list of names, the container
+  route, a non-local environment, an environment with no `servers:` and a selected name it does not
+  declare are refused; every `venv:` is
+  built and its requirements installed; every `argv` and `prepare` program is probed, and one that is missing is named with its server (for `uv`, `node`, `npm`
   and `npx`, with the way out: declare the toolchain and run `support install`); every `prepare` runs in
   manifest order, and a non-zero rc stops the run before anything starts; every declared port is freed;
   then the servers start, each in its own process group, with `build/tools/bin` first on its PATH (put
@@ -509,6 +531,13 @@ deploy:
   measured in PR #929). A server that is not ready by then ends the group with rc 1, naming it
   and what the last knock got. A server without `ready:` is said once to have no readiness check. The
   check runs once: a reload that breaks the worker later is not seen.
+- **A server's own venv** (si#881): `venv: { path: env, requirements: requirements.txt }`, both relative
+  to the server's `cwd`. The venv is built when it is missing, half-built, or moved or copied with its
+  repository (`pyvenv.ensure_venv`, si#717), and the requirements are installed into it with pip whenever
+  their content (the file and every `-r`/`-c` include) differs from what the stamp inside the venv
+  records. A failed install is pip's rc, with pip's own lines, and nothing starts; the stamp is written
+  only after a successful install, so the next run tries again. The venv's `bin/` goes first on the
+  server's PATH and `VIRTUAL_ENV` names it, so `argv: [python, wsgi.py]` runs the venv's interpreter.
 - **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
   on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
   the tool; the kernel does not switch it off. The same project's gates in an image do not touch that
@@ -518,6 +547,71 @@ deploy:
   server's (1 if it ended with 0), or 128 plus the signal's number when a signal ended the run: 130 for
   Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, so closing the terminal ends the servers too. The last line
   names who ended the run and how.
+
+**`deploy:compose` brings a stack a suite runs against up and down** (si#1019). One task, two actions bound
+with `with:`, so a system suite that needs a compose stack (agile-cockpit's GitLab test lab) needs no product
+code and no hand-written workflow. Both ends are members of a gate aggregate (`ci: gate:`, with `cadence:`
+beside it for a nightly):
+
+```yaml
+cd:
+  deploy:
+    commands:
+      testlab-up:   { task: deploy:compose, with: { action: up, file: deploy/testlab/compose.yaml } }
+      testlab-down: { task: deploy:compose, with: { action: down, file: deploy/testlab/compose.yaml }, after_all: true }
+ci:
+  test:
+    commands:
+      nightly:
+        depends_on: [testlab-up, system, report, testlab-down]
+        ci: { gate: { label: systemtests }, cadence: nightly, timeout_minutes: 75 }
+```
+
+- **`up`** is `docker compose -f <file> up -d --wait --wait-timeout <timeout>` (default 900 s). In the gated
+  job it runs like a preparation step: every later member waits for its success, so a stack that did not
+  come up skips the suite instead of failing it a second time.
+- **`down`** carries `after_all: true` on its command, so it runs last and `if: always()`, after a red suite
+  too. It names every container of the stack with its state, prints the last lines of the log of each one
+  not running as it should (OOMKilled, exited non-zero, unhealthy, restarting, restarted), and then runs
+  `down -v --remove-orphans`. The diagnosis comes before the removal because nothing is left to ask after
+  it, and `down` prints it whatever the suite said: it is handed no verdict, and "every container was
+  running" is an answer too. A failed `up` prints the same diagnosis.
+- **Probed, not assumed:** `docker compose version` must answer first. The kernel image carries the docker
+  CLI and no compose plugin, so on the container route the refusal says so and names the venv route.
+- **A stack that is not up** is said as such by `down`, and is green: the goal state.
+
+**Four of them operate a stack Portainer already holds** (si#922), and each refuses an environment whose
+backend is not `portainer`. `deploy:stop` and `deploy:start` stop and start it without removing it - where
+`deploy:down` removes it. Measured against portainer-ce 2.45.0: Portainer's stop removes the stack's
+containers and network (compose `down`) and keeps its definition, its values and its volumes; stopping a
+stopped stack and starting a running one are said as "nothing was changed", not as failures.
+`deploy:version` prints the version the stack runs, read from the `SIMPLON_VERSION` every `deploy:up` sends,
+and refuses a stack that is still deploying, whose last deployment failed, or that carries none.
+`deploy:run` is `docker compose run --rm --no-deps`: a one-off command in a new container of one service,
+built from the document Portainer deployed and the values Portainer holds - so the image is the running
+version's and the environment and mounts are the service's - and removed afterwards. Its `stopped:` names
+services that must not be running; while one is, the run is refused with the command that stops it.
+biz-cockpit's backup and restore are two bindings:
+
+```yaml
+deploy:
+  commands:
+    backup:
+      task: deploy:run
+      with: { service: backend, argv: [python, -m, app.backup, create] }
+    restore:          # ./biz-cockpit.sh prod deploy restore <snapshot>
+      task: deploy:run
+      with: { service: backend, argv: [python, -m, app.backup, restore], cwd: /backups, stopped: [backend] }
+    stop:  { task: deploy:stop }
+    start: { task: deploy:start }
+```
+
+The one-off reproduces what lives in the document: `image`, `environment`, `volumes` (a bind with an
+absolute source, a named volume as `<stack>_<name>` or its declared `name:`, a tmpfs), `user`, `working_dir`
+and `entrypoint`. It refuses what lives beside it - `env_file:`, `secrets:`, `configs:`, a relative bind
+source - and a named volume the carrier does not have, which Docker would otherwise create empty. It joins no
+network. Its output is written when it has ended, and a run past `timeout:` (900 s by default) is killed,
+removed and red.
 
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the
@@ -542,7 +636,7 @@ environment.
 
 *Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 21 tasks.**
+**In the catalogue today: 22 tasks.**
 
 - `support:install`
 - `support:nexus`
@@ -565,6 +659,7 @@ environment.
 - `support:docker-preflight`
 - `support:toolchain`
 - `support:sources`
+- `support:default-branch`
 
 **What a product brings itself.** Nothing, for the tasks here the catalogue **places**: `support:install`,
 `support:sources`, `support:toolchain`, `support:completion`, `support:launchers`, `support:claude-plugins`, `support:claude-md`,
@@ -696,12 +791,13 @@ The catalogue places all six under `support git`.
 
 ### `docs`
 
-**In the catalogue today: 4 tasks.**
+**In the catalogue today: 5 tasks.**
 
 - `docs:render`
 - `docs:site`
 - `docs:reference`
 - `docs:acceptance`
+- `docs:workflows-census`
 
 This family is the standing example of why placement is the product's call: simplon files three of
 them - `docs:reference`, `docs:acceptance` and `docs:site` - under `build`, and a product that publishes

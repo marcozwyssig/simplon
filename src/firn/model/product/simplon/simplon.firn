@@ -36,9 +36,9 @@ simplon typeOf simplon.manifest.Product {
     }
     command docs typeOf simplon.pipeline.AggregateCommand {
       key = "docs"
-      member = product.simplon.simplon.build.reference
-      member = product.simplon.simplon.build.acceptance
-      member = product.simplon.simplon.build.site
+      depends_on = product.simplon.simplon.build.reference
+      depends_on = product.simplon.simplon.build.acceptance
+      depends_on = product.simplon.simplon.build.site
     }
     command homebrew_formula typeOf simplon.pipeline.TaskCommand {
       key = "homebrew-formula"
@@ -105,11 +105,11 @@ simplon typeOf simplon.manifest.Product {
     }
     command all typeOf simplon.pipeline.AggregateCommand {
       key = "all"
-      member = product.simplon.simplon.test.suite
-      member = product.simplon.simplon.test.typecheck_python
-      member = product.simplon.simplon.test.generated
-      member = product.simplon.simplon.test.manifest_model
-      member = product.simplon.simplon.test.release_notes
+      depends_on = product.simplon.simplon.test.suite
+      depends_on = product.simplon.simplon.test.typecheck_python
+      depends_on = product.simplon.simplon.test.generated
+      depends_on = product.simplon.simplon.test.manifest_model
+      depends_on = product.simplon.simplon.test.release_notes
     }
     command model typeOf simplon.pipeline.TaskCommand {
       key = "model"
@@ -167,9 +167,9 @@ simplon typeOf simplon.manifest.Product {
     }
     command all typeOf simplon.pipeline.ReleaseCommand {
       key = "all"
-      member = product.simplon.simplon.release.check
-      member = product.simplon.simplon.release.notes
-      member = product.simplon.simplon.release.tag
+      depends_on = product.simplon.simplon.release.check
+      depends_on = product.simplon.simplon.release.notes
+      depends_on = product.simplon.simplon.release.tag
       release a_kernel_release typeOf simplon.pipeline.Release {
         key = "kernel-release"
         kind = simplon.vocabulary.release
@@ -230,6 +230,10 @@ simplon typeOf simplon.manifest.Product {
     command ci_docker_preflight typeOf simplon.pipeline.TaskCommand {
       key = "ci-docker-preflight"
       task = simplon.catalogue.support_ci_docker_preflight
+    }
+    command workflows_census typeOf simplon.pipeline.TaskCommand {
+      key = "workflows-census"
+      task = simplon.catalogue.docs_workflows_census
     }
     group claude typeOf simplon.pipeline.Group {
       key = "claude"
@@ -401,34 +405,34 @@ simplon typeOf simplon.manifest.Product {
     kind = simplon.vocabulary.file
     path = "build/handoff-canary.txt"
   }
-  toolchains s_toolchains typeOf simplon.manifest.KernelSection {
+  toolchains s_toolchains typeOf simplon.manifest.Toolchains {
     key = "toolchains"
   }
-  layout s_layout typeOf simplon.manifest.KernelSection {
+  layout s_layout typeOf simplon.manifest.Layout {
     key = "layout"
   }
-  gh s_gh typeOf simplon.manifest.KernelSection {
+  gh s_gh typeOf simplon.manifest.Gh {
     key = "gh"
   }
-  runner s_runner typeOf simplon.manifest.KernelSection {
+  runner s_runner typeOf simplon.manifest.Runner {
     key = "runner"
   }
-  website s_website typeOf simplon.manifest.KernelSection {
+  website s_website typeOf simplon.manifest.Website {
     key = "website"
   }
-  suites s_suites typeOf simplon.manifest.KernelSection {
+  suites s_suites typeOf simplon.manifest.Suites {
     key = "suites"
   }
-  generated s_generated typeOf simplon.manifest.KernelSection {
+  generated s_generated typeOf simplon.manifest.Generated {
     key = "generated"
   }
-  releases s_releases typeOf simplon.manifest.KernelSection {
+  releases s_releases typeOf simplon.manifest.Releases {
     key = "releases"
   }
-  tracker s_tracker typeOf simplon.manifest.KernelSection {
+  tracker s_tracker typeOf simplon.manifest.Tracker {
     key = "tracker"
   }
-  workflows s_workflows typeOf simplon.manifest.KernelSection {
+  workflows s_workflows typeOf simplon.manifest.Workflows {
     key = "workflows"
   }
 }

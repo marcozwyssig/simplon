@@ -128,8 +128,8 @@ def derive(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workf
         workflow = gate_workflows[cipipeline._key_of(run.path)]
         names.append(_trigger(workflow, f"the workflow of the gate of `{run.words}`", read).name)
         gated.append(workflow)
-        if run.gate.label:
-            labels.append(workflowschema.GateLabel(workflow=_file(workflow), label=run.gate.label))
+        if run.ci.gate is not None and run.ci.gate.label:
+            labels.append(workflowschema.GateLabel(workflow=_file(workflow), label=run.ci.gate.label))
     runner, runs_on = cipipeline.runner_of(data)
     given = {name: expression for name, expression, *_ in policy.INPUTS}
     job = workflowschema.Job(

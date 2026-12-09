@@ -295,7 +295,7 @@ $ ./simplon.sh build docs
 ```
 
 One aggregate, three steps, and the order between them is a `depends_on` edge rather than a convention -
-the first two write the pages the third publishes. Which of the four documentation commands
+the first two write the pages the third publishes. Which of the five documentation commands
 produces what is [a table in the examples](../examples/#8-publish-the-documentation).
 
 {{< callout type="info" >}}

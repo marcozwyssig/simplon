@@ -623,6 +623,23 @@ support_workflows typeOf simplon.pipeline.CatalogueTask {
     help = "report drift and write nothing"
   }
 }
+// si#1020: the products still on `master` rename their default branch to `main` (si#1014). OFFERED, NOT
+// PLACED: a product needs it once, and the product names the command. `unattended: true` because the
+// default is a check that changes nothing, and `--force` is the deliberate act, the shape of `vcs:clean`.
+support_default_branch typeOf simplon.pipeline.CatalogueTask {
+  key = "support:default-branch"
+  body = "simplon.tasks.defaultbranch:rename"
+  help = "Rename origin's default branch to main on GitHub and fix this clone; a check unless --force, which needs a token with admin rights. Lines naming the old branch are reported, never rewritten."
+  unattended = true
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "report what would change and change nothing (the default)"
+  }
+  params p_force typeOf simplon.pipeline.TaskParam {
+    key = "force"
+    help = "rename on GitHub and fix this clone"
+  }
+}
 
 // --- docs: the documentation render ------------------------------------------------------------------
 // Placed as a TASK, not as a command in the `build` group above: it needs the product's pinned image tag
@@ -710,6 +727,24 @@ docs_acceptance typeOf simplon.pipeline.CatalogueTask {
   params p_title typeOf simplon.pipeline.TaskParam {
     key = "title"
     help = "the page title in the front matter (default: '<product> acceptance scenarios')"
+  }
+}
+// si#1022: which workflows the kernel derives in each reachable product and which stay the product's own,
+// and why, measured over the GitHub API into a dated data file a site renders. A `docs:` FAMILY coordinate,
+// because what it writes is documentation data, and because a family may be placed anywhere: si#34 would pin
+// a `support:` coordinate under `support`, while a derived cadence workflow selects leaves of `ci build` and
+// `ci test` only, so a `support:` coordinate could never become the nightly leaf the ticket asks for.
+// OFFERED, NOT PLACED: the population is the owner's products, which only a product that publishes the
+// table needs.
+docs_workflows_census typeOf simplon.pipeline.CatalogueTask {
+  key = "docs:workflows-census"
+  body = "simplon.tasks.workflowscensus:census"
+  help = "Measure, per reachable product, which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
+  unattended = true
+  params p_output typeOf simplon.pipeline.TaskParam {
+    key = "output"
+    required = true
+    help = "where the JSON data file goes, relative to the product root"
   }
 }
 
@@ -1346,6 +1381,65 @@ deploy_down typeOf simplon.pipeline.CatalogueTask {
     help = "which installed version to remove (a client install; a server takes none)"
   }
 }
+// si#922 (Marco, 2026-12-08, option A): generic operations on a deployed Portainer stack, so a product binds
+// its backup and restore with `with:` instead of writing them. Each refuses an environment whose backend is
+// not `portainer`. Measured against portainer-ce 2.45.0 before they were written: Portainer's stop REMOVES
+// the stack's containers (compose `down`) and keeps its definition, values and volumes - which is why
+// `deploy:run` builds its container from the deployed document and not from a container of the service.
+deploy_stop typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:stop"
+  body = "simplon.tasks.deploy:stop"
+  help = "Stop the environment's Portainer stack without removing it; its definition, values and volumes stay."
+  unattended = true
+}
+deploy_start typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:start"
+  body = "simplon.tasks.deploy:start"
+  help = "Start the environment's stopped Portainer stack again and wait until it is up."
+  unattended = true
+}
+// si#922 absorbs si#693's `deploy:version`: the version is the stack's own `SIMPLON_VERSION`, which every
+// `deploy:up` sends. No fallback: a stack still deploying, failed, or deployed without it is refused.
+deploy_version typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:version"
+  body = "simplon.tasks.deploy:version"
+  help = "Print the version the environment's Portainer stack runs, read from its SIMPLON_VERSION."
+  unattended = true
+}
+// The shape of `docker compose run --rm --no-deps`. `extra` and `passthrough_args` are `toolchain:run`'s
+// appending rule (si#105): a restore's snapshot name is typed after the command.
+deploy_run typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:run"
+  body = "simplon.tasks.deploy:run_once"
+  help = "Run a one-off command in a new container of one stack service: its image at the running version, its env and mounts; removed afterwards."
+  unattended = true
+  passthrough_args = true
+  params p_service typeOf simplon.pipeline.TaskParam {
+    key = "service"
+    help = "the stack's service whose image, environment and mounts the one-off takes; bind it with `with:`"
+  }
+  params p_argv typeOf simplon.pipeline.TaskParam {
+    key = "argv"
+    help = "the command, a list of words; bind it with `with:`"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the working directory in the container (absent: the service's own)"
+  }
+  params p_stopped typeOf simplon.pipeline.TaskParam {
+    key = "stopped"
+    help = "services that must not be running; the run is refused, saying how to stop them, while one is"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the command may run (default 900); a run past it is killed, removed and red"
+  }
+  params p_extra typeOf simplon.pipeline.TaskParam {
+    key = "extra"
+    help = "appended to the bound argv, verbatim"
+    argument = true
+  }
+}
 // si#921: a product's dev servers, run from the source tree on this host as one group. `servers` is a
 // mapping name -> server (argv, cwd, port, env, prepare), bound with `with:`; the body parses it at run time
 // (`simplon.tasks.devservers.parse_servers`), as `toolchain:run` reads its `mounts:` and `caches:`.
@@ -1359,7 +1453,32 @@ deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
   unattended = false
   params p_servers typeOf simplon.pipeline.TaskParam {
     key = "servers"
-    help = "the servers, name -> {argv, cwd, port, env, prepare}; bind them with `with:`"
+    help = "the names of the servers to run, from the active environment's `servers:`; all of them when left out"
+  }
+}
+// si#1019: a compose stack a suite runs against (agile-cockpit's GitLab test lab), brought up before the suite
+// and taken down after it, as members of a gate aggregate. ONE TASK, TWO ACTIONS bound with `with:`: `up` runs
+// in order and every later member waits for it (a Deploy member prepares, si#861 decision 6); `down` is the
+// teardown and its COMMAND carries `after_all: true`, so a derived job runs it last and `if: always()`. Not on
+// the task: a pre-clean `down` before `up` runs in order. `down` names every container with its state and
+// prints the logs of the troubled ones (OOMKilled, exited non-zero, unhealthy) before `down -v` removes them;
+// a failed `up` prints the same. Under `deploy` because the coordinate rule places a `deploy:` namespace there.
+deploy_compose typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:compose"
+  body = "simplon.tasks.composestack:compose"
+  help = "Bring a compose stack up (`up -d --wait`) or take it down (`down -v`), naming any container in trouble with its log."
+  unattended = true
+  params p_action typeOf simplon.pipeline.TaskParam {
+    key = "action"
+    help = "`up` or `down`; bind it with `with:` (a teardown `down` carries `after_all: true` on its command)"
+  }
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    help = "the compose file, relative to the product root"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds `up` waits for the stack to be running and healthy (default 900); past it the run is red"
   }
 }
 release_artifact typeOf simplon.pipeline.CatalogueTask {
@@ -1781,6 +1900,10 @@ release_image typeOf simplon.pipeline.CatalogueTask {
     key = "dry_run"
     help = "Check everything a push needs and push nothing."
     short = "-n"
+  }
+  params p_also typeOf simplon.pipeline.TaskParam {
+    key = "also"
+    help = "further tags set on the digest just published, after its read-back (e.g. latest beside sha-<7>): the same bytes, not a second build"
   }
   params p_record typeOf simplon.pipeline.TaskParam {
     key = "record"

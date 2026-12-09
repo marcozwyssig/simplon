@@ -492,10 +492,38 @@ Without a `published` artefact the build waits for `release` alone, so a job tha
 (a missing secret, si#638) does not skip the site. `after:`, the key that once named jobs to wait for, is retired
 (si#916) and refused with the `published` way out: one way to say "the site comes after a publish".
 
-`pages:` takes one value, `release`; a deploy on every push is not derived. `by:` must plan a `docs:site`
-leaf (an aggregate that also writes generated pages first is the usual answer) and every leaf in it must be
-`unattended: true`. A `website:` without `pages:` derives nothing: a product that serves its site from
-another repository, or not at all, says nothing more.
+`pages:` takes two values (si#995). `release` is the one above. `push` makes the site follow the repository
+instead of the release: `support github workflows` derives a `pages.yml` of its own. `push` means after a
+green CI on the default branch, never a raw push: pages.yml listens to `workflow_run` of the CI workflow
+(completed, on the default branch) and to `workflow_dispatch`, with no `paths:` filter, and its `docs` job runs
+only on a dispatch or on a CI run that succeeded and was no pull request's. A product with no CI workflow is
+refused. The `docs` job runs `by:` on the product's `runner:` and uploads `output` last, and its `pages` job
+deploys as above, and no tag is cut or required. Declaring `workflows: pages:` yourself switches
+the derived file off, so beside `pages: push` it is refused.
+
+`by:` must plan a `docs:site` leaf (an aggregate that also writes generated pages first is the usual answer)
+and every leaf in it must be `unattended: true`. A `website:` without `pages:` derives nothing: a product that
+serves its site from another repository, or not at all, says nothing more.
+
+**A registry artifact can be merged into the site** with `include:`, a mapping of a directory under `output`
+to an `artifacts:` entry:
+
+```yaml
+artifacts:
+  updatesite: { kind: directory, registry: ghcr.io/owner, repository: app-updatesite, tag: latest }
+website:
+  image: "hugomods/hugo:exts-0.148.2"
+  pages: push
+  by: "support site"
+  include: { p2: updatesite }   # fetched into <output>/p2 after hugo, before the upload
+```
+
+`docs:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
+deployed one hold the same tree. The entry must be a `directory` (what `release:artifact` pushes) with
+`registry:`, `repository:` and `tag:`; one without them is refused. A failed fetch is red, so no site is
+deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. The
+derived `docs` job then gets `packages: read` and hands the command the run's `GITHUB_TOKEN`, which goes to
+GitHub Packages only; another registry is pulled with the login `oras login` has stored.
 
 {{< callout type="warning" >}}
 **`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
@@ -539,7 +567,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `assets:` | `release:asset` | one entry per file attached to a GitHub release |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, and a self-hosted actions `runner:` |
-| `cd:` | the loader, the environment selector | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given) |
+| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. `<product> <env> deploy --estate <name> up` resolves the name and exports it as `SIMPLON_ESTATE` and the file as `SIMPLON_ESTATE_FILE`; `deploy:up`, and any deploy task that reads the estate, refuses when none was named, because there is no default. An environment's `estate:`, next to its `deploys:`, is the estate a derived run line in that environment names as a literal (`deploy --estate lab up`). Without `estates:` nothing changes |
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the task fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
@@ -562,7 +590,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names; where a project carries Java functions, the workspace names the product binary of the aggregate project `editor/` that `support firn editor` writes and `build:editor-binary` builds (si#930). An unknown name is refused, and an absent list turns everything here off |
-| `website:` | `docs:site`, the derived release workflow (si#862) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916) |
+| `website:` | `docs:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916), `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
 | `workflows:` | `release:workflows` | one entry per generated CI file |
 
 A key that is **mistyped** is therefore not the silent no-op it looks like. Most of the sections a
@@ -756,6 +784,12 @@ result nobody reads is the same defect as a report nobody reads, and this projec
 The question goes through `oras` - the tool the kernel provisions anyway - and not through a docker
 client, because `docker manifest inspect` answers out of `~/.docker/manifests/` and will confirm a tag
 that only ever existed on your machine.
+
+Two tags of the same bytes are one publish (si#994): `with: { also: [latest] }` sets each further tag in
+the registry on the digest the primary tag was read back with, after the evidence check, and reads every
+one back against that digest. Nothing is built or tested a second time, so `latest` and `sha-<7>` name one
+index; a second build under the other tag would not, because a multi-platform bake changes the platform
+digests (si#789).
 
 If `registry:` does not name `ghcr.io`, no GitHub token is minted for it. The push then uses whatever
 credential your own `docker login <host>` stored, and a rejection says so instead of pointing at
@@ -1059,7 +1093,7 @@ helper or an ssh rewrite work.
 
 **Every job checks them out, right after its own checkout.** `support github workflows` places the step after
 `actions/checkout` (and `setup-python` where the job has one), before the docker probe, the disk preflight and
-`support install`. The step's `env:` names each source's secret as `${{ secrets.<NAME> }}`, on that step only.
+the commands `ci: prepare:` names. The step's `env:` names each source's secret as `${{ secrets.<NAME> }}`, on that step only.
 A derived job carries it as its first preparation step, `prepare_sources`, and each later leaf waits for its
 success, so a failed checkout stops the job instead of letting a leaf read an empty directory. The release
 workflow's jobs get it too. A job with `checkout: false` has no checkout to follow and gets no step and no
@@ -1298,7 +1332,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
 
 - **`publishes: true`:** the task's act cannot be taken back, so a dry run skips its step;
 - **`token: github`:** the task authenticates to GitHub, so its step's `env:`, and no other step's,
-  carries the run's `GITHUB_TOKEN`. Every generated checkout says `persist-credentials: false`, so the
+  carries the run's `GITHUB_TOKEN`, in release.yml and in every derived CI file (ci.yml, a gate's file, a
+  cadence file; si#1017) alike. Every generated checkout says `persist-credentials: false`, so the
   token is not left in `.git/config` for a build or test step to read either (si#507 for the release job,
   si#622 for every job). `release:check` and `release:tag` declare `token: github` for that reason: they
   fetch from and push to origin, and hand git the token themselves. A step of your own that runs
@@ -1314,8 +1349,10 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   step as an empty string on the real run only, after the tag. A name the kernel fills itself keeps that
   mechanism: `GITHUB_TOKEN` for a `token: github` leaf, `GH_APP_TOKEN` for a `token: app` leaf. Any other
   `GITHUB_*` name is refused at render, because GitHub refuses a secret by that name; the run's own
-  `GITHUB_TOKEN` reaches only a `token: github` leaf. Only the derived `release` job fills names this
-  way: a job of your own writes its step's `env:` itself.
+  `GITHUB_TOKEN` reaches only a `token: github` leaf. Only derived jobs fill names this way, the
+  release's and, since si#1017, those of ci.yml, a gate's file and a cadence file, so `env: pass:` and
+  `token:` reach the same jobs; the check that every secret is set runs in the release job only. A job
+  of your own writes its step's `env:` itself.
 - **`token: app`** (si#534): the task writes to one repository the run's own token cannot reach, such as
   a Homebrew tap. The leaf binds it as `with: { repository: <owner>/<repo> }`, and the generator puts an
   `actions/create-github-app-token` step (pinned, v3.2.0) directly before the leaf's step, in the derived
@@ -1610,15 +1647,14 @@ last: it does not need to be, as the next paragraph says.
 **One red leaf hides none of the others.** A GitHub job stops at its first red step, so every leaf after
 the first runs `if: ${{ !cancelled() && ... }}` and the job is red if any leaf was. The `...` is the
 preparation: the docker probe and the disk preflight where the machine's disk persists and the product
-places them, and `support install` where it declares `toolchains:`. They run first, carry the ids
+places them, and the commands it names in `ci: prepare:` (below). They run first, carry the ids
 `prepare_docker`, `prepare_disk` and `prepare_install`, and every later leaf also asks that each one
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
-**`ci: prepare:` names the preparation yourself** (si#992). `support install` is found by its body, the
-catalogue's `support:install`, so a product whose `support install` runs a body of its own (`override:
-true`) gets no install step, only a note saying so. Beside the phase groups under `ci:`, `prepare:` lists
-the commands every derived job runs instead, in the order written, as you type them after the launcher:
+**`ci: prepare:` names the preparation yourself** (si#992). A derived job installs nothing on its own:
+beside the phase groups under `ci:`, `prepare:` lists the commands every derived job runs before its
+leaves, in the order written, as you type them after the launcher:
 
 ```yaml
 ci:
@@ -1629,11 +1665,26 @@ ci:
 ```
 
 Each runs as a preparation step (`prepare_install`, then `prepare_install_2`, ...) in the main job, a
-cadence or gate job and every cell job, whether or not the product declares `toolchains:`, and every later
-leaf waits for each one's success. A command the merged tree does not hold is refused at load, naming it,
-and so is a value that is not a non-empty list. Without the key nothing changes: the preparation is
-`support install` where the product declares `toolchains:` and places the catalogue's body. The release
-job does not read it.
+cadence or gate job and every cell job, whatever body the command runs (the catalogue's `support:install`
+or one of the product's own, `override: true`), and every later leaf waits for each one's success. A
+command the merged tree does not hold is refused at load, naming it, and so is a value that is not a
+non-empty list. Without the key no derived job prepares, and the file says nothing about it.
+
+The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
+promotion job and the website's `docs` job run the named commands, in order, before any command of their
+own. In `release` they run after the launcher is provisioned and before the tag is cut, so a failed
+preparation stops the release before the tag exists. `pages` and `rollout` run no command of the product
+and get none. A derived publish workflow (`ci: { publish: }`) reads it the same way: its `artifacts` job and
+each publishing job run the named commands after the launcher is provisioned and before the tag is named.
+pages.yml's `docs` job (`website: pages: push`) runs them before its command too.
+
+Declaring `toolchains:` no longer adds a `support install` step (si#1003, reversing si#858's "install
+where `toolchains:` is declared"). Under `CI=true`, `support install` provisions only oras and skips
+every other gate, and oras is provisioned on demand where a command needs it, so the derived step
+provisioned nothing a leaf needed; this was measured on a scratch product and on simplon's own CI run
+48138606075. **Reopen** when a host gate of `support install` stops skipping in CI, or when a leaf is
+measured red on a runner for want of a toolchain; until then a product that wants a preparation names it
+in `ci: prepare:`.
 
 **A consumer waits for its producer.** A leaf that consumes what another leaf produces would go red on
 the missing file if its producer went red, so one cause would show as two red steps. The producer
@@ -1704,8 +1755,8 @@ that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: {
 
 #### Variant keys: how a leaf runs
 
-**`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `timeout_minutes:`,
-`emulates:` and `params:` under the same `ci:` say how** (si#860, si#863). Each is
+**`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `routes:`, `timeout_minutes:`,
+`emulates:`, `params:` and `env:` under the same `ci:` say how** (si#860, si#863, si#1018). Each is
 read at load, and a value of the wrong shape is refused with the form it should take:
 
 ```yaml
@@ -1716,10 +1767,23 @@ ci:
       weekly:   { task: "test:gate", ci: { cadence: "17 3 * * 1" } }
       cells:    { task: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
       newest:   { task: "test:gate", ci: { python: ["3.14"] } }
+      routed:   { task: "test:gate", ci: { routes: [venv, container] } }
       lab:      { task: "test:gate", ci: { timeout_minutes: 95 } }
       foreign:  { task: "test:gate", ci: { emulates: [linux/arm64] } }
       system:   { task: "test:gate", ci: { params: { name: system } } }
+      slow:     { task: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
+
+`platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
+cells, `<command words>-<axis>`, and the axis decides what happens to its run in the main job:
+
+| axis | a cell per | where a cell runs | the main job's run |
+| --- | --- | --- | --- |
+| `platforms:` | platform cell | that cell's hosted machine | replaced |
+| `python:` | Python version | GitHub-hosted Ubuntu | kept, one cell more |
+| `routes:` | launcher route | the product's own `runner:` | replaced |
+
+An axis on an aggregate, its members as the steps of one matrix job, follows with si#993.
 
 - **`cadence:`** takes the leaf out of ci.yml and into a workflow of its own, never run per push:
   `nightly` goes to `.github/workflows/ci-nightly.yml`, run at the kernel's cron `17 2 * * *` (UTC, off
@@ -1748,9 +1812,18 @@ ci:
 - **`python:`** adds cells rather than replacing the run: the leaf still runs in the main job, and once
   more per listed version in `<command words>-python`, on GitHub-hosted Ubuntu with `setup-python`
   whatever the product's `runner:` is. Quote a version: `3.10` unquoted is the number 3.1, and refused.
-- **A cell job carries no report.** Its result is its colour, one per cell; it gets `support install`
-  where the product declares `toolchains:`, and no disk preflight or docker probe, since a hosted machine's
-  disk does not persist. A cell job runs beside the main job, never after it, so an `after_all` leaf with
+- **`routes:`** runs the leaf once per named launcher route, `venv` or `container`, and nowhere else (si#1018).
+  The cells run on the product's own `runner:`, prepared as the main job is (docker probe, disk preflight
+  and cleanup where that machine's disk persists), and each sets `DELIVERY_ROUTE` to its route for every
+  launcher line of the job. `auto` and `inside` are refused: the first resolves to one of the two on the
+  machine, the second is the container route's own. The `container` cell first points `DOCKER_CONFIG` at an
+  empty directory under the runner's temp: on that route the host's docker only pulls and starts the public
+  kernel image, and a stale login the runner holds makes ghcr.io deny the pull (firn#1039). The `venv`
+  cell keeps the runner's docker config, which its toolchain containers may need.
+- **A platform or python cell job carries no report.** Its result is its colour, one per cell; it gets
+  the commands `ci: prepare:` names, and no disk preflight or docker probe, since a hosted machine's disk does
+  not persist. A route cell carries no report either. A cell job runs beside the main job, never after it, so
+  an `after_all` leaf with
   `python:` or `platforms:` gets cells that run while the main job's leaves still run, not after them.
   A cell leaf that produces an artifact another leaf consumes is refused: its cells would produce it once
   each, and a run hands an artifact over once. Take the variant off the producer, or give the artifact a
@@ -1768,16 +1841,22 @@ ci:
   both. Each value takes a declared workflow step's `params:` form and is rendered exactly as one is
   (si#368, si#471, si#488): a parameter the task takes positionally goes after `--`, any other as its
   `--name`, a scalar shell-quoted, `{ env: NAME }` as `"$NAME"`. A variable must be one the job sets (a
-  gate's `env:`) or GitHub does (`GITHUB_SHA`); any other is refused when the workflow is generated, since
+  gate's or the leaf's own `env:`) or GitHub does (`GITHUB_SHA`); any other is refused when the workflow is generated, since
   it would expand to nothing. A name the task does not take is refused, naming the task's parameters, as
   a `with:` key is. Simplon's own
   `build image` and `test image` carry `params: { platform: linux/amd64 }` (si#368): the kernel image
   declares arm64 too, and the release builds both, but a push should not pay for an emulated stage.
+- **`env:`** is literals for the leaf's own step, in every derived workflow it runs in, cells included. A
+  value is read as GitHub reads it (`3` is `"3"`, `true` is `"true"`); a `${{ ... }}` value is refused, since a
+  secret reaches a job through the secrets module (si#833), and so is `DELIVERY_ROUTE` beside `routes:`,
+  which would put every cell on one route. It is the one env form: an aggregate's `ci: env:` is the same
+  reader (si#1018).
 
-`skip:` beside any of them is refused, since the leaf does not run. Two pairs are refused on one leaf:
+`skip:` beside any of them is refused, since the leaf does not run. Three pairs are refused on one leaf:
 `platforms:` with `python:` (a cross product of cells and versions nobody has asked for; put the versions
-on a leaf of their own) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
-native cell instead). Both would have rendered, so both are expression rules on
+on a leaf of their own), `routes:` with `platforms:` or `python:` (the same cross product, the product's
+machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
+native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
 
 #### `gate:`: an aggregate that runs only when it is asked for
@@ -1786,7 +1865,7 @@ native cell instead). Both would have rendered, so both are expression rules on
 request touches the paths or carries the label** (si#861). It is for the long verdict a push should not
 pay for: netctl's containerlab lab, tens of minutes long, run when the lab's own files change or somebody
 asks. `gate:` sits on an aggregate only (a leaf is gated by wrapping it in one, `depends_on: [<leaf>]`), and
-the aggregate's `ci:` holds `gate:` with `cadence:` and `timeout_minutes:` beside it, nothing else.
+the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:` and `env:` beside it, nothing else.
 
 ```yaml
 ci:
@@ -1799,7 +1878,7 @@ ci:
           gate:
             paths: ["src/sidecar/api/grpc/**", "deploy/env/*/lab.yml", "**/Dockerfile"]
             label: needs-lab
-            env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }
+          env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }
           cadence: nightly
           timeout_minutes: 95
 ```
@@ -1811,8 +1890,9 @@ ci:
   it derives the file; the decide step matches the changed files against it. **`label:`** is the label's
   name as spelt on GitHub, a `${{` expression is refused. A gate names `paths:`, `label:` or both: with neither it never starts on a
   pull request, and the load refuses it.
-- **`env:`** is literals for the gated job. A `${{ ... }}` value is refused: a secret reaches a job through
-  the secrets module (si#833), not through the manifest.
+- **`env:`** beside the gate is literals for the gated job, read as a leaf's `env:` is. A `${{ ... }}` value
+  is refused: a secret reaches a job through the secrets module (si#833), not through the manifest.
+  `ci: gate: env:`, the form si#861 gave it, is retired (si#1018) and refused naming `ci: env:`.
 - **`cadence:`** beside the gate adds a schedule to the gate's own file (`nightly` is `17 2 * * *`, a cron
   string itself, `manual` nothing beyond dispatch). The gate never moves into `ci-nightly.yml`.
   **`timeout_minutes:`** is the gated job's `timeout-minutes`.
@@ -1858,13 +1938,86 @@ ci:
   env-first group, named in the gate's `depends_on:`): in the gated job it prepares nothing and runs with
   the other `after_all` members (the report), after every member, in plan order and with `if: always()`,
   so it runs after a red member too. A command named twice in one plan runs once, so a pre-clean `down` at
-  the start and a teardown at the end are two commands. The gated job does not read `stop_on_failure`: a
-  local `test lab` keeps going after a red `up`, and the job stops there. That reopens if a product asks
-  for local and CI to agree.
+  the start and a teardown at the end are two commands. The gated job reads `stop_on_failure` as ci.yml's
+  main job does (si#1013): a member of a `stop_on_failure: true` aggregate waits for the success of the
+  member before it, so CI skips what a local run of that aggregate skips, and the job's note names the
+  members it binds. Without the flag the verifying members stay independent.
 - **Concurrency never cancels.** The gated job's group is `ci-<stem>-<ref>-<verdict>`, with
   `cancel-in-progress: false`, so a run in progress is not killed by the next push, and a job the decide
   step skipped never shares a group with a real run. The decide job is never queued. Whether GitHub puts a
   skipped job into its group at all has not been measured.
+
+#### A matrix axis on an aggregate: a chain per cell
+
+An aggregate under `ci build` or `ci test` may carry a matrix axis, `ci: { platforms: [...] }` or
+`ci: { python: [...] }` (one of them, as on a leaf), with `cadence:` and `timeout_minutes:` beside it
+(si#993). It renders as **one matrix job**, `<aggregate words>-<axis>`, in the file its cadence names
+(ci.yml without one; `cadence: manual` keeps a private repository's hosted minutes to dispatches). In each
+cell its plan leaves run as steps in plan order, so a leaf sees what the leaves before it left in that
+cell's checkout: a chain such as fetch, compile, package. With `stop_on_failure: true` each member waits
+for the success of the member before it; without it a member runs unless the run is cancelled or a
+preparation step (a platform cell's architecture check among them) went red. The members leave every other
+run; an `after_all` member stays in the main run, as a cell carries no report.
+
+```yaml
+ci:
+  build:
+    commands:
+      build:
+        depends_on: [fetch-bundle, compile, package]
+        stop_on_failure: true
+        ci:
+          platforms: [linux-x64, macos-arm64, windows-x64]
+          cadence: manual
+```
+
+A member carries no axis, no `cadence:` and no `emulates:` of its own, may not be attended or skipped, and
+nothing crosses the job's edge: an artifact a member consumes from outside the aggregate, or one a member
+produces for a leaf outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused,
+since no derived workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
+`env:` beside an axis is refused too: an aggregate's `env:` is its gated job's, and the matrix job does not
+read it, so the mapping would be dropped without a word. Declare it on the members that need it.
+
+#### `ci: { publish: }`: publishing a commit that is not a release
+
+A release publishes a version. Some products publish a commit: an image under `sha-<7>` after every green
+push to `main`, or "publish this sha" by hand (si#994). An aggregate under `ci: release:` that names no
+release bundle says so on its own `ci:`:
+
+```yaml
+ci:
+  release:
+    commands:
+      push-image:
+        task: "release:image"
+        consumes: { image: app, archive: app-oci, evidence: [app-checked] }
+        with: { also: [latest] }       # the same digest under a second tag
+      publish:
+        help: "Publish the image of a green commit."
+        depends_on: [push-image]
+        passes: [tag]
+        ci: { publish: [push, dispatch] }
+```
+
+The kernel derives `publish.yml`, named after the aggregate, so several such aggregates get one file each:
+
+- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run of a push to `main`,
+  and check out the commit that run verified, not the head of `main`, which may have moved since.
+- **`dispatch`** is `workflow_dispatch` with an optional `tag` input, which reaches the steps through
+  `env:` only. The `artifacts` job first asks GitHub for a green CI push run of the commit, and a failed
+  question is red.
+- **The tag** is `sha-<7>` of the commit, or the dispatch's `tag`. A step checks it against what a registry
+  takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
+- **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
+  with the CI producers of what it consumes and the plan's leaves that publish nothing; then one job per
+  publishing leaf, with `contents: read` and its task's scopes. Nothing is cut and nothing is rehearsed.
+  Concurrency is one group per file, never cancelled.
+
+The refusals are diagnoses: a trigger other than `push` and `dispatch`, another `ci:` key beside `publish:`,
+an aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow, a planned
+leaf with `unattended: false`, and a `workflows:` entry under the same name. A leaf a publish aggregate plans
+is still promoted by the release, if the product has one: that reopens when a product with a ReleaseCommand
+declares a publish aggregate.
 
 #### `--check`, and the file nobody owns
 
@@ -2357,12 +2510,12 @@ and nowhere else. Portainer CE has no GitHub registry type (CE 2.45.0 accepts ty
 a custom registry with URL `ghcr.io`, which is also what to add by hand if you would rather not export the
 token. Creating it takes a Portainer token of an administrator; any other is answered 403.
 
-**`backend: portainer` needs no product code.** It is one of the two backends the kernel ships, because
+**`backend: portainer` needs no product code.** It is one of the four backends the kernel ships, because
 the whole chain under it is already the kernel's: `deploy carrier` builds the Portainer, `carriers:`
 describes it, and this section points at it. A product that registers its own implementation under that
 name still wins.
 
-**`backend: devcontainer` is the other one, and it deploys the working tree into a container your
+**`backend: devcontainer` is the second, and it deploys the working tree into a container your
 repository describes.**
 
 ```yaml
@@ -2385,6 +2538,54 @@ their product's, and a kernel that opened one would be coupling every product to
 environment is the working tree, mounted. A tag names something in a registry, which is a deployment of a
 different thing under the same verb.
 
+**`backend: docker` is the third, and it runs one container of your own image on this machine** (si#880).
+
+```yaml
+deploy: { kind: server, source: { artifacts: app } }
+cd:
+  environments:
+    local:
+      backend: docker
+      container: { name: agile-cockpit, ports: ["5000:5000"], volumes: ["cockpit-data:/data"], health_budget_s: 120 }
+      required: [SECRET_KEY]
+      secret: [SECRET_KEY]
+```
+
+`deploy local up local` starts what `build:image` tagged for the `deploy: source:` entry (refused, not
+pulled, when docker does not hold it); `deploy local up 1.4.0` pulls the published tag. Before `docker run`
+it reads the image's HEALTHCHECK and refuses an image with none, or a `health_budget_s:` under its floor
+(start-period + retries x interval); leave `health_budget_s:` out and the floor is the budget. The values travel by name (`-e SECRET_KEY`), never on the command line,
+and the run ends with the health gate on the container's own HEALTHCHECK. `deploy local down` is `docker rm
+-f`, and a container that is not there is the goal state. Quote `ports:` and `volumes:` entries: unquoted,
+YAML reads `22:22` as 1342. It is named `docker` and not `local` because `local` means the local tree and
+data (the dev servers, `is_local`); a product that registers its own `local` or `docker` keeps it.
+
+An environment takes only the keys the kernel reads, and an unknown one is refused by name: the list is
+derived from the reader, so a key is taken the moment the kernel reads it.
+
+**`backend: dev-servers` is the fourth, and it runs the product from its source tree on this host**
+(si#881). The environment's `servers:` is the one place a server set is declared, the same block
+`deploy:dev-servers` selects names from (its keys are on the phases page), and the same body runs them, as
+one group, in the foreground:
+
+```yaml
+cd:
+  environments:
+    dev:
+      backend: dev-servers
+      description: "The app from source."
+      servers:
+        app:
+          argv: [python, wsgi.py]
+          venv: { path: env, requirements: requirements.txt }
+```
+
+`deploy dev up local` builds the server's venv when it needs one, installs its requirements when they
+changed, starts it and streams its output until it ends or Ctrl-C stops it. `local` is the only version it
+takes; a published one is refused. `deploy dev down` has nothing to remove, since nothing stays deployed
+once `up` returns, and says so with rc 0. An environment with this backend and no `servers:` is refused, and
+so is `servers:` on `portainer`, `devcontainer` or `docker`, where nothing would start them.
+
 **`portainer: insecure:` is the same value as the Proxmox one and is there for a measured reason.**
 Portainer generates its own certificate on first start, so a carrier the kernel has just built answers
 only with verification off. Give it a real certificate and leave this out.
@@ -2402,10 +2603,11 @@ Portainer. Portainer stores them either way; the question is only whether its co
 refreshes or an original nobody does, and two masters of one set of values drift.
 
 **A backend the product registers is given them too** (si#877). On `portainer` they travel into the
-stack, so there they need a `stack:`; neither backend the kernel ships hands them to anything else, and a
-`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. Any other
-`backend:` is the product's own, and it is the deployment the values are given to: it reads
-`env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
+stack, so there they need a `stack:`; neither `portainer` nor `devcontainer` hands them to anything else, and a
+`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. The kernel's
+`docker` passes them to its container by name, and the servers of `dev-servers` inherit the
+environment `deploy up` runs in, so the values reach them. Any other `backend:` is the product's own, and it is the
+deployment the values are given to: it reads `env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
 before calling it and treats a `secret:` name exactly as below.
 
 ```yaml

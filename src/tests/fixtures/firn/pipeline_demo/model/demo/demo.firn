@@ -43,7 +43,7 @@ demo typeOf simplon.manifest.Product {
       produces = demo.demo.a_kernel_archive
     }
     command all typeOf simplon.pipeline.AggregateCommand {
-      member = demo.demo.build.save
+      depends_on = demo.demo.build.save
     }
   }
   ci test typeOf simplon.pipeline.Group {
@@ -65,7 +65,7 @@ demo typeOf simplon.manifest.Product {
       consumes = demo.demo.a_checked
     }
     command all typeOf simplon.pipeline.ReleaseCommand {
-      member = demo.demo.release.image
+      depends_on = demo.demo.release.image
       release a_bundle typeOf simplon.pipeline.Release {
         kind = demo.kbundle
       }

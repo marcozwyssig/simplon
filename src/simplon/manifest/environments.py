@@ -7,6 +7,7 @@ active-environment gate on top of these types.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 from typing import Iterable, Mapping, NamedTuple, TypeVar
@@ -132,6 +133,10 @@ class Environment(NamedTuple):
     #: `${{ inputs.version }}` interpolated into a shell command in a job holding deployment credentials,
     #: which is the classic Actions injection - and the kernel would be the one writing it.
     deploys: str = ""
+    #: si#883: the estate a derived run line names for this environment (`--estate`), "" when it names none;
+    #: `adapters.estates.ci_estate` checks it against `cd: estates: paths:`. Read here so the derived key list
+    #: (`environment_keys`, si#880) takes it.
+    estate: str = ""
     #: THE HOST DIRECTORIES THIS ENVIRONMENT'S STACK BINDS (si#782), on the environment and not on the
     #: carrier. A bind mount belongs to the stack, and the stack is the environment's: biz-cockpit's `test`
     #: and `prod` share ONE carrier and are separated by their data trees, so a list on the carrier would
@@ -145,6 +150,14 @@ class Environment(NamedTuple):
     #: The names a kernel READER derives (the carrier's token, the clone credential's password) need no
     #: entry: the reader already knows which half of a pair is the secret (`portainer.variable_roles`).
     secret: tuple[str, ...] = ()
+    #: THE ONE CONTAINER THE KERNEL'S `docker` BACKEND RUNS (si#880), or None when the environment declares
+    #: none. Read by any backend that wants it; the kernel's `docker` refuses to deploy without it.
+    container: "Container | None" = None
+    #: THE DEV SERVERS this environment runs from the source tree (si#881), the one place a server set is
+    #: declared (decision F6: `deploy:dev-servers` only selects names from it), kept as written:
+    #: `simplon.tasks.devservers.parse_servers` is its one reader, and it sits above this layer and refuses a
+    #: malformed one. None when the environment declares none.
+    servers: object = None
 
 
 class Registry(NamedTuple):
@@ -198,7 +211,92 @@ KERNEL_VARIABLE = "SIMPLON_VERSION"
 #: of them. Every other tag is a backend the product registers, and the loader treats it as one (si#877).
 PORTAINER = "portainer"
 DEVCONTAINER = "devcontainer"
-KERNEL_BACKENDS = (PORTAINER, DEVCONTAINER)
+#: The third, since si#880: one container of the product's own image, on this machine (`tasks.dockercontainer`).
+#: NOT `local` (decision F7, 2026-12-08): `local` means "the local tree and data" to `Provider.is_local` and
+#: the dev-servers guard, and a product that dropped its own `local` registration would silently get a
+#: `docker run` under that name.
+DOCKER = "docker"
+#: The fourth, since si#881: the product's dev servers from the source tree, in the foreground
+#: (`tasks.devservers.DevServersBackend`), driven by the environment's `servers:`.
+DEV_SERVERS = "dev-servers"
+KERNEL_BACKENDS = (PORTAINER, DEVCONTAINER, DOCKER, DEV_SERVERS)
+#: The kernel's backends that hand a `required:`/`optional:` value to a stack and to nothing else, so on them
+#: a declaration with no `stack:` is inert (si#877). `docker` is not one: it passes the values to its
+#: container by name, and that container is the deployment they are given to (si#880).
+STACK_ONLY_BACKENDS = (PORTAINER, DEVCONTAINER)
+
+#: What a `container:` block accepts, refused otherwise for the reason `DIRECTORY_KEYS` gives: a misspelt
+#: `volume:` would start the container without its data and report it healthy.
+CONTAINER_KEYS = ("name", "ports", "volumes", "health_budget_s")
+
+_CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]+")
+
+
+class Container(NamedTuple):
+    """The one container the kernel's `docker` backend runs for an environment (si#880): `docker run -d --name
+    <name> -p <port>... -v <volume>... <image>`, then the health gate for `health_budget_s` seconds.
+
+    `ports` and `volumes` are passed to docker as written (`"5000:5000"`, `"cockpit-data:/data"`): docker
+    owns their grammar, and a second reading here would be a second source for it. `health_budget_s` is None
+    when the manifest leaves it out, and None is not 0 (which the gate reads as "disabled"): `deploy up` then
+    takes the IMAGE's HEALTHCHECK floor, which the manifest layer cannot read (decided 2026-12-09). An
+    explicit budget under that floor is refused before anything is started.
+    """
+
+    name: str
+    ports: tuple[str, ...] = ()
+    volumes: tuple[str, ...] = ()
+    health_budget_s: "int | None" = None
+
+
+def _docker_words(raw: Mapping, key: str, where: str) -> tuple[str, ...]:
+    """`ports:` or `volumes:` of a `container:` block: a list of strings, each handed to docker unread."""
+    value = raw.get(key)
+    if value is None:
+        return ()
+    if isinstance(value, (str, Mapping)) or not isinstance(value, (list, tuple)):
+        raise ValueError(
+            f"{where}: `container: {key}:` must be a list of strings, not {type(value).__name__}")
+    words = []
+    for entry in value:
+        if not isinstance(entry, str):
+            raise ValueError(
+                f"{where}: `container: {key}:` entry {entry!r} must be quoted, e.g. \"22:22\". "
+                f"Unquoted, YAML reads `22:22` as the number 1342 before the kernel sees it")
+        if not entry.strip():
+            raise ValueError(f"{where}: `container: {key}:` has an empty entry")
+        words.append(entry.strip())
+    return tuple(words)
+
+
+def _container(raw: object, where: str) -> "Container | None":
+    """The `container:` block of one environment (si#880), or None when it declares none."""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(
+            f"{where}: `container:` must be a mapping with a `name:`, not {type(raw).__name__}")
+    unknown = sorted(str(k) for k in raw if str(k) not in CONTAINER_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{where}: `container:` does not take {', '.join(unknown)} - it takes "
+            f"{', '.join(CONTAINER_KEYS)}. A key that was ignored would start the container without what "
+            f"it meant, and the health gate would still report it ready")
+    name = str(raw.get("name") or "").strip()
+    if not _CONTAINER_NAME.fullmatch(name):
+        raise ValueError(
+            f"{where}: `container: name:` is {name or '(nothing)'!r}; it names the container `deploy up` "
+            f"starts and `deploy down` removes, so it is a docker container name: letters, digits, `_`, "
+            f"`.` and `-`, starting with a letter or digit, at least two characters")
+    budget = raw.get("health_budget_s")
+    if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0):
+        raise ValueError(
+            f"{where}: `container: health_budget_s:` is {budget!r}; it is the seconds the health gate waits "
+            f"for the container to report healthy, a whole number above 0 and at least the image's "
+            f"HEALTHCHECK floor (start-period + retries x interval), which `deploy up` checks. Leave it out "
+            f"and the floor is the budget")
+    return Container(name=name, ports=_docker_words(raw, "ports", where),
+                     volumes=_docker_words(raw, "volumes", where), health_budget_s=budget)
 
 
 def _names(raw: object, key: str, where: str) -> tuple[str, ...]:
@@ -444,6 +542,13 @@ def parse_data(data: Mapping[str, object],
         raise ValueError("'cd: environments' must be a mapping of environment name -> descriptor")
     for name, spec in declared.items():
         spec = spec if isinstance(spec, Mapping) else {}
+        # the probe `environment_keys` runs is the one spec not held to the list it is deriving
+        taken = () if isinstance(spec, _Reads) else environment_keys()
+        unknown = [] if not taken else sorted(str(k) for k in spec if str(k) not in taken)
+        if unknown:
+            raise ValueError(
+                f"environment '{name}': does not take {', '.join(unknown)} - an environment takes "
+                f"{', '.join(taken)}. A key that was ignored would deploy without what it meant")
         backend = str(spec.get("backend", "")).strip()
         if backend not in valid:
             allowed = " or ".join(f"'{b}'" for b in valid)
@@ -480,12 +585,13 @@ def parse_data(data: Mapping[str, object],
                 f"deployment never reads {'it' if len(inert) == 1 else 'them'}, so there is no value to "
                 f"keep out of the output. Add {'it' if len(inert) == 1 else 'them'} to one of the two "
                 f"lists, or strike {'it' if len(inert) == 1 else 'them'} from `secret:`")
-        # ONLY A BACKEND THE KERNEL SHIPS (si#877). Neither of the kernel's hands a declared value to anything
-        # but a stack (`devcontainer` reads none at all), so there the values are inert. A backend the
-        # PRODUCT registers is itself the deployment they are given to: it reads `env.required`/`env.optional`,
-        # and `deploy:up` refuses a missing one and registers a `secret:` one before calling it, as it does
-        # for Portainer.
-        if (required or optional) and not stack and backend in KERNEL_BACKENDS:
+        # ONLY A BACKEND THE KERNEL SHIPS THAT HANDS THEM TO A STACK (si#877). `portainer` hands a declared
+        # value to nothing but a stack and `devcontainer` reads none at all, so there the values are inert.
+        # A backend the PRODUCT registers is itself the deployment they are given to: it reads
+        # `env.required`/`env.optional`, and `deploy:up` refuses a missing one and registers a `secret:` one
+        # before calling it, as it does for Portainer. The kernel's `docker` (si#880) is the same: it passes
+        # them to its container by name.
+        if (required or optional) and not stack and backend in STACK_ONLY_BACKENDS:
             raise ValueError(
                 f"environment '{name}': declares `required:`/`optional:` and no `stack:`, and the kernel's "
                 f"`{backend}` backend hands such values to a stack only, so there is no deployment for "
@@ -504,10 +610,27 @@ def parse_data(data: Mapping[str, object],
             raise ValueError(
                 f"environment '{name}': declares `directories:` and no `carrier:`, so there is no "
                 f"machine for them to be created on or checked against")
+        # `servers:` is what the kernel's `dev-servers` backend runs (si#881): without it that backend has
+        # nothing to start, and on another backend the kernel ships nothing reads it. A backend the PRODUCT
+        # registers is itself the reader, so there they are handed on, as `required:`/`optional:` are.
+        servers = spec.get("servers")
+        if backend == DEV_SERVERS and servers is None:
+            raise ValueError(
+                f"environment '{name}': backend `{DEV_SERVERS}` runs the `servers:` it declares, and it "
+                f"declares none, so there is nothing to start. Declare them there: "
+                f"`servers: {{ web: {{ argv: [...] }} }}`")
+        if servers is not None and backend in KERNEL_BACKENDS and backend != DEV_SERVERS:
+            raise ValueError(
+                f"environment '{name}': declares `servers:` and backend `{backend}`, and only the kernel's "
+                f"`{DEV_SERVERS}` backend runs servers, so nothing would start them. Use backend "
+                f"`{DEV_SERVERS}`, or strike `servers:`")
         envs[str(name)] = Environment(str(name), backend, str(spec.get("description", "")),
                                       carrier=carrier, stack=stack, repository=repository,
                                       required=required, optional=optional, deploys=deploys,
-                                      directories=directories, secret=secret)
+                                      estate=str(spec.get("estate") or "").strip(),
+                                      directories=directories, secret=secret,
+                                      container=_container(spec.get("container"), f"environment '{name}'"),
+                                      servers=servers)
     if not envs:
         raise ValueError("'cd: environments' defines no environments")
     default = str(matrix["default"] or "").strip()
@@ -519,6 +642,43 @@ def parse_data(data: Mapping[str, object],
 # --- the provider every adopting product had scaffolded into its own package -------------------------
 
 LOCAL = "local"
+
+
+class _Reads(dict):
+    """A spec that records every key a reader asks it for (`get` and `[]`), and nothing a loop over it sees."""
+
+    def __init__(self, base: Mapping) -> None:
+        super().__init__(base)
+        self.read: dict[str, None] = {}
+
+    def get(self, key, default=None):
+        self.read[str(key)] = None
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.read[str(key)] = None
+        return super().__getitem__(key)
+
+
+_PROBE = "probe"
+
+
+@functools.cache
+def environment_keys() -> tuple[str, ...]:
+    """EVERY KEY AN ENVIRONMENT TAKES, derived from the one reader of an environment's spec (si#880, decision
+    F8): `parse_data` is run over a spec that records what it asks for, and what it asks for is the list.
+
+    An unknown key used to be dropped without a word, so a misspelt `requird:` deployed with nothing
+    required. A list typed beside the reader would be a second source for what the reader reads, and the
+    day a key is added to one and not the other, a key that works is refused or a key nobody reads is let
+    through. Derived, a new key is taken the moment its reader reads it. The other readers of a raw spec
+    (`declared_backends` and the ones outside this module) are held to this list by
+    `test_environment_keys.py`. Measured 2026-12-08 over the ten reachable manifests: the keys in use are
+    backend, description, carrier, stack, repository, required, optional and secret, all of them read here.
+    """
+    probe = _Reads({"backend": _PROBE})
+    parse_data({"cd": {"environments": {_PROBE: probe}, "default": _PROBE}}, (_PROBE,))
+    return tuple(probe.read)
 
 
 def resolve_backend(env: Environment, backends: Mapping[str, _B]) -> _B:

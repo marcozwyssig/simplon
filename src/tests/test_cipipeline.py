@@ -285,6 +285,14 @@ toolchains:
 """
 
 
+def _preparing(body: str) -> str:
+    """`body` dedented, its top-level `ci:` naming `support install` in `ci: prepare:` (si#992), the one way a
+    derived job prepares since si#1003."""
+    text = textwrap.dedent(body)
+    assert "\nci:\n" in text, text
+    return text.replace("\nci:\n", "\nci:\n  prepare: [support install]\n", 1)
+
+
 def _rendered(body: str, *extra: str) -> tuple[dict, str]:
     """The derived ci.yml for `_HEAD` + `body` + `extra`, rendered and read back."""
     text = _text(body) + "".join(textwrap.dedent(part) for part in extra)
@@ -335,7 +343,7 @@ def test_every_leaf_after_the_first_runs_unless_cancelled():
 
 
 def test_a_red_preparation_stops_the_leaves():
-    doc, _ = _rendered(_THREE, _SELF_HOSTED, _TOOLCHAINS)
+    doc, _ = _rendered(_preparing(_THREE), _SELF_HOSTED)
     assert _runs(doc)[:3] == ["support ci-docker-preflight", "support ci-disk-preflight", "support install"]
     prepared = [_step(doc, words) for words in _runs(doc)[:3]]
     assert [step["id"] for step in prepared] == ["prepare_docker", "prepare_disk", "prepare_install"]
@@ -364,10 +372,101 @@ def test_a_consumer_is_skipped_when_its_producer_went_red():
 
 
 def test_a_consumer_waits_for_the_preparation_and_its_producer():
-    doc, _ = _rendered(_PORTS, _TOOLCHAINS)
+    doc, _ = _rendered(_preparing(_PORTS))
     assert _step(doc, "build t-consume")["if"] == (
         "${{ !cancelled() && steps.prepare_install.outcome == 'success' && "
         "steps.leaf_build_b_produce.outcome == 'success' }}")
+
+
+_CHAIN = """
+        ci:
+          build:
+            commands:
+              fetch: { task: ship, unattended: true }
+              compile: { task: ship, unattended: true }
+              package: { task: ship, unattended: true }
+              chain: { depends_on: [fetch, compile, package], help: "The chain."%s }
+          test:
+            commands:
+              unit: { task: ship, unattended: true }
+        """
+
+
+def test_a_member_of_a_stop_on_failure_aggregate_waits_for_the_member_before_it():
+    """si#1013: locally a red member of a `stop_on_failure: true` aggregate skips the members after it, so the
+    derived job does too: each later member waits for the success of the member before it, which ran only on the
+    success of the one before that. A leaf outside the aggregate keeps the plain gate (the flag scopes to its
+    subtree, netctl#1317)."""
+    doc, _ = _rendered(_CHAIN % ", stop_on_failure: true")
+    assert _runs(doc) == ["build fetch", "build compile", "build package", "test unit"]
+    assert "if" not in _step(doc, "build fetch")
+    assert _step(doc, "build fetch")["id"] == "leaf_build_fetch"
+    assert _step(doc, "build compile")["if"] == "${{ !cancelled() && steps.leaf_build_fetch.outcome == 'success' }}"
+    assert _step(doc, "build package")["if"] == (
+        "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}")
+    assert _step(doc, "test unit")["if"] == "${{ !cancelled() }}"
+    assert "id" not in _step(doc, "test unit")
+
+
+def test_a_member_of_a_stop_on_failure_aggregate_also_waits_for_the_preparation():
+    doc, _ = _rendered(_preparing(_CHAIN % ", stop_on_failure: true"))
+    assert _step(doc, "build compile")["if"] == (
+        "${{ !cancelled() && steps.prepare_install.outcome == 'success' && "
+        "steps.leaf_build_fetch.outcome == 'success' }}")
+
+
+def test_an_aggregate_without_stop_on_failure_leaves_its_members_independent():
+    """si#1013: the flag's default, and an explicit `false`, keep every member's plain gate and add no id."""
+    for flag in ("", ", stop_on_failure: false"):
+        doc, _ = _rendered(_CHAIN % flag)
+        for words in ("build compile", "build package", "test unit"):
+            assert _step(doc, words)["if"] == "${{ !cancelled() }}"
+        assert not any("id" in step for step in _steps(doc))
+
+
+def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing():
+    """The derived job runs the leaves of `ci build` and `ci test`; a flagged aggregate elsewhere (a `cd` one that
+    plans build leaves) is not what the job runs, so it decides nothing there."""
+    body = (_CHAIN % "") + """
+        cd:
+          deploy:
+            commands:
+              up: { depends_on: [fetch, compile], help: "Up.", stop_on_failure: true }
+        """
+    doc, _ = _rendered(body)
+    assert _step(doc, "build compile")["if"] == "${{ !cancelled() }}"
+
+
+def test_a_stop_on_failure_member_that_also_consumes_waits_for_both_once():
+    body = """
+        ci:
+          build:
+            commands:
+              make: { task: "toolchain:run", unattended: true, produces: { out: doc } }
+              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+              chain: { depends_on: [make, use], help: "Chain.", stop_on_failure: true }
+        """
+    doc, _ = _rendered(body)
+    assert _step(doc, "build use")["if"] == "${{ !cancelled() && steps.leaf_build_make.outcome == 'success' }}"
+
+
+def test_a_gated_member_of_a_stop_on_failure_gate_waits_for_the_member_before_it():
+    """si#1013 in a gate's file: the gated aggregate's own flag chains its members."""
+    body = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              x: { task: ship, unattended: true }
+              y: { task: ship, unattended: true }
+              lab: { depends_on: [x, y], help: "Lab.", stop_on_failure: true, ci: { gate: { label: lab } } }
+        """
+    doc, _ = _gate_file(body)
+    (y,) = [step for step in doc["jobs"]["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y"]
+    assert y["if"] == "${{ !cancelled() && steps.leaf_test_x.outcome == 'success' }}"
+    plain, _ = _gate_file(body.replace(" stop_on_failure: true,", ""))
+    (y,) = [step for step in plain["jobs"]["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y"]
+    assert y["if"] == "${{ !cancelled() }}"
 
 
 def test_an_after_all_consumer_still_runs_always():
@@ -423,16 +522,18 @@ def test_the_report_runs_last_and_always():
     assert upload["with"]["path"] == "tests/reports/*.html"
 
 
-def test_install_comes_first_when_the_product_declares_toolchains():
-    doc, _ = _rendered(_THREE, _TOOLCHAINS)
+def test_install_comes_first_when_the_product_names_it():
+    doc, _ = _rendered(_preparing(_THREE))
     assert _runs(doc)[0] == "support install"
     assert _step(doc, "support install")["id"] == "prepare_install"
     assert _step(doc, "test two")["if"] == "${{ !cancelled() && steps.prepare_install.outcome == 'success' }}"
 
 
-def test_no_install_without_toolchains():
-    doc, _ = _rendered(_THREE)
+def test_no_install_from_toolchains_alone():
+    """si#1003: declared `toolchains:` and the catalogue's placed `support install` derive no step any more."""
+    doc, text = _rendered(_THREE, _TOOLCHAINS)
     assert "support install" not in _runs(doc)
+    assert "toolchains:" not in text
 
 
 def test_every_skipped_leaf_is_named_with_its_reason_in_the_file():
@@ -1684,8 +1785,8 @@ def test_python_cells_add_a_job_and_keep_the_main_run(tmp_path, monkeypatch):
 
 def test_python_cell_runs_on_github_ubuntu_under_a_self_hosted_runner(tmp_path, monkeypatch):
     """A cell is a hosted machine whatever the product's `runner:` is: no disk preflight, no docker probe, no
-    bootstrap env; `support install` it does get, like the main job, where the product declares toolchains."""
-    files = _generated(tmp_path, monkeypatch, _PYTHON + _top(_SELF_HOSTED, _TOOLCHAINS))
+    bootstrap env; `support install` it does get, like the main job, where the product names it in `ci: prepare:`."""
+    files = _generated(tmp_path, monkeypatch, _preparing(_PYTHON + _top(_SELF_HOSTED)))
 
     push, _ = files[_CI_PATH]
     assert push["jobs"]["ci"]["runs-on"] == "ghr-8"
@@ -1948,7 +2049,7 @@ def test_timeout_is_the_job_limit_in_a_cell_job(tmp_path, monkeypatch):
 def test_emulation_registered_once_before_the_leaves(tmp_path, monkeypatch):
     from simplon.adapters.labhost import BINFMT_IMAGE
 
-    files = _generated(tmp_path, monkeypatch, _EMULATES + _top(_SELF_HOSTED, _TOOLCHAINS))
+    files = _generated(tmp_path, monkeypatch, _preparing(_EMULATES + _top(_SELF_HOSTED)))
 
     # assert: decision 7, one step for the job, every platform once in first-written order, the release's shape
     push, _ = files[_CI_PATH]
@@ -1996,7 +2097,7 @@ def test_no_emulation_on_a_kind_that_cannot(tmp_path, monkeypatch):
     file names the gap rather than a step that cannot work there."""
     container = _SELF_HOSTED.replace("self-hosted-debian", "self-hosted-container")
 
-    files = _generated(tmp_path, monkeypatch, _EMULATES + _top(container, _TOOLCHAINS))
+    files = _generated(tmp_path, monkeypatch, _preparing(_EMULATES + _top(container)))
 
     push, text = files[_CI_PATH]
     assert push["jobs"]["ci"]["runs-on"] == "ghr-8"
@@ -2279,3 +2380,299 @@ def test_the_model_step_carries_the_params():
     assert step.params == (workflowschema.StepParam(param_name="mode", param_value="slow"),
                            workflowschema.StepParam(param_name="target", param_env="GITHUB_SHA"))
 
+
+
+def test_the_job_says_which_members_a_stop_on_failure_aggregate_binds():
+    """si#1013: the derived note's "one red leaf hides none of the others" no longer holds for a flagged
+    aggregate's members, so the file names them; a job without one says nothing new."""
+    _, text = _rendered(_CHAIN % ", stop_on_failure: true")
+    assert ("si#1013: `build compile`, `build package` each wait for the success of the member before them in a "
+            "`stop_on_failure: true` aggregate") in _comments(text)
+    _, plain = _rendered(_CHAIN % "")
+    assert "si#1013" not in plain
+
+# --- si#1017: `token: github` reaches the leaf's own step outside release.yml too ------------------------
+
+_TOKENED = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              fetch: { task: ship, unattended: true, token: github }
+              late: { task: ship, unattended: true, token: github, ci: { cadence: nightly } }
+              cell: { task: ship, unattended: true, token: github, ci: { python: ["3.12", "3.13"] } }
+              plain: { task: ship, unattended: true }
+              gated: { task: ship, unattended: true, token: github }
+              lab: { depends_on: [plain, gated], help: "Lab.", ci: { gate: { label: lab } } }
+        """
+
+#: What release.yml hands a `token: github` leaf (si#490 decision 4), now in every derived file.
+_TOKEN_ENV = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+
+def _step_env(doc: dict, job: str, words: str) -> object:
+    (step,) = [step for step in doc["jobs"][job]["steps"] if step.get("run") == f"exec ./demo.sh {words}"]
+    return step.get("env")
+
+
+def test_a_token_github_leaf_gets_the_runs_token_in_its_own_step_in_every_derived_file(tmp_path, monkeypatch):
+    # act
+    files = _generated(tmp_path, monkeypatch, _TOKENED)
+
+    # assert: ci.yml - the leaf's step and its python cell, and no other step
+    push, _ = files[_CI_PATH]
+    assert _step_env(push, "ci", "test fetch") == _TOKEN_ENV
+    assert _step_env(push, "test-cell-python", "test cell") == _TOKEN_ENV
+    assert _step_env(push, "ci", "test one") is None
+    # assert: the cadence file
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert _step_env(nightly, "ci", "test late") == _TOKEN_ENV
+    # assert: the gate's file, the member that declares it and not its sibling
+    gate, _ = files[".github/workflows/ci-test-lab.yml"]
+    assert _step_env(gate, "test-lab", "test gated") == _TOKEN_ENV
+    assert _step_env(gate, "test-lab", "test plain") is None
+
+
+def test_env_pass_follows_the_token_into_every_derived_file(tmp_path, monkeypatch):
+    """si#1017 decision F4: `env: pass:` reaches the leaf's own step in ci.yml, a gate's file and a cadence file,
+    beside the token, as it does in release.yml - so both secret paths reach the same jobs."""
+    # arrange
+    passing = _TOKENED.replace("token: github", "token: github, env: { pass: [LAB_KEY] }")
+    both = {**_TOKEN_ENV, "LAB_KEY": "${{ secrets.LAB_KEY }}"}
+
+    # act
+    files = _generated(tmp_path, monkeypatch, passing)
+
+    # assert
+    push, _ = files[_CI_PATH]
+    assert _step_env(push, "ci", "test fetch") == both
+    assert _step_env(push, "test-cell-python", "test cell") == both
+    assert _step_env(push, "ci", "test one") is None
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert _step_env(nightly, "ci", "test late") == both
+    gate, _ = files[".github/workflows/ci-test-lab.yml"]
+    assert _step_env(gate, "test-lab", "test gated") == both
+    assert _step_env(gate, "test-lab", "test plain") is None
+
+
+def test_a_github_name_in_env_pass_is_refused_in_a_derived_ci_file(tmp_path, monkeypatch):
+    # arrange: GitHub refuses a secret named GITHUB_*, in ci.yml as in release.yml
+    _product(tmp_path, monkeypatch, _TOKENED.replace(
+        "one: { task: ship, unattended: true }", "one: { task: ship, unattended: true, env: { pass: [GITHUB_PAT] } }"))
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"'test one' passes GITHUB_PAT in `env: pass:`.*GitHub refuses a secret"):
+        workflows_task.generate()
+
+
+# --- route cells and a leaf's literal env: `ci: { routes: }`, `ci: { env: }` (si#1018) --------------------------
+
+_ROUTES = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              suite: { task: ship, unattended: true, ci: { routes: [venv, container] } }
+        """
+
+
+def test_route_cells_replace_the_main_run_on_the_product_machine(tmp_path, monkeypatch):
+    """firn's `container-route` job, measured 2026-12-08: the leaf runs once per route, each cell on the product's own
+    machine with its DELIVERY_ROUTE, and not once more in the main job, where the launcher's `auto` would pick venv.
+    Since si#1003 a cell prepares only through `ci: prepare:`, so the product names `support install` there."""
+    files = _generated(tmp_path, monkeypatch, _ROUTES.replace("        ci:\n", "        ci:\n          prepare: [support install]\n", 1)
+                       + _top(_SELF_HOSTED))
+
+    push, text = files[_CI_PATH]
+    assert list(push["jobs"]) == ["ci", "test-suite-routes"]
+    assert "test suite" not in _job_runs(push, "ci")
+    cell = push["jobs"]["test-suite-routes"]
+    assert cell["runs-on"] == "ghr-8"
+    assert cell["strategy"] == {"fail-fast": False, "matrix": {"route": ["venv", "container"]}}
+    assert cell["env"] == {"DELIVERY_ROUTE": "${{ matrix.route }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
+    # prepared as the main job is: the product's machine keeps its disk, so the preflight and cleanup are there
+    assert _job_runs(push, "test-suite-routes") == [
+        'echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config-anonymous" >> "$GITHUB_ENV"',
+        "support ci-docker-preflight", "support ci-disk-preflight", "support install", "test suite",
+        "support ci-disk-cleanup"]
+    assert "once on each launcher route its `ci: routes:` names" in _comments(text)
+
+
+def test_the_container_cell_alone_points_docker_config_at_an_empty_directory(tmp_path, monkeypatch):
+    """firn#1039: a stale login the runner holds makes ghcr.io deny the public kernel image. The container cell pulls
+    it with no login; the venv cell keeps the runner's, which its toolchain containers may need."""
+    files = _generated(tmp_path, monkeypatch, _ROUTES)
+
+    push, _ = files[_CI_PATH]
+    steps = _cell_steps(push, "test-suite-routes")
+    (anonymous,) = [step for step in steps if "DOCKER_CONFIG" in step.get("run", "")]
+    assert anonymous["if"] == "matrix.route == 'container'"
+    assert "$RUNNER_TEMP" in anonymous["run"] and "$GITHUB_ENV" in anonymous["run"]
+    launched = [step for step in steps if "./demo.sh" in step.get("run", "")]
+    assert launched and all(steps.index(anonymous) < steps.index(step) for step in launched)
+
+
+def test_a_venv_only_route_cell_pulls_with_the_runners_login(tmp_path, monkeypatch):
+    files = _generated(tmp_path, monkeypatch, _ROUTES.replace("[venv, container]", "[venv]"))
+
+    push, _ = files[_CI_PATH]
+    assert not [step for step in _cell_steps(push, "test-suite-routes") if "DOCKER_CONFIG" in str(step)]
+    assert push["jobs"]["test-suite-routes"]["strategy"]["matrix"] == {"route": ["venv"]}
+
+
+def test_the_model_carries_the_route_matrix():
+    loaded = _load(_ROUTES)
+    jobs = {job.key: job for job in cipipeline.derive(loaded, {}).model.job}
+    assert jobs["test-suite-routes"].matrix == workflowschema.Matrix(route=("venv", "container"))
+    assert [step.kernel_step for step in jobs["test-suite-routes"].step if step.kernel_step] == [
+        cipipeline.ANONYMOUS_PULL]
+
+
+def test_a_route_cell_producing_for_another_leaf_is_refused():
+    """Once per cell, so once per route: one run hands an artifact over once (si#860's rule, now naming `routes`)."""
+    loaded = _load("""
+        ci:
+          test:
+            commands:
+              make: { task: "toolchain:run", unattended: true, produces: { out: doc }, ci: { routes: [venv, container] } }
+              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+        """)
+    with pytest.raises(ValueError, match=r"declares `ci: routes:`, so it runs once per cell"):
+        cipipeline.derive(loaded, {})
+
+
+_ENV = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true, ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+              two: { task: ship, unattended: true }
+        """
+
+
+def test_a_leaf_env_is_its_own_steps_env(tmp_path, monkeypatch):
+    files = _generated(tmp_path, monkeypatch, _ENV)
+
+    push, _ = files[_CI_PATH]
+    steps = {step["run"].removeprefix("exec ./demo.sh "): step for step in _cell_steps(push, "ci") if "run" in step}
+    assert steps["test one"]["env"] == {"COCKPIT_TESTLAB_READY_MINUTES": "35"}
+    assert "env" not in steps["test two"]
+    assert "COCKPIT_TESTLAB_READY_MINUTES" not in str(push["jobs"]["ci"].get("env", {}))
+
+
+def test_a_nightly_leafs_env_reaches_the_nightly_file(tmp_path, monkeypatch):
+    """agile-cockpit's `systemtests-nightly.yml`, measured 2026-12-08: `test system` with
+    `COCKPIT_TESTLAB_READY_MINUTES: "35"`."""
+    body = _ENV.replace("ci: { env:", "ci: { cadence: nightly, env:")
+
+    files = _generated(tmp_path, monkeypatch, body)
+
+    nightly, _ = files[_NIGHTLY_PATH]
+    (one,) = [step for step in _cell_steps(nightly, "ci") if step.get("run", "").endswith("test one")]
+    assert one["env"] == {"COCKPIT_TESTLAB_READY_MINUTES": "35"}
+
+
+def test_a_leaf_env_reaches_its_cells_too(tmp_path, monkeypatch):
+    body = _ROUTES.replace("ci: { routes: [venv, container] }", 'ci: { routes: [venv, container], env: { K: "v" } }')
+
+    files = _generated(tmp_path, monkeypatch, body)
+
+    push, _ = files[_CI_PATH]
+    (suite,) = [step for step in _cell_steps(push, "test-suite-routes") if step.get("run", "").endswith("test suite")]
+    assert suite["env"] == {"K": "v"}
+
+
+def test_a_leaf_env_reaches_its_own_env_param():
+    """The leaf's env is its step's, and `_parameters` asks per step: a `{ env: }` param may read it."""
+    doc, _ = _rendered_with_pick("""
+        ci:
+          test:
+            commands:
+              pick: { task: pick, unattended: true, ci: { env: { WHICH: "a" }, params: { target: { env: WHICH } } } }
+        """)
+    assert _runs(doc) == ['test pick -- "$WHICH"']
+
+
+def _ci_leaf(ci: str):
+    return _load(f"""
+        ci:
+          test:
+            commands:
+              one: {{ task: ship, unattended: true, ci: {ci} }}
+        """)
+
+
+@pytest.mark.parametrize("ci, match", [
+    ("{ routes: [] }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
+    ("{ routes: venv }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
+    ("{ routes: [venv, venv] }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
+    ("{ routes: [auto] }", r"auto, which is no route a cell can name"),
+    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one leaf"),
+    ('{ routes: [venv], python: ["3.13"] }', r"`ci: routes:` and `ci: python:` on one leaf"),
+    ("{ routes: [venv, container], env: { DELIVERY_ROUTE: venv } }",
+     r"sets DELIVERY_ROUTE in `ci: env:`, .* so every cell would run on `venv`"),
+    ("{ env: [K] }", r"declares `ci: env: \[\"K\"\]`. `env:` is a mapping"),
+    ('{ env: { "1K": v } }', r"`ci: env:` name \"1K\", which is no environment variable name"),
+    ("{ env: { K: 3.10 } }", r"`ci: env: K: 3.1`, which YAML read as a number"),
+    ("{ env: { K: [a] } }", r"An env value is a scalar"),
+    ('{ env: { K: "${{ secrets.K }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
+    ("{ envs: { K: v } }", r"`ci:` key envs\..* routes, env -"),
+])
+def test_a_routes_or_env_value_with_no_reading_is_refused(ci, match):
+    with pytest.raises(ValueError, match=match):
+        _ci_leaf(ci)
+
+
+def test_a_leaf_env_reads_scalars_as_github_does():
+    loaded = _ci_leaf('{ env: { A: "35", B: 3, C: true } }')
+    assert loaded.commands["test"]["one"].ci.env == {"A": "35", "B": "3", "C": "true"}
+
+
+def test_a_gate_member_with_routes_is_refused():
+    loaded = _load("""
+        ci:
+          test:
+            commands:
+              lab: { task: ship, unattended: true, ci: { routes: [container] } }
+              gated: { depends_on: [lab], help: "Gated.", ci: { gate: { label: lab } } }
+        """)
+    with pytest.raises(ValueError, match=r"declares `ci: routes:` - the gate's file decides when and where it runs"):
+        cipipeline.gates(loaded)
+
+
+@pytest.mark.parametrize("key", ['routes: [venv]', 'env: { K: "v" }'])
+def test_routes_or_env_on_a_push_leaf_of_a_handwritten_ci_is_refused(tmp_path, monkeypatch, key):
+    body = f"""
+        ci:
+          build:
+            commands:
+              one: {{ task: ship, unattended: true, ci: {{ {key} }} }}
+        """ + _DECLARED_CI
+    _product(tmp_path, monkeypatch, body)
+    with pytest.raises(ValueError, match=r"`ci: (routes|env):` and has no `cadence:`.*the key would do nothing"):
+        workflows_task.generate()
+
+
+# --- batch-m2-1: si#993's matrix job beside si#1017's token and si#1018's env ---------------------------------
+
+
+def test_an_aggregates_matrix_job_hands_a_member_its_token_and_literal_env():
+    """A member of an aggregate's matrix job (si#993) is built by `_leaf_step` like every other leaf step, so its
+    `token: github` (si#1017) and its `ci: env:` literals (si#1018) reach its own step there too."""
+    body = (_CHAIN % ', ci: { platforms: [linux-x64] }').replace(
+        "compile: { task: ship, unattended: true }",
+        'compile: { task: ship, unattended: true, token: github, ci: { env: { K: "v" } } }')
+    doc, _ = _rendered(body)
+    steps = doc["jobs"]["build-chain-platforms"]["steps"]
+    (compile_,) = [step for step in steps if str(step.get("run", "")).endswith("build compile")]
+    assert compile_["env"] == {**_TOKEN_ENV, "K": "v"}
+    (fetch,) = [step for step in steps if str(step.get("run", "")).endswith("build fetch")]
+    assert "env" not in fetch
+
+
+def test_env_on_an_aggregate_with_a_matrix_axis_and_no_gate_is_refused():
+    """si#1018 F4 gives an aggregate's `env:` to its gated job; si#993's matrix job does not read it, so without a
+    gate the mapping is refused rather than dropped."""
+    with pytest.raises(ValueError, match=r"aggregate 'build chain' declares `ci: env:` without `gate:`.*"
+                                         r"the matrix job of `ci: platforms:` does not read it"):
+        _load(_CHAIN % ', ci: { platforms: [linux-x64], env: { K: "v" } }')

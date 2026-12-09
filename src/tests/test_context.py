@@ -362,14 +362,14 @@ def test_a_name_imported_from_a_generated_module_that_lacks_it_is_the_same_diagn
 
 
 def test_a_name_a_hand_written_model_module_lacks_is_a_defect_and_keeps_its_exception(monkeypatch, tmp_path):
-    # arrange: `simplon.model.command` is written by hand, not by firn - `build model` cannot add its names,
+    # arrange: `simplon.model.task` is written by hand, not by firn - `build model` cannot add its names,
     # so pointing at it would be a fake way out
     path = tmp_path / "sample.yaml"
     path.write_text(_SAMPLE_MANIFEST, encoding="utf-8")
 
     def a_load_with_a_defect():
-        from simplon.model import command
-        return command.NOT_THERE  # type: ignore[attr-defined]
+        from simplon.model import task
+        return task.NOT_THERE  # type: ignore[attr-defined]
 
     from simplon.manifest import catalogue
     monkeypatch.setattr(catalogue, "load", a_load_with_a_defect)
