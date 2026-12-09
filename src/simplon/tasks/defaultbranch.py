@@ -158,10 +158,17 @@ def _force(verdict: str, old: str) -> int:
 
 def _rename_on_github(old: str) -> int:
     """Ask GitHub to rename `old` to `TARGET`; 0 when it accepted, 1 with the outcome's name otherwise."""
+    origin = gitops.origin_url()
     try:
-        repo = github.repository(gitops.origin_url())
+        repo = github.repository(origin)
     except github.Unanswered as unanswered:
         log.error(f"{OUTCOME_COULD_NOT_READ}: {unanswered}; nothing was renamed")
+        return 1
+    # `github.repository` reads GITHUB_REPOSITORY before origin; a rename must hit the repository git read
+    located = github.locate(origin)
+    if located is not None and located[0].lower() != repo.full_name.lower():
+        log.error(f"{OUTCOME_COULD_NOT_READ}: origin is {located[0]} on GitHub, GITHUB_REPOSITORY names "
+                  f"{repo.full_name}; nothing was renamed on a question with two answers")
         return 1
     if repo.default_branch != old:
         log.error(f"{OUTCOME_COULD_NOT_READ}: git says origin's default is {old}, GitHub says "

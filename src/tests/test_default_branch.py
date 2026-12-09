@@ -88,9 +88,9 @@ def _renames(api) -> list:
     return [r for r in api["requests"] if r[0] == "POST" and r[1].endswith("/rename")]
 
 
-def _rename_origin_elsewhere(origin: Path) -> None:
+def _rename_origin_elsewhere(origin: Path, old: str = "master") -> None:
     """What a rename from another clone leaves: origin on main, this clone untouched."""
-    _git(origin, "branch", "-m", "master", "main")
+    _git(origin, "branch", "-m", old, "main")
     _git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
 
 
@@ -194,6 +194,26 @@ def test_origin_renamed_elsewhere_fixes_only_the_clone(clone, origin, api, capsy
     assert _renames(api) == []
 
 
+def test_the_old_name_is_read_from_a_dangling_origin_head(clone, origin, api, capsys):
+    # origin renamed elsewhere, then a plain `git fetch --prune` here: origin/master is gone and origin/HEAD
+    # still names it. The old name has to come from that stale symref, not from the fallback by luck.
+    _git(origin, "branch", "-m", "master", "trunk")
+    _git(origin, "symbolic-ref", "HEAD", "refs/heads/trunk")
+    _git(clone, "fetch", "-q", "--prune", "origin")
+    _git(clone, "branch", "-m", "master", "trunk")
+    _git(clone, "remote", "set-head", "origin", "trunk")
+    _rename_origin_elsewhere(origin, "trunk")
+    _git(clone, "fetch", "-q", "--prune", "origin")
+
+    rc = defaultbranch.rename(force=True)
+
+    said = _said(capsys)
+    assert rc == 0, said
+    assert "rename the local branch trunk to main" in said
+    assert _git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert _git(clone, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/main"
+
+
 def test_a_dirty_tree_is_renamed_with_its_changes_kept(clone, api, capsys):
     (clone / "README.md").write_text("changed\n", encoding="utf-8")
 
@@ -292,3 +312,34 @@ def test_a_clone_with_both_branches_is_refused_without_a_change(clone, origin, a
     assert rc == 1
     assert "this clone has both master and main" in _said(capsys)
     assert _git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "master"
+
+
+@pytest.mark.parametrize(("status", "words"), [(404, "Branch not found"), (422, "Validation Failed")])
+def test_any_other_github_refusal_reaches_the_operator_in_githubs_own_words(clone, origin, api, capsys,
+                                                                            status, words):
+    # 404: GitHub does not know the branch git named; 422: GitHub has main where ls-remote did not see it
+    api["branches"] = set() if status == 404 else {"master", "main"}
+
+    rc = defaultbranch.rename(force=True)
+
+    said = _said(capsys)
+    assert rc == 1
+    assert f"refused: GitHub refused to rename master to main: HTTP {status}, {words}" in said
+    assert "renamed: GitHub renamed" not in said and "nothing to do" not in said
+    assert _git(origin, "symbolic-ref", "HEAD") == "refs/heads/master"
+    assert _git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "master"
+
+
+def test_a_github_repository_that_is_not_origin_is_never_renamed(clone, origin, api, capsys):
+    # origin names a github.com repository other than the one GITHUB_REPOSITORY names (the stand-in's);
+    # `insteadOf` keeps every git call on the local bare repository, so nothing leaves the machine
+    _git(clone, "config", f"url.{origin}.insteadOf", "https://github.com/someone/else.git")
+    _git(clone, "remote", "set-url", "origin", "https://github.com/someone/else.git")
+
+    rc = defaultbranch.rename(force=True)
+
+    said = _said(capsys)
+    assert rc == 1
+    assert "someone/else" in said and githubstandin.REPO in said
+    assert _renames(api) == []
+    assert _git(origin, "symbolic-ref", "HEAD") == "refs/heads/master"
