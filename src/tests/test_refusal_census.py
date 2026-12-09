@@ -856,8 +856,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
     ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
-    # si#1018 F4 beside si#993: `env:` on an aggregate is its gated job's; its matrix job does not read it.
-    ("load", "_ci_skip", "an aggregate's `env:` is its gated job's"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
     # si#860: the variant keys beside `skip:`. A value of the wrong shape has no reading (a cadence that is
     # no word and no five-field cron, a platform cell the kernel does not carry, an unquoted version YAML has
@@ -891,16 +889,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #     and a native linux-arm64 cell makes emulating arm64 there pointless; one form, not a broken one.
     #   - what does a violation cost? Measured 2026-11-23 over the eight reachable manifests: none writes
     #     `ci:` on a command, so zero. What reopens either: a product asking for that combination.
-    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): EXPRESSION,
+    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): EXPRESSION,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): EXPRESSION,
     # si#1018: a third on the same ground, the executor's call: a route cell runs on the product's machine and a
     # `platforms:` or `python:` cell on a hosted one, so both on one leaf is a cross product nobody asked for. What
     # it costs: measured 2026-12-09 over the ten reachable manifests, none writes `routes:` (it is new here), so
     # zero. Reopens when a product asks for routes crossed with platforms or interpreters.
-    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): EXPRESSION,
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one command"): EXPRESSION,
     # si#1018: DELIVERY_ROUTE in the leaf's env beside `routes:` puts every cell on one route (a step's env wins
     # over its job's): the cells would all verify the same thing under different names - a diagnosis.
-    ("load", "_ci_variant", "and the leaf's own env wins over its cell's"): DIAGNOSIS,
+    ("load", "_ci_variant", "to its own route, so one of the two would be dropped"): DIAGNOSIS,
     # si#1018: a route list of no reading, or a route no cell can name (`auto` and `inside` are the launcher's own).
     ("load", "_ci_routes", "`ci: routes:` is a non-empty list of distinct launcher routes"): DIAGNOSIS,
     ("load", "_ci_routes", "which is no route a cell can name"): DIAGNOSIS,
@@ -1558,6 +1556,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "_refuse_chain_member", "so it runs in a matrix job with nobody watching"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the skip would not keep it out of the matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the aggregate's matrix job decides when and where it runs"): DIAGNOSIS,
+    # si#1018 F1: under an aggregate's `routes:`, DELIVERY_ROUTE in a member's own `ci: env:` wins over the cell's (a
+    # step's env over its job's), so every cell would run that member on one route under another route's name.
+    ("cipipeline", "_refuse_chain_member", "a member's env is its own step's and wins over the cell's"): DIAGNOSIS,
     ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.
@@ -1950,10 +1951,10 @@ REACH: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,
     # si#860: MERGED by the same path - `_ci_variant` is handed every placed command's spec, the catalogue's too.
-    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): REACH_MERGED,
+    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): REACH_MERGED,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): REACH_MERGED,
     # si#1018: MERGED by the same path - `_ci_variant` is handed every placed command's spec.
-    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): REACH_MERGED,
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one command"): REACH_MERGED,
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.

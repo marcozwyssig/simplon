@@ -1777,13 +1777,15 @@ ci:
 `platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
 cells, `<command words>-<axis>`, and the axis decides what happens to its run in the main job:
 
-| axis | a cell per | where a cell runs | the main job's run |
-| --- | --- | --- | --- |
-| `platforms:` | platform cell | that cell's hosted machine | replaced |
-| `python:` | Python version | GitHub-hosted Ubuntu | kept, one cell more |
-| `routes:` | launcher route | the product's own `runner:` | replaced |
+| axis | a cell per | where a cell runs | a leaf's run in the main job | an aggregate's members elsewhere |
+| --- | --- | --- | --- | --- |
+| `platforms:` | platform cell | that cell's hosted machine | replaced | replaced |
+| `python:` | Python version | GitHub-hosted Ubuntu | kept, one cell more | replaced |
+| `routes:` | launcher route | the product's own `runner:` | replaced | replaced |
 
-An axis on an aggregate, its members as the steps of one matrix job, follows with si#993.
+The same three axes go on an aggregate (si#993, si#1018), whose members then run as the steps of one matrix
+job and nowhere else, `python:` included: a chain shares one tree per cell, and a second run of its members
+outside the cell would not.
 
 - **`cadence:`** takes the leaf out of ci.yml and into a workflow of its own, never run per push:
   `nightly` goes to `.github/workflows/ci-nightly.yml`, run at the kernel's cron `17 2 * * *` (UTC, off
@@ -1850,7 +1852,7 @@ An axis on an aggregate, its members as the steps of one matrix job, follows wit
   value is read as GitHub reads it (`3` is `"3"`, `true` is `"true"`); a `${{ ... }}` value is refused, since a
   secret reaches a job through the secrets module (si#833), and so is `DELIVERY_ROUTE` beside `routes:`,
   which would put every cell on one route. It is the one env form: an aggregate's `ci: env:` is the same
-  reader (si#1018).
+  reader, and the env of the one job the aggregate runs in (si#1018).
 
 `skip:` beside any of them is refused, since the leaf does not run. Three pairs are refused on one leaf:
 `platforms:` with `python:` (a cross product of cells and versions nobody has asked for; put the versions
@@ -1949,9 +1951,9 @@ ci:
 
 #### A matrix axis on an aggregate: a chain per cell
 
-An aggregate under `ci build` or `ci test` may carry a matrix axis, `ci: { platforms: [...] }` or
-`ci: { python: [...] }` (one of them, as on a leaf), with `cadence:` and `timeout_minutes:` beside it
-(si#993). It renders as **one matrix job**, `<aggregate words>-<axis>`, in the file its cadence names
+An aggregate under `ci build` or `ci test` may carry a matrix axis, `ci: { platforms: [...] }`,
+`ci: { python: [...] }` or `ci: { routes: [...] }` (one of them, as on a leaf), with `cadence:`,
+`timeout_minutes:` and `env:` beside it (si#993, si#1018). It renders as **one matrix job**, `<aggregate words>-<axis>`, in the file its cadence names
 (ci.yml without one; `cadence: manual` keeps a private repository's hosted minutes to dispatches). In each
 cell its plan leaves run as steps in plan order, so a leaf sees what the leaves before it left in that
 cell's checkout: a chain such as fetch, compile, package. With `stop_on_failure: true` each member waits
@@ -1971,12 +1973,29 @@ ci:
           cadence: manual
 ```
 
-A member carries no axis, no `cadence:` and no `emulates:` of its own, may not be attended or skipped, and
-nothing crosses the job's edge: an artifact a member consumes from outside the aggregate, or one a member
-produces for a leaf outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused,
-since no derived workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
-`env:` beside an axis is refused too: an aggregate's `env:` is its gated job's, and the matrix job does not
-read it, so the mapping would be dropped without a word. Declare it on the members that need it.
+A `routes:` cell runs on the product's own `runner:` and is prepared as a leaf's route cell is (docker
+probe, disk preflight and cleanup where that machine's disk persists, the `container` cell's anonymous pull
+first), with its route as `DELIVERY_ROUTE` for every member; every member after the first waits for the pull
+not to have failed. A container route of several leaves, such as firn's `container-route` job, is one
+aggregate. `test vsix` is a member because it consumes the extension `build extension` packages in the job,
+and nothing crosses the job's edge:
+
+```yaml
+ci:
+  test:
+    commands:
+      container-route:
+        depends_on: [build toolchain, test all, build extension, extension-tests, orchestrator, vsix]
+        ci: { routes: [container] }
+```
+
+The aggregate's `env:` is literals, as a leaf's, on the matrix job: every cell and every member sees them,
+and a member's own `ci: env:` stays on its step. A member carries no axis, no `cadence:` and no `emulates:`
+of its own, may not be attended or skipped, and under `routes:` may not set `DELIVERY_ROUTE` in its
+`ci: env:`, which would win over the cell's and run it on one route in every cell. Nothing crosses the
+job's edge: an artifact a member consumes from outside the aggregate, or one a member produces for a leaf
+outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused, since no derived
+workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
 
 #### `ci: { publish: }`: publishing a commit that is not a release
 

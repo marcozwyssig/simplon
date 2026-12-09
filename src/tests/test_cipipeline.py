@@ -9,6 +9,7 @@ import yaml
 
 from simplon.manifest import artifactsection, catalogue, context, load as manifest_mod
 from simplon.model import workflowschema
+from simplon.model.command import CiMatrix
 from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
 
@@ -2607,10 +2608,10 @@ def _ci_leaf(ci: str):
     ("{ routes: venv }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
     ("{ routes: [venv, venv] }", r"`ci: routes:` is a non-empty list of distinct launcher routes"),
     ("{ routes: [auto] }", r"auto, which is no route a cell can name"),
-    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one leaf"),
-    ('{ routes: [venv], python: ["3.13"] }', r"`ci: routes:` and `ci: python:` on one leaf"),
+    ("{ routes: [venv], platforms: [linux-x64] }", r"`ci: routes:` and `ci: platforms:` on one command.*on a leaf of their own"),
+    ('{ routes: [venv], python: ["3.13"] }', r"`ci: routes:` and `ci: python:` on one command.*on a leaf of their own"),
     ("{ routes: [venv, container], env: { DELIVERY_ROUTE: venv } }",
-     r"sets DELIVERY_ROUTE in `ci: env:`, .* so every cell would run on `venv`"),
+     r"sets DELIVERY_ROUTE in `ci: env:`, .*every cell would run on `venv`"),
     ("{ env: [K] }", r"declares `ci: env: \[\"K\"\]`. `env:` is a mapping"),
     ('{ env: { "1K": v } }', r"`ci: env:` name \"1K\", which is no environment variable name"),
     ("{ env: { K: 3.10 } }", r"`ci: env: K: 3.1`, which YAML read as a number"),
@@ -2670,9 +2671,150 @@ def test_an_aggregates_matrix_job_hands_a_member_its_token_and_literal_env():
     assert "env" not in fetch
 
 
-def test_env_on_an_aggregate_with_a_matrix_axis_and_no_gate_is_refused():
-    """si#1018 F4 gives an aggregate's `env:` to its gated job; si#993's matrix job does not read it, so without a
-    gate the mapping is refused rather than dropped."""
-    with pytest.raises(ValueError, match=r"aggregate 'build chain' declares `ci: env:` without `gate:`.*"
-                                         r"the matrix job of `ci: platforms:` does not read it"):
-        _load(_CHAIN % ', ci: { platforms: [linux-x64], env: { K: "v" } }')
+# --- si#1018 F1 and F4 on an aggregate: `routes:` joins si#993's matrix axes, `env:` its matrix job -------------
+
+_ROUTE_CHAIN = """
+        ci:
+          prepare: [support install]
+          build:
+            commands:
+              fetch: { task: ship, unattended: true }
+              compile: { task: ship, unattended: true }
+              package: { task: ship, unattended: true }
+              chain: { depends_on: [fetch, compile, package], help: "The chain."%s }
+          test:
+            commands:
+              unit: { task: ship, unattended: true }
+        """
+
+
+def test_routes_on_an_aggregate_load_into_its_matrix():
+    loaded = _load(_CHAIN % ', ci: { routes: [venv, container], env: { K: "v" } }')
+    assert loaded.commands["build"]["chain"].ci == CiMatrix(routes=("venv", "container"), env={"K": "v"})
+
+
+def test_an_aggregates_route_cells_run_its_members_on_the_product_machine(tmp_path, monkeypatch):
+    """firn's `container-route` job (measured 2026-12-08): its five leaves run as the steps of one job per launcher
+    route, on the product's own machine with the cell's DELIVERY_ROUTE, prepared as the main job is, the container
+    cell pulling the kernel image anonymously first. The members leave the main run, as for every axis (si#993)."""
+    files = _generated(tmp_path, monkeypatch, _ROUTE_CHAIN % ", ci: { routes: [venv, container] }"
+                       + _top(_SELF_HOSTED))
+
+    push, text = files[_CI_PATH]
+    assert list(push["jobs"]) == ["ci", "build-chain-routes"]
+    assert _job_runs(push, "ci") == ["support ci-docker-preflight", "support ci-disk-preflight", "support install",
+                                     "test unit", "support ci-disk-cleanup"]
+    cell = push["jobs"]["build-chain-routes"]
+    assert cell["runs-on"] == "ghr-8"
+    assert cell["strategy"] == {"fail-fast": False, "matrix": {"route": ["venv", "container"]}}
+    assert cell["env"] == {"DELIVERY_ROUTE": "${{ matrix.route }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
+    assert _job_runs(push, "build-chain-routes") == [
+        'echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config-anonymous" >> "$GITHUB_ENV"',
+        "support ci-docker-preflight", "support ci-disk-preflight", "support install",
+        "build fetch", "build compile", "build package", "support ci-disk-cleanup"]
+    (pull,) = [step for step in _cell_steps(push, "build-chain-routes") if "DOCKER_CONFIG" in step.get("run", "")]
+    assert pull["if"] == cipipeline.ANONYMOUS_PULL_IF
+    assert "once on each launcher route its `ci: routes:` names" in _comments(text)
+
+
+def test_a_red_anonymous_pull_stops_every_member_of_a_route_chain(tmp_path, monkeypatch):
+    """The pull is a preparation step of the chain (`_chain_note`): every member after the first waits for it not to
+    have failed. Not for its success: the venv cell skips it, and a skipped pull must not stop that cell."""
+    files = _generated(tmp_path, monkeypatch, _ROUTE_CHAIN % ", ci: { routes: [venv, container] }")
+
+    push, text = files[_CI_PATH]
+    steps = _cell_steps(push, "build-chain-routes")
+    (pull,) = [step for step in steps if "DOCKER_CONFIG" in step.get("run", "")]
+    assert pull["id"] == "prepare_pull"
+    members = [step for step in steps if "./demo.sh build" in step.get("run", "")]
+    assert "if" not in members[0]
+    assert all("steps.prepare_pull.outcome != 'failure'" in step["if"] for step in members[1:])
+    assert "the container cell's anonymous pull or a preparation step went red" in _comments(text)
+
+
+def test_an_aggregates_venv_only_route_cell_keeps_the_runners_login(tmp_path, monkeypatch):
+    files = _generated(tmp_path, monkeypatch, _ROUTE_CHAIN % ", ci: { routes: [venv] }")
+
+    push, _ = files[_CI_PATH]
+    assert push["jobs"]["build-chain-routes"]["strategy"]["matrix"] == {"route": ["venv"]}
+    assert not [step for step in _cell_steps(push, "build-chain-routes") if "DOCKER_CONFIG" in str(step)]
+
+
+@pytest.mark.parametrize("axis, job, env", [
+    ("routes: [venv, container]", "build-chain-routes", {"K": "v", "DELIVERY_ROUTE": "${{ matrix.route }}"}),
+    ("platforms: [linux-x64]", "build-chain-platforms", {"K": "v"}),
+    ('python: ["3.13"]', "build-chain-python", {"K": "v"}),
+])
+def test_an_aggregates_env_is_its_matrix_jobs_env(tmp_path, monkeypatch, axis, job, env):
+    """F4 (Marco, 2026-12-08): one env form, `ci: env:` of literals, on an aggregate as on a leaf. An aggregate's is
+    the env of the one job it runs in, its matrix job, for every axis; a member's own steps carry none of it."""
+    files = _generated(tmp_path, monkeypatch, _ROUTE_CHAIN % f', ci: {{ {axis}, env: {{ K: "v" }} }}')
+
+    push, _ = files[_CI_PATH]
+    assert push["jobs"][job]["env"] == env
+    assert all("env" not in step for step in _cell_steps(push, job) if "./demo.sh build" in step.get("run", ""))
+    assert "K" not in str(push["jobs"]["ci"].get("env", {}))
+
+
+def test_an_aggregates_nightly_env_reaches_the_nightly_file(tmp_path, monkeypatch):
+    """agile-cockpit's `systemtests-nightly.yml` as an aggregate (measured 2026-12-09): `test system` and its report
+    on Python 3.14, at 02:17, with `COCKPIT_TESTLAB_READY_MINUTES: "35"` on the job."""
+    body = _ROUTE_CHAIN % (', ci: { python: ["3.14"], cadence: nightly, timeout_minutes: 75, '
+                           'env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } }')
+
+    files = _generated(tmp_path, monkeypatch, body)
+
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert nightly["jobs"]["build-chain-python"]["env"] == {"COCKPIT_TESTLAB_READY_MINUTES": "35"}
+
+
+@pytest.mark.parametrize("ci, match", [
+    ('{ routes: [venv], env: { K: "${{ secrets.K }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
+    ('{ platforms: [linux-x64], env: { K: "${{ github.sha }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
+    ("{ routes: [venv, container], env: { DELIVERY_ROUTE: venv } }",
+     r"sets DELIVERY_ROUTE in `ci: env:`, .*every cell would run on `venv`"),
+    ("{ routes: [venv], platforms: [linux-x64] }",
+     r"`ci: routes:` and `ci: platforms:` on one command.*on an aggregate of their own over the same members"),
+    ('{ platforms: [linux-x64], python: ["3.13"] }',
+     r"`ci: platforms:` and `ci: python:` on one command.*on an aggregate of their own over the same members"),
+    ("{ routes: [auto] }", r"auto, which is no route a cell can name"),
+    ("{ routes: [venv], gate: { label: lab } }", r"declares `ci: gate:` and `ci: routes:`"),
+])
+def test_an_aggregates_routes_or_env_with_no_reading_is_refused(ci, match):
+    with pytest.raises(ValueError, match=match):
+        _load(_CHAIN % f", ci: {ci}")
+
+
+def test_a_member_of_a_route_aggregate_setting_the_route_is_refused():
+    """A member's own `ci: env:` is its step's, and a step's env wins over its job's: DELIVERY_ROUTE there would run
+    that member on one route in every cell of its aggregate."""
+    loaded = _load((_CHAIN % ", ci: { routes: [venv, container] }").replace(
+        "compile: { task: ship, unattended: true }",
+        "compile: { task: ship, unattended: true, ci: { env: { DELIVERY_ROUTE: venv } } }"))
+    with pytest.raises(ValueError, match=r"'build compile' is a member of `build chain`, which declares "
+                                         r"`ci: routes:`, and sets DELIVERY_ROUTE in `ci: env:`"):
+        cipipeline.chains(loaded)
+
+
+def test_a_member_of_a_route_aggregate_with_routes_of_its_own_is_refused():
+    loaded = _load((_CHAIN % ", ci: { routes: [container] }").replace(
+        "compile: { task: ship, unattended: true }", "compile: { task: ship, unattended: true, ci: { routes: [venv] } }"))
+    with pytest.raises(ValueError, match=r"'build compile' is a member of `build chain`.*declares `ci: routes:` - "
+                                         r"the aggregate's matrix job decides"):
+        cipipeline.chains(loaded)
+
+
+def test_a_route_aggregate_in_a_gate_is_refused():
+    loaded = _load("""
+        ci:
+          build:
+            commands:
+              fetch: { task: ship, unattended: true }
+              chain: { depends_on: [fetch], help: "The chain.", ci: { routes: [container] } }
+          test:
+            commands:
+              lab: { depends_on: [build chain], help: "Lab.", ci: { gate: { label: lab } } }
+        """)
+    with pytest.raises(ValueError, match=r"'build chain' is a member of the gate of `test lab`, and declares "
+                                         r"`ci: routes:`"):
+        cipipeline.gates(loaded)

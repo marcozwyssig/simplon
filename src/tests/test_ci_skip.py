@@ -242,7 +242,7 @@ def test_emulates_not_spelt_as_buildx_is_refused(emulates):
 
 
 def test_platforms_with_python_is_refused():
-    with pytest.raises(ValueError, match="`ci: platforms:` and `ci: python:` on one leaf"):
+    with pytest.raises(ValueError, match="`ci: platforms:` and `ci: python:` on one command.*on a leaf of their own"):
         _ci('{ platforms: [linux-x64], python: ["3.14"] }')
 
 

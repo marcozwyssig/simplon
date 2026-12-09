@@ -159,8 +159,8 @@ some other non-mapping, a key under it other than the ones it reads (`skip` and 
 leaf would run as if it
 were not written), and any of them on a command no derived CI selects (outside `ci build`
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
-reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`) in place
-of `gate:`, and any other key does nothing.
+reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`, and
+si#1018 `routes:`) in place of `gate:`, si#1018 `env:` beside either, and any other key does nothing.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -169,7 +169,7 @@ neither `nightly`, `manual` nor a five-field cron, a cron field outside cron's a
 kernel does not carry, an unquoted
 Python version YAML has already read as a number, a time limit that is not a positive whole number, an
 emulation not spelt as buildx spells it), `skip:` beside a variant key, which would shape a leaf that does
-not run, and an empty `ci: {}`, which says nothing. **Expression rules:** `platforms:` with `python:` on one leaf, a cross product of cells and versions
+not run, and an empty `ci: {}`, which says nothing. **Expression rules:** `platforms:` with `python:` on one command (a leaf, or since si#993 an aggregate), a cross product of cells and versions
 nobody has measured a need for, and `platforms:` with `emulates:`, since a macOS or Windows cell has no binfmt
 to register an emulator with and a native `linux-arm64` cell makes emulating arm64 pointless. Both bind the
 kernel's catalogue too. What they cost, measured 2026-11-23 over the eight reachable manifests: nothing, since
@@ -219,6 +219,10 @@ member that may not run with nobody watching, a member with `ci: skip:`, a membe
 an aggregate whose members all run `after_all` (its job would run nothing), an artifact handed into the job or out
 of it unless it has a `registry:` (each cell builds on its own tree, and one run hands an artifact over once), and
 a matrix job whose file the product declares as its own (the key would shape nothing).
+Since si#1018 `routes:` is the third axis on an aggregate and `env:` sits beside any axis as the matrix job's
+literals, so the diagnosis that refused `env:` beside an axis is gone. One diagnosis is new in its place: under
+`routes:`, a member whose own `ci: env:` sets `DELIVERY_ROUTE`, which wins over the cell's and would run that
+member on one route in every cell.
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
