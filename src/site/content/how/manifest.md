@@ -476,20 +476,21 @@ website:
   image: "hugomods/hugo:exts-0.148.2"
   pages: release      # deploy to this repository's GitHub Pages after each release
   by: "build docs"    # the command that builds the whole site, as you type it
-  after: [publish]    # optional: the jobs declared beside the release the build waits for
 ```
 
 `support github workflows` then adds the jobs `docs` and `pages` to release.yml. `docs` runs on the release job's machine, waits
-for `release` and for the jobs `after:` names (keys of jobs declared under `workflows: release: jobs:`; name
-the one that publishes what the site documents, so it never documents a version nobody can install), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
+for `release` and for every derived job that writes an artefact of kind `published` (si#916: give the command
+that publishes what the site documents a `produces: { published: ... }`, so the site never documents a version
+nobody can install), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
 and uploads `output` as its last step. `pages` deploys that upload in a job of its own on GitHub-hosted
 Ubuntu, with `pages: write` and `id-token: write`, and skips only the deploy on a dry run. The split is
 si#851's: in one job `deploy-pages` listed the artifacts a second after the upload and found none, and
 "Re-run failed jobs" now reruns the deploy alone. A full rerun of the run needs its `github-pages` artifacts
 deleted first, or the deploy finds two.
 
-Without `after:` the build waits for `release` alone, so a declared job that fails for a reason of its own (a
-missing secret, si#638) does not skip the site. A name in `after:` that is no declared job is refused.
+Without a `published` artefact the build waits for `release` alone, so a job that fails for a reason of its own
+(a missing secret, si#638) does not skip the site. `after:`, the key that once named jobs to wait for, is retired
+(si#916) and refused with the `published` way out: one way to say "the site comes after a publish".
 
 `pages:` takes one value, `release`; a deploy on every push is not derived. `by:` must plan a `docs:site`
 leaf (an aggregate that also writes generated pages first is the usual answer) and every leaf in it must be
@@ -1249,7 +1250,8 @@ release` and read `inputs.version` and `inputs.dry_run`), with the workflow's `p
 and `note:`; an entry with only those and no `jobs:` is fine, so `permissions: { id-token: write }` alone
 reaches the `release` job. It is the one key the [switch rule](#a-product-with-no-workflows-ci) reads differently: declaring
 it does not switch the derived file off, because PyPI's Trusted Publishing is bound to the file name
-release.yml and a publish job has to live in it. **`handwritten:`** under `release` does switch it off, and
+release.yml. A publish job no longer has to live in it: a publishing command in the release group, outside the
+aggregate, gets a derived job of its own (si#916), and simplon's entry carries only `name:` and `note:`. **`handwritten:`** under `release` does switch it off, and
 a `ci:` key on the release aggregate is then refused, because nothing would read it. Without a release
 aggregate, `workflows: release:` is an ordinary declared workflow. Two release aggregates are refused (an
 expression rule): each would derive release.yml.

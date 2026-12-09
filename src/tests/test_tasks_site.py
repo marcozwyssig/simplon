@@ -1180,11 +1180,14 @@ def test_without_pages_nothing_is_switched_on(data):
     ({"by": "build docs"}, "no `pages:` says when it is deployed"),
     ({"pages": "release", "by": "docs"}, "`by: docs` must name a group and a command"),
     ({"pages": "release", "by": ["build", "docs"]}, "must name a group and a command"),
-    ({"pages": "release", "by": "build docs", "after": "publish"}, "`after:` is a list of job keys"),
-    ({"pages": "release", "by": "build docs", "after": [3]}, "`after:` is a list of job keys"),
-    ({"after": ["publish"]}, "no `pages:` says when it is deployed"),
-], ids=["push", "push-trigger", "no-by", "no-pages", "one-word", "not-a-string", "after-string", "after-number",
-        "after-alone"])
+    # si#916 F10: `after:` is retired, whatever it holds and with or without `pages:`, and the refusal names the
+    # one way left - a `published` artefact the docs job waits for.
+    ({"pages": "release", "by": "build docs", "after": ["publish"]}, "`after:` is retired (si#916)"),
+    ({"pages": "release", "by": "build docs", "after": ["publish"]}, "produces: { published:"),
+    ({"pages": "release", "by": "build docs", "after": [3]}, "`after:` is retired (si#916)"),
+    ({"after": ["publish"]}, "`after:` is retired (si#916)"),
+], ids=["push", "push-trigger", "no-by", "no-pages", "one-word", "not-a-string", "after-retired",
+        "after-names-published", "after-number", "after-alone"])
 def test_a_pages_switch_with_no_reading_is_refused(keys, said):
     # act / assert
     with pytest.raises(ValueError) as refused:

@@ -156,12 +156,10 @@ job. {waits} The upload is the LAST step (si#851): no step after it can turn thi
 rerun of this job never meets an upload of its own. It reads the checkout and writes nothing outside the
 run; the Pages rights are the `pages` job's."""
 #: The docs job's order, said in its note: after the jobs `website: after:` names, or after the release alone.
-DOCS_AFTER = ("It waits for `release` and for {jobs} (`website: after:`), so the site never documents a version "
-              "they have not published.")
-DOCS_ALONE = ("It waits for `release` alone (`website: after:` names none), so a job declared beside it that fails "
-              "for its own reason does not skip the site.")
+DOCS_ALONE = ("It waits for `release` alone (no job writes a `published` artefact), so a job declared beside it that "
+              "fails for its own reason does not skip the site.")
 #: si#916 (Marco, 2026-12-08, decision 6): the docs job's order where a job writes a `published` artefact.
-DOCS_PUBLISHED = ("It waits for `release` and for {jobs}, the jobs that write a `published` artefact (si#916){after}, "
+DOCS_PUBLISHED = ("It waits for `release` and for {jobs}, the jobs that write a `published` artefact (si#916), "
                   "so the site never documents a version they have not published, and a job that publishes "
                   "nothing the site describes cannot skip it by failing.")
 
@@ -974,11 +972,11 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
         runs = [*inside.get(leaf.words, ()), leaf]
         for each in runs:
-            step = _leaf_step(each.spec, each.words, where)
+            ran = _leaf_step(each.spec, each.words, where)
             rehearsal, real = _branch_params(each.spec, {p.name for p in signatures.bindable(
                 task.body_of(each.spec, where=f"{where}, '{each.words}'"))})
-            _refuse_unbound_on_tag(each, replace(step, params=(*step.params, *real, *rehearsal)), where)
-            steps += _branched(step, each.spec, where, each.words)
+            _refuse_unbound_on_tag(each, replace(ran, params=(*ran.params, *real, *rehearsal)), where)
+            steps += _branched(ran, each.spec, where, each.words)
         upload = UPLOADS.get(leaf.spec.task)
         if upload:
             steps.append(workflowschema.Step(kernel_step=upload, condition=_NOT_DRY_RUN, params=(
@@ -1053,14 +1051,12 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
 
     `docs` runs on the release job's machine and needs `release`, every promotion job (`promoted`) that writes a
     `published` artefact (si#916, Marco 2026-12-08, decision 6: simplon's `pypi`, so the site never documents a
-    version nobody can install), and the jobs `website: after:` names, in its order (Marco, 2026-11-26). A job
-    neither names cannot skip the site by failing for its own reason (si#638's missing tap secret). The declared jobs are the entry's, not the model's, so they
-    are named by key in `needs_declared`. `pages` runs on GitHub-hosted Ubuntu whatever the
-    release's machine (plan decision 2): it takes no checkout and starts no container, so it needs none of a
+    version nobody can install); F10 retired `website: after:`, so that is the only way to order it. A job that writes
+    none cannot skip the site by failing for its own reason (si#638's missing tap secret), and neither can a job
+    declared beside the release. `pages` runs on GitHub-hosted Ubuntu whatever the release's machine (plan decision 2): it takes no checkout and starts no container, so it needs none of a
     self-hosted kind's steps and gets no reap step beside its `pages: write`.
 
-    Every refusal is a DIAGNOSIS: an `after:` name that is no declared job (GitHub refuses a `needs:` naming no
-    job in the file), `by:` naming nothing (`workflowgen.resolve_command`), a leaf of it that would
+    Every refusal is a DIAGNOSIS: `by:` naming nothing (`workflowgen.resolve_command`), a leaf of it that would
     stop or be skipped with nobody watching, a plan with no `docs:site` leaf (the upload would publish a directory
     nothing built), and a declared job named `docs` or `pages` (the derived job's name, as for `release`)."""
     pages = site.pages(data)
@@ -1087,20 +1083,12 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
             f"directory nothing built - name the command that builds the site (a `{DocsSite.KEY}` leaf, "
             f"or an aggregate that plans one)")
     output = site.declared(data).output
-    declared = [job.name for job in entry.jobs] if entry is not None else []
-    for after in pages.after:
-        if after not in declared:
-            raise ValueError(
-                f"'{site.SECTION}: after:' names '{after}', which is no job declared beside the release - declared: "
-                f"{', '.join(declared) or '(none)'}; name a job under `{workflowgen.SECTION}: "
-                f"{workflowgen.RELEASE_KEY}: jobs:`, or take it out of `after:`")
     kinds = artifactsection.declared(data)
     publishing = {_job_key(leaf) for leaf in promotions(manifest, data)
                   if any(kinds[a].kind == PUBLISHED_KIND for names in leaf.spec.produces.values() for a in names
                          if a in kinds)}
     docs = workflowschema.Job(
         key=DOCS_JOB, runner=release.runner, needs=(release, *(job for job in promoted if job.key in publishing)),
-        needs_declared=pages.after,
         # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
         timeout_minutes=release.timeout_minutes,
         permission=_permissions({"contents": "read"}), env=(_VERSION_ENV,),
@@ -1337,13 +1325,8 @@ def _dispatch_step(workflow: str) -> workflowgen.Step:
 def _docs_note(job: workflowschema.Job) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
     by = next((step.command_words for step in job.step if step.command is not None), "")
-    published = [need.key for need in job.needs[1:]]
-    jobs = ", ".join(f"`{name}`" for name in (*published, *job.needs_declared))
-    if published:
-        waits = DOCS_PUBLISHED.format(jobs=jobs, after=", and those `website: after:` names" if job.needs_declared
-                                      else "")
-    else:
-        waits = DOCS_AFTER.format(jobs=jobs) if jobs else DOCS_ALONE
+    jobs = ", ".join(f"`{need.key}`" for need in job.needs[1:])
+    waits = DOCS_PUBLISHED.format(jobs=jobs) if jobs else DOCS_ALONE
     return "\n".join(textwrap.wrap(DOCS_NOTE.format(by=by, waits=waits).replace("\n", " "), 104,
                                    break_on_hyphens=False))
 

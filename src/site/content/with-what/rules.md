@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 477 | nothing - the declaration had no working meaning |
-| expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **540** | |
+| diagnosis | 475 | nothing - the declaration had no working meaning |
+| expression rule | 64 | something it could otherwise have said |
+| **all load-time refusals** | **539** | |
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -386,7 +386,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 55 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 56 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

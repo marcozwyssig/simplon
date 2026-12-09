@@ -330,13 +330,12 @@ PAGES_RELEASE = "release"
 
 
 class Pages(NamedTuple):
-    """si#862: `website: { pages:, by:, after: }` - WHEN the site goes to this repository's GitHub Pages (`on`, only
-    `release` so far), the command that builds it (`by`, `<group> <name>` as a person types it), and the jobs
-    declared beside the release that the build waits for (`after`, their keys; Marco, 2026-11-26)."""
+    """si#862: `website: { pages:, by: }` - WHEN the site goes to this repository's GitHub Pages (`on`, only
+    `release` so far) and the command that builds it (`by`, `<group> <name>` as a person types it). What the build
+    waits for is no key since si#916 (F10): the jobs that write a `published` artefact (`releasepipeline._website`)."""
 
     on: str
     by: str
-    after: tuple[str, ...] = ()
 
 
 def pages(data: Mapping[str, object]) -> Pages | None:
@@ -347,9 +346,10 @@ def pages(data: Mapping[str, object]) -> Pages | None:
     manifests, firn declares a website and has no Pages, and biz-cockpit's is served from another repository, so
     reading the section alone would have deployed both (and `configure-pages` would have turned Pages on).
 
-    `after:` names the jobs declared beside the release that the build waits for (Marco, 2026-11-26); without it
-    the build waits for the release alone, so a job that fails for its own reason (si#638's missing tap secret)
-    does not skip the site. Whether each name is a declared job is decided at generation, where the entry is.
+    `after:` is RETIRED (si#916, Marco 2026-12-08, F10) and refused by name, an EXPRESSION rule with its way out:
+    the `published` kind is the one way to say the site comes after a publish - the derived `docs` job waits for
+    every job that writes one. Measured before it shipped: simplon was the only reachable manifest that wrote
+    `after:`, and none of the other nine declares `pages:`.
 
     Every refusal is a DIAGNOSIS: a section or value the derivation has no reading for, or a key that is useless
     without `pages:`. `pages: push` is the value cleon's per-push deploy would need; it is the trigger that reopens the one
@@ -362,11 +362,17 @@ def pages(data: Mapping[str, object]) -> Pages | None:
             f"when it is deployed to GitHub Pages), got {value!r}")
     if blame:
         return None
-    on, by, after = section.get("pages"), section.get("by"), section.get("after")
-    if on is None and by is None and after is None:
+    if "after" in section:
+        raise ValueError(
+            f"{where}: `after:` is retired (si#916): the site comes after a publish when that publish writes a "
+            f"`published` artefact - the derived `docs` job waits for every job that writes one. Produce one from "
+            f"the publishing command (`produces: {{ published: <artifact of kind published> }}`) and take `after:` "
+            f"out")
+    on, by = section.get("pages"), section.get("by")
+    if on is None and by is None:
         return None
     if on is None:
-        said = " and ".join(f"`{key}:`" for key, value in (("by", by), ("after", after)) if value is not None)
+        said = "`by:`"
         raise ValueError(
             f"{where}: {said} shape the site's deploy to GitHub Pages, and no `pages:` says when it is deployed - "
             f"add `pages: {PAGES_RELEASE}`, or take {said} out")
@@ -383,11 +389,7 @@ def pages(data: Mapping[str, object]) -> Pages | None:
     if not isinstance(by, str) or len(by.split()) < 2:
         raise ValueError(
             f"{where}: `by: {by}` must name a group and a command (`build docs`), as `generated: by:` does")
-    if after is not None and (not isinstance(after, list) or not all(isinstance(k, str) and k for k in after)):
-        raise ValueError(
-            f"{where}: `after:` is a list of job keys declared beside the release under `workflows: release:` "
-            f"(`after: [publish]`), the jobs the site's build waits for; got {after!r}")
-    return Pages(on=PAGES_RELEASE, by=" ".join(by.split()), after=tuple(after or ()))
+    return Pages(on=PAGES_RELEASE, by=" ".join(by.split()))
 
 
 def _hugo(cfg: Site, root: Path, argv: list[str]) -> bool:

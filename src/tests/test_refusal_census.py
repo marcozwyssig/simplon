@@ -1519,11 +1519,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_website", "cannot run in the docs job unattended"): DIAGNOSIS,
     ("releasepipeline", "_website", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
     ("releasepipeline", "_website", "derives a job named '{name}' - rename yours"): DIAGNOSIS,
-    # si#862 review: `website: after:` (Marco, 2026-11-26) names the declared release jobs the docs job waits for. A
-    # name that is no declared job would be a `needs:` GitHub refuses, and a value that is no list of keys has no
-    # reading; a `website:` that is no mapping is a section with no reading, not the absence of `pages:`.
-    ("releasepipeline", "_website", "which is no job declared beside the release"): DIAGNOSIS,
-    ("site", "pages", "`after:` is a list of job keys"): DIAGNOSIS,
+    # si#916 F10 (Marco, 2026-12-08): `website: after:` is retired - the `published` kind is the one way to order the
+    # site after a publish. An EXPRESSION rule: an `after:` naming a declared job would have worked. Measured before
+    # it shipped: only simplon wrote one, and none of the other nine reachable manifests declares `pages:`.
+    # A `website:` that is no mapping is a section with no reading, not the absence of `pages:`.
+    ("site", "pages", "`after:` is retired (si#916)"): EXPRESSION,
     ("site", "pages", "must be a mapping (the pinned hugo image"): DIAGNOSIS,
     # si#862: `website: by:` names the command that builds the site as `<group> <name>`, resolved against the
     # command tree like a step's `command:` - the same walk, so the same three refusals. The release plan's
@@ -1786,6 +1786,9 @@ REACH: dict[tuple[str, str, str], str] = {
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
+    # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.yaml
+    # is the one manifest that wrote `after:`; it moved to the `published` kind in the same change.
+    ("site", "pages", "`after:` is retired (si#916)"): REACH_MERGED,
 }
 
 

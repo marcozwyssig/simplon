@@ -435,7 +435,7 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
     return about
 
 
-def _downstream(manifest: "Manifest", release: object) -> set[str]:
+def _downstream(manifest: "Manifest", release: "Command | None") -> set[str]:
     """si#916: every artifact made, at any distance, from what `release` produces - the results a test can write
     only after this command has published. No such result can be evidence for it."""
     reach = {a for names in _bound(release, "produces").values() for a in names}

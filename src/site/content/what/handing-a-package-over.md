@@ -16,6 +16,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 | a .NET library | `build:nuget-pack`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
 | a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
+| a Python wheel | `build:wheel`, `test:wheel`, then `release:pypi` | `pip install`, from PyPI |
 
 Each reads the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is
 no new top-level key, and that is a decision: a section is cheap to add and expensive to remove, and a
@@ -258,7 +259,7 @@ gh auth refresh -h github.com -s read:packages,write:packages
 `read:packages` is the one a **consumer** needs, which is worth knowing because the first person to hit
 it is usually not the person who published.
 
-## Why there is no Maven task and no PyPI task
+## Why there is no Maven task, and why the PyPI task came late {#why-there-is-no-maven-task-and-no-pypi-task}
 
 The obvious next question about this chapter is why it has two rows and not four. .NET gets a task, C++
 gets a task, and the two languages with the biggest package ecosystems on earth get nothing - which
@@ -297,18 +298,22 @@ family bind one of them or the product's own body. **That is where the symmetry 
 hand things over exactly the way .NET and C++ do. The asymmetry runs the other way - two languages have
 *two extra* tasks that nothing uses.
 
-### And Python's answer was already given, on purpose
+### Python's answer: the task checks, the derived job uploads
 
-simplon publishes its own wheel and not through a task: `.github/workflows/release.yml` ends in
-`pypa/gh-action-pypi-publish`, and the manifest declares that workflow hand-written with its reason.
-PyPI's trusted publishing exists only inside a CI run, so a publishing task a person could type would
-need an API token - the exact credential trusted publishing removes. A task there would not add a
-capability; it would add a secret.
+The measurement above stands for the family; simplon itself is the exception it did not count, and si#916
+moved its hand-written publish job into the kernel when every release job became derived.
+
+simplon publishes its own wheel through `release:pypi` (si#916), and the task still holds no credential. Its
+body checks that every file in `dist/` was built as the tag's version and is the one `test:wheel` installed in a
+clean venv and ran, then writes a `published` record. The upload itself is a step the derived release job adds
+after the body: `pypa/gh-action-pypi-publish` by Trusted Publishing, in the `pypi` environment with
+`id-token: write`. Trusted publishing exists only inside a CI run, so a task that uploaded by itself would need an
+API token - the exact credential trusted publishing removes. The split keeps the check typeable
+(`release pypi --dry-run` from a checkout) and the secret absent.
 
 {{< callout type="info" >}}
-**Publishing a language package is a `release` task when a registry serves it and a workflow otherwise.**
-`release:nuget` exists because GitHub Packages serves NuGet. `release:conan` exists because it does
-*not* serve Conan and a file had to be moved instead. Neither reason applies to a wheel. A third and a
-fourth task would make the family symmetric and the tally worse: four coordinates nobody places instead
-of two.
+**A registry with a token is a `release` task end to end; a registry with Trusted Publishing is a task that
+checks plus a derived upload.** `release:nuget` exists because GitHub Packages serves NuGet. `release:conan`
+exists because it does *not* serve Conan and a file had to be moved instead. `release:pypi` exists because the
+bytes must be checked and recorded before an upload nobody can take back, and the upload is the workflow's.
 {{< /callout >}}
