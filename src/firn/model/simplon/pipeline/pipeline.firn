@@ -632,7 +632,7 @@ ReleaseCommand typeOf firn.core.Class extends simplon.pipeline.AggregateCommand 
 // An environment of the `cd:` matrix (si#344). Since si#1021 every key `environments.parse_data` reads is a property:
 // the backend that deploys it, the carrier and stack it is deployed onto, the compose document's repository, the
 // values the deployment is given (`required`, `optional`, `secret`, si#877), the code base a rollout hands it
-// (`deploys`) and the directories made on its carrier.
+// (`deploys`), the directories made on its carrier and the dev servers it runs (`servers`, si#881).
 Environment typeOf firn.core.Class extends firn.core.NamedResource {
   allowRoot = true
   property key typeOf firn.core.Attribute {
@@ -696,6 +696,91 @@ Environment typeOf firn.core.Class extends firn.core.NamedResource {
   property estate typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
+  }
+  // si#881: the dev servers the kernel's `dev-servers` backend runs from the source tree, by name.
+  property servers typeOf firn.core.Composition {
+    range = simplon.pipeline.Server
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `servers:` entry of an environment (si#881, si#934), by the server's name: every key
+// `devservers.parse_servers` reads. `argv` and `prepare` are one word each, the program first; `cwd` is a plain
+// relative path under the product root; `port` is checked free before the start.
+Server typeOf firn.core.Class extends firn.core.NamedResource {
+  property argv typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..N
+  }
+  property prepare typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property env typeOf firn.core.Composition {
+    range = simplon.pipeline.ServerEnv
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  property cwd typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property port typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property ready typeOf firn.core.Composition {
+    range = simplon.pipeline.ServerReady
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  property venv typeOf firn.core.Composition {
+    range = simplon.pipeline.ServerVenv
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+}
+
+// A server's `env:`: the names passed through from the caller (`pass`, as a command's `env:` passes them), and
+// beside it the literal variables, by name.
+ServerEnv typeOf firn.core.Class extends firn.core.NamedResource {
+  property pass typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property variable typeOf firn.core.Composition {
+    range = simplon.pipeline.ServerVariable
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One literal of a server's `env:`, by the variable's name: its value, as a string.
+ServerVariable typeOf firn.core.Class extends firn.core.NamedResource {
+  property value typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// A server's `ready:` (si#934): the URL that must answer 200 once the server started.
+ServerReady typeOf firn.core.Class extends firn.core.NamedResource {
+  property http typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// A server's `venv:` (si#881): its own venv directory and the requirements installed into it, both under `cwd`.
+ServerVenv typeOf firn.core.Class extends firn.core.NamedResource {
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property requirements typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
   }
 }
 

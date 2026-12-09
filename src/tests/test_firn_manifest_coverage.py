@@ -86,13 +86,15 @@ def test_every_key_a_kernel_reader_reads_has_a_property():
 
 def test_the_walk_finds_the_reads_it_was_built_for():
     # arrange: one read per seam and per way a path travels - a command's `ci:` through the spec's attribute and a
-    # local, a helper that returns a dict literal (`matrix_section`), an iteration, `context.section`, a hand-off
+    # local, a helper that returns a dict literal (`matrix_section`), an iteration, `context.section`, a hand-off,
+    # and a value the loader keeps as written in a field (`Environment.servers`) for a reader above it (si#881)
     found = {read.path for read in nestedreads.nested_reads()}
 
     # act / assert: a walk that went blind would make the coverage above hold over nothing
     assert {("<command>", "ci", "gate", "paths"), ("<command>", "ci", "runner", "kind"),
             ("cd", "environments", "*", "backend"), ("website", "pages"), ("runner", "python"),
-            ("<command>", "with")} <= found
+            ("<command>", "with"), ("cd", "environments", "*", "servers", "*", "argv"),
+            ("cd", "environments", "*", "servers", "*", "venv", "requirements")} <= found
 
 
 def test_a_nested_key_with_no_property_is_red():

@@ -18,6 +18,8 @@ What the walk follows, each step a rule:
     `context.section(...)`), by iteration (`for name, spec in declared.items()` puts `spec` at `<...>/*`), by
     being handed to a kernel function (its parameter then stands there), and back out of a small helper that
     returns it or a dict literal of it (`environments.matrix_section`).
+  - A path stored by keyword into a kernel class's field annotated `object` - a value the loader keeps as
+    written for a reader above it, `Environment.servers` (si#881) - is held by every attribute of that name.
   - It is READ by `X.get(k)`, `X[k]`, `k in X`, `context.section(X, k, ...)`, an attribute of the command
     spec, and `Model.model_validate(X)`, which reads the model's fields.
   - A binding is seen by a read below it, or by one in a loop around both. Without that,
@@ -210,9 +212,22 @@ class _Flow:
         return frozenset()
 
     def attribute(self, node: ast.Attribute) -> frozenset:
-        """An attribute of the command spec is the key its field reads."""
+        """An attribute of the command spec is the key its field reads; an attribute named as a field the loader
+        keeps as written (`_CARRIED`) holds what was stored in it."""
         return frozenset(p + (_spec_aliases().get(node.attr, node.attr),)
-                         for p in self.value(node.value) if p == (COMMAND,))
+                         for p in self.value(node.value) if p == (COMMAND,)) | _CARRIED.get(node.attr, frozenset())
+
+    def carries(self) -> None:
+        """Record what this function stores, by keyword, into a field the loader keeps as written."""
+        for node in self.body.nodes:
+            if isinstance(node, ast.Call):
+                fields = _kept_as_written(self.module, node.func)
+                for keyword in node.keywords:
+                    if keyword.arg in fields:
+                        self._at(node)
+                        paths = self.value(keyword.value)
+                        if paths:
+                            _CARRIED[keyword.arg] = _CARRIED.get(keyword.arg, frozenset()) | paths
 
     def step(self, base_node, key_node) -> frozenset:
         base = self.value(base_node)
@@ -359,6 +374,28 @@ def _params(callee, positions, keywords) -> dict[str, frozenset]:
 
 _SUMMARIES: dict = {}
 
+#: Field name -> the paths a kernel class was constructed with in a field annotated `object`: a manifest value
+#: the loader keeps as written for a reader above it (`Environment.servers`, read by `devservers.parse_servers`).
+#: The reader sees only `env.servers`, with no type, so an attribute of that NAME holds the paths anywhere.
+_CARRIED: dict[str, frozenset] = {}
+
+
+def _kept_as_written(module, called) -> frozenset[str]:
+    """The fields of the kernel class `called` names that are annotated `object`, none when it names no class."""
+    if not isinstance(called, ast.Name):
+        return frozenset()
+    if called.id in module.classes:
+        klass = module.classes[called.id]
+    elif called.id in module.names:
+        dotted, name = module.names[called.id]
+        klass = census._module(dotted).classes.get(name)
+    else:
+        return frozenset()
+    if klass is None:
+        return frozenset()
+    return frozenset(s.target.id for s in klass.body if isinstance(s, ast.AnnAssign)
+                     and isinstance(s.target, ast.Name) and ast.unparse(s.annotation).strip("'\"") == "object")
+
 
 def _summary(dotted: str, name: str, index: int, params: dict[str, frozenset]):
     """What one helper returns when handed these paths, computed once."""
@@ -385,7 +422,20 @@ def _summary(dotted: str, name: str, index: int, params: dict[str, frozenset]):
 
 @functools.lru_cache(maxsize=None)
 def nested_reads() -> tuple[NestedRead, ...]:
-    """Every read of the manifest by key, as the path from the document (or from `<command>`) down."""
+    """Every read of the manifest by key, as the path from the document (or from `<command>`) down.
+
+    In rounds: a round that stores a path into a field kept as written (`_CARRIED`) learns it only where it
+    constructs the class, so every reader of that field is walked again in the next, until none grows."""
+    _CARRIED.clear()
+    while True:
+        before = dict(_CARRIED)
+        _SUMMARIES.clear()
+        reads = _walk()
+        if _CARRIED == before:
+            return reads
+
+
+def _walk() -> tuple[NestedRead, ...]:
     state: dict[tuple[str, str], dict[str, frozenset]] = {}
     pending: set[tuple[str, str]] = set()
 
@@ -413,7 +463,8 @@ def nested_reads() -> tuple[NestedRead, ...]:
                 if (first and isinstance(first[0].annotation, ast.Constant)
                         and first[0].annotation.value == SPEC_MODEL):
                     hand(dotted, name, {first[0].arg: frozenset({(COMMAND,)})})
-                elif census._calls_the_accessor(function):
+                elif census._calls_the_accessor(function) or any(
+                        isinstance(node, ast.Attribute) and node.attr in _CARRIED for node in ast.walk(function)):
                     hand(dotted, name, {})
     for index, function in enumerate(loader.funcs.get(census.LOADER_ENTRY[1], [])):
         flow = _Flow(loader, function, index, None)
@@ -427,6 +478,7 @@ def nested_reads() -> tuple[NestedRead, ...]:
         for index, function in enumerate(module.funcs.get(name, [])):
             flow = _Flow(module, function, index, dict(handed))
             reads += flow.reads(bool(handed) and not census._returns_a_value(function))
+            flow.carries()
             for target in flow.handoffs():
                 hand(*target)
     return tuple(sorted(set(reads)))
