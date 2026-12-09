@@ -218,3 +218,55 @@ def test_a_handwritten_workflow_of_the_same_name_is_refused():
     # act / assert
     with pytest.raises(ValueError, match=r"is declared hand-written \(our own\) - one file has one owner"):
         _workflows(text)
+
+
+def test_a_generated_workflows_entry_of_the_same_name_is_refused():
+    # arrange: a `workflows:` entry that is not hand-written still owns the file
+    text = _product(tail="workflows:\n  publish:\n    jobs:\n"
+                         "      j: { runs-on: ubuntu-latest, steps: [{ command: \"build image\" }] }\n")
+
+    # act / assert
+    with pytest.raises(ValueError, match="is declared there - one file has one owner"):
+        _workflows(text)
+
+
+def test_a_planned_leaf_nobody_may_run_unattended_is_refused():
+    # arrange
+    text = _HEAD.replace("        with: { also: [latest] }\n",
+                         "        with: { also: [latest] }\n        unattended: false\n") + (
+        "      publish: { depends_on: [push-image], passes: [tag], ci: { publish: [push] }, help: p }\n")
+
+    # act / assert
+    with pytest.raises(ValueError, match="cannot run in the publish workflow unattended"):
+        _workflows(text)
+
+
+def test_a_publish_with_no_ci_workflow_to_wait_for_is_refused():
+    # arrange: no `ci build` or `ci test` leaf and another workflow declared, so no ci.yml is derived (cipipeline
+    # only logs it) and none is declared
+    text = """
+product: app
+ci:
+  release:
+    commands:
+      cut: { task: "release:tag" }
+      publish: { depends_on: [cut], passes: [tag], ci: { publish: [dispatch] }, help: p }
+workflows:
+  docs:
+    jobs:
+      j: { runs-on: ubuntu-latest, steps: [{ command: "release cut" }] }
+"""
+
+    # act / assert
+    with pytest.raises(ValueError, match="and the product has no CI workflow"):
+        _workflows(text)
+
+
+def test_a_publishing_leaf_named_like_the_artifacts_job_is_refused():
+    # arrange
+    text = _product(aggregate="{ depends_on: [artifacts], passes: [tag], ci: { publish: [push] }, help: p }").replace(
+        "      push-image:\n", "      artifacts:\n")
+
+    # act / assert
+    with pytest.raises(ValueError, match="the workflow already has a job of that name"):
+        _workflows(text)
