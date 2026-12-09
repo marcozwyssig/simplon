@@ -53,6 +53,9 @@ MANIFEST_ENV = "DELIVERY_MANIFEST"
 #: UNSET IS AN ANSWER. A pipeline built outside ``main`` - a unit test, a scaffolder run, a product
 #: importing the kernel directly - has no active environment, and a reader is told so rather than handed
 #: the manifest's default, which would put a fact in a transcript that no run produced.
+#:
+#: AND AN INPUT (si#1037). A derived rollout stage names its environment here, and ``main`` reads it back
+#: (``simplon.cli._environment_handed``) instead of overwriting it with the product's default.
 ENVIRONMENT_ENV = "DELIVERY_ENVIRONMENT"
 
 
