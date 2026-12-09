@@ -495,9 +495,10 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     assert f"# `test walk` - {cipipeline.ATTENDED}" in rendered
     assert "workflows" not in data or "ci" not in data["workflows"]
     assert job["runs-on"] == "ghr-8"
-    # The gate (spec 5.2): on ghr-8 simplon places all three preparation steps, the first leaf waits on them by
-    # GitHub's default, every later one runs unless cancelled or a preparation went red, the report always.
-    assert prepared == ["prepare_docker", "prepare_disk", "prepare_install"]
+    # The gate (spec 5.2): on ghr-8 simplon places the docker probe and the disk preflight (and, since si#1003, no
+    # install step: it names no `ci: prepare:`), the first leaf waits on them by GitHub's default, every later one
+    # runs unless cancelled or a preparation went red, the report always.
+    assert prepared == ["prepare_docker", "prepare_disk"]
     assert "if" not in by_leaf[leaves[0]]
     # A consumer also waits for its producer (si#858 final review): `test image` runs the image `build image`
     # builds, so a red producer leaves it skipped rather than red on the missing image.
