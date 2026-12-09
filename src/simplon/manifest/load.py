@@ -1044,7 +1044,7 @@ def _release_commands(manifest: Manifest) -> dict[str, str]:
 
 
 def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False,
-             publishing: bool = False) -> str:
+             publishing: bool = False, promoting: bool = False) -> str:
     """The reason a command opts out of the derived CI (si#858), "" when it does not.
 
     `ci: { skip: "<reason>" }` is the opt-out; the other keys are the variant keys `_ci_variant` reads
@@ -1061,6 +1061,12 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
 
     `publishing` (si#994) is an aggregate under `ci release` that names no release bundle: its `ci:` may hold
     `publish:` alone, which `_ci_publish` reads; anything else beside it takes the aggregate path below.
+
+    `promoting` (si#1064) is a command of `ci release` whose task publishes: the release may derive a promotion job
+    for it (`releasepipeline.promotions`), as a publish aggregate does (`publishpipeline`), and its `ci:` may hold
+    `timeout_minutes:` alone, that job's time limit.
+    Any other key would shape nothing there, a diagnosis; whether the job is derived at all is decided where the
+    release is (`releasepipeline.refuse_promotion_limits_nobody_reads`).
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
@@ -1112,6 +1118,17 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"CI runs leaves, so declare any other key on "
                 f"the member commands it is meant for; `runner:` and `emulates:` belong on the release "
                 f"aggregate under `ci release`")
+    if promoting:
+        offending = [str(key) for key in raw if key != "timeout_minutes"] if isinstance(raw, Mapping) else [written]
+        if isinstance(raw, Mapping) and raw and not offending:
+            return ""
+        said = (f"`ci: {json.dumps(raw, default=str)}`" if not isinstance(raw, Mapping)
+                else "`ci: {}`" if not raw else f"`ci: {offending[0]}:`")
+        raise ValueError(
+            f"'{where}' declares {said}, and a publishing command of `ci release` holds `ci: timeout_minutes:` "
+            f"alone, the time limit of the job derived for it alone (si#1064: a release's promotion job, a publish "
+            f"aggregate's job) - that job's machine is not its own, and a derived CI never runs the command, so any "
+            f"other key would shape nothing")
     if not ci_leaf:
         said = (f"`ci: {json.dumps(raw, default=str)}`" if not isinstance(raw, Mapping)
                 else "`ci: {}`" if not raw else f"`ci: {written}:`")
@@ -1576,7 +1593,8 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
     release = bool(spec.depends_on and spec.produces)
     publishing = bool(spec.depends_on) and not spec.produces and (areas.get(top), top) == ("ci", "release")
-    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing)
+    promoting = not spec.depends_on and spec.publishes and (areas.get(top), top) == ("ci", "release")
+    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing, promoting)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
     if spec.depends_on:
         aggregate: dict[str, Any] = {"depends_on": spec.depends_on, "passes": spec.passes,

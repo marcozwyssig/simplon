@@ -364,7 +364,8 @@ CiEnv typeOf firn.core.Class extends firn.core.NamedResource {
 
 // A leaf's `ci:` (si#858, si#860, si#863, si#1018): how a derived CI runs one leaf. `skip` is the reason it stays
 // out of the derived CI. `cadence` is `nightly`, `manual` or a five-field cron; `platforms`, `python` and `routes`
-// each add cells, one axis per leaf; `env` holds literals for the leaf's own step.
+// each add cells, one axis per leaf; `env` holds literals for the leaf's own step. On a publishing command of
+// `ci release` (si#1064) it holds `timeout_minutes` alone: the time limit of the promotion job the release derives.
 CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property skip typeOf firn.core.Attribute {
     range = firn.core.StringLiteral

@@ -71,9 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 557 | nothing - the declaration had no working meaning |
+| diagnosis | 559 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **629** | |
+| **all load-time refusals** | **631** | |
+
+si#1064 added two diagnoses with a promotion job's own time limit, `ci: { timeout_minutes: }` on a publishing
+command of `ci release`: another key there shapes nothing, since the job runs on the release job's machine and a
+derived CI never runs the command, and the key on a command the release derives no job for would shape nothing
+either.
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold

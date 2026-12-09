@@ -292,3 +292,21 @@ def test_every_publish_job_runs_the_named_preparation_before_its_commands(prepar
         launched = [run.split("app.sh ", 1)[1] for run in _runs(job) if "app.sh " in run and not run.endswith(" help")]
         assert launched[:len(expected)] == expected and launched.count("support install") == len(expected), (key,
                                                                                                          launched)
+
+
+# --- si#1064: a publishing command's own time limit ------------------------------------------------------------
+
+
+def test_a_publishing_commands_time_limit_is_its_publish_job_s():
+    """The job a publish derives for a publishing command is the same kind as a release's promotion job, so the
+    command's `ci: { timeout_minutes: }` is its time limit here too; `artifacts` keeps the kernel's."""
+    # arrange
+    text = _product().replace("with: { also: [latest] }", "with: { also: [latest] }\n        ci: { timeout_minutes: 25 }")
+    assert "ci: { timeout_minutes: 25 }" in text
+
+    # act
+    jobs = _rendered(text)["jobs"]
+
+    # assert
+    assert jobs["push-image"]["timeout-minutes"] == 25
+    assert jobs["artifacts"]["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES

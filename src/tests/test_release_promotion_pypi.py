@@ -256,3 +256,24 @@ def test_the_image_record_is_a_kind_of_its_own_that_rule_6_does_not_ask_about():
     from simplon.manifest import ports
     assert "pushed" in ports.OWN_KINDS and "published" in ports.OWN_KINDS
     assert next(p for p in artifactschema.PORTS["release:image"] if p.name == "record").accepts == "pushed"
+
+
+# --- si#1064: the promotion's time limit is its whole job's ------------------------------------------------------
+
+
+def test_the_promotions_time_limit_covers_the_producers_placed_in_its_job():
+    """The `tap` job runs `build formula` and `test formula` before `release tap`. The job is the promotion's, so
+    the promoting command's `ci: { timeout_minutes: }` is the whole job's, as the release aggregate's is the
+    `release` job's over every member it plans; the other promotion keeps the release job's."""
+    # arrange
+    text = _PRODUCT.replace("with: { repository: owner/homebrew-tap } }",
+                            "with: { repository: owner/homebrew-tap }, ci: { timeout_minutes: 50 } }")
+    assert "ci: { timeout_minutes: 50 }" in text
+
+    # act
+    jobs = _jobs(text)
+
+    # assert
+    assert _runs(jobs["tap"], "build formula") and _runs(jobs["tap"], "test formula")
+    assert jobs["tap"]["timeout-minutes"] == 50
+    assert jobs["pypi"]["timeout-minutes"] == jobs["release"]["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES
