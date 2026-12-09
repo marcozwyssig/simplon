@@ -1973,6 +1973,8 @@ A member carries no axis, no `cadence:` and no `emulates:` of its own, may not b
 nothing crosses the job's edge: an artifact a member consumes from outside the aggregate, or one a member
 produces for a leaf outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused,
 since no derived workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
+`env:` beside an axis is refused too: an aggregate's `env:` is its gated job's, and the matrix job does not
+read it, so the mapping would be dropped without a word. Declare it on the members that need it.
 
 #### `ci: { publish: }`: publishing a commit that is not a release
 
