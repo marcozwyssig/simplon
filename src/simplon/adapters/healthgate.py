@@ -55,6 +55,13 @@ INSPECT_TIMEOUT_S = 10.0
 #: through (not measured here).
 _NO_SUCH = re.compile(r"no such (object|container)", re.IGNORECASE)
 
+
+def no_such(said: str) -> bool:
+    """Whether docker's own words say it does not know the container - the one failure that means "not
+    there" rather than "could not ask" (si#658). Public for a backend that reads `docker inspect` or
+    `docker rm` itself (si#880)."""
+    return bool(_NO_SUCH.search(said))
+
 #: The clock the budget is measured on; a name of its own so a test can drive it without a real wait.
 _clock = time.monotonic
 
@@ -149,7 +156,7 @@ def observe(container: str) -> tuple[str, str]:
     said = (res.err or res.out or "").strip()
     if res.ok:
         return (res.out or "").strip() or MISSING, ""
-    if not res.timed_out and not res.not_started and _NO_SUCH.search(said):
+    if not res.timed_out and not res.not_started and no_such(said):
         return MISSING, ""
     return UNKNOWN, said.splitlines()[-1] if said else f"`docker inspect` failed (rc {res.rc})"
 

@@ -363,6 +363,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_composestack typeOf simplon.architecture.Module {
     path = "tasks.composestack"
   }
+  module m_tasks_dockercontainer typeOf simplon.architecture.Module {
+    path = "tasks.dockercontainer"
+  }
   module m_tasks_devservers typeOf simplon.architecture.Module {
     path = "tasks.devservers"
   }

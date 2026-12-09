@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 544 | nothing - the declaration had no working meaning |
-| expression rule | 68 | something it could otherwise have said |
-| **all load-time refusals** | **612** | |
+| diagnosis | 549 | nothing - the declaration had no working meaning |
+| expression rule | 71 | something it could otherwise have said |
+| **all load-time refusals** | **620** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -119,6 +119,9 @@ si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a 
 a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
 aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow to wait for, a
 planned leaf a publish would skip, a job name GitHub keeps once, and a `workflows:` entry of the same name.
+
+si#880 added five diagnoses and three expression rules with `backend: docker`: an environment key no reader
+reads (the list is derived from `parse_data`'s reads), and the shape of the `container:` block.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -441,7 +444,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 60 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 63 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

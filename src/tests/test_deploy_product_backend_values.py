@@ -35,7 +35,7 @@ def test_a_product_backend_may_declare_its_values_without_a_stack():
     assert (env.required, env.secret, env.stack) == (("SECRET_KEY",), ("SECRET_KEY",), "")
 
 
-@pytest.mark.parametrize("shipped", environments.KERNEL_BACKENDS)
+@pytest.mark.parametrize("shipped", environments.STACK_ONLY_BACKENDS)
 def test_a_backend_the_kernel_ships_still_has_nowhere_to_give_them(shipped):
     # arrange: neither of the kernel's backends hands a declared value to anything but a stack
     document = _document({**_DEV, "backend": shipped})

@@ -2506,12 +2506,12 @@ and nowhere else. Portainer CE has no GitHub registry type (CE 2.45.0 accepts ty
 a custom registry with URL `ghcr.io`, which is also what to add by hand if you would rather not export the
 token. Creating it takes a Portainer token of an administrator; any other is answered 403.
 
-**`backend: portainer` needs no product code.** It is one of the two backends the kernel ships, because
+**`backend: portainer` needs no product code.** It is one of the three backends the kernel ships, because
 the whole chain under it is already the kernel's: `deploy carrier` builds the Portainer, `carriers:`
 describes it, and this section points at it. A product that registers its own implementation under that
 name still wins.
 
-**`backend: devcontainer` is the other one, and it deploys the working tree into a container your
+**`backend: devcontainer` is the second, and it deploys the working tree into a container your
 repository describes.**
 
 ```yaml
@@ -2534,6 +2534,31 @@ their product's, and a kernel that opened one would be coupling every product to
 environment is the working tree, mounted. A tag names something in a registry, which is a deployment of a
 different thing under the same verb.
 
+**`backend: docker` is the third, and it runs one container of your own image on this machine** (si#880).
+
+```yaml
+deploy: { kind: server, source: { artifacts: app } }
+cd:
+  environments:
+    local:
+      backend: docker
+      container: { name: agile-cockpit, ports: ["5000:5000"], volumes: ["cockpit-data:/data"], health_budget_s: 120 }
+      required: [SECRET_KEY]
+      secret: [SECRET_KEY]
+```
+
+`deploy local up local` starts what `build:image` tagged for the `deploy: source:` entry (refused, not
+pulled, when docker does not hold it); `deploy local up 1.4.0` pulls the published tag. Before `docker run`
+it reads the image's HEALTHCHECK and refuses an image with none, or a `health_budget_s:` under its floor
+(start-period + retries x interval); leave `health_budget_s:` out and the floor is the budget. The values travel by name (`-e SECRET_KEY`), never on the command line,
+and the run ends with the health gate on the container's own HEALTHCHECK. `deploy local down` is `docker rm
+-f`, and a container that is not there is the goal state. Quote `ports:` and `volumes:` entries: unquoted,
+YAML reads `22:22` as 1342. It is named `docker` and not `local` because `local` means the local tree and
+data (the dev servers, `is_local`); a product that registers its own `local` or `docker` keeps it.
+
+An environment takes only the keys the kernel reads, and an unknown one is refused by name: the list is
+derived from the reader, so a key is taken the moment the kernel reads it.
+
 **`portainer: insecure:` is the same value as the Proxmox one and is there for a measured reason.**
 Portainer generates its own certificate on first start, so a carrier the kernel has just built answers
 only with verification off. Give it a real certificate and leave this out.
@@ -2551,10 +2576,10 @@ Portainer. Portainer stores them either way; the question is only whether its co
 refreshes or an original nobody does, and two masters of one set of values drift.
 
 **A backend the product registers is given them too** (si#877). On `portainer` they travel into the
-stack, so there they need a `stack:`; neither backend the kernel ships hands them to anything else, and a
-`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. Any other
-`backend:` is the product's own, and it is the deployment the values are given to: it reads
-`env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
+stack, so there they need a `stack:`; neither `portainer` nor `devcontainer` hands them to anything else, and a
+`portainer` or `devcontainer` environment that declares them with no `stack:` is refused. The kernel's
+`docker` passes them to its container by name. Any other `backend:` is the product's own, and it is the
+deployment the values are given to: it reads `env.required` and `env.optional` itself, while `deploy up` refuses a missing `required:` value by name
 before calling it and treats a `secret:` name exactly as below.
 
 ```yaml

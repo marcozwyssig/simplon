@@ -144,9 +144,10 @@ take.
 
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
-root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `cipipeline`, `firneditor`, `gitops`,
+root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
 `handoff`, `homebrewclosure`, `profiles`, `proxmoxapi`, `publishpipeline` and `releasepipeline` today), and nothing outside the directory imports any of them.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
+`dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
 `automerge` derives the auto-merge workflow of a product that writes `merge: auto` (si#874); only `cipipeline` calls it.
 `publishpipeline` derives the publish workflow of an aggregate that writes `ci: { publish: }` (si#994); only `cipipeline` calls it.
 `releasepipeline` derives a product's dispatch release workflow through the workflow model (si#862); only `cipipeline` calls it.
