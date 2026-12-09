@@ -285,7 +285,7 @@ firn release closing firn#1478 is pinned.
   and the prefixed-output test asserts per-server order (si#954).
 - The kernel image is pinned to v0.53.0 (#942).
 - si#880, si#883, si#889, si#922, si#993, si#994, si#1003, si#1010, si#1013, si#1016, si#1017, si#1018,
-  si#1019, si#1020 and si#1022 reached main through one batch: #1023, #1025, #1029, #1030, #1031, #1032,
+  si#1019, si#1020 and si#1022 reached main through one batch, #1044, folding #1023, #1025, #1029, #1030, #1031, #1032,
   #1034, #1035, #1036, #1038, #1039, #1040 and #1042. si#995 came through #1033.
 
 ## 0.53.0
