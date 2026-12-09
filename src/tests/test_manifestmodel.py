@@ -104,7 +104,7 @@ def test_an_aggregate_names_its_members_and_runs_no_task():
     block = _block(_export(), "command all typeOf simplon.pipeline.AggregateCommand {")
 
     # assert
-    assert "member = product.demo.demo.build.image" in block
+    assert "depends_on = product.demo.demo.build.image" in block
     assert "task =" not in block
 
 
@@ -234,7 +234,7 @@ def test_a_kernel_section_is_a_kernel_section_and_product_is_the_resource_itself
     out = manifestmodel.export(_load(DEMO), yaml.safe_load(text), "demo", manifestmodel.KERNEL_SECTIONS)
 
     # assert
-    assert 'key = "claude"' in _block(out, "claude s_claude typeOf simplon.manifest.KernelSection {")
+    assert 'key = "claude"' in _block(out, "claude s_claude typeOf simplon.manifest.Claude {")
     assert 'key = "demo"' in _block(out, "demo typeOf simplon.manifest.Product {")
     assert '"product"' not in out and " product " not in out and "d_product" not in out
 
@@ -250,7 +250,7 @@ def test_a_group_and_a_section_of_one_name_are_two_resources():
 
     # assert
     assert "ci build typeOf simplon.pipeline.Group {" in out
-    assert "build s_build typeOf simplon.manifest.KernelSection {" in out
+    assert "build s_build typeOf simplon.manifest.Build {" in out
 
 
 def test_names_that_mangle_alike_are_refused_naming_both():

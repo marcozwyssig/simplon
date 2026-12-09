@@ -11,7 +11,7 @@ kept in `key`, so nothing is lost.
 One owner, one namespace. firn names a child by its owner and its own name, never by the property that
 holds it: a group `build` under `ci` and a section `build` under `build` are one resource to firn
 (measured 2026-10-11: E001 "has 2 typeOf statements"), and cleon, swi, firn and biz-cockpit each carry
-such a pair. Groups keep their own names, because they are what a reader follows in `member = ...`;
+such a pair. Groups keep their own names, because they are what a reader follows in `depends_on = ...`;
 every other child of the Product carries a prefix saying which section it came from, the way a task
 already did (`t_`), so no two sections can meet by construction:
 
@@ -82,9 +82,15 @@ KERNEL_SECTIONS: tuple[str, ...] = (
     "toolchains", "tracker", "website", "workflows",
 )
 
-#: Sections the bridge models as structure rather than as an opaque KernelSection.
+#: Sections the bridge models as structure rather than as a section class of their own.
 _STRUCTURE = frozenset({"ci", "cd", "support", "tasks", "artifacts"})
 _AREAS = ("ci", "cd", "support")
+
+
+def section_class(section: str) -> str:
+    """The M2 class of one kernel section (si#1021): its key in PascalCase, `lab_egress` -> `LabEgress`. Every
+    section has one in manifest.firn, extending `KernelSection`, so the name is derived rather than listed."""
+    return "".join(part[:1].upper() + part[1:] for part in mangle(section).split("_"))
 
 
 class ModelExportError(ValueError):
@@ -180,7 +186,7 @@ class _Export:
                     raise ModelExportError(
                         f"command '{group}.{name}': member '{dep}' is not one unambiguous command")
                 owner, _, member = path.rpartition(".")
-                body.append(f"member = {self.paths[owner]}.{mangle(member)}")
+                body.append(f"depends_on = {self.paths[owner]}.{mangle(member)}")
             kind = "AggregateCommand"
             if isinstance(spec, ReleaseCommand):
                 bundle = spec.release
@@ -306,7 +312,7 @@ class _Export:
             if key == "product" or key in _STRUCTURE:
                 continue
             if key in kernel_sections:
-                head = f"{mangle(key)} {self.names(key, 's_')} typeOf simplon.manifest.KernelSection"
+                head = f"{mangle(key)} {self.names(key, 's_')} typeOf simplon.manifest.{section_class(key)}"
             else:
                 head = f"data {self.names(key, 'd_')} typeOf simplon.manifest.ProductData"
             lines += _block(head, [f"key = {_q(key)}"])
