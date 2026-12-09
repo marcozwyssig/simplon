@@ -415,8 +415,8 @@ _LAB_GLOBS = ["src/sidecar/api/grpc/**", "src/sidecar/src/python/**",
               "src/netctl/src/java/infrastructure/src/main/java/**/rendering/**", "deploy/env/*/lab.yml",
               "deploy/provision/labgen/**", "**/Dockerfile", "test/system/python/**", "test/acceptance/python/**"]
 
-#: netctl-shaped: a self-hosted machine with its preparation placed, toolchains, Deploy members in front of the
-#: verifying ones, the report last. `%(gate)s` is the gate's keys, `%(more)s` the rest of the aggregate's `ci:`.
+#: netctl-shaped: a self-hosted machine with its preparation placed and named in `ci: prepare:` (si#1003),
+#: toolchains, Deploy members in front of the verifying ones, the report last. `%(gate)s` is the gate's keys, `%(more)s` the rest of the aggregate's `ci:`.
 _LAB = """
 tasks:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
@@ -440,6 +440,7 @@ cd:
       up: { task: ship, unattended: true }
       seed: { task: ship, unattended: true }
 ci:
+  prepare: [support install]
   test:
     commands:
       unit: { task: ship, unattended: true }
