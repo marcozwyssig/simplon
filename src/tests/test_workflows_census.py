@@ -14,8 +14,11 @@ AAA throughout.
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime
+import http.server
 import json
+import threading
 
 import pytest
 
@@ -24,6 +27,7 @@ from simplon.manifest import context
 from simplon.manifest.context import ProductContext
 from simplon.tasks import gitops, workflowscensus
 
+TOKEN = "ghp_census0token0that0must0never0reach0the0file"
 GENERATED = "# GENERATED from x.yaml by `x support github workflows`. Do not edit.\n"
 
 
@@ -158,7 +162,7 @@ def _run(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
     monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
-    monkeypatch.setattr(githubpackages, "token", lambda: "t")
+    monkeypatch.setattr(githubpackages, "token", lambda: TOKEN)
     monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
     return workflowscensus.census("site/data/census.json")
 
@@ -172,6 +176,7 @@ def test_the_task_writes_the_dated_data_file(monkeypatch, tmp_path):
     data = json.loads((tmp_path / "site/data/census.json").read_text(encoding="utf-8"))
     assert data["owner"] == "me" and data["measured"]
     assert [p["repository"] for p in data["products"]] == ["me/alpha", "me/swi-repo"]
+    assert TOKEN not in (tmp_path / "site/data/census.json").read_text(encoding="utf-8")
 
 
 def test_a_failed_fetch_is_red_and_leaves_the_last_measurement_untouched(monkeypatch, tmp_path):
@@ -202,3 +207,65 @@ def test_a_population_of_none_is_red_not_an_empty_table(monkeypatch, tmp_path):
     # assert
     assert rc == 1
     assert not (tmp_path / "site/data/census.json").exists()
+
+
+@contextlib.contextmanager
+def _github(status: int, scopes: str | None):
+    """A real HTTP server on loopback that answers every GET with `status`, `{"login": "me"}` and, unless None,
+    the `X-OAuth-Scopes` header a classic token's answers carry."""
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the stdlib's name
+            body = json.dumps({"login": "me", "message": "Not Found"}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            if scopes is not None:
+                self.send_header("X-OAuth-Scopes", scopes)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("scopes", ["", "public_repo, read:org", "workflow"])
+def test_a_classic_token_without_the_repo_scope_is_red_because_it_lists_only_public_repositories(scopes):
+    # arrange: the owner's own login, so the holder check passes, but GitHub lists such a token's holder only
+    # the public repositories - a population short by every private product, the defect the holder check is for
+    with _github(200, scopes) as api:
+        get = workflowscensus._http(api, TOKEN)
+
+        # act / assert
+        with pytest.raises(github.Unanswered, match="`repo` scope"):
+            workflowscensus.repositories(get, "me")
+
+
+@pytest.mark.parametrize("scopes", ["repo", "delete:packages, gist, read:org, repo, workflow, write:packages", None])
+def test_a_token_that_may_read_private_repositories_or_names_no_scopes_at_all_is_asked_on(scopes):
+    # arrange: `None` is a fine-grained or App token, which carries no `X-OAuth-Scopes`; the census cannot tell
+    # from the answer what such a token may read, and the module's docstring says so
+    with _github(200, scopes) as api:
+        get = workflowscensus._http(api, TOKEN)
+
+        # act
+        answer = get("/user")
+
+    # assert
+    assert answer == {"login": "me", "message": "Not Found"}
+
+
+def test_an_answer_other_than_200_is_unanswered_with_githubs_own_message():
+    # arrange
+    with _github(404, "repo") as api:
+        get = workflowscensus._http(api, TOKEN)
+
+        # act / assert
+        with pytest.raises(github.Unanswered, match="answered 404: Not Found"):
+            get("/repos/me/x/contents/")

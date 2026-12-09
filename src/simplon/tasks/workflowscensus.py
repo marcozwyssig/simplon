@@ -29,7 +29,10 @@ A FAILED FETCH IS RED, NEVER AN EMPTY TABLE (the recurring defect). Every reques
 file stays as it was, with its own date, and the run is rc 1. A path is followed only once its parent listing has
 named it, so a 404 is never read as "there is no such directory". And the token has to be the owner's own: GitHub
 lists another user's private repositories to nobody, so a population read through somebody else's token would be
-short by exactly the private products, without a word.
+short by exactly the private products, without a word. The owner's own token without the `repo` scope is short
+the same way, so a classic token's `X-OAuth-Scopes` has to name it. A fine-grained or App token carries no such
+header, and what it may read cannot be told from the answer: such a token limited to some repositories still
+yields a short population. That limit is unguarded here; the owner-wide App token is #1026.
 """
 from __future__ import annotations
 
@@ -232,6 +235,12 @@ def _http(api: str, token: str) -> Get:
             except ValueError:
                 said = response.text[:200]
             raise github.Unanswered(f"GET {path} answered {response.status_code}: {said}")
+        scopes = response.headers.get("X-OAuth-Scopes")
+        if scopes is not None and "repo" not in {scope.strip() for scope in scopes.split(",")}:
+            raise github.Unanswered(
+                f"the token's scopes are '{scopes}', without the `repo` scope: GitHub lists such a token only the "
+                f"public repositories, so the population would be short by every private product. Run it with a "
+                f"token that carries `repo`")
         return response.json()
     return get
 
