@@ -340,3 +340,82 @@ def test_a_snapshot_git_could_not_make_is_stale_not_clean(tmp_path, monkeypatch,
     # Assert
     assert rc == 1
     assert "fatal: snap" in capsys.readouterr().err
+
+
+# --- entries that share one command (si#1047) ----------------------------------------------------------
+#
+# `build model` is the `by:` of most of this kernel's own entries. Ruled one entry at a time, the first of
+# them regenerated every file the command writes, and every later entry took its "before" snapshot of a
+# tree already regenerated: it saw no change, and its staleness was never reported.
+
+_SHARED = """
+generated:
+  first:
+    path: out/a.txt
+    by: build model
+  second:
+    path: out/b.txt
+    by: build model
+"""
+
+
+def _writes_a_and_b(runs: list[str]):
+    def regenerate(entry, root):
+        runs.append(entry.by)
+        (root / "out" / "a.txt").write_text("A fresh\n", encoding="utf-8")
+        (root / "out" / "b.txt").write_text("B fresh\n", encoding="utf-8")
+        return 0
+    return regenerate
+
+
+def test_a_stale_file_behind_an_earlier_entry_with_the_same_command_is_stale_and_named(tmp_path, monkeypatch,
+                                                                                         capsys):
+    # Arrange: the first entry's file is fresh, the second's is stale, and one command writes both
+    root = _repo(tmp_path)
+    (root / "out").mkdir()
+    (root / "out" / "a.txt").write_text("A fresh\n", encoding="utf-8")
+    (root / "out" / "b.txt").write_text("B stale\n", encoding="utf-8")
+    _product(root, monkeypatch, _SHARED)
+    _commit(root)
+    monkeypatch.setattr(generated, "_regenerate", _writes_a_and_b([]))
+    # Act
+    rc = generated.check()
+    # Assert: red, and it is the second entry that is named, not the first
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "second:" in err and "out/b.txt" in err
+    assert "first:" not in err
+
+
+def test_a_command_several_entries_share_runs_once_and_every_entry_is_ruled_on(tmp_path, monkeypatch):
+    # Arrange: both files fresh
+    root = _repo(tmp_path)
+    (root / "out").mkdir()
+    (root / "out" / "a.txt").write_text("A fresh\n", encoding="utf-8")
+    (root / "out" / "b.txt").write_text("B fresh\n", encoding="utf-8")
+    _product(root, monkeypatch, _SHARED)
+    _commit(root)
+    runs: list[str] = []
+    monkeypatch.setattr(generated, "_regenerate", _writes_a_and_b(runs))
+    # Act
+    rc = generated.check()
+    # Assert
+    assert rc == 0
+    assert runs == ["build model"]
+
+
+def test_a_shared_command_that_fails_leaves_every_entry_it_serves_unverified(tmp_path, monkeypatch, capsys):
+    # Arrange
+    root = _repo(tmp_path)
+    (root / "out").mkdir()
+    (root / "out" / "a.txt").write_text("A fresh\n", encoding="utf-8")
+    (root / "out" / "b.txt").write_text("B fresh\n", encoding="utf-8")
+    _product(root, monkeypatch, _SHARED)
+    _commit(root)
+    monkeypatch.setattr(generated, "_regenerate", lambda entry, root: 4)
+    # Act
+    rc = generated.check()
+    # Assert
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "first:" in err and "second:" in err
