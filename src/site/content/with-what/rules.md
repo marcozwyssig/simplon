@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 549 | nothing - the declaration had no working meaning |
+| diagnosis | 551 | nothing - the declaration had no working meaning |
 | expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **620** | |
+| **all load-time refusals** | **622** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -122,6 +122,9 @@ planned leaf a publish would skip, a job name GitHub keeps once, and a `workflow
 
 si#880 added five diagnoses and three expression rules with `backend: docker`: an environment key no reader
 reads (the list is derived from `parse_data`'s reads), and the shape of the `container:` block.
+
+si#881 added two diagnoses with `backend: dev-servers`: an environment with that backend and no
+`servers:` has nothing to start, and `servers:` on another backend the kernel ships is read by nothing.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was

@@ -153,6 +153,11 @@ class Environment(NamedTuple):
     #: THE ONE CONTAINER THE KERNEL'S `docker` BACKEND RUNS (si#880), or None when the environment declares
     #: none. Read by any backend that wants it; the kernel's `docker` refuses to deploy without it.
     container: "Container | None" = None
+    #: THE DEV SERVERS this environment runs from the source tree (si#881), the one place a server set is
+    #: declared (decision F6: `deploy:dev-servers` only selects names from it), kept as written:
+    #: `simplon.tasks.devservers.parse_servers` is its one reader, and it sits above this layer and refuses a
+    #: malformed one. None when the environment declares none.
+    servers: object = None
 
 
 class Registry(NamedTuple):
@@ -211,7 +216,10 @@ DEVCONTAINER = "devcontainer"
 #: the dev-servers guard, and a product that dropped its own `local` registration would silently get a
 #: `docker run` under that name.
 DOCKER = "docker"
-KERNEL_BACKENDS = (PORTAINER, DEVCONTAINER, DOCKER)
+#: The fourth, since si#881: the product's dev servers from the source tree, in the foreground
+#: (`tasks.devservers.DevServersBackend`), driven by the environment's `servers:`.
+DEV_SERVERS = "dev-servers"
+KERNEL_BACKENDS = (PORTAINER, DEVCONTAINER, DOCKER, DEV_SERVERS)
 #: The kernel's backends that hand a `required:`/`optional:` value to a stack and to nothing else, so on them
 #: a declaration with no `stack:` is inert (si#877). `docker` is not one: it passes the values to its
 #: container by name, and that container is the deployment they are given to (si#880).
@@ -602,12 +610,27 @@ def parse_data(data: Mapping[str, object],
             raise ValueError(
                 f"environment '{name}': declares `directories:` and no `carrier:`, so there is no "
                 f"machine for them to be created on or checked against")
+        # `servers:` is what the kernel's `dev-servers` backend runs (si#881): without it that backend has
+        # nothing to start, and on another backend the kernel ships nothing reads it. A backend the PRODUCT
+        # registers is itself the reader, so there they are handed on, as `required:`/`optional:` are.
+        servers = spec.get("servers")
+        if backend == DEV_SERVERS and servers is None:
+            raise ValueError(
+                f"environment '{name}': backend `{DEV_SERVERS}` runs the `servers:` it declares, and it "
+                f"declares none, so there is nothing to start. Declare them there: "
+                f"`servers: {{ web: {{ argv: [...] }} }}`")
+        if servers is not None and backend in KERNEL_BACKENDS and backend != DEV_SERVERS:
+            raise ValueError(
+                f"environment '{name}': declares `servers:` and backend `{backend}`, and only the kernel's "
+                f"`{DEV_SERVERS}` backend runs servers, so nothing would start them. Use backend "
+                f"`{DEV_SERVERS}`, or strike `servers:`")
         envs[str(name)] = Environment(str(name), backend, str(spec.get("description", "")),
                                       carrier=carrier, stack=stack, repository=repository,
                                       required=required, optional=optional, deploys=deploys,
                                       estate=str(spec.get("estate") or "").strip(),
                                       directories=directories, secret=secret,
-                                      container=_container(spec.get("container"), f"environment '{name}'"))
+                                      container=_container(spec.get("container"), f"environment '{name}'"),
+                                      servers=servers)
     if not envs:
         raise ValueError("'cd: environments' defines no environments")
     default = str(matrix["default"] or "").strip()

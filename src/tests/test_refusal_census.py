@@ -563,6 +563,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # value to keep out of the output - the declaration is inert, the typo it most likely is goes unseen.
     # Diagnosis. `secret:` itself goes through `_names`, so its shape refusals are the four above.
     ("environments", "parse_data", "in neither `required:` nor `optional:`"): DIAGNOSIS,
+    # si#881: the kernel's `dev-servers` backend runs the environment's `servers:` and nothing else, so one
+    # without them has nothing to start; and on another backend the kernel ships nothing reads them - inert,
+    # as `required:` without a stack is above. Both diagnoses. Measured 2026-12-08 over the ten reachable
+    # manifests: none declares `servers:` on an environment or a `dev-servers` backend, so both refuse
+    # nothing that exists; a product backend is handed `servers:` and not refused.
+    ("environments", "parse_data", "runs the `servers:` it declares, and it declares none"): DIAGNOSIS,
+    ("environments", "parse_data", "backend runs servers, so nothing would start them"): DIAGNOSIS,
 
     # --- environments.py, the carrier directories a stack binds (si#782, from biz-cockpit#273) -------
     # Nine. Five diagnosis and four expression rules.
@@ -1873,7 +1880,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # first, so a path outside the kernel's own tree would delete a product's files. What a product does
     # instead: declare the path under `output:`; the fix costs the one key, and no reachable manifest has it.
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): EXPRESSION,
-    # `deploy:dev-servers` only where the active environment's backend is `local`. The servers would have
+    # `deploy:dev-servers` only where the active environment's backend is `local` (or `dev-servers`, the
+    # same body behind `deploy <env> up`, si#881). The servers would have
     # started anyway - they serve the local tree whatever the selection says - so the refused run would have
     # WORKED, mislabelled. biz-cockpit is the one reachable product that places the coordinate (three
     # commands) and declares a `portainer` environment beside `local`, so the rule refuses a run it can

@@ -466,38 +466,55 @@ environment through a variable, and a seventh group. None was needed.
 
 **`deploy:dev-servers` deploys nothing anywhere** (si#921). It runs a product's dev servers from the source
 tree on this host as one group, and it sits under `deploy` because it serves an environment: it refuses
-unless the active one's backend is `local`, since the servers serve the local tree and the local data.
+unless the active one's backend is `local` or `dev-servers`, since the servers serve the local tree and the
+local data. The same servers declared on the environment are `backend: dev-servers` (si#881, under
+"backend: dev-servers" on the manifest page), reached with `deploy <env> up local`.
 
-A product names its servers under the command's `with: servers:`, each by the name that prefixes its output:
+**One server form** (si#881, decision F6): a product declares its servers once, under the environment's
+`servers:`, each by the name that prefixes its output, and a `deploy:dev-servers` command only selects
+names from the active environment with `with: { servers: [name, ...] }`, or leaves `servers` out to run
+them all:
 
 ```yaml
-deploy:
-  commands:
+cd:
+  environments:
     dev:
-      task: deploy:dev-servers
-      with:
-        servers:
-          backend:
-            argv: [uv, run, --project, src/backend, uvicorn, --factory, app.main:create_app,
-                   --reload, --reload-dir, src/backend/src, --port, "8000"]
-            port: 8000
-            env: { DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib }
-          frontend:
-            prepare: [sh, -c, "[ node_modules/.package-lock.json -nt package-lock.json ] || exec npm ci"]
-            argv: [npm, run, dev]
-            cwd: src/frontend
-            port: 3000
+      backend: local
+      servers:
+        backend:
+          argv: [uv, run, --project, src/backend, uvicorn, --factory, app.main:create_app,
+                 --reload, --reload-dir, src/backend/src, --port, "8000"]
+          port: 8000
+          env: { DYLD_FALLBACK_LIBRARY_PATH: /opt/homebrew/lib }
+        frontend:
+          prepare: [sh, -c, "[ node_modules/.package-lock.json -nt package-lock.json ] || exec npm ci"]
+          argv: [npm, run, dev]
+          cwd: src/frontend
+          port: 3000
+  deploy:
+    commands:
+      dev: { task: deploy:dev-servers }
+      dev-backend: { task: deploy:dev-servers, with: { servers: [backend] } }
 ```
+
+The si#921 form, a whole server mapping under the command's `with: servers:`, is refused when the command
+runs, naming the servers it declared and the form that replaces it. A selected name the environment does
+not declare is refused naming the ones it does.
 
 - **Per server:** `argv` (required), `cwd` (a relative path under the root, default the root), `port`,
   `env` (the form `toolchain:run` takes: fixed strings, and `pass: [NAME]` for the caller's own value) and
-  `prepare`, a command run before any server starts, and `ready: { http: <url> }`, a URL that must answer
-  200 once the server started (si#934). A malformed entry is refused naming the server and
+  `prepare`, a command run before any server starts, `ready: { http: <url> }`, a URL that must answer
+  200 once the server started (si#934), and `venv: { path: <dir>, requirements: <file> }`, the server's
+  own Python venv (si#881, below). A server's `prepare` is not `ci: prepare:` (si#992): the server's runs
+  once on this host, in the server's `cwd` and environment, before any server starts, and a non-zero rc
+  ends the run; `ci: prepare:` names the commands every derived CI job runs before its leaves. A malformed entry is refused naming the server and
   the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
   the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
   with `toolchain:run` and changes nothing there.
-- **In this order:** the container route and a non-local environment are refused; every `argv` and
-  `prepare` program is probed, and one that is missing is named with its server (for `uv`, `node`, `npm`
+- **In this order:** the retired `with:` mapping, a selection that is not a list of names, the container
+  route, a non-local environment, an environment with no `servers:` and a selected name it does not
+  declare are refused; every `venv:` is
+  built and its requirements installed; every `argv` and `prepare` program is probed, and one that is missing is named with its server (for `uv`, `node`, `npm`
   and `npx`, with the way out: declare the toolchain and run `support install`); every `prepare` runs in
   manifest order, and a non-zero rc stops the run before anything starts; every declared port is freed;
   then the servers start, each in its own process group, with `build/tools/bin` first on its PATH (put
@@ -511,6 +528,13 @@ deploy:
   measured in PR #929). A server that is not ready by then ends the group with rc 1, naming it
   and what the last knock got. A server without `ready:` is said once to have no readiness check. The
   check runs once: a reload that breaks the worker later is not seen.
+- **A server's own venv** (si#881): `venv: { path: env, requirements: requirements.txt }`, both relative
+  to the server's `cwd`. The venv is built when it is missing, half-built, or moved or copied with its
+  repository (`pyvenv.ensure_venv`, si#717), and the requirements are installed into it with pip whenever
+  their content (the file and every `-r`/`-c` include) differs from what the stamp inside the venv
+  records. A failed install is pip's rc, with pip's own lines, and nothing starts; the stamp is written
+  only after a successful install, so the next run tries again. The venv's `bin/` goes first on the
+  server's PATH and `VIRTUAL_ENV` names it, so `argv: [python, wsgi.py]` runs the venv's interpreter.
 - **uv brings its own Python:** `uv run` syncs the project's `.venv` and, when the project's Python is not
   on the host, may download a managed CPython into uv's own directory. That is uv's mechanism, chosen with
   the tool; the kernel does not switch it off. The same project's gates in an image do not touch that

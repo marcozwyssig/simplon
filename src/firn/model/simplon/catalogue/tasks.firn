@@ -1453,7 +1453,7 @@ deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
   unattended = false
   params p_servers typeOf simplon.pipeline.TaskParam {
     key = "servers"
-    help = "the servers, name -> {argv, cwd, port, env, prepare}; bind them with `with:`"
+    help = "the names of the servers to run, from the active environment's `servers:`; all of them when left out"
   }
 }
 // si#1019: a compose stack a suite runs against (agile-cockpit's GitLab test lab), brought up before the suite

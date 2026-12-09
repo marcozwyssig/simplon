@@ -11,6 +11,10 @@ THE FORMS, each the one `toolchain:run` already accepts, none invented:
   a value that looks passed through and is not is the "nothing to do or failed" defect.
 - `cwd:` is a plain relative path under the product root (`layout._relative`'s rule), default the root.
 - `ready:` is `{ http: <url> }` (si#934): the URL must answer 200 once after start, within `READY_WITHIN_S`.
+- `venv:` is `{ path: <dir>, requirements: <file> }` (si#881), both plain relative paths under the server's
+  `cwd`: the server's own Python venv, which `pyvenv.ensure_venv` builds (and rebuilds when it moved with
+  its repository, si#717), into which the requirements are installed whenever their content changed, and
+  whose `bin/` goes first on the server's PATH, so `argv: [python, wsgi.py]` is that venv's python.
 
 `run_group` is the supervisor: every server in its own session (so its process group holds everything it
 spawns), its stdout and stderr merged and line-prefixed `[<name>] ` onto `sys.stdout`, and the run ends
@@ -27,9 +31,16 @@ probe result. A server without `ready:` is said once to have no readiness check:
 "ready".
 
 `dev_servers` is the task body. Its order is the refusal order: the container route, a non-local environment,
-a program that is missing (or, for a known toolchain program, does not run), then every `prepare` (under the
-same supervisor, as a one-member group), then `ports.free` for every declared port, then the group. Each
-refusal is a `TaskRefused` naming the command; a Ctrl-C before the group is rc 130, never a refusal's 1.
+a missing `cwd`, every `venv:` (a failed pip install is pip's rc, nothing starts), a program that is missing
+(or, for a known toolchain program, does not run), then every `prepare` (under the same supervisor, as a
+one-member group), then `ports.free` for every declared port, then the group. Each refusal is a
+`TaskRefused` naming the command; a Ctrl-C before the group is rc 130, never a refusal's 1.
+
+`DevServersBackend` is `backend: dev-servers` (si#881, Marco 2026-12-08, option A): the same servers declared
+on the environment as `servers:`, reached with `deploy <env> up local`, and run by the same body from the
+container route on. Running the source tree IS a deployment of the development environment, so it sits
+under `deploy` and not under `support`. It runs in the foreground until stopped, so `down` has nothing to
+remove and says so with rc 0, and a published version is refused: there is nothing from a registry here.
 """
 from __future__ import annotations
 
@@ -49,18 +60,33 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
 
+import click
 import typer
 
-from simplon.adapters import hostinstall, ports, tools
+from simplon.adapters import hostinstall, ports, pyvenv, tools
 from simplon.kernel import log, waits
-from simplon.kernel.run import run
+from simplon.kernel.run import run, stream
 from simplon.manifest import context, environments
 from simplon.manifest.context import TaskRefused
+from simplon.manifest.deployment import Version
+from simplon.manifest.environments import Environment
+from simplon.tasks import unittests
 
 #: A POSIX variable name, the form `launcherenv` accepts for `pass:`.
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-_KEYS = ("argv", "cwd", "port", "env", "prepare", "ready")
+_KEYS = ("argv", "cwd", "port", "env", "prepare", "ready", "venv")
+
+#: The file inside a server's venv recording the digest of the requirements it was installed from (si#881).
+VENV_STAMP = "simplon-dev-requirements.sha256"
+
+
+@dataclass(frozen=True)
+class Venv:
+    """A server's own venv: its directory and the requirements file installed into it, both relative to the
+    server's `cwd`."""
+    path: str
+    requirements: str
 
 
 @dataclass(frozen=True)
@@ -75,6 +101,8 @@ class Server:
     prepare: tuple[str, ...]
     #: The URL that must answer 200 once the server started, None for no readiness check.
     ready: str | None = None
+    #: The server's own venv, None for none.
+    venv: Venv | None = None
 
 
 def parse_servers(raw: object, where: str) -> tuple[Server, ...]:
@@ -111,7 +139,7 @@ def _server(name: str, body: object, where: str) -> Server:
     env, passed = _env(body.get("env"), name, where)
     return Server(name=name, argv=argv, cwd=_cwd(body.get("cwd"), name, where),
                   port=_port(body.get("port"), name, where), env=env, passed=passed, prepare=prepare,
-                  ready=_ready(body.get("ready"), name, where))
+                  ready=_ready(body.get("ready"), name, where), venv=_venv(body.get("venv"), name, where))
 
 
 def _words(raw: object, name: str, key: str, where: str, *, required: bool) -> tuple[str, ...]:
@@ -148,11 +176,31 @@ def _ready(raw: object, name: str, where: str) -> str | None:
 def _cwd(raw: object, name: str, where: str) -> str:
     if raw is None:
         return "."
-    path = posixpath.normpath(raw.strip()) if isinstance(raw, str) and raw.strip() else ""
-    if (not path or "\\" in path or posixpath.isabs(path) or path == ".." or path.startswith("../")):
+    path = _relative(raw)
+    if not path:
         raise ValueError(f"{where}: {name}: `cwd` must be a plain relative path under the product root, "
                          f"got {raw!r}")
     return path
+
+
+def _relative(raw: object) -> str:
+    """`raw` normalised when it is a plain relative path that stays under where it starts, else ""."""
+    path = posixpath.normpath(raw.strip()) if isinstance(raw, str) and raw.strip() else ""
+    if (not path or "\\" in path or posixpath.isabs(path) or path == ".." or path.startswith("../")):
+        return ""
+    return path
+
+
+def _venv(raw: object, name: str, where: str) -> Venv | None:
+    if raw is None:
+        return None
+    keys = sorted(str(key) for key in raw) if isinstance(raw, Mapping) else []
+    path = _relative(raw.get("path")) if isinstance(raw, Mapping) else ""
+    requirements = _relative(raw.get("requirements")) if isinstance(raw, Mapping) else ""
+    if keys != ["path", "requirements"] or not path or not requirements:
+        raise ValueError(f"{where}: {name}: `venv` must be `{{ path: <dir>, requirements: <file> }}`, both plain "
+                         f"relative paths under the server's `cwd`, got {raw!r}")
+    return Venv(path=path, requirements=requirements)
 
 
 def _env(raw: object, name: str, where: str) -> tuple[dict[str, str], tuple[str, ...]]:
@@ -286,7 +334,7 @@ def _supervise(servers: Sequence[Server], root: Path, path_prefix: Path, grace_s
         for server in servers:
             if caught:
                 break
-            env = _environment(server, path_prefix)
+            env = _environment(server, root, path_prefix)
             try:
                 proc = subprocess.Popen(
                     list(server.argv), cwd=root / server.cwd, env=env,
@@ -386,14 +434,20 @@ def _names(names: Sequence[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _environment(server: Server, path_prefix: Path) -> dict[str, str]:
+def _environment(server: Server, root: Path, path_prefix: Path) -> dict[str, str]:
     """The caller's environment (which already holds the `passed` names), the manifest's fixed `env` over
     it, then `path_prefix` first on PATH: applied last, so a manifest that sets PATH cannot drop the
-    provisioned tools (spec 4.3)."""
+    provisioned tools (spec 4.3). A server's `venv:` goes before even those, with `VIRTUAL_ENV` naming it,
+    as its own `bin/activate` would put it (si#881)."""
     env = dict(os.environ)
     env.update(server.env)
     path = env.get("PATH", "")
-    env["PATH"] = f"{path_prefix}{os.pathsep}{path}" if path else str(path_prefix)
+    first = str(path_prefix)
+    if server.venv is not None:
+        venv = root / server.cwd / server.venv.path
+        env["VIRTUAL_ENV"] = str(venv)
+        first = f"{venv / 'bin'}{os.pathsep}{first}"
+    env["PATH"] = f"{first}{os.pathsep}{path}" if path else first
     return env
 
 
@@ -493,16 +547,57 @@ PROVIDED_BY = {"uv": "uv", "node": "node", "npm": "node", "npx": "node"}
 PROBE_TIMEOUT_S: float = hostinstall.VERSION_TIMEOUT_S
 
 
-def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
+def dev_servers(ctx: typer.Context, servers: list[str] | None = None) -> int:
     """Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all.
+
+    THE SERVERS ARE THE ACTIVE ENVIRONMENT'S (si#881, decision F6): `servers:` on the environment is the one
+    place a server set is declared, and `servers` here only SELECTS names from it, in the environment's
+    order; None runs them all. The si#921 form, a whole `servers:` mapping under the command's `with:`, is
+    refused naming the new one, so a manifest still carrying it is not run against a second declaration.
 
     `ctx` is here for the command's name in every refusal, and for nothing else (`command_path`, as
     `toolchain.run_toolchain` asks of it, so a gate's stand-in context serves too). Must run on the main
     thread: the prepares and the group install their own signal handlers.
     """
     where = ctx.command_path or "deploy:dev-servers"
+    wanted = _selected(servers, where)
+    env = _refuse_unless_local(context.current().manifest_data(), where)
+    if env.servers is None:
+        raise TaskRefused(f"{where}: environment '{env.name}' declares no `servers:`, so there is nothing to "
+                          f"run; declare them there: `cd: environments: {env.name}: servers: {{ web: "
+                          f"{{ argv: [...] }} }}`")
+    parsed = _parsed(env.servers, f"{where}: environment '{env.name}'")
+    if wanted is not None:
+        known = {server.name: server for server in parsed}
+        unknown = [name for name in wanted if name not in known]
+        if unknown:
+            raise TaskRefused(f"{where}: `servers:` selects {', '.join(unknown)}, which environment "
+                              f"'{env.name}' does not declare; it declares {', '.join(known)}")
+        parsed = tuple(server for server in parsed if server.name in wanted)
+    return _serve(parsed, where)
+
+
+def _selected(servers: object, where: str) -> list[str] | None:
+    """The server names a command selects, None for all of them, or the refusal: the retired mapping form
+    first, by name and with the form that replaced it."""
     if servers is None:
-        raise TaskRefused(f"{where}: no `servers:` - bind them with `with: {{ servers: ... }}` on the command")
+        return None
+    if isinstance(servers, Mapping):
+        names = ", ".join(str(name) for name in servers)
+        raise TaskRefused(
+            f"{where}: `with: servers:` declares servers ({names}), and since si#881 a command only selects "
+            f"them: the servers are declared once, on the environment, as `cd: environments: <env>: "
+            f"servers: {{ <name>: {{ argv: [...] }} }}`, and the command names the ones it runs as "
+            f"`with: {{ servers: [{names}] }}` (or leaves `servers` out to run them all)")
+    if (not isinstance(servers, list) or not servers
+            or not all(isinstance(name, str) and name for name in servers)):
+        raise TaskRefused(f"{where}: `with: servers:` must be a non-empty list of server names from the "
+                          f"environment's `servers:`, or left out to run them all; got {servers!r}")
+    return list(servers)
+
+
+def _parsed(servers: object, where: str) -> tuple[Server, ...]:
+    """The servers, or the refusal: a malformed block, then the container route."""
     try:
         parsed = parse_servers(servers, where)
     except ValueError as exc:
@@ -511,10 +606,20 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
         raise TaskRefused(f"{where}: the dev servers run on this host, and this run is in the kernel's "
                           f"container, which cannot start host processes; run it on the venv route "
                           f"(DELIVERY_ROUTE=venv)")
-    _refuse_unless_local(context.current().manifest_data(), where)
+    return parsed
+
+
+def _serve(parsed: Sequence[Server], where: str) -> int:
+    """Everything after the selection: the checks, the venvs, the prepares, the ports, then the group."""
     root = context.current().root
     path_prefix = tools.bin_dir()
     try:
+        _probe_cwds(parsed, root, where)
+        for server in parsed:
+            if server.venv is not None:
+                failed = _provision(server, root, where)
+                if failed is not None:
+                    return failed
         _probe_all(parsed, root, path_prefix, where)
         for server in parsed:
             if server.prepare:
@@ -532,22 +637,25 @@ def dev_servers(ctx: typer.Context, servers: dict | None = None) -> int:
     return run_group(parsed, root, path_prefix, where=where, ready_within_s=READY_WITHIN_S).rc
 
 
-def _refuse_unless_local(document: Mapping[str, object], where: str) -> None:
+def _refuse_unless_local(document: Mapping[str, object], where: str) -> Environment:
     """The servers serve the local tree and the local data (spec 4.4): refuse unless the active environment's
-    backend is `local`, naming it and the command for a local one.
+    backend is `local` or `dev-servers` (si#881), naming it and the command for one that is.
 
     The active environment is the one `cli.main` selected, read off `context.ENVIRONMENT_ENV` (a kernel leaf
     cannot read the product's own variable, `deploy._environment` says why), and the matrix is read through
     `environments.Provider`, so a manifest with no `environments:` section is the single local environment
-    it is everywhere else. Handed the DOCUMENT, so the refusal census walks it (si#928).
+    it is everywhere else. Handed the DOCUMENT, so the refusal census walks it (si#928). Returns the active
+    environment, whose `servers:` the body runs (si#881).
     """
     provider = environments.Provider(context.ENVIRONMENT_ENV, shim=context.current().name,
                                      valid_backends=environments.declared_backends(document))
-    if provider.is_local():
-        return
+    # `dev-servers` (si#881) is local too: it is this very body, reached through `deploy <env> up`.
+    serving = (provider.LOCAL, environments.DEV_SERVERS)
     current = provider.current()
+    if current.backend in serving:
+        return current
     registry = provider.registry()
-    local = [name for name, env in registry.environments.items() if env.backend == provider.LOCAL]
+    local = [name for name, env in registry.environments.items() if env.backend in serving]
     first, _, rest = where.partition(" ")
     instead = (f"select a local one env-first: `{first} {local[0]} {rest}`" if local and rest
                else f"this manifest declares no environment with backend `{provider.LOCAL}`")
@@ -555,14 +663,19 @@ def _refuse_unless_local(document: Mapping[str, object], where: str) -> None:
                       f"the dev servers serve the local tree and local data only; {instead}")
 
 
+def _probe_cwds(servers: Sequence[Server], root: Path, where: str) -> None:
+    for server in servers:
+        if not (root / server.cwd).is_dir():
+            raise TaskRefused(f"{where}: {server.name}: `cwd` {server.cwd} does not exist under {root}")
+
+
 def _probe_all(servers: Sequence[Server], root: Path, path_prefix: Path, where: str) -> None:
     """Every server's working directory exists, and every `argv[0]` and `prepare[0]` runs, before anything
     starts: presence is not capability."""
+    _probe_cwds(servers, root, where)
     for server in servers:
         cwd = root / server.cwd
-        if not cwd.is_dir():
-            raise TaskRefused(f"{where}: {server.name}: `cwd` {server.cwd} does not exist under {root}")
-        env = _environment(server, path_prefix)
+        env = _environment(server, root, path_prefix)
         for words in (server.prepare, server.argv):
             if words:
                 _probe(server.name, words[0], cwd, env, where)
@@ -621,3 +734,70 @@ def _prepare(server: Server, root: Path, path_prefix: Path, where: str) -> int |
     log.error(f"dev servers stopped: {ending.why} (`{shlex.join(server.prepare)}`); nothing was started "
               f"(rc {ending.rc})")
     return ending.rc
+
+
+def _provision(server: Server, root: Path, where: str) -> int | None:
+    """The server's `venv:` (si#881): built by `pyvenv.ensure_venv`, which also rebuilds one that moved with
+    its repository (si#717), then the requirements installed into it unless the stamp inside it holds their
+    digest. None when the venv is ready; otherwise pip's rc, after pip's own lines and a last line saying
+    nothing was started.
+
+    THE STAMP IS THE REQUIREMENTS' CONTENT, `test:unit`'s digest (its file and every `-r`/`-c` include),
+    rather than a modification time: a rewrite in the same second as the last install, or a checkout that
+    carries an older time onto new content, would otherwise read as "unchanged". It is written only after
+    pip succeeded, so a failed or interrupted install is tried again on the next start, never taken for a
+    finished one; and it lives inside the venv, so a rebuilt venv carries none.
+    """
+    assert server.venv is not None
+    cwd = root / server.cwd
+    requirements = cwd / server.venv.requirements
+    if not requirements.is_file():
+        raise TaskRefused(f"{where}: {server.name}: `venv` requirements {server.venv.requirements} does not "
+                          f"exist at {requirements}, so there is nothing to install into "
+                          f"{server.venv.path}")
+    venv = pyvenv.ensure_venv(cwd / server.venv.path)
+    stamp = venv / VENV_STAMP
+    digest = unittests._digest(requirements)
+    if stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == digest:
+        log.info(f"{server.name}: venv {server.venv.path} ready, requirements unchanged")
+        return None
+    log.info(f"{server.name}: installing {server.venv.requirements} into venv {server.venv.path}")
+    rc = stream([str(venv / "bin" / "python"), "-m", "pip", "install", "--disable-pip-version-check",
+                 "-r", str(requirements)], cwd=str(cwd))
+    if rc != 0:
+        log.error(f"dev servers stopped: {server.name}: {server.venv.requirements} did not install into "
+                  f"{server.venv.path} (pip rc {rc}); nothing was started (rc {rc})")
+        return rc
+    stamp.write_text(digest + "\n", encoding="utf-8")
+    return None
+
+
+class DevServersBackend:
+    """`backend: dev-servers` (si#881): the lifecycle triad of `simplon.adapters.backend.Backend` over the
+    environment's `servers:`."""
+
+    name = environments.DEV_SERVERS
+
+    def deploy(self, env: Environment, version: Version) -> int:
+        where = _where(env)
+        if not version.builds:
+            raise TaskRefused(f"{where}: the dev servers run the source tree on this host, so "
+                              f"'{version.selector}' names a published version they cannot run. Say `local`")
+        return _serve(_parsed(env.servers, where), where)
+
+    def destroy(self, env: Environment) -> int:
+        log.ok(f"environment '{env.name}': its dev servers run only while `up` runs in the foreground and "
+               f"stop with it, so nothing stays deployed and there is nothing to remove")
+        return 0
+
+    def status(self, env: Environment) -> str:
+        return (f"{env.name}: dev servers from the source tree; they run only while `up` runs in the "
+                f"foreground, so nothing stays deployed")
+
+
+def _where(env: Environment) -> str:
+    """How every refusal of the backend starts: the command as typed when there is one, then the
+    environment, since `parse_servers` names only the server and the key after it."""
+    current = click.get_current_context(silent=True)
+    typed = current.command_path if current is not None else ""
+    return f"{typed}: environment '{env.name}'" if typed else f"environment '{env.name}'"
