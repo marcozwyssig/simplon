@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 468 | nothing - the declaration had no working meaning |
+| diagnosis | 470 | nothing - the declaration had no working meaning |
 | expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **531** | |
+| **all load-time refusals** | **533** | |
+
+si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
+that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
+would render a preparation step that fails on every run, with every leaf after it skipped.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
