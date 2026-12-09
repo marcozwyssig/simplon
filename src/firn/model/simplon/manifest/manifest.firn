@@ -53,12 +53,19 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   // `ci: prepare:` (si#992), the commands every derived job runs before its leaves, in the order the manifest
-  // writes them: references to commands of the tree, as an aggregate's `member` is. Structure too, excluded
+  // writes them: references to commands of the tree, as an aggregate's `depends_on` is. Structure too, excluded
   // beside `default` by the coverage test: it stands under `ci:`, and the kernel reads no top-level `prepare`.
   property prepare typeOf firn.core.Association {
     range = simplon.pipeline.Command
     subjectCardinality = 0..N
     objectCardinality = 0..N
+  }
+  // `cd: estates:` (si#883, F9): the estates a deploy may name, beside the matrix. Structure too: it stands under
+  // `cd:`, and the kernel reads no top-level `estates` (the coverage test derives that from the walk).
+  property estates typeOf firn.core.Composition {
+    range = simplon.manifest.Estates
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
   }
   property artifacts typeOf firn.core.Composition {
     range = simplon.pipeline.Artifact
@@ -652,7 +659,8 @@ Tracker typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // `website:` (si#862): the site and its deploy to GitHub Pages. `pages` says when it is deployed (`release`), `by`
-// the command that builds it, `after` the jobs the build waits for.
+// the command that builds it, `after` the jobs the build waits for, `include` (si#995) the registry artifacts
+// fetched into it.
 // Marco 2026-12-09, si#1021 decision 2.
 Website typeOf firn.core.Class extends simplon.manifest.KernelSection {
   property pages typeOf firn.core.Attribute {
@@ -666,6 +674,20 @@ Website typeOf firn.core.Class extends simplon.manifest.KernelSection {
   property after typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
+  }
+  property include typeOf firn.core.Composition {
+    range = simplon.manifest.WebsiteInclude
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `website: include:` entry (si#995), by the directory below the site's output: the `artifacts:` entry fetched
+// into it once hugo has built the site.
+WebsiteInclude typeOf firn.core.Class extends firn.core.NamedResource {
+  property artifact typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
   }
 }
 
@@ -741,4 +763,26 @@ DeclaredJob typeOf firn.core.Class extends firn.core.NamedResource {
 // `taxonomy:` (si#562): the product's own namespaces in the command tree, validated as a whole by the loader's
 // model (`_validate_taxonomy`), no key below it read by key.
 Taxonomy typeOf firn.core.Class extends simplon.manifest.KernelSection {
+}
+
+// `cd: estates:` (si#883, F9): where each estate's file stands, by name, and the variable naming the operator's
+// directory they stand in (optional: a product whose estates are its own reads them from its root).
+Estates typeOf firn.core.Class extends firn.core.NamedResource {
+  property env_var typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property paths typeOf firn.core.Composition {
+    range = simplon.manifest.EstatePath
+    subjectCardinality = 1..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `cd: estates: paths:` entry: the estate's name and the path of its file.
+EstatePath typeOf firn.core.Class extends firn.core.NamedResource {
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
 }

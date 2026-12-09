@@ -26,6 +26,8 @@ M2 = Path(__file__).resolve().parents[1] / "firn" / "model" / "simplon" / "manif
 READ_TO_REFUSE = {
     ("tasks", "*", "group"): "si#344's flat form: `treeform.old_form_tasks` finds a task carrying `group:` so the "
                              "loader can refuse it",
+    ("<command>", "ci", "gate", "env"): "si#861's gate literals, retired by si#1018: `load._ci_gate` refuses them "
+                                        "naming `ci: env:`, beside `gate:`",
 }
 
 

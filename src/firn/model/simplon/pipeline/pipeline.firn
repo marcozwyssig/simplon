@@ -332,9 +332,10 @@ Command typeOf firn.core.Class extends firn.core.NamedResource {
 
 // --- what a command's `ci:` says (si#1021) ------------------------------------------------------------------
 //
-// One class per kind of command that may write `ci:`, and one per mapping nested in it, each a CiSection. A
-// property's name IS the manifest's key. Only what a kernel reader reads today is here: the keys si#993, si#994 and
-// si#1018 add join when those land (Marco, 2026-12-09, si#1021 decision 1).
+// One class per kind of command that may write `ci:`, each a CiSection, and one per mapping nested in it. A
+// property's name IS the manifest's key, and templates/command.firnt generates the dataclasses of
+// simplon/model/command.py from these classes, a field per property. A Composition of CiParam or CiEnv entries
+// is a mapping there, its entry's name the key (`Mapping[str, str | EnvValue]`, `Mapping[str, str]`).
 
 CiSection typeOf firn.core.Class extends firn.core.NamedResource {
   modifier = firn.core.InheritanceModifier.Abstract
@@ -353,8 +354,17 @@ CiParam typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// A leaf's `ci:` (si#858, si#860, si#863): how a derived CI runs one leaf. `skip` is the reason it stays out of the
-// derived CI. `cadence` is `nightly`, `manual` or a five-field cron; `platforms` and `python` each add cells.
+// One `ci: env:` literal (si#861, si#1018), by the variable's name: its value as GitHub reads it, a string.
+CiEnv typeOf firn.core.Class extends firn.core.NamedResource {
+  property value typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// A leaf's `ci:` (si#858, si#860, si#863, si#1018): how a derived CI runs one leaf. `skip` is the reason it stays
+// out of the derived CI. `cadence` is `nightly`, `manual` or a five-field cron; `platforms`, `python` and `routes`
+// each add cells, one axis per leaf; `env` holds literals for the leaf's own step.
 CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property skip typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -385,11 +395,19 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
+  property routes typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property env typeOf firn.core.Composition {
+    range = simplon.pipeline.CiEnv
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
 }
 
 // `ci: gate:` on an aggregate (si#861): the changed paths (the `*`/`**` subset of GitHub's filter syntax) and the
-// pull request label that start the gated members' workflow, at least one of the two, and the literals `env` puts
-// on the gated job.
+// pull request label that start the gated members' workflow, at least one of the two.
 CiGate typeOf firn.core.Class extends firn.core.NamedResource {
   property paths typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -399,19 +417,24 @@ CiGate typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
-  property env typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..N
-  }
 }
 
-// An aggregate's `ci:` under `ci build` or `ci test` (si#861): its `gate`, with the si#860 `cadence` and
-// `timeout_minutes` beside it.
+// An aggregate's `ci:` under `ci build` or `ci test`: its `gate` (si#861) or one matrix axis, `platforms` or
+// `python` (si#993), never both, with the si#860 `cadence` and `timeout_minutes` beside either, and `env`
+// (si#1018) the gated job's literals.
 CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property gate typeOf firn.core.Composition {
     range = simplon.pipeline.CiGate
     subjectCardinality = 0..1
     objectCardinality = 0..1
+  }
+  property platforms typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property python typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
   property cadence typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -421,6 +444,11 @@ CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
     range = firn.core.IntegerLiteral
     subjectCardinality = 0..1
   }
+  property env typeOf firn.core.Composition {
+    range = simplon.pipeline.CiEnv
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
 }
 
 // The machine a release job runs on (si#862), `runner:` under a release aggregate's `ci:`: a runner kind and the
@@ -428,7 +456,7 @@ CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
 CiRunner typeOf firn.core.Class extends firn.core.NamedResource {
   property kind typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
-    subjectCardinality = 0..1
+    subjectCardinality = 1..1
   }
   property labels typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -451,6 +479,15 @@ CiRelease typeOf firn.core.Class extends simplon.pipeline.CiSection {
     range = simplon.pipeline.CiRunner
     subjectCardinality = 0..1
     objectCardinality = 0..1
+  }
+}
+
+// The `ci:` of an aggregate under `ci release` that names no release bundle (si#994): the triggers of the publish
+// workflow derived for it, `push` and `dispatch`, in the order written.
+CiPublish typeOf firn.core.Class extends simplon.pipeline.CiSection {
+  property publish typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..N
   }
 }
 
@@ -648,6 +685,38 @@ Environment typeOf firn.core.Class extends firn.core.NamedResource {
     range = simplon.pipeline.EnvironmentDirectory
     subjectCardinality = 0..N
     objectCardinality = 0..1
+  }
+  // si#880: the one container the kernel's `docker` backend runs for the environment.
+  property container typeOf firn.core.Composition {
+    range = simplon.pipeline.EnvironmentContainer
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  // si#883: the estate a derived run names for this environment, one of `cd: estates:`.
+  property estate typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `container:` of an environment (si#880): `docker run -d --name <name> -p <port>... -v <volume>...`, then the
+// health gate for `health_budget_s` seconds. `ports` and `volumes` are handed to docker as written.
+EnvironmentContainer typeOf firn.core.Class extends firn.core.NamedResource {
+  property name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property ports typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property volumes typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property health_budget_s typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
   }
 }
 
