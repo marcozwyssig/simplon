@@ -246,6 +246,15 @@ class _Export:
             lines += _block(f"environments {name} typeOf simplon.pipeline.Environment", body)
         return lines
 
+    def prepare(self) -> list[str]:
+        """`ci: prepare:` (si#992), one reference per command in the order written. `load` resolved every entry
+        against the merged tree, so each names a group `name_groups` has already given a path."""
+        lines: list[str] = []
+        for words in self.manifest.prepare:
+            group, _, name = words.rpartition(" ")
+            lines.append(f"prepare = {self.paths[group.replace(' ', '.')]}.{mangle(name)}")
+        return lines
+
     def artifacts(self, document: Mapping[str, object]) -> list[str]:
         # Each entry with the kind it DECLARES (si#344 B2) - `load` has held every kind to the catalogue
         # before the bridge runs, so the kind is a resource of simplon.vocabulary - and its `path:` when it has
@@ -314,6 +323,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     body += run.groups()   # first: names the tasks the commands run
     body += run.task_lines()
     body += run.environments(document)
+    body += run.prepare()
     body += run.artifacts(document)
     body += run.sections(document, frozenset(kernel_sections))
     lines = [

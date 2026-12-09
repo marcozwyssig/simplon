@@ -802,6 +802,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#863: `ci: params:` that is no mapping, or an empty one, hands a derived step nothing it could name. Its
     # values are read by `command.param_value`, counted above with a declared step's `params:`.
     ("load", "_ci_params", "`ci: params:` is a non-empty mapping of parameter names to values"): DIAGNOSIS,
+    # si#992: `ci: prepare:` that is no list of words, or an empty one, names no command to run; a word the merged
+    # tree does not hold would render a preparation step that fails on every run, and every leaf after it skipped.
+    ("load", "_ci_prepare", "`ci: prepare:` is a non-empty list of commands"): DIAGNOSIS,
+    ("load", "_ci_prepare", "which is no command of this manifest"): DIAGNOSIS,
     # THE TWO EXPRESSION RULES, both the executor's call posted with Marco's si#860 decisions (he may
     # overrule): each refuses a leaf that could have been rendered, so each costs flexibility.
     #   - `platforms:` with `python:`: a cell per platform AND a cell per version would be a cross product.

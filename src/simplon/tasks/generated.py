@@ -92,6 +92,15 @@ def entries_of(document: dict, where: str) -> list[Entry]:
     return entries
 
 
+def entries_if_any(document: dict, where: str) -> list[Entry]:
+    """The `generated:` entries, or none when the document has no such section: for a caller to whom a missing
+    section is a note rather than a refusal (si#930). A section that is there and does not parse still raises,
+    so "no section" and "a section that is broken" stay two answers."""
+    if not document.get(SECTION):
+        return []
+    return entries_of(document, where)
+
+
 def _tracked(root: Path, path: str) -> bool:
     """Whether git tracks this path. The check the borrowed implementation did not have."""
     return gitops.git(root, "ls-files", "--error-unmatch", "--", path).ok
