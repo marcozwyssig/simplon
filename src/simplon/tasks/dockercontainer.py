@@ -40,8 +40,8 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from simplon.adapters import docker, healthgate, portainer
-from simplon.kernel import log
+from simplon.adapters import docker, healthgate, hostpath, portainer
+from simplon.kernel import limits, log
 from simplon.kernel.run import run
 from simplon.manifest import context, deployment, environments
 from simplon.tasks import image
@@ -59,9 +59,6 @@ BACKEND = environments.DOCKER
 #: HEALTHCHECK as `null`).
 DEFAULT_INTERVAL_S = 30
 DEFAULT_RETRIES = 3
-
-#: How long a pull of a published version may take before it is a hung pull rather than a slow one.
-PULL_TIMEOUT_S = 900.0
 
 #: How long `docker run -d` and `docker rm -f` may take. Neither pulls (`--pull never`), so both answer in
 #: seconds when the daemon does.
@@ -86,7 +83,7 @@ class DockerContainerBackend:
                     f"{ref}, and this machine's docker does not hold it, so nothing was started. Build it "
                     f"first; pulling it instead would deploy something the build did not make")
         else:
-            pulled = run(["docker", "pull", ref], capture=False, timeout=PULL_TIMEOUT_S)
+            pulled = run(["docker", "pull", ref], capture=False, timeout=limits.DOCKER_PULL, terminal=False)
             if not pulled.ok:
                 log.warn(f"docker pull {ref} failed (rc {pulled.rc}"
                          f"{', timed out' if pulled.timed_out else ''}), so nothing was started")
@@ -105,7 +102,7 @@ class DockerContainerBackend:
         for port in spec.ports:
             argv += ["-p", port]
         for volume in spec.volumes:
-            argv += ["-v", volume]
+            argv += ["-v", volume_argv(volume, Path(context.current().root))]
         for name in values:
             argv += ["-e", name]
         argv.append(ref)
@@ -164,6 +161,18 @@ def _container(env: "Environment") -> "Container":
             f"Declare `container: {{ name: ..., ports: [...], volumes: [...], health_budget_s: ... }}`, or "
             f"register the product's own `{BACKEND}` backend")
     return env.container
+
+
+def volume_argv(volume: str, root: Path) -> str:
+    """One `volumes:` entry as `-v` takes it. A NAMED volume (`cockpit-data:/data`) goes as written; a BIND
+    (a source starting `/` or `.`) has its source resolved against the product root and moved onto the host
+    through `hostpath.translate`: on the container route the daemon resolves a bind source against the HOST,
+    and an untranslated one mounts an empty directory it creates there, rc 0 and no message (si#201)."""
+    source, colon, rest = volume.partition(":")
+    if not colon or not source.startswith(("/", ".")):
+        return volume
+    path = Path(source) if source.startswith("/") else root / source
+    return f"{hostpath.translate(path)}:{rest}"
 
 
 def _reference(version: "Version") -> str:

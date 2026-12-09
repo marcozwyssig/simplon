@@ -11,7 +11,7 @@ AAA; the name states the behaviour under test.
 """
 import pytest
 
-from simplon.adapters import backend
+from simplon.adapters import backend, hostpath
 from simplon.kernel import secrets
 from simplon.kernel.run import Result
 from simplon.manifest import context, deployment, environments
@@ -171,9 +171,10 @@ class _Docker:
 
 
 @pytest.fixture
-def docker_host(monkeypatch):
+def docker_host(monkeypatch, tmp_path):
     fake = _Docker()
     gated: list = []
+    monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
     monkeypatch.setattr(dockercontainer, "run", fake)
     monkeypatch.setattr(dockercontainer.docker, "ensure_docker", lambda: None)
     monkeypatch.setattr(dockercontainer.image, "present_locally", lambda ref: True)
@@ -196,6 +197,27 @@ def test_up_runs_the_declared_container_and_passes_the_value_by_name(docker_host
                     "-v", "cockpit-data:/data", "-e", "SECRET_KEY", _REF]
     assert env == {"SECRET_KEY": "k-880-canary"}
     assert "k-880-canary" not in " ".join(argv)
+
+
+def test_a_named_volume_goes_to_docker_as_written(monkeypatch, tmp_path):
+    # arrange: the container route is declared, and a named volume is no path on any side
+    monkeypatch.setenv(hostpath.HOST_ROOT_ENV, "/home/marco/proj")
+    monkeypatch.setenv(hostpath.MOUNT_ROOT_ENV, str(tmp_path))
+
+    # act / assert
+    assert dockercontainer.volume_argv("cockpit-data:/data", tmp_path) == "cockpit-data:/data"
+
+
+def test_a_bind_source_is_moved_onto_the_host_on_the_container_route(monkeypatch, tmp_path):
+    # arrange: the kernel runs in its container with the tree mounted from the host
+    monkeypatch.setenv(hostpath.HOST_ROOT_ENV, "/home/marco/proj")
+    monkeypatch.setenv(hostpath.MOUNT_ROOT_ENV, str(tmp_path))
+
+    # act
+    argv = dockercontainer.volume_argv("./data:/data:ro", tmp_path)
+
+    # assert: the daemon resolves the source against the host, so it must be the host's path
+    assert argv == "/home/marco/proj/data:/data:ro"
 
 
 def test_up_waits_for_the_health_gate_with_the_declared_budget(docker_host):

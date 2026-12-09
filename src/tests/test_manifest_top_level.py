@@ -118,6 +118,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "manifest.deployment": ("deploy", "artifacts"),
     # reads the document and hands it to `environments.parse_data`, the same shape as tasks.completion
     "tasks.deploy": (),
+    "tasks.dockercontainer": (),
     # hands the document to `environments.parse_data` and `carrierspec.declared`, the same shape as
     # `tasks.deploy` - it declares no key of its own
     "tasks.carrier": (),
