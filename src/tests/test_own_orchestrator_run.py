@@ -35,15 +35,6 @@ def test_the_canary_without_git_on_path_says_so_rather_than_raising(no_git, caps
     assert re.match(r"\[\d\d:\d\d:\d\d\] ERR handoff-canary: git could not name HEAD", capsys.readouterr().err)
 
 
-def test_a_tag_that_is_no_release_is_a_log_error(capsys):
-    # Act
-    rc = cli.push_pin("main")
-
-    # Assert
-    assert rc == 2
-    assert re.match(r"\[\d\d:\d\d:\d\d\] ERR push-pin: 'main' is not a release tag", capsys.readouterr().err)
-
-
 def test_the_canary_with_git_names_head():
     # Act
     line = cli._canary_line()

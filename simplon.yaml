@@ -52,17 +52,6 @@ tasks:
     impl: "orchestrator.cli:doctor"
     help: "Check the tools and the environment."
     unattended: true
-  # si#622: release.yml's `image` job pushes the branch that moves deploy/image/image.pin, and no generated
-  # checkout persists the job's token any more. The push goes through `gitops.push_branch`, which hands git
-  # the step's GITHUB_TOKEN for that one call (`gitops.remote_auth`). The body names the branch from the tag,
-  # so the one force-push here cannot be pointed at any other branch.
-  push-pin:
-    impl: "orchestrator.cli:push_pin"
-    help: "Force-push the kernel-image pin branch of a release (pin/kernel-image-<tag>) to origin with the run's token."
-    unattended: true
-    token: github
-    params:
-      tag: { help: "the release whose pin branch is pushed (e.g. v1.4.0)", metavar: "TAG" }
   # si#639: the two halves of the job hand-off canary in handoff-canary.yml. Product tasks, because no catalogue task
   # writes a small file cheaply and none reads one back to compare its content: `build:fetch` downloads one,
   # `build:image-file` copies one out of an image, `test:file` runs one in a container. The `param:` hands
@@ -175,7 +164,7 @@ ci:
         produces:
           image: kernel
           # si#789: a build of both platforms also writes the index as an OCI archive with its digests, which
-          # release.yml's `image` job pushes as built (`release push-image` consumes it). CI's `platform:`
+          # release.yml's `push-image` job pushes as built (`release push-image` consumes it). CI's `platform:`
           # build writes none.
           archive: kernel-oci
         # si#368: the image declares arm64 too, and building that here would put an emulated stage on this
@@ -214,7 +203,10 @@ ci:
       # for python@3.14/3.15. `test`: `--help`, lowercase `usage:` (measured; `--version` exits 2).
       homebrew-formula:
         task: "build:homebrew-formula"
-        consumes: { wheel: dist }
+        # si#916: `published` orders it after the PyPI upload, so `source: pypi` finds the wheel there. In
+        # release.yml it runs in the `homebrew-tap` job, before the tap, with `source` bound per branch by the
+        # kernel (`local` on a rehearsal, `pypi` on a real run).
+        consumes: { wheel: dist, published: pypi-published }
         produces: { formula: simplon-formula }
         with:
           shape: python
@@ -418,6 +410,14 @@ ci:
         with: { argv: "simplon --help", expect: "usage: simplon" }
         # si#368: CI builds amd64 alone (`build image`), so it runs amd64 alone; the release builds and runs both.
         ci: { params: { platform: linux/amd64 } }
+      # The wheel, installed into a clean venv and asked `simplon --help` (si#916, Marco 2026-12-08): the evidence
+      # `release pypi` holds the bytes it uploads against. In ci.yml too, so a wheel that does not install is red
+      # on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
+      wheel:
+        task: "test:wheel"
+        consumes: { wheel: dist }
+        produces: { test-result: wheel-checked }
+        with: { argv: "simplon --help", expect: "usage: simplon" }
       # `brew audit` and `brew style` over the formula in the pinned brew image, and its digests against PyPI
       # and the local wheel (si#536). The verdict record is the evidence `release homebrew-tap` consumes.
       # `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.
@@ -472,7 +472,7 @@ ci:
       # is published, and the way on is rerunning the failed job or the next patch version. `push-image`
       # LEFT the aggregate (decision 1): its evidence comes from `build image` and `test image`, which share
       # the name `image` and so cannot be members, and PyPI publishes after the tag in any case. It runs in
-      # release.yml's `image` job after `publish`; a failed push is finished by rerunning that job.
+      # release.yml's derived `push-image` job after `pypi` (si#916); a failed push is finished by rerunning that job.
       # FIRST (si#487): the kernel's dispatch-release check - the vX.Y.Z spelling, started from main, origin
       # fetched and carrying HEAD, no other version tag at HEAD, the tag free or at this commit on origin, and
       # since si#789 a green `ci.yml` push run on main for this commit. The load holds it first, because `all`
@@ -494,9 +494,20 @@ ci:
       # `dynamic = ["version"]`, setuptools-scm derives the number from the tag, and the tag is the
       # argument - so `./simplon.sh release tag v0.1.14` IS the whole act of choosing 0.1.14.
       tag: { task: "release:tag", consumes: { release-notes: kernel-notes }, produces: { tag: kernel-tag } }
+      # The wheel to PyPI (si#916, Marco 2026-12-08): the body checks that the wheel `artifacts` built carries the
+      # tag's version (si#3) and writes `pypi-published`; release.yml's derived `pypi` job then uploads `dist` by
+      # Trusted Publishing, in the `pypi` environment with `id-token: write`, both the kernel's. PyPI's publisher
+      # is bound to release.yml and that environment, so neither moves. Not a member of `all`: it publishes after
+      # the tag, and what consumes `pypi-published` (the image push, the formula) waits for it, so the order is
+      # an artefact edge and no `after:`.
+      pypi:
+        task: "release:pypi"
+        consumes: { wheel: dist, evidence: [wheel-checked] }
+        produces: { published: pypi-published }
       # Publishing that image (si#200, moved to ghcr by si#313). Since 2026-10-10 EVERY RELEASE does it:
-      # release.yml's `image` job runs this command after the wheel is on PyPI (and not on a dry run), with the run's own
-      # GITHUB_TOKEN, and then opens the pull request that moves deploy/image/image.pin. It used to be on
+      # release.yml's derived `push-image` job runs this command after the wheel is on PyPI (`published:`, si#916;
+      # a rehearsal with `--dry-run`), with the run's own GITHUB_TOKEN, and `pin-pr` then opens the pull request
+      # that moves deploy/image/image.pin. It used to be on
       # demand, for three reasons that all ended: Docker Hub needed a stored token (ghcr.io does not); no
       # consumer existed (firn is one); and the pin was hand-committed, so a publish nothing pointed at
       # moved the problem. The pin now follows in a pull request, still PUBLISH FIRST, PIN AFTERWARDS,
@@ -513,14 +524,22 @@ ci:
           image: kernel
           archive: kernel-oci
           evidence: [kernel-checked]
-      # The push of the pin branch the `image` job makes after `push-image` (si#622): that job's checkout
-      # keeps no token, so the push hands git the run's own. A person who repins by hand can use it too.
-      push-pin: { task: push-pin }
+          published: pypi-published
+        produces: { record: kernel-pushed }
+      # The pin pull request (si#916, Marco 2026-12-08), after `push-image`, whose record names the reference and
+      # the index digest it published: `deploy/image/repin.sh` moves deploy/image/image.pin in a worktree of
+      # origin's main, the branch is pushed with the run's token, ci.yml dispatched on it (si#365) and the pull
+      # request opened. A person merges it. It replaces the product's own `push-pin` and the two `run:` steps of
+      # the hand-written `image` job.
+      pin-pr:
+        task: "release:pin-pr"
+        consumes: { record: kernel-pushed }
+        with: { repin: [deploy/image/repin.sh] }
       # The tested formula, committed to the tap as Formula/simplon.rb (si#537) with a GitHub App's token, which
-      # release.yml mints in the step before it (si#534). It runs in release.yml's `homebrew-tap` job, after the
-      # `publish` job that uploads to PyPI (si#638: a job of its own, so a failed tap skips neither the site nor
-      # the image), so the formula never names a URL that is not live, and for that reason it is not a member
-      # of `all`.
+      # release.yml mints in the step before it (si#534). It runs in release.yml's derived `homebrew-tap` job
+      # (si#916), which renders and tests the formula first, after the `pypi` job (si#638: a job of its own, so a
+      # failed tap skips neither the site nor the image), so the formula never names a URL that is not live, and
+      # for that reason it is not a member of `all`.
       homebrew-tap:
         task: "release:homebrew-tap"
         consumes:
@@ -536,7 +555,7 @@ ci:
         # that cannot register emulation (#722). The job no longer runs the suite (si#789); the line stays
         # because the producers that follow the tag need the same machine.
         ci: { runner: github-ubuntu, emulates: [linux/arm64] }
-        help: "The release: the release check (which refuses a commit without a green main CI run), then the notes, then the tag. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the publish job renders and audits the Homebrew formula and the homebrew-tap job commits it: the tap follows PyPI, so the formula never names a URL that is not live."
+        help: "The release: the release check (which refuses a commit without a green main CI run), then the notes, then the tag. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
 
 support:
   commands:
@@ -623,12 +642,12 @@ website:
   # `by:` is the aggregate a person types, not `build site`: `build docs` writes the reference and acceptance
   # pages into the content tree before Hugo runs, and the release must build the site no other way.
   #
-  # `after: [publish]` and nothing more (si#638): the site waits for the wheel, so it never documents a version
-  # PyPI does not serve, and a red `homebrew-tap` or `image` cannot hold it back - a missing App secret skipped
-  # the site while the tap still sat in `publish` (run 42514180931, v0.43.0).
+  # No `after:` since si#916: the derived `docs` job waits for the jobs that write a `published` artefact, which
+  # here is `pypi` alone, so the site never documents a version PyPI does not serve, and a red `homebrew-tap`,
+  # `push-image` or `pin-pr` cannot hold it back - a missing App secret skipped the site while the tap still sat
+  # in the old `publish` job (run 42514180931, v0.43.0).
   pages: release
   by: build docs
-  after: [publish]
 
 # The container image simplon builds of itself (si#200), read by `build:image` / `release:image`.
 #
@@ -792,7 +811,7 @@ artifacts:
     # `test image`, si#863), so the runner needs no emulator per push.
     platforms: [linux/amd64, linux/arm64]
   # si#789: the directory `build image` writes kernel.oci.tar and kernel.digests.json into, when it builds
-  # every platform - the crossing from the release's `artifacts` job to its `image` job, which pushes it.
+  # every platform - the crossing from the release's `artifacts` job to its `push-image` job, which pushes it.
   kernel-oci:
     kind: directory
     path: build/image
@@ -821,6 +840,19 @@ artifacts:
   simplon-formula-checked:
     kind: test-result
     path: build/test/homebrew-formula.json
+  # si#916: the record `release pypi` writes of the wheel it checked for PyPI (on a rehearsal too), which orders
+  # the image push, the formula and the site after the upload; and the record `release push-image` writes of the
+  # reference and digest it published, which `release pin-pr` pins.
+  # si#916: the verdict `test wheel` writes about the wheel in `dist`, the evidence `release pypi` consumes.
+  wheel-checked:
+    kind: test-result
+    path: build/test/wheel.json
+  pypi-published:
+    kind: published
+    path: build/release/pypi.json
+  kernel-pushed:
+    kind: pushed
+    path: build/release/kernel-image.json
   # si#639: the hand-off canary, written in one job of handoff-canary.yml and read back in the next.
   handoff-canary:
     kind: file
@@ -933,12 +965,10 @@ workflows:
 
   # GENERATED SINCE si#491, which retired the hand-written file. The release is the BUTTON: Actions ->
   # release -> Run workflow, with the version and `dry_run` (default true). The kernel derives the
-  # trigger, the permissions, the concurrency and the `release` job from `release all` (si#490, si#862), and
-  # the `docs` and `pages` jobs from `website: pages:` (si#862); the three jobs below are ADDED by this
-  # product, and each one runs after the tag exists. Since si#789 they promote what the derived `artifacts`
-  # job built (the hand-off brings `dist`, the image's archive and its evidence) instead of building it. They
-  # stay D12 exceptions because promotion is not derived yet (#916); #864 makes each a counted
-  # `exception:`.
+  # trigger, the permissions, the concurrency and the `release` job from `release all` (si#490, si#862), the
+  # `docs` and `pages` jobs from `website: pages:` (si#862), and since si#916 every job that promotes what the
+  # derived `artifacts` job built: `pypi`, `push-image`, `pin-pr` and `homebrew-tap`, one per publishing command
+  # of the release group outside `all`. This entry declares no job; it gives the file its name and its note.
   release:
     name: release
     note: |
@@ -947,12 +977,12 @@ workflows:
       green `ci.yml` run on `main`, then the notes, then the tag - so a commit without green main CI
       gets no tag. The derived `artifacts` job then builds on the tag what the release consumes
       (si#789): the wheel, the image and the image's test, whose arm64 half runs only here, after the
-      tag is pushed. What follows publishes: the wheel to PyPI, then the site and the image, each of which
-      describes the version PyPI now serves. The release job, `artifacts`, `docs` and `pages` are
-      derived; `publish`, `homebrew-tap` and `image` are added by this entry. `publish` and `image`
-      take what `artifacts` built - the wheel, the image's OCI archive and its test record - by the
-      hand-off, so nothing is built twice and what goes out is what was tested; `homebrew-tap` takes
-      the formula `publish` wrote. A missing artifact is a red job that names it, never a second build.
+      tag is pushed. What follows publishes, each in a job the kernel derives (si#916): the wheel to
+      PyPI (`pypi`), then the site and the image, each of which describes the version PyPI now serves,
+      the pin pull request after the image, and the Homebrew formula, rendered and tested against
+      PyPI and committed to the tap. Each takes what `artifacts` built by the hand-off, so nothing is
+      built twice and what goes out is what was tested. A missing artifact is a red job that names it,
+      never a second build.
 
       A run that goes red after the tag is FINISHED, not repeated: the tag stays, and if the tag
       run's own tests go red nothing is published. Rerun the failed job, or cut the next patch version
@@ -961,225 +991,6 @@ workflows:
       after that the whole run reruns and rebuilds. A commit `main` does not carry is refused by `release tag`, and there is no other
       route - a hotfix merges first. The release job archives no report, because the green `main` run
       it relies on holds it.
-    # The `release` job is derived from `ci release all` (si#862), its machine and emulation under that
-    # aggregate's `ci:`; `docs` and `pages` from `website:`; the jobs below land beside them in release.yml.
-    jobs:
-      publish:
-        note: |
-          The wheel `artifacts` built from the tagged commit (si#789: handed over as `dist`, not built
-          again), published to PyPI by Trusted Publishing - an OIDC token, no API token in the repository. PyPI's publisher is bound to this file's name and the
-          `pypi` environment, which is why neither moves.
-          D12: an exception because promotion is not derived yet (#916); #864 makes it a counted `exception:`.
-        needs: release
-        runs-on: ubuntu-latest
-        python: "3.12"
-        env: { RELEASE_VERSION: "${{ inputs.version }}" }
-        environment: pypi
-        permissions:
-          id-token: write
-        steps:
-          - name: Cut the tag in this checkout
-            note: |
-              si#491 decision 5, on a REHEARSAL only: the release job's own cut, copied verbatim (a test
-              holds it equal). A dry run pushes no tag, so the cut puts this checkout where a real run stands:
-              on the version `artifacts` built (si#789: this job builds nothing, so it is no longer about a
-              `.devN` wheel, only about rehearsing at the real version).
-            if: ${{ inputs.dry_run }}
-            run: |
-              there="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
-              if [ -n "$there" ] && [ "$there" != "$(git rev-parse HEAD)" ]; then
-                echo "::error::$RELEASE_VERSION already exists at $there, not at this commit; choose the next version"
-                exit 1
-              fi
-              git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
-              git tag "$RELEASE_VERSION"
-          - name: The tag is on origin at this commit
-            note: |
-              On a REAL run nothing is cut here: the tag must be the one the release job pushed, fetched by
-              the checkout. A tag deleted from origin after a failed publish, then "Re-run failed jobs",
-              would otherwise be re-created locally and publish a version origin does not carry - the
-              final review of si#491 (Important 2).
-            if: ${{ !inputs.dry_run }}
-            run: |
-              tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
-              if [ "$tagged" != "$(git rev-parse HEAD)" ]; then
-                echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
-                exit 1
-              fi
-          - name: The wheel that was built must be the tag
-            note: |
-              si#3. The version is derived from git by setuptools-scm, so comparing the tag with it would
-              be a tautology. What is not tautological is whether the derivation saw the inputs it needs:
-              a shallow clone, an unclean tree (a `+local` segment) or a tag that is not where the build
-              stands all show in ONE place - the filename of the wheel actually built - so that is what
-              is read. It cannot catch a mistyped version: one number cannot falsify itself.
-            run: |
-              version="${RELEASE_VERSION#v}"
-              built="$(ls dist/simplon-*.whl | sed -E 's|.*/simplon-([^-]+)-.*|\1|')"
-              test "$built" = "$version" || {
-                echo "tag ${RELEASE_VERSION} was built as ${built}, not ${version}."
-                echo "The version is derived from git by setuptools-scm, so a mismatch means the derivation"
-                echo "saw something other than a clean checkout standing exactly on the tag: a shallow"
-                echo "clone (fetch-depth), an unclean working tree (a '+local' segment), or a tag that does"
-                echo "not point at this commit."
-                exit 1
-              }
-          - uses: pypa/gh-action-pypi-publish@release/v1
-            note: |
-              `skip-existing` (si#537): "rerun the failed job, never a second tag" must reach the formula
-              steps below, and without it a rerun stops here on the file the first attempt uploaded. A
-              rerun rebuilds byte-identical bytes only with the same build toolchain (`build wheel` sets
-              SOURCE_DATE_EPOCH to HEAD's commit time, but pyproject.toml's build requirements are
-              unpinned and the wheel's WHEEL file names the setuptools version). With it, this step passes
-              the upload it already made; without it, different bytes under an existing name are still
-              refused: `build homebrew-formula --source pypi` refuses unless PyPI's sha256 equals the
-              local wheel's, before the tap. The way out by hand is in how/releasing.md.
-            if: ${{ !inputs.dry_run }}
-            with:
-              skip-existing: true
-          # si#537: the Homebrew formula, after PyPI so its URL is live. Each of the first two runs twice under
-          # the switch: a dry run renders and audits the local wheel (`--strict` only, the URL a placeholder),
-          # a real run reads the URL and sha256 PyPI now serves and audits online. The tap commit is the
-          # `homebrew-tap` job's below (si#638), and the kernel hands it the formula and its test result.
-          - command: build homebrew-formula
-            params: { source: local }
-            if: ${{ inputs.dry_run }}
-          - command: build homebrew-formula
-            params: { source: pypi }
-            if: ${{ !inputs.dry_run }}
-          - command: test homebrew-formula
-            params: { online: "false" }
-            if: ${{ inputs.dry_run }}
-          - command: test homebrew-formula
-            params: { online: "true" }
-            if: ${{ !inputs.dry_run }}
-      homebrew-tap:
-        note: |
-          The tap commit, in a job of its own after `publish` (si#638). It needs the formula and its
-          test result, which `publish` renders and checks after the PyPI upload and the kernel hands over
-          (si#344 C.4), and the App token it mints from two secrets. Nothing else in this run needs the tap:
-          while it sat in `publish`, a missing App secret (si#574) turned `publish` red after PyPI and
-          skipped `docs` and `image` with it (run 42514180931, v0.43.0). Here it fails red and alone. No tag
-          steps: the commit reads the handed-over formula and PyPI, not the checkout's version. A dry run
-          still rehearses the hand-off and skips the commit. The run's own token only reads: the tap is
-          written with the App's, and `contents: write` is the release job's own block (si#719), not this one's.
-          D12: an exception because promotion is not derived yet (#916); #864 makes it a counted `exception:`.
-        runs-on: ubuntu-latest
-        python: "3.12"
-        permissions:
-          contents: read
-        steps:
-          - command: release homebrew-tap
-            if: ${{ !inputs.dry_run }}
-      image:
-        note: |
-          The kernel image goes out with every release (Marco, 2026-10-10), for amd64 and arm64, with the
-          run's own GITHUB_TOKEN. PUBLISH FIRST, PIN AFTERWARDS: the pin moves in a pull request a person
-          merges, and CI is dispatched on it because nothing a GITHUB_TOKEN pushes starts a workflow
-          (si#365). After `publish`, so the image carries the version PyPI serves. Since si#789 it builds
-          nothing and needs no emulator: `release push-image` pushes the OCI archive `artifacts` built and
-          tested, handed over with its test record. A rehearsal checks the archive offline and pushes nothing.
-          D12: an exception because promotion is not derived yet (#916); #864 makes it a counted `exception:`.
-        needs: publish
-        runs-on: ubuntu-latest
-        python: "3.12"
-        env: { RELEASE_VERSION: "${{ inputs.version }}" }
-        permissions:
-          contents: write
-          packages: write
-          pull-requests: write
-          actions: write
-        steps:
-          - name: Cut the tag in this checkout
-            note: |
-              si#491 decision 5, on a REHEARSAL only: the release job's own cut, copied verbatim (a test
-              holds it equal). A dry run pushes no tag, so the cut puts this checkout where a real run stands:
-              on the version `artifacts` built (si#789: this job builds nothing, so it is no longer about a
-              `.devN` wheel, only about rehearsing at the real version).
-            if: ${{ inputs.dry_run }}
-            run: |
-              there="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
-              if [ -n "$there" ] && [ "$there" != "$(git rev-parse HEAD)" ]; then
-                echo "::error::$RELEASE_VERSION already exists at $there, not at this commit; choose the next version"
-                exit 1
-              fi
-              git tag -d "$RELEASE_VERSION" >/dev/null 2>&1 || true
-              git tag "$RELEASE_VERSION"
-          - name: The tag is on origin at this commit
-            note: |
-              On a REAL run nothing is cut here: the tag must be the one the release job pushed, fetched by
-              the checkout. A tag deleted from origin after a failed publish, then "Re-run failed jobs",
-              would otherwise be re-created locally and publish a version origin does not carry - the
-              final review of si#491 (Important 2).
-            if: ${{ !inputs.dry_run }}
-            run: |
-              tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
-              if [ "$tagged" != "$(git rev-parse HEAD)" ]; then
-                echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
-                exit 1
-              fi
-          - command: release push-image
-            note: The rehearsal of the push - the archive, its record and the evidence checked, nothing pushed.
-            params: { tag: { env: RELEASE_VERSION }, dry_run: true }
-            if: ${{ inputs.dry_run }}
-          - command: release push-image
-            params: { tag: { env: RELEASE_VERSION } }
-            if: ${{ !inputs.dry_run }}
-            env:
-              GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          - name: Commit the pin of the published image on its own branch
-            note: |
-              The pin moves in three steps since si#622, because the push between them is a command: no
-              generated checkout keeps the job's token in .git/config, so `release push-pin` hands git this
-              step's GITHUB_TOKEN for that one push. This step needs none: the fetch reads a public repository.
-              What the steps after it need is handed on through $GITHUB_ENV, and PIN_BRANCH only when there
-              is a commit to push.
-            if: ${{ !inputs.dry_run }}
-            run: |
-              ref="ghcr.io/marcozwyssig/simplon:${RELEASE_VERSION}"
-              # The digest of the INDEX the tag names (si#368: one manifest list for two platforms), read from
-              # the registry rather than from a local image, which holds one platform at most.
-              digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' \
-                        | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')"
-              test -n "$digest" || { echo "::error::$ref was published but its digest could not be read"; exit 1; }
-              branch="pin/kernel-image-${RELEASE_VERSION}"
-              git fetch --quiet origin main
-              git switch --quiet -c "$branch" origin/main
-              rc=0; deploy/image/repin.sh "$ref" "$digest" || rc=$?
-              if [ "$rc" = 3 ]; then
-                echo "- **image**: \`$ref\` published; \`main\` already pins it, so no pull request." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
-              test "$rc" = 0
-              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-                  commit --quiet -am "chore: pin the kernel image to ${RELEASE_VERSION}" \
-                  -m "Published and read back by release run ${GITHUB_RUN_ID}: ${digest}."
-              { echo "PIN_BRANCH=$branch"; echo "PIN_REF=$ref"; echo "PIN_DIGEST=$digest"; } >> "$GITHUB_ENV"
-          - command: release push-pin
-            params: { tag: { env: RELEASE_VERSION } }
-            if: ${{ !inputs.dry_run && env.PIN_BRANCH != '' }}
-            env:
-              GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          - name: Open the pull request that pins the published image
-            if: ${{ !inputs.dry_run && env.PIN_BRANCH != '' }}
-            env:
-              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-            run: |
-              # A push or pull request made with this run's GITHUB_TOKEN starts no workflow (GitHub's rule
-              # against one run triggering another without end), so the pin would reach its pull request
-              # with no test result at all - green-looking and unexamined (si#365). `workflow_dispatch` is
-              # the documented exception, and a check belongs to the COMMIT, so the run shows on the PR.
-              gh workflow run ci.yml --ref "$PIN_BRANCH" || {
-                echo "::error::branch $PIN_BRANCH is pushed, but ci.yml could not be dispatched on it, so its pull request would carry no test result"
-                exit 1
-              }
-              if ! gh pr create --base main --head "$PIN_BRANCH" --title "Pin the kernel image to ${RELEASE_VERSION}" \
-                     --body "Published and read back by release run ${GITHUB_RUN_ID}: \`${PIN_REF}@${PIN_DIGEST}\`. This moves \`deploy/image/image.pin\` to it (publish first, pin afterwards)."; then
-                echo "::error::$PIN_REF is published and branch $PIN_BRANCH is pushed, but the pull request could not be opened. Allow it under Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests', or open it by hand: https://github.com/${GITHUB_REPOSITORY}/compare/main...${PIN_BRANCH}"
-                echo "- **image**: \`$PIN_REF\` published; pin branch \`$PIN_BRANCH\` pushed; **pull request NOT opened**." >> "$GITHUB_STEP_SUMMARY"
-                exit 1
-              fi
-              echo "- **image**: \`$PIN_REF@${PIN_DIGEST}\` published; pin pull request opened from \`$PIN_BRANCH\`, ci.yml dispatched on it." >> "$GITHUB_STEP_SUMMARY"
 
 
 # NO `claude:` SECTION, since si#525: simplon's own plugin set is exactly the kernel's default for the

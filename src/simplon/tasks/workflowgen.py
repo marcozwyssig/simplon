@@ -378,6 +378,9 @@ class Step(NamedTuple):
     #: same join `command:` already is, one level in. A workflow can no longer pass a parameter that does
     #: not exist, which a hand-typed `run:` line could and did.
     params: "Mapping[str, str | EnvValue]" = {}
+    #: si#916: the hand-off uploads of the step before this one are written after it instead. The PyPI upload
+    #: carries it, so the record `release pypi` writes leaves the job only once the upload went through.
+    holds_handoff: bool = False
 
 
 def emulation_step(platforms: Sequence[str], *, step_id: str | None = None) -> Step:
@@ -1864,13 +1867,18 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 estate: "_CiEstate | None" = None) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     steps: list[Step] = []
+    pending: list[str] = []
     for at, step in enumerate(expanded):
         for artifact in crossing.downloads.get(at, ()):
             steps.extend(_receive(artifact))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
         steps.extend(minted or (step,))
-        for artifact in crossing.uploads.get(at, ()):
+        pending += crossing.uploads.get(at, ())
+        if at + 1 < len(expanded) and expanded[at + 1].holds_handoff:
+            continue
+        for artifact in pending:
             steps.extend(_send(artifact, artifacts[artifact].path))
+        pending = []
     lines = [""]
     lines += _comment(job.note, "  ")
     lines.append(f"  {_scalar(job.name)}:")

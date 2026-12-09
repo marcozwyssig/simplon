@@ -752,9 +752,11 @@ class Provider:
         `simplon.cli.main` consumes a leading env token only when that token names no GROUP, so an
         environment whose name is also a group name (netctl and biz-cockpit both have some) can only be
         reached through the variable. If `default()` ignored it, the CLI would select one environment
-        while the commands acted on another:
+        while the commands acted on another.
 
-            explicit env token  >  exported ENV_VAR  >  the manifest's `default:`
+        This is only the provider's half. The precedence of a run (the env token, `DELIVERY_ENVIRONMENT`
+        and this variable, and the refusal when they cannot be told apart) is decided in one place,
+        `simplon.cli.resolve_environment` (si#1037), which calls this last.
         """
         registry = self.registry()
         wanted = os.environ.get(self.ENV_VAR, "").strip()

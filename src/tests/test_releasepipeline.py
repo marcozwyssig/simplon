@@ -408,21 +408,17 @@ def _uses(job) -> list[str]:
     return [str(step.get("uses", "")) for step in job["steps"]]
 
 
-#: `website: after:` names the declared release jobs `docs` waits for (Marco, 2026-11-26).
-AFTER = WEB.replace('by: "build docs" }', 'by: "build docs", after: [publish, image] }')
-
-
-def test_pages_release_derives_docs_after_the_named_jobs_and_pages_after_docs():
-    """(a) `docs` waits for `release` and the declared release jobs `after:` names, in its order, and uploads the
-    declared output LAST; `pages` deploys it alone."""
+def test_pages_release_derives_docs_after_the_release_and_pages_after_docs():
+    """(a) `docs` waits for `release` and uploads the declared output LAST; `pages` deploys it alone. What else
+    `docs` waits for is a `published` artefact since si#916 F10 (`test_release_promotion_pypi`)."""
     # act
-    doc = _rendered(AFTER, DECLARED)
+    doc = _rendered(WEB, DECLARED)
 
     # assert
     jobs = doc["jobs"]
     assert list(jobs) == ["release", "publish", "image", "docs", "pages"]
     docs, pages = jobs["docs"], jobs["pages"]
-    assert docs["needs"] == ["release", "publish", "image"]
+    assert docs["needs"] == "release"
     assert docs["runs-on"] == jobs["release"]["runs-on"]
     assert docs["permissions"] == {"contents": "read"}
     assert docs["env"] == {"RELEASE_VERSION": "${{ inputs.version }}"}
@@ -447,9 +443,9 @@ def test_without_declared_jobs_docs_needs_the_release_only():
     assert doc["jobs"]["docs"]["needs"] == "release"
 
 
-def test_without_after_docs_needs_the_release_only_beside_declared_jobs():
-    """Marco, 2026-11-26: a declared job `after:` does not name is not waited for, so a red homebrew-tap (si#638's
-    missing secret) does not skip the site."""
+def test_docs_needs_the_release_only_beside_declared_jobs():
+    """Marco, 2026-11-26: a declared job is not waited for, so a red homebrew-tap (si#638's missing secret) does not
+    skip the site; since si#916 F10 no key can name one (`website: after:` is retired)."""
     # act
     doc = _rendered(WEB, DECLARED)
 
@@ -457,11 +453,11 @@ def test_without_after_docs_needs_the_release_only_beside_declared_jobs():
     assert doc["jobs"]["docs"]["needs"] == "release"
 
 
-def test_the_declared_jobs_docs_waits_for_are_named_not_stood_in_for():
-    """Review of si#862 task 4: a declared job is no model job (a model job has a step), so `docs` names it in
-    `needs_declared` beside the model jobs it needs."""
+def test_docs_names_no_declared_job_since_after_is_retired():
+    """si#916 F10: `website: after:` was the one way `docs` named a declared job in `needs_declared`; retired, the
+    derived `docs` names none, and the model jobs it needs are the release alone here."""
     # arrange
-    text = AFTER + DECLARED
+    text = WEB + DECLARED
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
     data = yaml.safe_load(text)
     entry = next(w for w in workflowgen.parse(data) if w.key == workflowgen.RELEASE_KEY)
@@ -472,7 +468,7 @@ def test_the_declared_jobs_docs_waits_for_are_named_not_stood_in_for():
     # assert
     docs = next(job for job in model.job if job.key == releasepipeline.DOCS_JOB)
     assert [need.key for need in docs.needs] == ["release"]
-    assert docs.needs_declared == ("publish", "image")
+    assert docs.needs_declared == ()
     assert all(job.step for job in model.job)
 
 
@@ -630,12 +626,10 @@ def test_the_notes_carry_si851s_lessons():
     (WEB.replace('by: "build docs"', 'by: "build reference"'), "", "plans no `docs:site` leaf"),
     (WEB, DECLARED.replace("      image:", "      docs:"), "declares a job 'docs'"),
     (WEB, DECLARED.replace("      image:", "      pages:"), "declares a job 'pages'"),
-    (WEB.replace('by: "build docs" }', 'by: "build docs", after: [publsh] }'), DECLARED,
-     "names 'publsh', which is no job declared beside the release - declared: publish, image"),
-    (WEB.replace('by: "build docs" }', 'by: "build docs", after: [publish] }'), "",
-     "names 'publish', which is no job declared beside the release - declared: (none)"),
+    (WEB.replace('by: "build docs" }', 'by: "build docs", after: [publish] }'), DECLARED,
+     "`after:` is retired (si#916)"),
 ], ids=["no-release-command", "handwritten", "no-such-command", "no-such-group", "unattended-unsaid",
-        "attended", "no-site-leaf", "job-docs", "job-pages", "after-misspelt", "after-without-jobs"])
+        "attended", "no-site-leaf", "job-docs", "job-pages", "after-retired"])
 def test_a_pages_switch_the_release_cannot_derive_is_refused(product, extra, said):
     """(e) Each is a DIAGNOSIS: a switch that would derive nothing, or a docs job that would publish a site nobody
     built, never run, or collide with a job of the product's."""
@@ -764,7 +758,7 @@ def test_an_include_reaches_the_docs_job_of_release_yml_too():
 
 @pytest.mark.parametrize("product, extra, said", [
     (PUSH.replace('by: "build site" }', 'by: "build site", after: [publish] }'), "",
-     "`pages: push` deploys from a pages.yml of its own"),
+     "`after:` is retired (si#916)"),
     (PUSH, 'workflows:\n  pages: { handwritten: "ours" }\n', "which switches the derived one off"),
     (PUSH.replace('by: "build site"', 'by: "build nothing"'), "", "names no command in group 'build'"),
     (PUSH.replace("pages: push", "pages: nightly"), "", "the values are `release`"),
@@ -806,7 +800,7 @@ def test_simplons_producers_on_tag_are_wheel_image_and_its_test():
     words = [leaf.words for leaf in releasepipeline.producers_on_tag(manifest, data)]
 
     # assert
-    assert words == ["build wheel", "build image", "test image"]
+    assert words == ["build wheel", "build image", "test image", "test wheel"]   # si#916: `release pypi`'s evidence
 
 
 def test_the_artifacts_job_builds_without_ci_params():
@@ -818,7 +812,8 @@ def test_the_artifacts_job_builds_without_ci_params():
     # assert
     assert runs == ["exec ./simplon.sh build wheel",
                     'exec ./simplon.sh build image --tag "$RELEASE_VERSION"',
-                    'exec ./simplon.sh test image --tag "$RELEASE_VERSION"']
+                    'exec ./simplon.sh test image --tag "$RELEASE_VERSION"',
+                    "exec ./simplon.sh test wheel"]
     assert not any("--platform" in run for run in runs)
 
 
@@ -893,7 +888,7 @@ def test_an_artifact_the_release_workflow_produces_is_not_rebuilt():
 
     # assert
     assert "build homebrew-formula" not in words and "test homebrew-formula" not in words
-    assert words == ["build wheel", "build image", "test image"]
+    assert words == ["build wheel", "build image", "test image", "test wheel"]   # si#916: `release pypi`'s evidence
 
 
 def test_the_jobs_stand_in_the_order_release_artifacts_declared_website():

@@ -102,9 +102,9 @@ def _runs(node):
 #: si#862 task 5: simplon's release.yml as it stood with the hand-written `docs` and `pages` jobs, stored as a
 #: fixture so the pin holds while the file is regenerated, after a squash and in a shallow clone alike.
 HANDWRITTEN_SITE = ROOT / "src" / "tests" / "fixtures" / "workflows" / "release-handwritten-site.yml"
-#: si#862: the jobs that must not move when the site's two jobs become derived - the kernel's release job and the
-#: three D12 exceptions that wait on #789.
-UNMOVED_JOBS = ("release", "publish", "homebrew-tap", "image")
+#: si#862: the jobs that must not move when the site's two jobs become derived - the kernel's release job; the
+#: three D12 exceptions beside it became derived jobs in si#916 and are pinned job by job below.
+UNMOVED_JOBS = ("release",)
 REAP_STEP = "Remove the containers a cancelled job left running"
 
 
@@ -124,7 +124,7 @@ def test_simplons_release_yml_is_derived():
     """si#862: simplon declares no `release:` under `workflows: release:` and no `docs` or `pages` job there; the
     release job and the three declared jobs render as they did with the site hand-written, and the derived `docs`
     and `pages` differ from the hand-written pair by exactly what the kernel's derivation changes: `docs` needs
-    `release` beside `website: after:`'s `publish`, sets up no python of its own and carries the release job's
+    `release` beside `pypi`, the job that writes the `published` record (si#916; it was `publish`), sets up no python of its own and carries the release job's
     `timeout-minutes`, and `pages`, which starts no container, carries no reap step."""
     # arrange
     data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
@@ -132,7 +132,7 @@ def test_simplons_release_yml_is_derived():
     (release,) = [w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)
                   if w.path == ".github/workflows/release.yml"]
     old = _old_release_jobs()
-    expected_docs = dict(old["docs"], needs=["release", "publish"],
+    expected_docs = dict(old["docs"], needs=["release", "pypi"],
                          **{"timeout-minutes": old["release"]["timeout-minutes"]},
                          steps=[s for s in old["docs"]["steps"]
                                 if not str(s.get("uses", "")).startswith("actions/setup-python")])
@@ -146,7 +146,7 @@ def test_simplons_release_yml_is_derived():
 
     # assert
     entry = data["workflows"]["release"]
-    assert "release" not in entry and not {"docs", "pages"} & set(entry["jobs"])
+    assert "release" not in entry and "jobs" not in entry   # si#916: every job is derived
     # si#789: the derived release job also reads main's CI runs, so it alone gains `actions: read`
     old["release"]["permissions"] = {**old["release"]["permissions"], "actions": "read"}
     # si#984: its scopes are its tasks' (check, notes, tag); none pushes a package, so `packages: write` is gone
@@ -190,7 +190,7 @@ def test_a_release_that_changes_no_documentation_still_rebuilds_the_site(workflo
     assert "paths-ignore" not in keys
     # si#862: the site the release rebuilds is the derived `docs` job's, after the release and the wheel, built by
     # the one command and uploaded from the build directory as its last step
-    assert docs["needs"] == ["release", "publish"]
+    assert docs["needs"] == ["release", "pypi"]
     assert THE_ONE_COMMAND in _runs(docs)
     assert docs["steps"][-1] == {"uses": "actions/upload-pages-artifact@v3", "with": {"path": "build/site"}}
 
@@ -274,10 +274,10 @@ def test_the_command_the_workflow_runs_is_a_real_command_that_plans_the_whole_bu
 def test_the_site_goes_up_only_after_the_wheel_did(workflow, docs_job):
     """Why the trigger is a tag at all: the page describes the version it was cut from, so it must not
     appear before that version can be installed."""
-    # Arrange / Act / Assert: si#862 - the derived job needs `release` and the `website: after:` jobs, and only
-    # `publish` of those (si#638: a red tap or image must not hold the site back)
-    assert docs_job["needs"] == ["release", "publish"]
-    assert "publish" in workflow["jobs"]
+    # Arrange / Act / Assert: si#916 - the derived job needs `release` and every job that writes a `published`
+    # record, which is `pypi` alone (si#638: a red tap or image must not hold the site back)
+    assert docs_job["needs"] == ["release", "pypi"]
+    assert "pypi" in workflow["jobs"]
 
 
 def _uses(job) -> list[str]:
@@ -383,9 +383,10 @@ def test_no_step_gates_on_a_clean_working_tree(workflow):
 # now checks the MECHANISM (depth, dirty tree, a tag that is not where the build thinks it is) rather than
 # what a human typed into a file.
 
-PUBLISH_JOB = "publish"
+#: si#916: the derived job that uploads the wheel to PyPI (it was the hand-written `publish`).
+PUBLISH_JOB = "pypi"
 
-#: si#638: the tap commit has a job of its own after `publish`, so a failed tap stops nothing but itself.
+#: si#638: the tap commit has a job of its own after the PyPI upload, so a failed tap stops nothing but itself.
 TAP_JOB = "homebrew-tap"
 
 
@@ -431,14 +432,19 @@ def test_the_version_that_was_built_is_asserted_against_the_tag(publish_job):
     `+...` segment PyPI would reject, a tag that does not point where the build is standing.
 
     Read off the built artefact rather than recomputed, so it cannot pass by doing the same wrong thing
-    twice.
+    twice. Since si#916 the check is `release pypi`'s body (pinned on the body in `test_release_bodies_pypi_pin`:
+    `test_pypi_refuses_a_wheel_built_as_another_version_and_records_nothing`); here, that the job runs it with the
+    tag before the upload.
     """
     # Arrange
-    runs = " ".join(_runs(publish_job))
+    runs = _runs(publish_job)
+    names = [step.get("name", "") for step in publish_job["steps"]]
 
     # Assert
-    assert "${RELEASE_VERSION#v}" in runs, "nothing in the publish job looks at the tag at all"
-    assert "dist/" in runs, "the check must read the version off the built wheel, not recompute it"
+    checked = runs.index('exec ./simplon.sh release pypi --tag "$RELEASE_VERSION"')
+    assert checked >= 0, "nothing in the publish job looks at the tag at all"
+    assert names.index("Upload to PyPI by Trusted Publishing") > [
+        i for i, step in enumerate(publish_job["steps"]) if step.get("run", "").startswith("exec ./simplon.sh release pypi")][-1]
 
 
 def test_the_documentation_checkout_also_carries_the_history(docs_job):
@@ -484,15 +490,17 @@ def test_the_project_page_links_the_documentation_website():
 # question is now decided rather than reported. A hotfix merges first (si#491 decision 3).
 
 #: The jobs the product writes beside the derived `release` job, each of which cuts the tag locally first.
-PRODUCT_JOBS = ("publish", "docs", "image")
+#: si#916: every job of release.yml but the release job is derived; these are the ones that take the tag.
+PRODUCT_JOBS = ("pypi", "push-image", "pin-pr", "homebrew-tap", "docs")
 
 
 def _publishing(step) -> bool:
     """A step that reaches PyPI, Pages, the registry or the remote - what a rehearsal must not do."""
     uses, run = str(step.get("uses", "")), str(step.get("run", ""))
     return (uses.startswith(("pypa/gh-action-pypi-publish", "actions/deploy-pages"))
-            or ("release push-image" in run and "--dry-run" not in run)
-            or any(word in run for word in ("release homebrew-tap", "git push", "release push-pin", "gh pr create")))
+            or (any(word in run for word in ("release push-image", "release pypi", "release pin-pr"))
+                and "--dry-run" not in run)
+            or any(word in run for word in ("release homebrew-tap", "git push")))
 
 
 #: si#537: what a real run passes the formula steps. They read the version from PyPI, which a dry run never
@@ -503,12 +511,6 @@ REHEARSES_LOCALLY = ("--source local", "--online false")
 
 def _reads_pypi(step) -> bool:
     return any(flag in str(step.get("run", "")) for flag in READS_PYPI)
-
-
-def _reads_the_published_image(step) -> bool:
-    """si#622's split of the pin: the step that reads the published image's digest back from the registry
-    and commits the pin, which a dry run never published, so it is a real-run step that publishes nothing."""
-    return "docker buildx imagetools inspect" in str(step.get("run", ""))
 
 
 def _mints_a_token(step) -> bool:
@@ -581,9 +583,14 @@ def test_in_the_release_job_only_a_token_github_step_can_reach_the_token(workflo
 TAG_REQUIRED = "The tag is on origin at this commit"
 
 
+#: si#916: the derived promotion jobs provision the launcher before any step holds a token, ahead of the cut.
+PROVISION = "Provision the launcher before any step holds a token"
+
+
 def _opening(steps):
-    """A product job's steps after si#756's reap, the checkout, the interpreter and the hand-off (si#789)."""
-    return [step for step in steps if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES
+    """A product job's steps after si#756's reap, the checkout, the interpreter, the hand-off (si#789) and the
+    launcher's provisioning (si#916)."""
+    return [step for step in steps if step.get("name") not in (*workflowgen.PRE_CHECKOUT_NAMES, PROVISION)
             and not str(step.get("uses", "")).startswith(("actions/checkout", "actions/setup-python",
                                                            workflowgen.DOWNLOAD_ACTION))
             and not str(step.get("run", "")).startswith("tar -xf ")]
@@ -608,7 +615,7 @@ def test_every_product_job_rehearses_with_the_cut_and_requires_the_pushed_tag(wo
 def _required_script(workflow) -> str:
     scripts = {step["run"] for name in PRODUCT_JOBS for step in workflow["jobs"][name]["steps"]
                if step.get("name") == TAG_REQUIRED}
-    assert len(scripts) == 1, "the three jobs must require the tag in one way"
+    assert len(scripts) == 1, "the product jobs must require the tag in one way"
     return scripts.pop()
 
 
@@ -647,7 +654,7 @@ def test_a_dry_run_publishes_nothing(workflow):
             # pull request run only when there is a commit to push).
             guarded = re.fullmatch(r"\$\{\{ !inputs\.dry_run( && [^}]+)? \}\}", step.get("if", "")) is not None
             expected = (_publishing(step) or _reads_pypi(step) or _mints_a_token(step)
-                        or _reads_the_published_image(step) or step.get("name") == TAG_REQUIRED)
+                        or step.get("name") == TAG_REQUIRED)
             assert guarded == expected, f"{name}: {step.get('uses') or step.get('run', '')[:60]!r}"
 
 
@@ -658,24 +665,25 @@ def _tap_step(steps) -> int:
 def test_a_rerun_of_publish_passes_the_upload_it_already_made(workflow):
     """si#537: "rerun the failed job, never a second tag" must reach the formula steps, so the upload skips a
     file PyPI already has. Safe because the `source pypi` build after it refuses unless PyPI's sha256 equals
-    the local wheel's: different bytes under an existing name stop before the tap."""
+    the local wheel's: different bytes under an existing name stop before the tap. Since si#916 that build runs
+    in the tap's job, which waits for the upload's."""
     # Arrange
-    steps = workflow["jobs"][PUBLISH_JOB]["steps"]
+    jobs = workflow["jobs"]
+    steps = jobs[PUBLISH_JOB]["steps"]
 
     # Act
-    pypi = next(i for i, step in enumerate(steps)
-                if str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish"))
-    compared = next(i for i, step in enumerate(steps)
-                    if "./simplon.sh build homebrew-formula --source pypi" in str(step.get("run", "")))
+    pypi = next(step for step in steps if str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish"))
+    compared = [step for step in jobs[TAP_JOB]["steps"]
+                if "./simplon.sh build homebrew-formula --source pypi" in str(step.get("run", ""))]
 
     # Assert
-    assert steps[pypi].get("with", {}).get("skip-existing") is True
-    assert pypi < compared
+    assert pypi.get("with", {}).get("skip-existing") is True
+    assert len(compared) == 1 and PUBLISH_JOB in _upstream(jobs, TAP_JOB)
 
 
 def test_the_tap_follows_pypi(workflow):
     """si#537: the formula names PyPI's URL, so the tap commit comes after the upload, never before it. Since
-    si#638 the upload is in `publish` and the commit in a job of its own, which waits for `publish`."""
+    si#638 the commit is in a job of its own, which waits for the upload's job (`pypi` since si#916)."""
     # Arrange
     jobs = workflow["jobs"]
 
@@ -716,7 +724,7 @@ def test_a_failed_tap_holds_back_neither_the_image_nor_the_site(workflow):
 
     # Assert
     assert tapping == {TAP_JOB}
-    for name in ("image", "docs"):
+    for name in ("push-image", "pin-pr", "docs"):
         assert not ({name} | _upstream(jobs, name)) & tapping, f"{name} waits for the tap"
 
 
@@ -778,11 +786,11 @@ def _job_runs(workflow, name) -> list[str]:
 
 
 def test_the_release_tests_the_image_between_building_and_publishing_it(workflow):
-    """si#344 C.3, si#789: `artifacts` builds and tests the image on the tag; `image`, which waits for it, pushes
-    what was tested."""
+    """si#344 C.3, si#789: `artifacts` builds and tests the image on the tag; `push-image`, which waits for it,
+    pushes what was tested."""
     # arrange
     built = _job_runs(workflow, "artifacts")
-    pushing = _job_runs(workflow, "image")
+    pushing = _job_runs(workflow, "push-image")
 
     # act
     build = next(i for i, r in enumerate(built) if r.startswith("exec ./simplon.sh build image --tag"))
@@ -791,23 +799,67 @@ def test_the_release_tests_the_image_between_building_and_publishing_it(workflow
     # assert
     assert build < test
     assert any(r.startswith("exec ./simplon.sh release push-image --tag") for r in pushing)
-    assert "artifacts" in _upstream(workflow["jobs"], "image")
+    assert "artifacts" in _upstream(workflow["jobs"], "push-image")
 
 
 #: What the derived `artifacts` job builds and tests (si#789), and so what no promotion job may build again.
-BUILT_ONCE = ("build wheel", "build image", "test image")
+BUILT_ONCE = ("build wheel", "build image", "test image", "test wheel")
+#: si#916: the derived jobs that promote what `artifacts` built.
+PROMOTION_JOBS = ("pypi", "push-image", "pin-pr", "homebrew-tap")
 
 
 def test_no_promotion_job_builds_what_artifacts_built(workflow):
     # act
     again = {name: [r for r in _job_runs(workflow, name) for leaf in BUILT_ONCE
                     if r.startswith(f"exec ./simplon.sh {leaf}")]
-             for name in ("publish", "image")}
+             for name in PROMOTION_JOBS}
 
     # assert
-    assert again == {"publish": [], "image": []}
+    assert again == {name: [] for name in PROMOTION_JOBS}
     assert all(any(r.startswith(f"exec ./simplon.sh {leaf}") for r in _job_runs(workflow, "artifacts"))
                for leaf in BUILT_ONCE)
+
+
+def test_the_pypi_job_holds_what_trusted_publishing_and_its_evidence_need(workflow):
+    """si#916, review of #1043: the derived `pypi` job, read off the committed file. PyPI's trusted publisher is
+    bound to the `pypi` environment and takes the OIDC token, the check reads the `test wheel` record, and the
+    `published` record is handed on only after the upload, so a failed upload releases nothing downstream."""
+    # arrange
+    job = workflow["jobs"][PUBLISH_JOB]
+    steps = job["steps"]
+
+    # act
+    upload = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish"))
+    handed_on = next(i for i, s in enumerate(steps)
+                     if str(s.get("uses", "")).startswith("actions/upload-artifact")
+                     and s.get("with", {}).get("name") == "pypi-published")
+    fetched = [s.get("with", {}).get("name") for s in _downloads(workflow, PUBLISH_JOB)]
+
+    # assert
+    assert job["environment"] == "pypi"
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert upload < handed_on
+    assert {"dist", "wheel-checked"} <= set(fetched)
+
+
+def test_the_pin_pr_job_can_push_open_its_pull_request_and_rehearse(workflow):
+    """si#916, review of #1043: the derived `pin-pr` job, read off the committed file. It pushes a branch
+    (contents), opens a pull request (pull-requests) and dispatches ci.yml (actions) with the run's token, which
+    only the real run holds; a rehearsal still runs the body with --dry-run on the record push-image handed on."""
+    # arrange
+    job = workflow["jobs"]["pin-pr"]
+    runs = [str(s.get("run", "")) for s in job["steps"]]
+
+    # act
+    real = job["steps"][runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"')]
+    rehearsal = job["steps"][runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION" --dry-run')]
+    fetched = [s.get("with", {}).get("name") for s in _downloads(workflow, "pin-pr")]
+
+    # assert
+    assert job["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
+    assert real["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert rehearsal["if"] == "${{ inputs.dry_run }}" and "env" not in rehearsal
+    assert fetched == ["kernel-pushed"]
 
 
 def _downloads(workflow, name) -> list[dict]:
@@ -816,15 +868,16 @@ def _downloads(workflow, name) -> list[dict]:
 
 
 def test_publish_downloads_dist_from_artifacts_before_it_reads_it(workflow):
-    """The tag check and the PyPI upload read `dist/` in verbatim steps, so the wheel `artifacts` built arrives
-    before them, and `publish` does not start when `artifacts` is red."""
+    """The tag check (`release pypi`, si#916) and the PyPI upload read `dist/`, so the wheel `artifacts` built
+    arrives before them, and `pypi` does not start when `artifacts` is red."""
     # arrange
     steps = workflow["jobs"][PUBLISH_JOB]["steps"]
 
     # act
     fetched = next(i for i, s in enumerate(steps)
                    if s.get("uses") == workflowgen.DOWNLOAD_ACTION and s["with"]["name"] == "dist")
-    checked = next(i for i, s in enumerate(steps) if s.get("name") == "The wheel that was built must be the tag")
+    checked = next(i for i, s in enumerate(steps)
+                   if str(s.get("run", "")).startswith("exec ./simplon.sh release pypi"))
     uploaded = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish"))
 
     # assert
@@ -834,18 +887,19 @@ def test_publish_downloads_dist_from_artifacts_before_it_reads_it(workflow):
 
 def test_push_image_consumes_the_evidence_the_artifacts_job_produced(workflow):
     # act
-    names = [step["with"]["name"] for step in _downloads(workflow, "image")]
+    names = [step["with"]["name"] for step in _downloads(workflow, "push-image")]
 
-    # assert: the archive and its test record, from `artifacts`, which `image` waits for
-    assert names == ["kernel-oci", "kernel-checked"]
-    assert "artifacts" in workflow["jobs"]["image"]["needs"]
+    # assert: the archive and its test record, from `artifacts`, which `push-image` waits for, and the
+    # `published` record from `pypi` (si#916: the image follows the wheel)
+    assert names == ["kernel-oci", "kernel-checked", "pypi-published"]
+    assert "artifacts" in workflow["jobs"]["push-image"]["needs"]
 
 
 def test_a_missing_artifact_fails_naming_it(workflow):
     """A promotion job whose artifact is not in the run goes red at the download, which names it
     (download-artifact@v4: "Artifact not found for name: <name>"), never a fallback build: no download step may
     carry `continue-on-error`, and no job-level one may mask it."""
-    for name in ("publish", "image"):
+    for name in PROMOTION_JOBS:
         # arrange
         job = workflow["jobs"][name]
 

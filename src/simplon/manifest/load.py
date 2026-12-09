@@ -1095,7 +1095,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         return ""
     if spec.depends_on:
         # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
-        # beside either, and since si#1018 (F4, Marco 2026-12-08) `env:` beside `gate:`; every other key shapes a
+        # beside either, and since si#1018 (F4, Marco 2026-12-08) `env:` beside either; every other key shapes a
         # leaf, and a derived CI runs leaves.
         aggregate_held = ("gate", *MATRIX_AXES, "cadence", "timeout_minutes", "env")
         offending = [str(key) for key in raw if key not in aggregate_held] if isinstance(raw, Mapping) else [written]
@@ -1108,7 +1108,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         if offending and (raw or not isinstance(raw, Mapping)):
             raise ValueError(
                 f"aggregate '{where}' declares {said}, and an aggregate's `ci:` holds `gate:` or a matrix axis "
-                f"({_AXES_SAID}), `cadence:`/`timeout_minutes:` beside either and `env:` beside `gate:` - a derived "
+                f"({_AXES_SAID}), with `cadence:`, `timeout_minutes:` and `env:` beside either - a derived "
                 f"CI runs leaves, so declare any other key on "
                 f"the member commands it is meant for; `runner:` and `emulates:` belong on the release "
                 f"aggregate under `ci release`")
@@ -1123,9 +1123,9 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         if not (isinstance(raw, Mapping) and ("gate" in raw or axes)):
             raise ValueError(
                 f"aggregate '{where}' declares {said} without `gate:` or a matrix axis, and an aggregate's `ci:` "
-                f"holds `gate:` or a matrix axis ({_AXES_SAID}), `cadence:`/`timeout_minutes:` beside either and "
-                f"`env:` beside `gate:`: the key would shape nothing - add a `gate:` or an axis, or declare it on "
-                f"the member commands")
+                f"holds `gate:` or a matrix axis ({_AXES_SAID}), with `cadence:`, `timeout_minutes:` and `env:` "
+                f"beside either: the key would shape nothing - add a `gate:` or an axis, or declare it on the "
+                f"member commands")
         if "gate" in raw and axes:
             # si#993 F1: a gate's file runs its members in one job on the product's machine; no derived workflow
             # runs a gated matrix, so one of the two keys would be ignored.
@@ -1133,13 +1133,6 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"aggregate '{where}' declares `ci: gate:` and `ci: {axes[0]}:`, and a gate's file runs its "
                 f"members in one job on the product's machine: no derived workflow runs a gated matrix, so one of "
                 f"the two would shape nothing - drop one of them")
-        if "env" in raw and "gate" not in raw:
-            # si#1018 F4 beside si#993: `env:` on an aggregate is its gated job's; an aggregate's matrix job does not
-            # read it yet, so without `gate:` the mapping would be dropped without a word.
-            raise ValueError(
-                f"aggregate '{where}' declares `ci: env:` without `gate:`, and an aggregate's `env:` is its gated "
-                f"job's: the matrix job of `ci: {axes[0]}:` does not read it, so it would shape nothing - declare "
-                f"it on the member commands")
         return ""
     if isinstance(raw, bool):
         raise ValueError(
@@ -1191,7 +1184,8 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
     anything, since none writes `ci:` on a command; each reopens when a product asks for that combination.
     si#1018 adds a third on the same ground, `routes:` with `platforms:` or `python:` (a route cell runs on the
     product's machine, the others on hosted ones), and a diagnosis: DELIVERY_ROUTE in `env:` beside `routes:`
-    would put every cell on one route, since a step's env wins over its job's.
+    would put every cell on one route, since a step's env wins over its job's; on an aggregate (si#1018 F1), whose
+    `env:` is its matrix job's, the cell's route would drop it instead.
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
@@ -1201,11 +1195,13 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
     platforms = _ci_platforms(raw.get("platforms"), where)
     python = _ci_python(raw.get("python"), where)
     emulates = _ci_emulates(raw.get("emulates"), where)
+    # si#993/si#1018: an aggregate's axes are ruled on here too, so the way out names the command's own kind.
+    own = "an aggregate of their own over the same members" if spec.depends_on else "a leaf of their own"
     if platforms and python:
         raise ValueError(
-            f"'{where}' declares `ci: platforms:` and `ci: python:` on one leaf. A cell runs on its platform's "
+            f"'{where}' declares `ci: platforms:` and `ci: python:` on one command. A cell runs on its platform's "
             f"own interpreter, and a cross product of cells and versions is one no product has asked for - "
-            f"put the versions on a leaf of their own, or ask for the cross product (si#860)")
+            f"put the versions on {own}, or ask for the cross product (si#860)")
     if platforms and emulates:
         raise ValueError(
             f"'{where}' declares `ci: platforms:` and `ci: emulates:` on one leaf. A cell runs on its "
@@ -1215,15 +1211,16 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
     other = "platforms" if platforms else "python" if python else ""
     if routes and other:
         raise ValueError(
-            f"'{where}' declares `ci: routes:` and `ci: {other}:` on one leaf. A route cell runs on the product's "
-            f"own machine and a `{other}:` cell on a hosted one, and a cross product of the two is one no product "
-            f"has asked for - put the routes on a leaf of their own, or ask for the cross product (si#1018)")
+            f"'{where}' declares `ci: routes:` and `ci: {other}:` on one command. A route cell runs on the "
+            f"product's own machine and a `{other}:` cell on a hosted one, and a cross product of the two is one no "
+            f"product has asked for - put the routes on {own}, or ask for the cross product (si#1018)")
     env = _ci_env(raw.get("env"), where, "ci: env")
     if routes and ROUTE_VARIABLE in env:
         raise ValueError(
-            f"'{where}' declares `ci: routes:` and sets {ROUTE_VARIABLE} in `ci: env:`, and the leaf's own env "
-            f"wins over its cell's, so every cell would run on `{env[ROUTE_VARIABLE]}` - drop {ROUTE_VARIABLE} "
-            f"from `ci: env:`, or drop `ci: routes:` to run on that one route")
+            f"'{where}' declares `ci: routes:` and sets {ROUTE_VARIABLE} in `ci: env:`, and each cell sets "
+            f"{ROUTE_VARIABLE} to its own route, so one of the two would be dropped without a word (on a leaf, "
+            f"whose own env wins, every cell would run on `{env[ROUTE_VARIABLE]}`) - drop {ROUTE_VARIABLE} from "
+            f"`ci: env:`, or drop `ci: routes:` to run on that one route")
     return CiVariant(cadence=_ci_cadence(raw.get("cadence"), where), platforms=platforms, python=python,
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), emulates=emulates,
                      params=_ci_params(raw.get("params"), where), routes=routes, env=env)
@@ -1339,15 +1336,16 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
 
 
 #: si#993 decision F1 (Marco, 2026-12-08): the matrix axes, each allowed on a leaf or on an aggregate without a gate,
-#: one per command (`_ci_variant`'s si#860 rule). si#1018 adds `routes`.
-MATRIX_AXES = ("platforms", "python")
+#: one per command (`_ci_variant`'s si#860 rule and si#1018's for `routes`).
+MATRIX_AXES = ("platforms", "python", "routes")
 _AXES_SAID = ", ".join(f"`{axis}:`" for axis in MATRIX_AXES)
 
 
 def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
     """The `ci:` of an aggregate under `ci build` or `ci test` (si#1021): its gate (`_ci_gate`, si#861) or the cells
     a derived CI runs its members in, as the steps of one matrix job (si#993), from the matrix axis (`MATRIX_AXES`)
-    `_ci_skip` has let stand, with `cadence:`, `timeout_minutes:` and the gated job's `env:` beside either. None
+    `_ci_skip` has let stand, with `cadence:`, `timeout_minutes:` and `env:` beside either, the literals of the one
+    job the aggregate runs in, gated or matrix (si#1018, F4). None
     when the aggregate writes neither a gate nor an axis. Each value is read by the reader a leaf's own uses, so a
     value has one message wherever it is written, and two axes on one aggregate are `_ci_variant`'s si#860
     refusal, as on a leaf; this reader refuses nothing of its own.
@@ -1359,7 +1357,8 @@ def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
     if not isinstance(raw, Mapping) or (gate is None and not any(axis in raw for axis in MATRIX_AXES)):
         return None
     return CiMatrix(gate=gate, platforms=_ci_platforms(raw.get("platforms"), where),
-                    python=_ci_python(raw.get("python"), where), cadence=_ci_cadence(raw.get("cadence"), where),
+                    python=_ci_python(raw.get("python"), where), routes=_ci_routes(raw.get("routes"), where),
+                    cadence=_ci_cadence(raw.get("cadence"), where),
                     timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
                     env=_ci_env(raw.get("env"), where, "ci: env"))
 

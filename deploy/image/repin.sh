@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Move deploy/image/image.pin to an image that has ALREADY been published and read back (si#313's order:
-# publish first, pin afterwards). Run by release.yml's `image` job after `release image`, and by a person
-# by hand the same way. It edits two lines and nothing else: the reference, and the digest record the
-# file keeps as the second source for that reference.
+# publish first, pin afterwards). Run by `release pin-pr` (the kernel's `release:pin-pr`, si#916) after
+# `release push-image`, and by a person by hand the same way. It edits two lines and nothing else: the
+# reference, and the digest record the file keeps as the second source for that reference.
 #
 #   deploy/image/repin.sh <reference> <digest> [<pin file>]
 #   deploy/image/repin.sh ghcr.io/marcozwyssig/simplon:v0.27.0 sha256:0123...
 #
-# Exit 0 when the file now names <reference>, having changed it; 3 when it ALREADY named it and nothing
-# was written - "nothing to do" and "done" are two answers, and the caller opens a pull request only on
-# the second; 2 on a usage error or a file it cannot read the way it expects.
+# Exit 0 when the file names <reference>: having changed it, or because it ALREADY named it and nothing
+# was written. "Nothing to do" and "done" are still two answers, and since si#916 the TREE gives them:
+# `release:pin-pr` opens a pull request only when the command changed a file. 2 on a usage error or a file
+# it cannot read the way it expects.
 set -euo pipefail
 
 ref="${1:-}"
@@ -29,7 +30,7 @@ esac
 current="$(grep -v '^[[:space:]]*#' "$pin" | grep -v '^[[:space:]]*$' | head -n1 || true)"
 if [ "$current" = "$ref" ]; then
     echo "repin: $pin already pins $ref; nothing written"
-    exit 3
+    exit 0
 fi
 [ -n "$current" ] || { echo "repin: $pin pins nothing yet, so there is no line to move" >&2; exit 2; }
 grep -q '^#   v[^:]*: digest sha256:' "$pin" || {

@@ -64,8 +64,8 @@ def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
 def test_cadence_or_timeout_on_an_aggregate_without_a_gate_is_refused(written):
     """si#1018: `env:` too - an aggregate without a gate has no job of its own its env could be."""
     with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:` or a matrix axis.*holds `gate:` or "
-                                         r"a matrix axis \(`platforms:`, `python:`\), `cadence:`/`timeout_minutes:` "
-                                         r"beside either and `env:` beside `gate:`"):
+                                         r"a matrix axis \(`platforms:`, `python:`, `routes:`\), with `cadence:`, "
+                                         r"`timeout_minutes:` and `env:` beside either"):
         _loaded(f"ci: {{ {written} }}")
 
 

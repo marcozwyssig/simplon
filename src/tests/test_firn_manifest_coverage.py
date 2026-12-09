@@ -28,6 +28,8 @@ READ_TO_REFUSE = {
                              "loader can refuse it",
     ("<command>", "ci", "gate", "env"): "si#861's gate literals, retired by si#1018: `load._ci_gate` refuses them "
                                         "naming `ci: env:`, beside `gate:`",
+    ("website", "after"): "si#862's `after:`, retired by si#916 (F10): `site.pages` refuses it naming the `published` "
+                          "artefact the docs job waits for instead",
 }
 
 

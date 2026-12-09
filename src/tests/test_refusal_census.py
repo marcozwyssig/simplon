@@ -856,8 +856,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
     ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
-    # si#1018 F4 beside si#993: `env:` on an aggregate is its gated job's; its matrix job does not read it.
-    ("load", "_ci_skip", "an aggregate's `env:` is its gated job's"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
     # si#860: the variant keys beside `skip:`. A value of the wrong shape has no reading (a cadence that is
     # no word and no five-field cron, a platform cell the kernel does not carry, an unquoted version YAML has
@@ -891,16 +889,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #     and a native linux-arm64 cell makes emulating arm64 there pointless; one form, not a broken one.
     #   - what does a violation cost? Measured 2026-11-23 over the eight reachable manifests: none writes
     #     `ci:` on a command, so zero. What reopens either: a product asking for that combination.
-    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): EXPRESSION,
+    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): EXPRESSION,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): EXPRESSION,
     # si#1018: a third on the same ground, the executor's call: a route cell runs on the product's machine and a
     # `platforms:` or `python:` cell on a hosted one, so both on one leaf is a cross product nobody asked for. What
     # it costs: measured 2026-12-09 over the ten reachable manifests, none writes `routes:` (it is new here), so
     # zero. Reopens when a product asks for routes crossed with platforms or interpreters.
-    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): EXPRESSION,
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one command"): EXPRESSION,
     # si#1018: DELIVERY_ROUTE in the leaf's env beside `routes:` puts every cell on one route (a step's env wins
     # over its job's): the cells would all verify the same thing under different names - a diagnosis.
-    ("load", "_ci_variant", "and the leaf's own env wins over its cell's"): DIAGNOSIS,
+    ("load", "_ci_variant", "to its own route, so one of the two would be dropped"): DIAGNOSIS,
     # si#1018: a route list of no reading, or a route no cell can name (`auto` and `inside` are the launcher's own).
     ("load", "_ci_routes", "`ci: routes:` is a non-empty list of distinct launcher routes"): DIAGNOSIS,
     ("load", "_ci_routes", "which is no route a cell can name"): DIAGNOSIS,
@@ -1558,6 +1556,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "_refuse_chain_member", "so it runs in a matrix job with nobody watching"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the skip would not keep it out of the matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the aggregate's matrix job decides when and where it runs"): DIAGNOSIS,
+    # si#1018 F1: under an aggregate's `routes:`, DELIVERY_ROUTE in a member's own `ci: env:` wins over the cell's (a
+    # step's env over its job's), so every cell would run that member on one route under another route's name.
+    ("cipipeline", "_refuse_chain_member", "a member's env is its own step's and wins over the cell's"): DIAGNOSIS,
     ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.
@@ -1613,6 +1614,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#986: ... or by a job the kernel derives itself (`release`, `artifacts`, the website's, `rollout`). Measured
     # over the reachable manifests (2026-12-08): no release-group member bears one of those names.
     ("releasepipeline", "_promotion_jobs", "is the derived job that"): DIAGNOSIS,
+    # si#916 slice 2 (decision 2): a producer that must run in a promotion's job and needs a person - the promotion
+    # would consume what nothing in the run makes.
+    ("releasepipeline", "_placed", "declares `unattended: false` - the promotion would consume"): DIAGNOSIS,
+    # si#916 slice 2 (decision 1): the upload step publishes the directory the `wheel` port consumes, and a binding
+    # with no path names nothing to upload.
+    ("releasepipeline", "_wheel_path", "is uploaded by the kernel's step after it"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two
@@ -1651,11 +1658,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "refuse_pages_nobody_derives", "so nothing would deploy it"): DIAGNOSIS,
     ("releasepipeline", "_docs_job", "cannot run in the docs job unattended"): DIAGNOSIS,
     ("releasepipeline", "_docs_job", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
-    # si#995 (Marco, 2026-12-08, option A + M1): `pages: push` derives pages.yml, which has no release for `after:`
-    # to wait for, and which a `workflows: pages:` entry switches off; `website: include:` fetches a registry
-    # artifact into the site, and an entry it cannot build a reference for (no `registry:`, `repository:` or
-    # `tag:`, undeclared, no directory) or a key with no reading would fetch nothing. All diagnoses.
-    ("site", "pages", "where there is no release to wait for"): DIAGNOSIS,
+    # si#995 (Marco, 2026-12-08, option A + M1): `pages: push` derives pages.yml, which a `workflows: pages:` entry
+    # switches off (its refusal of `after:` beside `push` went with si#916's retirement of `after:` everywhere);
+    # `website: include:` fetches a registry artifact into the site, and an entry it cannot build a reference for
+    # (no `registry:`, `repository:` or `tag:`, undeclared, no directory) or a key with no reading would fetch
+    # nothing. All diagnoses.
     ("releasepipeline", "refuse_pages_where_declared", "which switches the derived one off"): DIAGNOSIS,
     # F3 (Marco, 2026-12-08): pages.yml follows a green CI (`workflow_run`), so a product with no CI workflow would
     # have nothing to follow.
@@ -1665,11 +1672,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("site", "includes", "and an include unpacks a"): DIAGNOSIS,
     ("site", "includes", "so there is no reference to fetch"): DIAGNOSIS,
     ("releasepipeline", "_website", "derives a job named '{name}' - rename yours"): DIAGNOSIS,
-    # si#862 review: `website: after:` (Marco, 2026-11-26) names the declared release jobs the docs job waits for. A
-    # name that is no declared job would be a `needs:` GitHub refuses, and a value that is no list of keys has no
-    # reading; a `website:` that is no mapping is a section with no reading, not the absence of `pages:`.
-    ("releasepipeline", "_website", "which is no job declared beside the release"): DIAGNOSIS,
-    ("site", "pages", "`after:` is a list of job keys"): DIAGNOSIS,
+    # si#916 F10 (Marco, 2026-12-08): `website: after:` is retired - the `published` kind is the one way to order the
+    # site after a publish. An EXPRESSION rule: an `after:` naming a declared job would have worked. Measured before
+    # it shipped: only simplon wrote one, and none of the other nine reachable manifests declares `pages:`.
+    # A `website:` that is no mapping is a section with no reading, not the absence of `pages:`.
+    ("site", "pages", "`after:` is retired (si#916)"): EXPRESSION,
     ("site", "pages", "must be a mapping (the pinned hugo image"): DIAGNOSIS,
     # si#862: `website: by:` names the command that builds the site as `<group> <name>`, resolved against the
     # command tree like a step's `command:` - the same walk, so the same three refusals. The release plan's
@@ -1816,6 +1823,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewtap", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
+    # si#916 slice 2: the bodies of release:pypi, release:pin-pr and test:wheel, and release:image's record, each
+    # naming an artifact the manifest does not declare or binding none.
+    ("image", "_record_path", "no artifact '{record}'"): DIAGNOSIS,
+    ("pypi", "_entry", "which artifact?"): DIAGNOSIS,
+    ("pypi", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("pinpr", "_entry", "which artifact?"): DIAGNOSIS,
+    ("pinpr", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("wheeltest", "_entry", "which artifact?"): DIAGNOSIS,
+    ("wheeltest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "not a `test-result`"): DIAGNOSIS,
     ("results", "_test_result", "declares no `path:`"): DIAGNOSIS,
@@ -1935,10 +1951,10 @@ REACH: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,
     # si#860: MERGED by the same path - `_ci_variant` is handed every placed command's spec, the catalogue's too.
-    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one leaf"): REACH_MERGED,
+    ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): REACH_MERGED,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): REACH_MERGED,
     # si#1018: MERGED by the same path - `_ci_variant` is handed every placed command's spec.
-    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): REACH_MERGED,
+    ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one command"): REACH_MERGED,
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.
@@ -2046,6 +2062,9 @@ REACH: dict[tuple[str, str, str], str] = {
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
+    # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.yaml
+    # is the one manifest that wrote `after:`; it moved to the `published` kind in the same change.
+    ("site", "pages", "`after:` is retired (si#916)"): REACH_MERGED,
 }
 
 

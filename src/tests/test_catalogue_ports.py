@@ -35,8 +35,16 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#549: the vsix port binds `file`, and nothing binds `name`
         "test:vsix": (P("vsix", "input", "vsix", "file", ("path", "extension")),
                       P("test-result", "output", "test-result", "results", ("path",))),
+        # si#916: the image follows PyPI (order only) and records what it pushed
         "release:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
-                          P("archive", "input", "directory", "archive", ("path",)), EVIDENCE),
+                          P("archive", "input", "directory", "archive", ("path",)), EVIDENCE,
+                          P("published", "input", "published", "", ()),
+                          P("record", "output", "pushed", "record", ("path",))),
+        "release:pypi": (P("wheel", "input", "directory", "wheel", ("path",)), EVIDENCE,
+                         P("published", "output", "published", "published", ("path",))),
+        "test:wheel": (P("wheel", "input", "directory", "wheel", ("path",)),
+                       P("test-result", "output", "test-result", "results", ("path",))),
+        "release:pin-pr": (P("record", "input", "pushed", "record", ("path",)),),
         "release:artifact": (P("directory", "input", "directory", "name", OCI_NEEDS), EVIDENCE),
         "build:conan-cache": (P("conan", "input", "conan", "name", OCI_NEEDS),),
         "release:conan": (P("conan", "input", "conan", "name", OCI_NEEDS), EVIDENCE),
@@ -54,6 +62,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),
         # si#536: two artifact ports on one body, so each binds a parameter of its own name, not `name`
         "build:homebrew-formula": (P("wheel", "input", "directory", "wheel", ("path",)),
+                                   P("published", "input", "published", "", ()),
                                    P("formula", "output", "homebrew-formula", "formula", ("path",))),
         "test:homebrew-formula": (P("formula", "input", "homebrew-formula", "formula", ("path",)),
                                   P("wheel", "input", "directory", "wheel", ("path",)),
