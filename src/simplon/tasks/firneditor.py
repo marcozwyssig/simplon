@@ -7,9 +7,13 @@ comes from the release: `local` when it ships a binary for this host, else `dock
 so a later release that gains this host's binary changes it. A release that cannot be read gives no default
 (NoToken, ReleaseUnreadable propagate): guessing docker there would turn "could not tell" into an answer.
 """
+from __future__ import annotations
+
 import contextlib
 import json
 import os
+import platform
+import re
 import shlex
 import shutil
 import tempfile
@@ -22,7 +26,7 @@ from simplon.adapters import firnrelease, hostinstall, tools
 from simplon.kernel import limits, log
 from simplon.kernel.run import run
 from simplon.manifest import context
-from simplon.tasks import gitops
+from simplon.tasks import firnaggregate, gitops
 
 RUNTIMES = ("local", "docker")
 EXTENSION_ID = "zwyssig.firn"
@@ -40,19 +44,20 @@ def runtime_file(env: Mapping[str, str] | None = None) -> Path:
     return Path(base) / "simplon" / "firn-runtime"
 
 
-def _replace(path: Path, text: str, mode: int = 0o644) -> None:
+def _replace(path: Path, text: str | bytes, mode: int = 0o644) -> None:
     """Write `text` to `path` through a temporary file in the same directory and `os.replace`: whatever stood at
-    `path`, a symlink included, is replaced, never followed. A symlink there may point outside the tree."""
+    `path`, a symlink included, is replaced, never followed. A symlink there may point outside the tree. Written
+    as bytes, UTF-8 for a str, with no newline translation: si#930 compares what firn rendered byte for byte."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         try:
-            stream = os.fdopen(fd, "w", encoding="utf-8")
+            stream = os.fdopen(fd, "wb")
         except BaseException:
             os.close(fd)
             raise
         with stream:
-            stream.write(text)
+            stream.write(text if isinstance(text, bytes) else text.encode("utf-8"))
         os.chmod(temporary, mode)
         os.replace(temporary, path)
     except BaseException:
@@ -253,7 +258,6 @@ def extension_gate(tag: str, release_of: Callable[[], firnrelease.Release], scra
 
 
 WORKSPACE_TOML = "firn-workspace.toml"
-JAVA_ISSUE = "firn#1460"
 
 
 def _model_folders(data: Mapping[str, object]) -> list[str]:
@@ -266,47 +270,35 @@ def _model_folders(data: Mapping[str, object]) -> list[str]:
     return folders
 
 
-def projects(root: Path, data: Mapping[str, object]) -> list[str]:
-    """The firn projects of the product as relative POSIX paths: `firn-workspace.toml`'s `projects` when the
-    product has one, else the folder each model command runs in. A folder that does not exist is named."""
+def listed(root: Path, model_folders: list[str]) -> tuple[list[str], Path | None]:
+    """The firn projects of the product as relative POSIX paths, and `firn-workspace.toml` when they come from
+    it: its `projects` when the product has one, else `model_folders`, the folder each model command runs in
+    (and None). Handed the folders rather than the manifest: what it refuses is decided on disk (si#930)."""
     toml = Path(root) / WORKSPACE_TOML
-    if toml.is_file():
-        try:
-            listed = tomllib.loads(toml.read_text(encoding="utf-8")).get("projects")
-        except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError) as e:
-            raise ValueError(f"{toml} cannot be read ({type(e).__name__}: {e})") from e
-        if not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
-            raise ValueError(f"{toml}: `projects` must be a list of folder names, got {listed!r}")
-        folders = [Path(p).as_posix() for p in listed]
-        source = str(toml)
-    else:
-        folders = _model_folders(data)
-        source = "the commands that run firn's image"
+    if not toml.is_file():
+        return model_folders, None
+    try:
+        entries = tomllib.loads(toml.read_text(encoding="utf-8")).get("projects")
+    except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"{toml} cannot be read ({type(e).__name__}: {e})") from e
+    if not isinstance(entries, list) or not all(isinstance(p, str) for p in entries):
+        raise ValueError(f"{toml}: `projects` must be a list of folder names, got {entries!r}")
+    return [Path(p).as_posix() for p in entries], toml
+
+
+def exist(root: Path, folders: list[str], workspace: Path | None) -> None:
+    """A ValueError naming the first of `folders` that is not a folder under `root`, and where it came from."""
+    source = str(workspace) if workspace is not None else "the commands that run firn's image"
     for folder in folders:
         if not (Path(root) / folder).is_dir():
             raise ValueError(f"project folder {folder} (from {source}) does not exist under {root}")
+
+
+def projects(root: Path, data: Mapping[str, object]) -> list[str]:
+    """The firn projects of the product (`listed`), each a folder that exists, or a ValueError naming one."""
+    folders, workspace = listed(root, _model_folders(data))
+    exist(root, folders, workspace)
     return folders
-
-
-def _walk_failed(error: OSError) -> None:
-    raise error
-
-
-def java_projects(root: Path, projects: list[str]) -> list[str]:
-    """The projects whose folder holds a `*.java` file outside its `build/`. A folder that cannot be walked
-    raises OSError: it is not "no Java"."""
-    carrying = []
-    for project in projects:
-        base = Path(root) / project
-        for here, dirs, files in os.walk(base, onerror=_walk_failed):
-            if Path(here).relative_to(base).parts[:1] == ("build",):
-                dirs[:] = []
-                continue
-            dirs[:] = [d for d in dirs if d != ".git"]
-            if any(f.endswith(".java") for f in files):
-                carrying.append(project)
-                break
-    return carrying
 
 
 def _outside(root: Path, folders: list[str]) -> list[str]:
@@ -317,17 +309,12 @@ def _outside(root: Path, folders: list[str]) -> list[str]:
 
 def workspace_gate(root: Path, product: str, binary: Path, data: Mapping[str, object], *,
                    docker: bool = False) -> hostinstall.Outcome:
-    """`<product>.code-workspace` at the product root: the firn projects as folders, `firn.binary` the runtime
-    gate's target relative to the root. It is generated per host, so it must be git-ignored; it stays written
-    and the gate fails when it is not. With `docker`, the container sees only the product root, so a project
-    outside it fails the gate and nothing is written: the server would answer it with nothing (spec 2)."""
+    """`<product>.code-workspace` at the product root when no project carries Java functions: the firn projects
+    as folders, `firn.binary` the runtime gate's target relative to the root. With `docker`, the container sees
+    only the product root, so a project outside it fails the gate and nothing is written: the server would
+    answer it with nothing (spec 2)."""
     root = Path(root)
-    try:
-        folders = projects(root, data)
-        java = java_projects(root, folders)
-    except OSError as e:
-        return hostinstall.Outcome(hostinstall.State.FAILED,
-                                   f"could not tell which projects carry Java functions: {e}")
+    folders = projects(root, data)
     outside = _outside(root, folders) if docker else []
     if outside:
         return hostinstall.Outcome(hostinstall.State.FAILED,
@@ -335,8 +322,87 @@ def workspace_gate(root: Path, product: str, binary: Path, data: Mapping[str, ob
                                    f"and the docker runtime mounts only that root, so firn would answer it with "
                                    f"nothing; use --firn-runtime local or move the project under the root")
     relative = Path(os.path.relpath(binary, root)).as_posix()
-    text = json.dumps({"folders": [{"path": f} for f in folders],
-                       "settings": {"firn.mode": "stdio", "firn.binary": relative}}, indent=2) + "\n"
+    return _written(root, product, folders, {"firn.mode": "stdio", "firn.binary": relative})
+
+
+#: A folder's own setting of either key is read before the workspace's (firn docs/05 section 7).
+_FOLDER_KEY = re.compile(r'"firn\.(binary|argumentFile)"\s*:')
+
+
+def _folder_settings(root: Path, folders: list[str]) -> list[str]:
+    """`<file>:<line>` for each line of a project folder's `.vscode/settings.json` that sets `firn.binary` or
+    `firn.argumentFile`. Read as text, not JSON: VS Code's settings are JSONC, and a comment or a trailing
+    comma must not turn into "could not tell". A file that cannot be read raises OSError."""
+    found = []
+    for folder in folders:
+        path = Path(root) / folder / ".vscode" / "settings.json"
+        if not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if _FOLDER_KEY.search(line):
+                found.append(f"{Path(folder, '.vscode', 'settings.json').as_posix()}:{number}")
+    return found
+
+
+def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source: str, tag: str,
+                   folders: list[str], workspace: Path | None,
+                   found: list[firnaggregate.Member]) -> hostinstall.Outcome:
+    """The workspace when projects carry Java functions (si#930): `firn.binary` and `firn.argumentFile` name the
+    aggregate's product binary and argument file. The settings are written as soon as the aggregate's files
+    are there (O3), and the gate stays FAILED until the binary is built: a missing binary is not green."""
+    root = Path(root)
+    if platform.system() != "Linux":
+        return hostinstall.Outcome(hostinstall.State.NO_ROUTE,
+                                   f"the editor's product binary is a Linux binary built in firn-builder, and firn "
+                                   f"has no native builder for {platform.system()} yet (firn#1133, firn#1136)")
+    why = firnaggregate.refusal(root, found, folders, workspace is not None)
+    if why:
+        return hostinstall.Outcome(hostinstall.State.FAILED, why)
+    builders = firnaggregate.placed(data)
+    pinned = [where for where, _, _, at in firnrelease.firn_commands(data) if at == tag]
+    why = firnaggregate.pin_refusal(tag, pinned, builders)
+    if why:
+        return hostinstall.Outcome(hostinstall.State.FAILED, why)
+    try:
+        exist(root, [f for f in folders if f != firnaggregate.AGGREGATE], workspace)
+        settings = _folder_settings(root, folders)
+        note = firnaggregate.drift_note(data, source)
+    except (ValueError, OSError) as e:
+        return hostinstall.Outcome(hostinstall.State.FAILED, str(e))
+    if settings:
+        return hostinstall.Outcome(hostinstall.State.FAILED,
+                                   f"{', '.join(settings)} set(s) firn.binary or firn.argumentFile, which a folder "
+                                   f"reads before the workspace's, so that folder's server would not run the "
+                                   f"product binary; remove the key there")
+    missing = [f"{firnaggregate.AGGREGATE}/{name}" for name in firnaggregate.FILES
+               if not (root / firnaggregate.AGGREGATE / name).is_file()]
+    if missing:
+        return hostinstall.Outcome(hostinstall.State.FAILED,
+                                   f"{', '.join(missing)} missing: run `support firn editor` and commit what it "
+                                   f"writes")
+    written = _written(root, product, folders, {"firn.mode": "stdio", "firn.binary": firnaggregate.BINARY,
+                                                "firn.argumentFile": firnaggregate.ARGUMENTS})
+    if hostinstall.rc(written):
+        return written
+    if not (root / firnaggregate.BINARY).is_file():
+        how = (f"build it with {' or '.join(f'`./{product}.sh {where}`' for where, _ in builders)}"
+               if builders else firnaggregate.NO_BUILDER)
+        return hostinstall.Outcome(hostinstall.State.FAILED,
+                                   f"{written.detail} names {firnaggregate.BINARY}, which is not built yet; {how}. "
+                                   f"The editor starts its server when the build writes it")
+    if not (root / firnaggregate.ARGUMENTS).is_file():
+        return hostinstall.Outcome(hostinstall.State.FAILED,
+                                   f"{firnaggregate.BINARY} is there and {firnaggregate.ARGUMENTS} is not: a build "
+                                   f"that wrote a binary and no argument file is broken; build it again")
+    detail = (f"{written.detail}; the editor runs {firnaggregate.BINARY} over {len(found)} project(s) with Java "
+              f"functions")
+    return hostinstall.Outcome(written.state, detail + (f"; note: {note}" if note else ""))
+
+
+def _written(root: Path, product: str, folders: list[str], settings: Mapping[str, str]) -> hostinstall.Outcome:
+    """`<product>.code-workspace` with `folders` and `settings`, written when it differs. It is generated per
+    host, so it must be git-ignored; it stays written and the outcome is FAILED when it is not."""
+    text = json.dumps({"folders": [{"path": f} for f in folders], "settings": dict(settings)}, indent=2) + "\n"
     name = f"{product}.code-workspace"
     path = root / name
     state = hostinstall.State.PRESENT
@@ -357,11 +423,7 @@ def workspace_gate(root: Path, product: str, binary: Path, data: Mapping[str, ob
                                        f"overrides; untrack it with: git rm --cached {name}")
         return hostinstall.Outcome(hostinstall.State.FAILED,
                                    f"{path} is written but not git-ignored; add the line /{name} to .gitignore")
-    detail = str(path)
-    if java:
-        detail += (f"; the editor uses the stock firn for: {', '.join(java)} "
-                   f"(their own binary needs {JAVA_ISSUE})")
-    return hostinstall.Outcome(state, detail)
+    return hostinstall.Outcome(state, str(path))
 
 
 EDITOR_GATES = ("firn extension", "firn runtime", "firn workspace")
@@ -418,13 +480,31 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
     except (ValueError, RuntimeError) as e:  # RuntimeError: an unreadable manifest (context.py)
         log.error(f"firn editor: {e}; not run: {', '.join(EDITOR_GATES)}")
         return ["firn editor"]
+    root = Path(ctx.root)
+    # si#930: which projects carry Java functions decides which binary the editor runs, so it is read first.
+    # A firn.toml that cannot be read is not "none": the workspace gate fails with it (below).
+    unknown = ""
+    found: list[firnaggregate.Member] = []
+    folders: list[str] = []
+    workspace_toml: Path | None = None
+    try:
+        folders, workspace_toml = listed(root, _model_folders(data))
+        found = firnaggregate.members(root, folders, listed=workspace_toml is not None)
+    except ValueError as e:
+        unknown = f"could not tell which projects carry Java functions: {e}"
     release_of = _once(lambda: firnrelease.read(tag))
     choice: Choice | None = None
-    try:
-        choice = choose_runtime(flag, release_of)
-        log.info(f"firn runtime: {choice.runtime} ({choice.source})")
-    except (ValueError, OSError, firnrelease.NoToken, firnrelease.ReleaseUnreadable) as e:
-        unchosen = str(e)
+    unchosen = ""
+    if found:
+        if flag:
+            log.info(f"--firn-runtime {flag} ignored: the editor runs {firnaggregate.BINARY}, the product binary "
+                     f"of the aggregate project")
+    else:
+        try:
+            choice = choose_runtime(flag, release_of)
+            log.info(f"firn runtime: {choice.runtime} ({choice.source})")
+        except (ValueError, OSError, firnrelease.NoToken, firnrelease.ReleaseUnreadable) as e:
+            unchosen = str(e)
     try:
         scratch = tempfile.TemporaryDirectory(prefix="simplon-firn-vsix-", ignore_cleanup_errors=True)
     except OSError as e:
@@ -435,6 +515,14 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
             extension = extension_gate(tag, release_of, Path(directory))
     hostinstall.report("firn extension", extension)
     failed = ["firn extension"] if hostinstall.rc(extension) else []
+    if found:
+        # O4: the runtime's binary or docker script would be used by no window, and a green line for an unused
+        # binary is presence reported as capability.
+        hostinstall.report("firn runtime", hostinstall.Outcome(hostinstall.State.SKIPPED,
+                                                               f"the editor runs {firnaggregate.BINARY}"))
+        workspace = aggregate_gate(root, ctx.name, data, str(ctx.manifest_path), tag, folders, workspace_toml, found)
+        hostinstall.report("firn workspace", workspace)
+        return failed + (["firn workspace"] if hostinstall.rc(workspace) else [])
     if choice is None:
         # nothing was installed, so not the gate's "install failed": the runtime could not be chosen
         log.error(f"firn runtime: could not be chosen: {unchosen}")
@@ -449,6 +537,8 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
                   f"at ({runtime.state.value})")
         return failed + ["firn workspace"]
     try:
+        if unknown:
+            raise ValueError(unknown)
         workspace = workspace_gate(ctx.root, ctx.name, binary, data, docker=choice is not None and choice.runtime == "docker")
     except ValueError as e:
         workspace = hostinstall.Outcome(hostinstall.State.FAILED, str(e))

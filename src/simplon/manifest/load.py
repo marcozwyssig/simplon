@@ -79,6 +79,9 @@ class Manifest(NamedTuple):
     # The `sources:` section as `simplon.manifest.sources` read it (si#873): a generated module confines its
     # commands when one declares a secret, because the launcher then forwards that secret.
     sources: tuple[sources.Source, ...] = ()
+    # `ci: prepare:` (si#992): the command words every derived job runs before its leaves, in the order written,
+    # each one a command of the merged tree. Empty when unwritten, and then the preparation is `support:install`'s.
+    prepare: tuple[str, ...] = ()
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -1017,7 +1020,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     if validate_with:
         _validate_param_bindings(commands)
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
-                      generate=generate, areas=areas, sources=declared_sources)
+                      generate=generate, areas=areas, sources=declared_sources,
+                      prepare=_ci_prepare(data.get("ci"), commands))
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
@@ -1289,6 +1293,31 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
 _CRON_FIELDS = ("minute", "hour", "day of month", "month", "day of week")
 _CRON_NAMES = {3: ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"),
                4: ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")}
+
+
+def _ci_prepare(section: object, commands: Mapping[str, Mapping[str, Command]]) -> tuple[str, ...]:
+    """si#992: `ci: prepare:`, the commands every derived job runs before its leaves, as their command words.
+
+    Each entry is resolved against the MERGED tree, so a command the catalogue places (`support install`) is as
+    nameable as one the product wrote. Both refusals are DIAGNOSES: a value that is not a non-empty list of words
+    names no command to run (an empty list says nothing, as an empty `ci: skip:` does), and a word the tree does
+    not hold would render a step that fails on every run."""
+    value = section.get("prepare") if isinstance(section, Mapping) else None
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not value or not all(isinstance(entry, str) and entry.strip()
+                                                           for entry in value):
+        raise ValueError(
+            f"`ci: prepare: {json.dumps(value, default=str)}` - `ci: prepare:` is a non-empty list of commands, "
+            f"each as you type it after the launcher, e.g. `prepare: [support install]`")
+    known = {f"{group.replace('.', ' ')} {name}" for group, members in commands.items() for name in members}
+    words = tuple(" ".join(entry.split()) for entry in value)
+    for entry in words:
+        if entry not in known:
+            raise ValueError(
+                f"`ci: prepare:` names `{entry}`, which is no command of this manifest. Name a command as you "
+                f"type it after the launcher (`support install`), or place the one you meant")
+    return words
 
 
 def _ci_cadence(value: object, where: str) -> str:

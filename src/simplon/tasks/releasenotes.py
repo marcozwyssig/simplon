@@ -280,6 +280,29 @@ def merges_in(root: Path, start: str, end: str) -> list[tuple[str, str]]:
     return found
 
 
+def syncs_in(root: Path, start: str, end: str) -> set[str]:
+    """The merges in `start..end` that synced the base into a branch (si#1011, decision A).
+
+    `merges_in` reads every merge in the range, not only the mainline's, so a merge of `main` into a pull
+    request's branch, made to resolve a conflict, arrives as a merge of its own. Its subject is git's
+    (`Merge remote-tracking branch 'origin/main' into m970`, 0a8cc18b) and names nothing, and no release
+    section could fix that. Such a merge is OFF the range's first-parent chain and its second parent is ON
+    it: what it brought in is the mainline, whose work arrived through its own merges. A merge into a
+    branch from anywhere else may carry work nobody named, so it is not one of these.
+    """
+    # No `must_answer`: an empty range is a legitimate empty chain, and a chain read short can only leave a
+    # sync reported as silent - a louder gate, never a quieter one.
+    span = f"{start}..{end}" if start else end
+    mainline = set(_git(root, "rev-list", "--first-parent", span).split())
+    found = set()
+    for line in _git(root, "log", "--merges", "--format=%H %P", span).splitlines():
+        sha, _, parents = line.partition(" ")
+        rest = parents.split()
+        if sha not in mainline and len(rest) > 1 and rest[1] in mainline:
+            found.add(sha)
+    return found
+
+
 def tickets_in(text: str) -> set[int]:
     """Every ticket number a piece of text names, in either spelling."""
     return {int(n) for n in _TICKET.findall(text)} | {int(n) for n in _BRANCH.findall(text)}
@@ -605,8 +628,10 @@ def _assess(root: Path, spec: Declared) -> int:
     body_of = sections(body)
     for version, (start, end) in sorted(ranges.items()):
         merges = merges_in(root, start, end)
+        syncs = syncs_in(root, start, end)
         silent = [subject for sha, subject in merges
-                  if not tickets_of(root, sha, subject) and not brought_nothing(root, sha, subject)]
+                  if sha not in syncs
+                  and not tickets_of(root, sha, subject) and not brought_nothing(root, sha, subject)]
         merged = {number for sha, subject in merges for number in tickets_of(root, sha, subject)}
         # si#270 cause A: on a `pull_request` run the branch's own commits are in range and are not
         # merges, so nothing read them and the branch could not fail on its own ticket.

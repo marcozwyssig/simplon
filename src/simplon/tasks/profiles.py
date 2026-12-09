@@ -507,9 +507,11 @@ PROFILES: dict[str, Profile] = {
             "model-binary": {"task": "build:model-binary"},
             "gen-binary": {"task": "build:model", "network": "none", "binary": "build/firn/firn"},
             "validate-binary": {"task": "test:model", "network": "none", "binary": "build/firn/firn"},
+            # si#930: the editor's product binary, over every project with Java functions (firn v0.21.0 on).
+            "editor-binary": {"task": "build:editor-binary"},
         },
         placements={"model-binary": ("build", "model-binary"), "gen-binary": ("build", "model-gen-binary"),
-                    "validate-binary": ("test", "model-binary")},
+                    "validate-binary": ("test", "model-binary"), "editor-binary": ("build", "editor")},
     ),
 }
 

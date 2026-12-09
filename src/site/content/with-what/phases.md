@@ -144,18 +144,18 @@ the number that says whether a rib is filled:
 
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
-| `build` | phase, agnostic | 15 |
+| `build` | phase, agnostic | 16 |
 | `test` | phase, agnostic | 18 |
 | `release` | phase, agnostic | 15 |
 | `deploy` | phase, env-first | 4 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 20 |
+| `support` | not a phase | 21 |
 | `vcs` | family | 6 |
 | `docs` | family | 4 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-five coordinates: seventy-two carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Eighty-seven coordinates: seventy-four carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -179,11 +179,12 @@ it - or **placed**, written into the tree for everybody. The bar a placed comman
 *Produce the artefacts.* Whatever a product ships: a wheel, a container image, a bundle, a generated
 site.
 
-**In the catalogue today: 15 tasks.**
+**In the catalogue today: 16 tasks.**
 
 - `build:cmake-files`
 - `build:conan-cache`
 - `build:dotnet-solution`
+- `build:editor-binary`
 - `build:fetch`
 - `build:homebrew-formula`
 - `build:image`
@@ -538,12 +539,13 @@ environment.
 
 *Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 20 tasks.**
+**In the catalogue today: 21 tasks.**
 
 - `support:install`
 - `support:nexus`
 - `support:claude-plugins`
 - `support:claude-md`
+- `support:firn-editor`
 - `support:environments`
 - `support:layout`
 - `support:workflows`
@@ -563,9 +565,9 @@ environment.
 
 **What a product brings itself.** Nothing, for the tasks here the catalogue **places**: `support:install`,
 `support:sources`, `support:toolchain`, `support:completion`, `support:launchers`, `support:claude-plugins`, `support:claude-md`,
-`support:workflows`, `support:migrate` and `support:model`. Every product gets them without asking, under the
-names the catalogue gives them (`support install`, `support claude md`, `support github workflows`, `support
-manifest model`, ...). The placement itself is the catalogue's command tree (`groups.firn`), which wins where
+`support:firn-editor`, `support:workflows`, `support:migrate` and `support:model`. Every product gets them without
+asking, under the names the catalogue gives them (`support install`, `support claude md`, `support firn editor`,
+`support github workflows`, `support manifest model`, ...). The placement itself is the catalogue's command tree (`groups.firn`), which wins where
 this list disagrees. Each is useful in every product: `support install` touches the machine and reads no
 manifest at all; `support completion` writes the product's shell completion out of the command tree every
 manifest already has, and a completion that has to be asked for is a completion nobody has; `support sources`
@@ -793,8 +795,22 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
     runtime. Written per host, so it must be git-ignored; when it is not, the gate fails and names the
     line to add (or, for a tracked file, the `git rm --cached` to run). Not written when the runtime gate
     left no binary, and the run says so, nor on `docker` when a project lies outside the product root,
-    which the container cannot see. A project holding `*.java` files outside its `build/` is named in the
-    gate's line: the editor runs the stock firn for it, because its own binary needs firn#1460.
+    which the container cannot see.
+  - **With Java functions** (si#930, firn v0.21.0 on): when a project's `firn.toml` names a
+    `[java] registry` and switches `javamodel` on, one window's server has to hold every project's
+    functions, so the editor runs the product binary of an aggregate project, `editor/` (firn docs/05
+    section 7). `support firn editor` writes its four files (`firn.toml`, `build.gradle.kts`,
+    `settings.gradle.kts`, `.gitignore`), rendered by the product's pinned firn from
+    `firn-workspace.toml` and each listed `firn.toml`; the product commits them and lists `"editor",` in
+    `firn-workspace.toml`, and `--check` (or a `generated:` entry) reports drift. `build:editor-binary`
+    (`support toolchain firn-binary` places it as `build editor`) runs `firn projects run binary` in
+    firn-builder. The runtime gate is then skipped, `--firn-runtime` is ignored with a line saying so, and
+    the workspace names `editor/build/firn/firn` and its `lsp.args` at once; it stays failed, naming the
+    build, until the binary is there. It also fails, each naming the way out, for a `firn.toml` that cannot
+    be read, no `firn-workspace.toml`, a firn or firn-builder pin older than v0.21.0, a workspace that does
+    not list `editor`, a registry project without a `build.gradle.kts`, and a project folder whose
+    `.vscode/settings.json` sets `firn.binary` or `firn.argumentFile`. On a host other than Linux it says
+    there is no way to build the binary there yet.
   The release is read once per run; without a token, without access, or without the asset, the gate
   says which.
 - **The container route provisions nothing** (si#710). Inside the kernel container `support install`

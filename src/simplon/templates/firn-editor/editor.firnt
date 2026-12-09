@@ -1,0 +1,44 @@
+template EditorAggregate {
+
+  // The firn editor's aggregate project (si#930; firn docs/05 section 7, adr/0138): one product binary built
+  // over every project that declares Java functions, so one window's language server holds them all. Four
+  // files, each ending in firn's id line, so a hand edit is kept (W303/W304) rather than overwritten.
+  for a : `simplon.editor.Aggregate` {
+    file "firn.toml" language simplon.editor.hash {
+      |# The firn editor's aggregate project (firn docs/05 section 7). Written by `support firn editor` from
+      |# firn-workspace.toml and each listed firn.toml; commit it, and do not edit it: run the command again.
+      |name      = "${a.key}"
+      |model     = []
+      |templates = []
+      |
+      |[dependencies]
+      for d : a.dependencies {
+        |"${d.key}" = { path = "${d.path}" }
+      }
+    }
+    file "build.gradle.kts" language kotlin {
+      |// The firn editor's aggregate project (firn docs/05 section 7). Written by `support firn editor`; commit
+      |// it, and do not edit it: run the command again. It puts each dependency's jar on the runtime classpath
+      |// and runs no firn gen and no firn library, since it has neither a model nor Java of its own.
+      |plugins { java }
+      |
+      |val firnSdk: FileCollection by extra
+      |
+      |dependencies {
+      |    compileOnly(firnSdk)
+      for d : a.dependencies {
+        |    implementation(fileTree("${d.path}/build/libs") { include("*.jar") })
+      }
+      |}
+    }
+    file "settings.gradle.kts" language kotlin {
+      |// Written by `support firn editor` (firn docs/05 section 7); do not edit it: run the command again.
+      |rootProject.name = "${a.key}"
+    }
+    file ".gitignore" language simplon.editor.hash {
+      |# Written by `support firn editor`: what the task build:editor-binary leaves here is not committed.
+      |/build/
+      |/.gradle/
+    }
+  }
+}

@@ -18,7 +18,8 @@ M2 = Path(__file__).resolve().parents[1] / "firn" / "model" / "simplon" / "manif
 # the bridge exports the matrix as Product.environments (simplon.pipeline.Environment). `product:` is not
 # in sections_read() either (the kernel never reads it), so there is nothing to remove from `read`.
 # `default` is `cd: default:` beside the matrix, for the same reason - a top-level `default:` is refused.
-_STRUCTURE = {"key", "data", "environments", "default"}
+# `prepare` is `ci: prepare:` (si#992), beside the phase groups under `ci:`, for the same reason again.
+_STRUCTURE = {"key", "data", "environments", "default", "prepare"}
 
 
 def _product_properties() -> set[str]:
