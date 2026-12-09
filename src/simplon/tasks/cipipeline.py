@@ -544,6 +544,8 @@ _TRIGGERS: Mapping[str, tuple[str, object]] = {
     "pull_request_gate": ("pull_request", {"types": ["opened", "reopened", "synchronize", "labeled"]}),
     # si#874: the auto-merge workflow's one event; the workflows and the types are the model's (`_on`).
     "workflow_run": ("workflow_run", None),
+    # si#995, F3: pages.yml, after a run of the CI workflow on the default branch.
+    "workflow_run_main": ("workflow_run", {"branches": [workflowgen.DEFAULT_BRANCH]}),
 }
 
 #: The coordinate `support install` instantiates; found in the product's tree by impl, as `runners.PREFLIGHT` is.
@@ -1683,6 +1685,12 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     derivations += _cadence_derivations(manifest, data, own)
     derivations += [derive_gate(manifest, data, run) for run in derived_gates]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
+    # si#995: `website: pages: push` derives pages.yml, unless the product declares `workflows: pages:` itself.
+    from simplon.tasks import releasepipeline  # it builds on this module's runner and trigger readers
+    releasepipeline.refuse_pages_where_declared(data, own)
+    site_model = releasepipeline.derive_pages(manifest, data, {w.key: w for w in out}.get(KEY), read)
+    if site_model is not None:
+        out = (*out, releasepipeline.pages_workflow(site_model, manifest, data, product=product))
     if merge.declared(data) and automerge.KEY not in own:
         # si#874: the auto-merge workflow listens to the CI workflow and each gate's, whoever writes them.
         keyed = {workflow.key: workflow for workflow in out}

@@ -645,6 +645,130 @@ def test_a_pages_switch_the_release_cannot_derive_is_refused(product, extra, sai
     assert said in str(refused.value), str(refused.value)
 
 
+# --- si#995: `website: pages: push` derives pages.yml; `website: include:` merges a registry artifact -----------
+
+#: No ReleaseCommand: the site follows the repository, so it needs none.
+PUSH = """
+product: app
+artifacts:
+  updatesite: { kind: directory, registry: ghcr.io/owner, repository: app-updatesite, tag: latest }
+ci:
+  build:
+    commands:
+      site: { task: "docs:site" }
+website: { image: "hugomods/hugo:exts-0.148.2", pages: push, by: "build site" }
+"""
+INCLUDED = PUSH.replace('by: "build site" }', 'by: "build site", include: { p2: updatesite } }')
+
+
+def _pages_doc(product: str = PUSH, extra: str = "") -> dict:
+    text = product + extra
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    return yaml.safe_load(workflowgen.render(_workflows(product, extra)["pages"], manifest=loaded, product="app",
+                                             source="app.yaml", artifacts={}))
+
+
+def test_pages_push_derives_a_pages_workflow_after_green_ci_and_on_dispatch():
+    """Decision A and F3: pages.yml of its own, after a green CI on the default branch (`workflow_run`, never a raw
+    push) and on dispatch, no `paths:` filter; a
+    `docs` job that builds and uploads LAST, then `pages` as release.yml's, with no tag and no rehearsal."""
+    # act
+    pages = _workflows(PUSH)["pages"]
+    doc = _pages_doc()
+
+    # assert
+    assert pages.path == ".github/workflows/pages.yml" and pages.derived
+    ci = _workflows(PUSH)["ci"].name
+    assert doc[True] == {"workflow_run": {"branches": [workflowgen.DEFAULT_BRANCH], "workflows": [ci],
+                                          "types": ["completed"]}, "workflow_dispatch": None}
+    assert doc["jobs"]["docs"]["if"] == releasepipeline.AFTER_GREEN_CI
+    assert "conclusion == 'success'" in releasepipeline.AFTER_GREEN_CI
+    assert "event != 'pull_request'" in releasepipeline.AFTER_GREEN_CI
+    assert doc["permissions"] == {"contents": "read"}
+    jobs = doc["jobs"]
+    assert list(jobs) == ["docs", "pages"]
+    docs = jobs["docs"]
+    assert "needs" not in docs and "env" not in docs
+    assert docs["permissions"] == {"contents": "read"}
+    assert docs["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES
+    runs = [step.get("run") for step in docs["steps"]]
+    assert "exec ./app.sh build site" in runs
+    assert workflowgen.RELEASE_CUT not in runs and workflowgen.RELEASE_ON_ORIGIN not in runs
+    assert docs["steps"][-1] == {"uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": "build/site"}}
+    assert jobs["pages"]["needs"] == "docs"
+    assert jobs["pages"]["steps"] == [
+        {"uses": workflowgen.CONFIGURE_PAGES_ACTION, "with": {"enablement": True}},
+        {"id": "deployment", "uses": workflowgen.DEPLOY_PAGES_ACTION}]
+    assert "the docs job's machine" in pages.jobs[1].note and "the release's machine" not in pages.jobs[1].note
+    assert "pages: push" in pages.jobs[0].note
+
+
+def test_pages_push_beside_a_release_adds_no_job_to_release_yml():
+    # arrange
+    product = WEB.replace("pages: release", "pages: push")
+
+    # act
+    found = _workflows(product)
+
+    # assert
+    assert [job.name for job in found["release"].jobs] == ["release"]
+    assert [job.name for job in found["pages"].jobs] == ["docs", "pages"]
+
+
+def test_without_an_include_no_job_holds_a_package_token():
+    # act
+    docs = _pages_doc()["jobs"]["docs"]
+
+    # assert
+    assert all("env" not in step for step in docs["steps"] if step.get("run") == "exec ./app.sh build site")
+
+
+def test_an_include_gives_the_docs_command_the_runs_token_and_packages_read():
+    """M1: `docs:site` fetches the include with the run's GITHUB_TOKEN, so the docs job reads packages."""
+    # act
+    pages = _workflows(INCLUDED)["pages"]
+    docs = _pages_doc(INCLUDED)["jobs"]["docs"]
+
+    # assert
+    assert docs["permissions"] == {"contents": "read", "packages": "read"}
+    (build,) = [step for step in docs["steps"] if step.get("run") == "exec ./app.sh build site"]
+    assert build["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert "website: include:" in " ".join(pages.jobs[0].note.split())
+    # si#718: the launcher's first run (its pip install) is a step of its own, with no token beside it.
+    runs = [step.get("run") for step in docs["steps"]]
+    provision = docs["steps"][runs.index("./app.sh help")]
+    assert runs.index("./app.sh help") < runs.index("exec ./app.sh build site") and "env" not in provision
+
+
+def test_an_include_reaches_the_docs_job_of_release_yml_too():
+    # arrange
+    product = WEB.replace('by: "build docs" }', 'by: "build docs", include: { p2: updatesite } }').replace(
+        "artifacts:\n", "artifacts:\n  updatesite: { kind: directory, registry: ghcr.io/owner, repository: u, "
+        "tag: latest }\n", 1)
+
+    # act
+    docs = _rendered(product)["jobs"]["docs"]
+
+    # assert
+    assert docs["permissions"] == {"contents": "read", "packages": "read"}
+
+
+@pytest.mark.parametrize("product, extra, said", [
+    (PUSH.replace('by: "build site" }', 'by: "build site", after: [publish] }'), "",
+     "`pages: push` deploys from a pages.yml of its own"),
+    (PUSH, 'workflows:\n  pages: { handwritten: "ours" }\n', "which switches the derived one off"),
+    (PUSH.replace('by: "build site"', 'by: "build nothing"'), "", "names no command in group 'build'"),
+    (PUSH.replace("pages: push", "pages: nightly"), "", "the values are `release`"),
+    (PUSH.replace("ci:\n  build:\n", "support:\n").replace('by: "build site"', 'by: "support site"'),
+     'workflows:\n  other: { handwritten: "ours" }\n', "and the product has no CI workflow"),
+], ids=["after", "declared", "no-such-command", "unknown-value", "no-ci"])
+def test_a_pages_push_switch_that_would_deploy_nothing_is_refused(product, extra, said):
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        _workflows(product, extra)
+    assert said in str(refused.value), str(refused.value)
+
+
 # --- si#789 task 4a: the producers run once more, on the tag, in the derived `artifacts` job --------------------
 
 

@@ -1523,17 +1523,30 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
     # si#862 task 4: `website: { pages: release, by: }` switches on the derived `docs` and `pages` jobs (si#851's
-    # boundary). Every one is a diagnosis: a switch value the derivation has no reading for (`pages: push` is the
-    # reopening trigger, cleon's per-push deploy, not a rule against it), half of a pair that is useless alone, a
+    # boundary). Every one is a diagnosis: a switch value the derivation has no reading for (si#995 added `push`),
+    # half of a pair that is useless alone, a
     # `by:` that is no command line, a switch where no release.yml is derived, a leaf that would stop or be skipped
     # with nobody watching, a plan that builds no site for the upload, a job name the derivation already takes.
-    ("site", "pages", "the one value is `{PAGES_RELEASE}`"): DIAGNOSIS,
+    ("site", "pages", "the values are `{PAGES_RELEASE}`"): DIAGNOSIS,
     ("site", "pages", "and no `pages:` says when it is deployed"): DIAGNOSIS,
     ("site", "pages", "needs `by:`, the command that builds the site"): DIAGNOSIS,
     ("site", "pages", "must name a group and a command (`build docs`)"): DIAGNOSIS,
     ("releasepipeline", "refuse_pages_nobody_derives", "so nothing would deploy it"): DIAGNOSIS,
-    ("releasepipeline", "_website", "cannot run in the docs job unattended"): DIAGNOSIS,
-    ("releasepipeline", "_website", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
+    ("releasepipeline", "_docs_job", "cannot run in the docs job unattended"): DIAGNOSIS,
+    ("releasepipeline", "_docs_job", "so the docs job would upload a directory nothing built"): DIAGNOSIS,
+    # si#995 (Marco, 2026-12-08, option A + M1): `pages: push` derives pages.yml, which has no release for `after:`
+    # to wait for, and which a `workflows: pages:` entry switches off; `website: include:` fetches a registry
+    # artifact into the site, and an entry it cannot build a reference for (no `registry:`, `repository:` or
+    # `tag:`, undeclared, no directory) or a key with no reading would fetch nothing. All diagnoses.
+    ("site", "pages", "where there is no release to wait for"): DIAGNOSIS,
+    ("releasepipeline", "refuse_pages_where_declared", "which switches the derived one off"): DIAGNOSIS,
+    # F3 (Marco, 2026-12-08): pages.yml follows a green CI (`workflow_run`), so a product with no CI workflow would
+    # have nothing to follow.
+    ("releasepipeline", "derive_pages", "and the product has no CI workflow"): DIAGNOSIS,
+    ("site", "includes", "is a mapping of a directory under the site's output"): DIAGNOSIS,
+    ("site", "includes", "which is no entry of"): DIAGNOSIS,
+    ("site", "includes", "and an include unpacks a"): DIAGNOSIS,
+    ("site", "includes", "so there is no reference to fetch"): DIAGNOSIS,
     ("releasepipeline", "_website", "derives a job named '{name}' - rename yours"): DIAGNOSIS,
     # si#862 review: `website: after:` (Marco, 2026-11-26) names the declared release jobs the docs job waits for. A
     # name that is no declared job would be a `needs:` GitHub refuses, and a value that is no list of keys has no

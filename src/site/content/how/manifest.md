@@ -491,10 +491,38 @@ deleted first, or the deploy finds two.
 Without `after:` the build waits for `release` alone, so a declared job that fails for a reason of its own (a
 missing secret, si#638) does not skip the site. A name in `after:` that is no declared job is refused.
 
-`pages:` takes one value, `release`; a deploy on every push is not derived. `by:` must plan a `docs:site`
-leaf (an aggregate that also writes generated pages first is the usual answer) and every leaf in it must be
-`unattended: true`. A `website:` without `pages:` derives nothing: a product that serves its site from
-another repository, or not at all, says nothing more.
+`pages:` takes two values (si#995). `release` is the one above. `push` makes the site follow the repository
+instead of the release: `support github workflows` derives a `pages.yml` of its own. `push` means after a
+green CI on the default branch, never a raw push: pages.yml listens to `workflow_run` of the CI workflow
+(completed, on the default branch) and to `workflow_dispatch`, with no `paths:` filter, and its `docs` job runs
+only on a dispatch or on a CI run that succeeded and was no pull request's. A product with no CI workflow is
+refused. The `docs` job runs `by:` on the product's `runner:` and uploads `output` last, and its `pages` job
+deploys as above; no tag is cut or required, and `after:` is refused, because there is no release to wait for. Declaring `workflows: pages:` yourself switches
+the derived file off, so beside `pages: push` it is refused.
+
+`by:` must plan a `docs:site` leaf (an aggregate that also writes generated pages first is the usual answer)
+and every leaf in it must be `unattended: true`. A `website:` without `pages:` derives nothing: a product that
+serves its site from another repository, or not at all, says nothing more.
+
+**A registry artifact can be merged into the site** with `include:`, a mapping of a directory under `output`
+to an `artifacts:` entry:
+
+```yaml
+artifacts:
+  updatesite: { kind: directory, registry: ghcr.io/owner, repository: app-updatesite, tag: latest }
+website:
+  image: "hugomods/hugo:exts-0.148.2"
+  pages: push
+  by: "support site"
+  include: { p2: updatesite }   # fetched into <output>/p2 after hugo, before the upload
+```
+
+`docs:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
+deployed one hold the same tree. The entry must be a `directory` (what `release:artifact` pushes) with
+`registry:`, `repository:` and `tag:`; one without them is refused. A failed fetch is red, so no site is
+deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. The
+derived `docs` job then gets `packages: read` and hands the command the run's `GITHUB_TOKEN`, which goes to
+GitHub Packages only; another registry is pulled with the login `oras login` has stored.
 
 {{< callout type="warning" >}}
 **`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
@@ -561,7 +589,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names; where a project carries Java functions, the workspace names the product binary of the aggregate project `editor/` that `support firn editor` writes and `build:editor-binary` builds (si#930). An unknown name is refused, and an absent list turns everything here off |
-| `website:` | `docs:site`, the derived release workflow (si#862) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release`, `by:` and `after:` deploy it to this repository's GitHub Pages after each release |
+| `website:` | `docs:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release`, `by:` and `after:` deploy it to this repository's GitHub Pages after each release, `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
 | `workflows:` | `release:workflows` | one entry per generated CI file |
 
 A key that is **mistyped** is therefore not the silent no-op it looks like. Most of the sections a
