@@ -19,6 +19,7 @@ AAA throughout; goal-stating names incl. the negative cases (a healthy deploymen
 """
 import os
 import shutil
+import subprocess
 import time
 
 import pytest
@@ -288,6 +289,27 @@ def test_the_gate_says_the_daemon_could_not_be_asked(monkeypatch, tmp_path, caps
 def test_a_container_docker_does_not_know_is_still_missing():
     # act
     status, why = healthgate.observe("simplon-si658-no-such-container")
+
+    # assert
+    assert (status, why) == (healthgate.MISSING, "")
+
+
+@pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to create a same-named object")
+@pytest.mark.parametrize("kind", ["volume", "network"])
+def test_an_object_of_another_kind_with_the_containers_name_is_not_read_as_the_container(kind):
+    """si#1041: a bare `docker inspect <name>` answers for ANY object of that name. Measured on docker
+    29.10.1: against a volume it fails with a template error, which `observe` read as "could not ask" -
+    a verdict about the gate's eyes, read off an object that is not the container. Docker's own answer
+    for the container is "no such container", and that is `missing`."""
+    # arrange: no container of this name, but another object that has it
+    name = f"simplon-si1041-{kind}-{os.getpid()}"
+    created = subprocess.run(["docker", kind, "create", name], capture_output=True, text=True, timeout=60)
+    assert created.returncode == 0, created.stderr
+    try:
+        # act
+        status, why = healthgate.observe(name)
+    finally:
+        subprocess.run(["docker", kind, "rm", name], capture_output=True, timeout=60)
 
     # assert
     assert (status, why) == (healthgate.MISSING, "")

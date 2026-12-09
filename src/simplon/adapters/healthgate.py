@@ -150,9 +150,15 @@ def observe(container: str) -> tuple[str, str]:
     every failure as `missing`: a daemon that is down was reported as a container a partial deploy
     dropped. Only docker's own "no such object" / "no such container" (`_NO_SUCH`) is `missing`; a
     failure that says anything else, a timeout and a CLI that would not start are `unknown`, with why.
+
+    `--type=container` (si#1041): a bare `docker inspect <name>` answers for a volume, a network or an
+    image of that name, and against a volume the template fails - which read as "could not ask" about a
+    container that is simply not there. Asked by type, docker says "no such container". One token, so a
+    sentence about the call (`run.shown`) still names the container rather than the option's value.
     """
-    res = run(["docker", "inspect", "--format={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}",
-               container], timeout=INSPECT_TIMEOUT_S)
+    res = run(["docker", "inspect", "--type=container",
+               "--format={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", container],
+              timeout=INSPECT_TIMEOUT_S)
     said = (res.err or res.out or "").strip()
     if res.ok:
         return (res.out or "").strip() or MISSING, ""
