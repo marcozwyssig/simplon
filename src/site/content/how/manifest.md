@@ -1884,13 +1884,43 @@ ci:
   env-first group, named in the gate's `depends_on:`): in the gated job it prepares nothing and runs with
   the other `after_all` members (the report), after every member, in plan order and with `if: always()`,
   so it runs after a red member too. A command named twice in one plan runs once, so a pre-clean `down` at
-  the start and a teardown at the end are two commands. The gated job does not read `stop_on_failure`: a
-  local `test lab` keeps going after a red `up`, and the job stops there. That reopens if a product asks
-  for local and CI to agree.
+  the start and a teardown at the end are two commands. The gated job reads `stop_on_failure` as ci.yml's
+  main job does (si#1013): a member of a `stop_on_failure: true` aggregate waits for the success of the
+  member before it, so CI skips what a local run of that aggregate skips, and the job's note names the
+  members it binds. Without the flag the verifying members stay independent.
 - **Concurrency never cancels.** The gated job's group is `ci-<stem>-<ref>-<verdict>`, with
   `cancel-in-progress: false`, so a run in progress is not killed by the next push, and a job the decide
   step skipped never shares a group with a real run. The decide job is never queued. Whether GitHub puts a
   skipped job into its group at all has not been measured.
+
+#### A matrix axis on an aggregate: a chain per cell
+
+An aggregate under `ci build` or `ci test` may carry a matrix axis, `ci: { platforms: [...] }` or
+`ci: { python: [...] }` (one of them, as on a leaf), with `cadence:` and `timeout_minutes:` beside it
+(si#993). It renders as **one matrix job**, `<aggregate words>-<axis>`, in the file its cadence names
+(ci.yml without one; `cadence: manual` keeps a private repository's hosted minutes to dispatches). In each
+cell its plan leaves run as steps in plan order, so a leaf sees what the leaves before it left in that
+cell's checkout: a chain such as fetch, compile, package. With `stop_on_failure: true` each member waits
+for the success of the member before it; without it a member runs unless the run is cancelled or a
+preparation step (a platform cell's architecture check among them) went red. The members leave every other
+run; an `after_all` member stays in the main run, as a cell carries no report.
+
+```yaml
+ci:
+  build:
+    commands:
+      build:
+        depends_on: [fetch-bundle, compile, package]
+        stop_on_failure: true
+        ci:
+          platforms: [linux-x64, macos-arm64, windows-x64]
+          cadence: manual
+```
+
+A member carries no axis, no `cadence:` and no `emulates:` of its own, may not be attended or skipped, and
+nothing crosses the job's edge: an artifact a member consumes from outside the aggregate, or one a member
+produces for a leaf outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused,
+since no derived workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
 
 #### `--check`, and the file nobody owns
 

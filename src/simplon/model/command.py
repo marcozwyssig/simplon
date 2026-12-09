@@ -151,6 +151,21 @@ class CiGate:
 
 
 @dataclass(frozen=True)
+class CiMatrix:
+    """si#993: how a derived CI runs the members of one aggregate per cell, from its command's matrix axis (decision
+    F1: `ci: { platforms: }` or `ci: { python: }`, one of them; si#1018 adds `routes`). The members run as the
+    steps of one matrix job, a cell per value of the axis in the order written (a `platforms` name is a cell of
+    `workflowschema.PLATFORMS`, a `python` value an interpreter on GitHub-hosted Ubuntu), so every member of a cell
+    sees what the members before it left in that cell's checkout. `cadence` and `timeout_minutes` are the si#860
+    keys, read the same way ("" and None when unwritten): the cadence places the job in a derived workflow, the
+    limit is the job's."""
+    platforms: tuple[str, ...] = ()
+    python: tuple[str, ...] = ()
+    cadence: str = ""
+    timeout_minutes: int | None = None
+
+
+@dataclass(frozen=True)
 class CiRelease:
     """si#862: how a derived release runs its one job, from a release aggregate's `ci: { emulates:,
     timeout_minutes:, runner: }`. `emulates` is buildx's spelling and `timeout_minutes` None when unwritten;
@@ -283,6 +298,8 @@ class AggregateCommand(Command):
     #: si#861: `ci: { gate: }` on an aggregate under `ci build` or `ci test`; None when unwritten. A
     #: `ReleaseCommand` is under `ci release`, so it never carries one.
     gate: CiGate | None = None
+    #: si#993: a matrix axis on an aggregate under `ci build` or `ci test`; None when unwritten. Never beside `gate`.
+    matrix: CiMatrix | None = None
 
 
 @dataclass(frozen=True)

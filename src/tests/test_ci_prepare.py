@@ -194,3 +194,21 @@ def test_the_model_says_nothing_without_the_key():
     text = _text()
     out = manifestmodel.export(_load(text), yaml.safe_load(text), "demo", manifestmodel.KERNEL_SECTIONS)
     assert "prepare =" not in out
+
+
+def test_an_aggregates_matrix_job_runs_every_named_command_and_its_members_wait_for_them():
+    """si#993 beside si#992: an aggregate's matrix job is a cell job too, so it runs the whole list, and a member
+    waits for each preparation step's success (review of #1025: the merge kept only the first)."""
+    text = _text("prepare: [support install, support warm]").replace(
+        "      one: { task: ship, unattended: true }\n",
+        "      one: { task: ship, unattended: true }\n      also: { task: ship, unattended: true }\n"
+        "      chain: { depends_on: [one, also], help: \"The chain.\", ci: { platforms: [linux-x64] } }\n").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', "two: { task: ship, unattended: true }")
+    jobs, _ = _jobs(text)
+    job = jobs["build-chain-platforms"]
+    assert [(step["id"], step["run"]) for step in job["steps"]
+            if str(step.get("id", "")).startswith("prepare_install")] == [
+        ("prepare_install", "${{ matrix.entry }} support install"),
+        ("prepare_install_2", "${{ matrix.entry }} support warm")]
+    member = next(step for step in job["steps"] if step.get("run", "").endswith("build also"))
+    assert "steps.prepare_install_2.outcome == 'success'" in member["if"]

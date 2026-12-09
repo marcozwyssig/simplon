@@ -370,6 +370,97 @@ def test_a_consumer_waits_for_the_preparation_and_its_producer():
         "steps.leaf_build_b_produce.outcome == 'success' }}")
 
 
+_CHAIN = """
+        ci:
+          build:
+            commands:
+              fetch: { task: ship, unattended: true }
+              compile: { task: ship, unattended: true }
+              package: { task: ship, unattended: true }
+              chain: { depends_on: [fetch, compile, package], help: "The chain."%s }
+          test:
+            commands:
+              unit: { task: ship, unattended: true }
+        """
+
+
+def test_a_member_of_a_stop_on_failure_aggregate_waits_for_the_member_before_it():
+    """si#1013: locally a red member of a `stop_on_failure: true` aggregate skips the members after it, so the
+    derived job does too: each later member waits for the success of the member before it, which ran only on the
+    success of the one before that. A leaf outside the aggregate keeps the plain gate (the flag scopes to its
+    subtree, netctl#1317)."""
+    doc, _ = _rendered(_CHAIN % ", stop_on_failure: true")
+    assert _runs(doc) == ["build fetch", "build compile", "build package", "test unit"]
+    assert "if" not in _step(doc, "build fetch")
+    assert _step(doc, "build fetch")["id"] == "leaf_build_fetch"
+    assert _step(doc, "build compile")["if"] == "${{ !cancelled() && steps.leaf_build_fetch.outcome == 'success' }}"
+    assert _step(doc, "build package")["if"] == (
+        "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}")
+    assert _step(doc, "test unit")["if"] == "${{ !cancelled() }}"
+    assert "id" not in _step(doc, "test unit")
+
+
+def test_a_member_of_a_stop_on_failure_aggregate_also_waits_for_the_preparation():
+    doc, _ = _rendered(_CHAIN % ", stop_on_failure: true", _TOOLCHAINS)
+    assert _step(doc, "build compile")["if"] == (
+        "${{ !cancelled() && steps.prepare_install.outcome == 'success' && "
+        "steps.leaf_build_fetch.outcome == 'success' }}")
+
+
+def test_an_aggregate_without_stop_on_failure_leaves_its_members_independent():
+    """si#1013: the flag's default, and an explicit `false`, keep every member's plain gate and add no id."""
+    for flag in ("", ", stop_on_failure: false"):
+        doc, _ = _rendered(_CHAIN % flag)
+        for words in ("build compile", "build package", "test unit"):
+            assert _step(doc, words)["if"] == "${{ !cancelled() }}"
+        assert not any("id" in step for step in _steps(doc))
+
+
+def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing():
+    """The derived job runs the leaves of `ci build` and `ci test`; a flagged aggregate elsewhere (a `cd` one that
+    plans build leaves) is not what the job runs, so it decides nothing there."""
+    body = (_CHAIN % "") + """
+        cd:
+          deploy:
+            commands:
+              up: { depends_on: [fetch, compile], help: "Up.", stop_on_failure: true }
+        """
+    doc, _ = _rendered(body)
+    assert _step(doc, "build compile")["if"] == "${{ !cancelled() }}"
+
+
+def test_a_stop_on_failure_member_that_also_consumes_waits_for_both_once():
+    body = """
+        ci:
+          build:
+            commands:
+              make: { task: "toolchain:run", unattended: true, produces: { out: doc } }
+              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+              chain: { depends_on: [make, use], help: "Chain.", stop_on_failure: true }
+        """
+    doc, _ = _rendered(body)
+    assert _step(doc, "build use")["if"] == "${{ !cancelled() && steps.leaf_build_make.outcome == 'success' }}"
+
+
+def test_a_gated_member_of_a_stop_on_failure_gate_waits_for_the_member_before_it():
+    """si#1013 in a gate's file: the gated aggregate's own flag chains its members."""
+    body = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              x: { task: ship, unattended: true }
+              y: { task: ship, unattended: true }
+              lab: { depends_on: [x, y], help: "Lab.", stop_on_failure: true, ci: { gate: { label: lab } } }
+        """
+    doc, _ = _gate_file(body)
+    (y,) = [step for step in doc["jobs"]["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y"]
+    assert y["if"] == "${{ !cancelled() && steps.leaf_test_x.outcome == 'success' }}"
+    plain, _ = _gate_file(body.replace(" stop_on_failure: true,", ""))
+    (y,) = [step for step in plain["jobs"]["test-lab"]["steps"] if step.get("run") == "exec ./demo.sh test y"]
+    assert y["if"] == "${{ !cancelled() }}"
+
+
 def test_an_after_all_consumer_still_runs_always():
     body = """
         ci:
@@ -2279,3 +2370,13 @@ def test_the_model_step_carries_the_params():
     assert step.params == (workflowschema.StepParam(param_name="mode", param_value="slow"),
                            workflowschema.StepParam(param_name="target", param_env="GITHUB_SHA"))
 
+
+
+def test_the_job_says_which_members_a_stop_on_failure_aggregate_binds():
+    """si#1013: the derived note's "one red leaf hides none of the others" no longer holds for a flagged
+    aggregate's members, so the file names them; a job without one says nothing new."""
+    _, text = _rendered(_CHAIN % ", stop_on_failure: true")
+    assert ("si#1013: `build compile`, `build package` each wait for the success of the member before them in a "
+            "`stop_on_failure: true` aggregate") in _comments(text)
+    _, plain = _rendered(_CHAIN % "")
+    assert "si#1013" not in plain
