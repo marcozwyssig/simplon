@@ -142,7 +142,8 @@ def test_every_workflow_is_generated():
 def test_no_checkout_in_this_repository_leaves_the_job_token_in_git_config():
     """si#622 on the real files: every actions/checkout in every job of every workflow says
     `persist-credentials: false`, so no build or test step can read the job's token out of `.git/config`.
-    The pin branch the `image` job pushes goes through `release push-pin`, which hands git the token."""
+    The pin branch the `pin-pr` job pushes goes through `release pin-pr` (`gitops.push_branch`), which hands git
+    the token."""
     # Arrange
     checkouts = []
     for name in (path.rsplit("/", 1)[1] for path in WORKFLOW_PATHS):

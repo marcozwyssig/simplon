@@ -820,6 +820,48 @@ def test_no_promotion_job_builds_what_artifacts_built(workflow):
                for leaf in BUILT_ONCE)
 
 
+def test_the_pypi_job_holds_what_trusted_publishing_and_its_evidence_need(workflow):
+    """si#916, review of #1043: the derived `pypi` job, read off the committed file. PyPI's trusted publisher is
+    bound to the `pypi` environment and takes the OIDC token, the check reads the `test wheel` record, and the
+    `published` record is handed on only after the upload, so a failed upload releases nothing downstream."""
+    # arrange
+    job = workflow["jobs"][PUBLISH_JOB]
+    steps = job["steps"]
+
+    # act
+    upload = next(i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("pypa/gh-action-pypi-publish"))
+    handed_on = next(i for i, s in enumerate(steps)
+                     if str(s.get("uses", "")).startswith("actions/upload-artifact")
+                     and s.get("with", {}).get("name") == "pypi-published")
+    fetched = [s.get("with", {}).get("name") for s in _downloads(workflow, PUBLISH_JOB)]
+
+    # assert
+    assert job["environment"] == "pypi"
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert upload < handed_on
+    assert {"dist", "wheel-checked"} <= set(fetched)
+
+
+def test_the_pin_pr_job_can_push_open_its_pull_request_and_rehearse(workflow):
+    """si#916, review of #1043: the derived `pin-pr` job, read off the committed file. It pushes a branch
+    (contents), opens a pull request (pull-requests) and dispatches ci.yml (actions) with the run's token, which
+    only the real run holds; a rehearsal still runs the body with --dry-run on the record push-image handed on."""
+    # arrange
+    job = workflow["jobs"]["pin-pr"]
+    runs = [str(s.get("run", "")) for s in job["steps"]]
+
+    # act
+    real = job["steps"][runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"')]
+    rehearsal = job["steps"][runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION" --dry-run')]
+    fetched = [s.get("with", {}).get("name") for s in _downloads(workflow, "pin-pr")]
+
+    # assert
+    assert job["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
+    assert real["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert rehearsal["if"] == "${{ inputs.dry_run }}" and "env" not in rehearsal
+    assert fetched == ["kernel-pushed"]
+
+
 def _downloads(workflow, name) -> list[dict]:
     return [step for step in workflow["jobs"][name]["steps"]
             if str(step.get("uses", "")) == workflowgen.DOWNLOAD_ACTION]
