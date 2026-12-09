@@ -399,8 +399,9 @@ def test_the_firn_binary_profile_uses_the_builder_image_of_the_same_tag():
     assert prof.commands["gen-binary"] == {"task": "build:model", "network": "none", "binary": "build/firn/firn"}
     assert prof.commands["validate-binary"] == {"task": "test:model", "network": "none",
                                                 "binary": "build/firn/firn"}
+    assert prof.commands["editor-binary"] == {"task": "build:editor-binary"}  # si#930
     assert {prof.placement(k) for k in prof.commands} == {
-        ("build", "model-binary"), ("build", "model-gen-binary"), ("test", "model-binary")}
+        ("build", "model-binary"), ("build", "model-gen-binary"), ("test", "model-binary"), ("build", "editor")}
 
 
 def test_every_other_profile_still_places_everything_under_build():

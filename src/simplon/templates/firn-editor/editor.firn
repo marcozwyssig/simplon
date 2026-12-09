@@ -1,0 +1,40 @@
+// simplon.editor (si#930): the M2 of the firn editor's aggregate project (firn docs/05 section 7, adr/0138).
+//
+// `support firn editor` stages a throwaway firn project with this file, one instance of Aggregate derived
+// from the product's firn-workspace.toml and each listed firn.toml, and editor.firnt beside it, and runs
+// `firn gen` in the product's pinned firn image. What it renders is the aggregate's four files, which the
+// product commits under editor/. Shipped as package data, never part of simplon's own firn project.
+package simplon.editor
+
+// The aggregate: its project name, and one dependency per project that declares Java functions or aspects
+// (a `[java] registry` with `kernel_templates = ["javamodel"]`).
+Aggregate typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property dependencies typeOf firn.core.Composition {
+    range = simplon.editor.Dependency
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One project the aggregate depends on: `key` is the `name` its own firn.toml gives (E183 otherwise), `path`
+// its folder relative to the aggregate's.
+Dependency typeOf firn.core.Class extends firn.core.NamedResource {
+  property key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// firn ships no language with `#` comments for TOML; the id line of firn.toml and .gitignore stands in one.
+hash typeOf firn.core.Language {
+  lineComment = "# "
+}

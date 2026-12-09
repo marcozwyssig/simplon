@@ -483,7 +483,8 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     since si#537 simplon places `build:homebrew-formula`, `test:homebrew-formula` and `release:homebrew-tap`
     on itself; since si#550 the catalogue places `support:toolchain`; since si#487 simplon places
     `release:check` on itself; since si#568 simplon's own `test model` runs `test:model`; since si#623 simplon places
-    `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, since si#936 `support:layout`, and since si#690 `support:launchers` (17 + 17 = 34)."""
+    `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, since si#936 `support:layout`, since si#690 `support:launchers`, and since si#930 `support:firn-editor`
+    (17 + 18 = 35)."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -498,4 +499,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 17]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 18]
