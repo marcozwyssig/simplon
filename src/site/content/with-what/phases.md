@@ -147,7 +147,7 @@ the number that says whether a rib is filled:
 | `build` | phase, agnostic | 16 |
 | `test` | phase, agnostic | 18 |
 | `release` | phase, agnostic | 15 |
-| `deploy` | phase, env-first | 5 |
+| `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
 | `support` | not a phase | 21 |
 | `vcs` | family | 6 |
@@ -155,7 +155,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Eighty-eight coordinates: seventy-five carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
+Ninety-two coordinates: seventy-nine carrying a placement, thirteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -438,13 +438,17 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 *Put them into an environment.* Env-first: the environment is the outer token, before the group.
 
-**In the catalogue today: 5 tasks.**
+**In the catalogue today: 9 tasks.**
 
 - `deploy:carrier`
 - `deploy:compose`
 - `deploy:dev-servers`
 - `deploy:down`
+- `deploy:run`
+- `deploy:start`
+- `deploy:stop`
 - `deploy:up`
+- `deploy:version`
 
 **And one of them makes the thing `up` and `down` deploy onto** (si#5). `deploy:carrier` reads the
 `carriers:` section an environment points at and builds what it names: the machine on Proxmox, then the
@@ -548,6 +552,39 @@ ci:
 - **Probed, not assumed:** `docker compose version` must answer first. The kernel image carries the docker
   CLI and no compose plugin, so on the container route the refusal says so and names the venv route.
 - **A stack that is not up** is said as such by `down`, and is green: the goal state.
+
+**Four of them operate a stack Portainer already holds** (si#922), and each refuses an environment whose
+backend is not `portainer`. `deploy:stop` and `deploy:start` stop and start it without removing it - where
+`deploy:down` removes it. Measured against portainer-ce 2.45.0: Portainer's stop removes the stack's
+containers and network (compose `down`) and keeps its definition, its values and its volumes; stopping a
+stopped stack and starting a running one are said as "nothing was changed", not as failures.
+`deploy:version` prints the version the stack runs, read from the `SIMPLON_VERSION` every `deploy:up` sends,
+and refuses a stack that is still deploying, whose last deployment failed, or that carries none.
+`deploy:run` is `docker compose run --rm --no-deps`: a one-off command in a new container of one service,
+built from the document Portainer deployed and the values Portainer holds - so the image is the running
+version's and the environment and mounts are the service's - and removed afterwards. Its `stopped:` names
+services that must not be running; while one is, the run is refused with the command that stops it.
+biz-cockpit's backup and restore are two bindings:
+
+```yaml
+deploy:
+  commands:
+    backup:
+      task: deploy:run
+      with: { service: backend, argv: [python, -m, app.backup, create] }
+    restore:          # ./biz-cockpit.sh prod deploy restore <snapshot>
+      task: deploy:run
+      with: { service: backend, argv: [python, -m, app.backup, restore], cwd: /backups, stopped: [backend] }
+    stop:  { task: deploy:stop }
+    start: { task: deploy:start }
+```
+
+The one-off reproduces what lives in the document: `image`, `environment`, `volumes` (a bind with an
+absolute source, a named volume as `<stack>_<name>` or its declared `name:`, a tmpfs), `user`, `working_dir`
+and `entrypoint`. It refuses what lives beside it - `env_file:`, `secrets:`, `configs:`, a relative bind
+source - and a named volume the carrier does not have, which Docker would otherwise create empty. It joins no
+network. Its output is written when it has ended, and a run past `timeout:` (900 s by default) is killed,
+removed and red.
 
 **What a product brings itself.** The rollout - unless it deploys to a Portainer, which is the one backend
 the kernel ships, because the whole chain under it is the kernel's own. What `up` and `down` add is the

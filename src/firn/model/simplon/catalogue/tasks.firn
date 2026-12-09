@@ -1346,6 +1346,65 @@ deploy_down typeOf simplon.pipeline.CatalogueTask {
     help = "which installed version to remove (a client install; a server takes none)"
   }
 }
+// si#922 (Marco, 2026-12-08, option A): generic operations on a deployed Portainer stack, so a product binds
+// its backup and restore with `with:` instead of writing them. Each refuses an environment whose backend is
+// not `portainer`. Measured against portainer-ce 2.45.0 before they were written: Portainer's stop REMOVES
+// the stack's containers (compose `down`) and keeps its definition, values and volumes - which is why
+// `deploy:run` builds its container from the deployed document and not from a container of the service.
+deploy_stop typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:stop"
+  body = "simplon.tasks.deploy:stop"
+  help = "Stop the environment's Portainer stack without removing it; its definition, values and volumes stay."
+  unattended = true
+}
+deploy_start typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:start"
+  body = "simplon.tasks.deploy:start"
+  help = "Start the environment's stopped Portainer stack again and wait until it is up."
+  unattended = true
+}
+// si#922 absorbs si#693's `deploy:version`: the version is the stack's own `SIMPLON_VERSION`, which every
+// `deploy:up` sends. No fallback: a stack still deploying, failed, or deployed without it is refused.
+deploy_version typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:version"
+  body = "simplon.tasks.deploy:version"
+  help = "Print the version the environment's Portainer stack runs, read from its SIMPLON_VERSION."
+  unattended = true
+}
+// The shape of `docker compose run --rm --no-deps`. `extra` and `passthrough_args` are `toolchain:run`'s
+// appending rule (si#105): a restore's snapshot name is typed after the command.
+deploy_run typeOf simplon.pipeline.CatalogueTask {
+  key = "deploy:run"
+  body = "simplon.tasks.deploy:run_once"
+  help = "Run a one-off command in a new container of one stack service: its image at the running version, its env and mounts; removed afterwards."
+  unattended = true
+  passthrough_args = true
+  params p_service typeOf simplon.pipeline.TaskParam {
+    key = "service"
+    help = "the stack's service whose image, environment and mounts the one-off takes; bind it with `with:`"
+  }
+  params p_argv typeOf simplon.pipeline.TaskParam {
+    key = "argv"
+    help = "the command, a list of words; bind it with `with:`"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the working directory in the container (absent: the service's own)"
+  }
+  params p_stopped typeOf simplon.pipeline.TaskParam {
+    key = "stopped"
+    help = "services that must not be running; the run is refused, saying how to stop them, while one is"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the command may run (default 900); a run past it is killed, removed and red"
+  }
+  params p_extra typeOf simplon.pipeline.TaskParam {
+    key = "extra"
+    help = "appended to the bound argv, verbatim"
+    argument = true
+  }
+}
 // si#921: a product's dev servers, run from the source tree on this host as one group. `servers` is a
 // mapping name -> server (argv, cwd, port, env, prepare), bound with `with:`; the body parses it at run time
 // (`simplon.tasks.devservers.parse_servers`), as `toolchain:run` reads its `mounts:` and `caches:`.
