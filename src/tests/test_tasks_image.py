@@ -4029,3 +4029,101 @@ def test_every_bake_target_reads_its_own_staged_copy(monkeypatch, _no_provenance
         **{name: str(_multi / "build/docker/multi/Dockerfile")
            for name in ("multi", "multi__linux_amd64", "multi__linux_arm64")}}
     assert (_multi / "build/docker/base/base.Dockerfile.dockerignore").is_file()
+
+
+# --- si#994: `also:`, further tags of the same bytes ----------------------------------------------------
+# Marco 2026-12-08, sub-choice (ii): agile-cockpit's `latest` beside `sha-<7>` is one build, one test and one
+# evidence check; the alias is set in the registry on the digest the primary reference was read back with.
+
+def test_an_alias_is_set_on_the_digest_the_daemon_push_read_back(cli, logins):
+    # arrange
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
+
+    # act
+    rc = image.release(name="app", tag="sha-abc1234", also=["latest"])
+
+    # assert: tagged by digest, not by the moving tag, after the push, and read back
+    assert rc == 0
+    assert cli.argv_starting("oras", "tag") == [["oras", "tag", "ghcr.io/owner/demo-app@sha256:dd", "latest"]]
+    fetched = [call[-1] for call in cli.argv_starting("oras", "manifest", "fetch")]
+    assert fetched[-1] == "ghcr.io/owner/demo-app:latest"
+    assert cli.calls.index(cli.argv_starting("docker", "push")[0]) < cli.calls.index(cli.argv_starting("oras", "tag")[0])
+
+
+def test_an_archive_release_sets_its_alias_on_the_index_it_pushed(cli, oras_logins, logins, _no_provenance, _multi):
+    # arrange
+    written = _oci_archive(_multi / "build" / "image")
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor(written["index"])
+
+    # act
+    token = results_mod._tested.set(tuple(
+        results_mod.Subject("multi-checked", f"ghcr.io/owner/demo-multi:1.0-{p.replace('/', '-')}", m)
+        for p, (m, _) in written["children"].items()))
+    try:
+        rc = image.release(name="multi", tag="1.0", archive="multi-oci", also=["latest", "stable"])
+    finally:
+        results_mod._tested.reset(token)
+
+    # assert
+    assert rc == 0
+    assert cli.argv_starting("oras", "tag") == [
+        ["oras", "tag", f"ghcr.io/owner/demo-multi@{written['index']}", "latest", "stable"]]
+
+
+def test_an_alias_the_registry_does_not_serve_with_the_digest_is_red(cli, logins, capsys):
+    # arrange: the primary reads back sha256:dd, the alias something else
+    cli.outputs[("oras", "manifest", "fetch", "--descriptor", "ghcr.io/owner/demo-app:1.0")] = _descriptor("sha256:dd")
+    cli.outputs[("oras", "manifest", "fetch", "--descriptor", "ghcr.io/owner/demo-app:latest")] = _descriptor("sha256:ee")
+
+    # act
+    rc = image.release(name="app", tag="1.0", also=["latest"])
+
+    # assert
+    assert rc == 1
+    assert "ghcr.io/owner/demo-app:latest names sha256:ee, not sha256:dd" in capsys.readouterr().err
+
+
+def test_a_failed_tag_is_red_and_names_the_command_that_sets_it_by_hand(cli, logins, capsys):
+    # arrange
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
+    cli.verdict[("oras", "tag")] = 1
+
+    # act
+    rc = image.release(name="app", tag="1.0", also=["latest"])
+
+    # assert
+    assert rc == 1
+    assert "oras tag ghcr.io/owner/demo-app@sha256:dd latest" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("also, said", [
+    (["-latest"], "which is no tag a registry takes"),
+    (["1.0"], "the tag this release publishes under anyway"),
+], ids=["no-tag", "the-primary"])
+def test_an_alias_that_could_set_nothing_is_refused_before_anything_is_pushed(cli, logins, capsys, also, said):
+    # act
+    rc = image.release(name="app", tag="1.0", also=also)
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "push") == [] and logins == []
+    assert said in capsys.readouterr().err
+
+
+def test_a_dry_run_names_the_aliases_and_tags_nothing(cli, logins, capsys):
+    # act
+    rc = image.release(name="app", tag="1.0", also=["latest"], dry_run=True)
+
+    # assert
+    assert rc == 0
+    assert cli.argv_starting("oras", "tag") == []
+    assert "ghcr.io/owner/demo-app:latest would name the same digest" in capsys.readouterr().out
+
+
+def test_without_also_nothing_is_tagged(cli, logins):
+    # act
+    rc = image.release(name="app", tag="1.0")
+
+    # assert
+    assert rc == 0
+    assert cli.argv_starting("oras", "tag") == []

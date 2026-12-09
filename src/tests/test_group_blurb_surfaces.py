@@ -71,6 +71,8 @@ SURFACES = {
 #: token names a group in order to decide whether it is an environment name; nothing it answers reaches a
 #: screen, so a group description would have nowhere to arrive.
 NOT_A_SURFACE = {
+    "tasks.workflowgen": "asks whether a step's group is env-first, to write `--estate` into its run line "
+                         "(si#883) - it renders no group description",
     "manifest.environments": "asks whether a token names a group, to tell an environment name from a group token - "
                     "it renders nothing",
     "manifest.load": "asks whether a group is a collapsed flat group or a group-default namesake, to build "

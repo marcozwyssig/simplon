@@ -92,6 +92,11 @@ WORKFLOW_PARAM = "workflow"
 #: same reason: a short step that must end.
 ROLLOUT_TIMEOUT_MINUTES = 5
 
+#: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
+#: a command, and the step's one parameter, the command words.
+PREPARE = "prepare"
+PREPARE_PARAM = "command"
+
 #: The dry-run tail's one parameter: the path of the notes the release would have published, if a leaf writes any.
 NOTES_PARAM = "notes"
 
@@ -122,6 +127,10 @@ PROVISION_NOTE = """si#718: the launcher's first run in a fresh checkout builds 
 kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
 nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
 manifest and prints the command list; a launcher that cannot provision is red here, before the cut."""
+
+#: Said above a job's first preparation step (F5).
+PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so this job runs them, in that order,
+before any command of its own. A failed one fails the job: nothing after it runs."""
 
 PASS_SECRETS_CHECK_NAME = "Check the secrets every `env: pass:` step needs"
 
@@ -375,7 +384,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     - a leaf whose task `publishes:` is skipped on a dry run (si#490 decision 5);
     - a `token: github` leaf, and only that one, gets the run's GITHUB_TOKEN (decision 4);
     - a leaf whose command declares `env: pass:` gets those names from the secrets of the same names, in its
-      own `env:`, and the job checks first that each is set (si#836, `_passed_secrets`);
+      own `env:`, and the job checks first that each is set (si#836, `cipipeline.passed_secrets`);
     - a leaf taking a passed parameter unpinned gets it as `"$RELEASE_VERSION"`, the CLI's own reading of
       `passes:` (si#433), so `release all --tag v1.4.0` and the workflow hand the same leaves the version;
     - a first leaf that is `release:check` runs BEFORE the cut and the stamp (si#487). Left after them, a
@@ -411,7 +420,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     notes = ""
     # si#916 (Marco, 2026-12-08): a promotion's secrets are checked here, before the cut, so a missing one stops
     # the release before the tag rather than in the promotion job after it.
-    passes_secrets = any(_passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
+    passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
                          for leaf in _promotions(manifest, (words, spec), entry))
     for line, leaf in leaves:
         if leaf.unattended is not True:
@@ -427,7 +436,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
-    steps.insert(0, workflowschema.Step(kernel_step=PROVISION))
+    steps[0:0] = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
     if passes_secrets:
@@ -462,6 +471,14 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                                    permission=_permissions(workflow_scopes))
 
 
+def _prepare(manifest: Manifest) -> list[workflowschema.Step]:
+    """F5 (si#992, Marco, 2026-12-08): the preparation steps of a derived release job that runs a command, one per
+    command `ci: prepare:` names, in that order; none without the key. Kernel steps, not command steps, so nothing
+    that reads a job's commands (its secrets, a promotion's note) takes one for the job's own."""
+    return [workflowschema.Step(kernel_step=PREPARE, params=(
+        workflowschema.StepParam(param_name=PREPARE_PARAM, param_value=words),)) for words in manifest.prepare]
+
+
 def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschema.Job,
                       rollouts: Sequence[str]) -> tuple[workflowschema.Job, ...]:
     """si#786 (Marco, 2026-12-07, option A): the `rollout` job, or none without a rollout.
@@ -483,24 +500,22 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
             for path in rollouts)),)
 
 
-def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
+def _leaf_step(leaf: TaskCommand, line: str, where: str, tag_env: str = workflowgen.RELEASE_ENV) -> workflowschema.Step:
     """One release-workflow leaf as a model step, the same in `release` and `artifacts` (si#789):
     - skipped on a dry run where its task `publishes:` (si#490 decision 5);
     - the run's GITHUB_TOKEN for a `token: github` leaf, and only that one (decision 4);
-    - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `_passed_secrets`);
-    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433).
+    - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `cipipeline.passed_secrets`);
+    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433),
+      or to `tag_env` where the tag comes from elsewhere (si#994: a publish's `$PUBLISH_TAG`).
     No `ci: params:`: those narrow a CI run, and the release builds what it publishes."""
-    env = [workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN))
-           ] if leaf.token == "github" else []
-    passed = _passed_secrets(leaf, line, where)
-    env += [workflowschema.RunnerEnv(env_name=secret, env_value=value) for secret, value in passed.items()]
+    env = cipipeline.leaf_env(leaf, line, where)
     # The takers are read off the body's signature, as `cli.receivers` reads them, so the command line
     # and the workflow hand the same leaves the version (final review of si#490, Important 3).
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
-    params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
+    params = ((workflowschema.StepParam(param_name="tag", param_env=tag_env),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
-                               env=tuple(env), params=params)
+                               env=env, params=params)
 
 
 def _passes_secrets(step: workflowschema.Step) -> bool:
@@ -570,11 +585,13 @@ def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[Le
     return _on_tag(manifest, data)[1]
 
 
-def _on_tag(manifest: Manifest, data: Mapping[str, object]
-            ) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
-    """`producers_on_tag` and `left_off_the_tag`, from one walk."""
-    pairs = [pair for step in _release_steps(manifest, data)
-             for pair in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}'")]
+def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[workflowgen.Step] | None = None,
+            key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+    """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
+    `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
+    aggregate's."""
+    pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
+             for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
         return (), ()
     candidates: list[cipipeline.Leaf] = []
@@ -666,6 +683,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseComm
     steps = [workflowschema.Step(kernel_step=PROVISION)]
     if spec.ci.emulates:
         steps.append(workflowschema.Step(kernel_step=EMULATION))
+    steps += _prepare(manifest)
     if any(_passes_secrets(step) for step in leaves):
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
@@ -831,7 +849,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         real = _leaf_step(leaf.spec, leaf.words, where)
         _refuse_unbound_on_tag(leaf, real, where)
         takes = {p.name for p in signatures.bindable(task.body_of(leaf.spec, where=f"{where}, '{leaf.words}'"))}
-        steps = [workflowschema.Step(kernel_step=PROVISION),
+        steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
         if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in leaf.spec.with_:
@@ -952,7 +970,7 @@ def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages,
         key=DOCS_JOB, runner=runner, needs=needs, needs_declared=pages.after, timeout_minutes=timeout_minutes,
         permission=_permissions({"contents": "read", **({"packages": "read"} if fetching else {})}), env=env,
         # si#718: the launcher's first run, its pip install, in a step of its own before the token is handed over.
-        step=(*opening, *((workflowschema.Step(kernel_step=PROVISION),) if fetching else ()),
+        step=(*_prepare(manifest), *opening, *((workflowschema.Step(kernel_step=PROVISION),) if fetching else ()),
               workflowschema.Step(command=manifest.commands[group][name], command_words=pages.by,
                                   env=token if fetching else ()),
               workflowschema.Step(kernel_step=PAGES_UPLOAD,
@@ -1054,29 +1072,6 @@ def _permissions(scopes: Mapping[str, str]) -> tuple[workflowschema.Permission, 
     return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
 
 
-def _passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
-    """si#836: the `env:` a release leaf's `env: pass:` names get - each from the secret of the same name.
-
-    A name the kernel already fills for this leaf keeps that mechanism and is left out here: GITHUB_TOKEN
-    for a `token: github` leaf (the run's own token, si#490 decision 4) and GH_APP_TOKEN for a `token: app`
-    leaf (the token the derived step mints, si#534). Any other `GITHUB_*` name is refused, a DIAGNOSIS: GitHub
-    refuses a secret by that name, so the check would be red on every run with nothing that could be set, and
-    GITHUB_TOKEN itself reaches only a leaf that declares `token: github`."""
-    filled = {"github": {_GITHUB_TOKEN}, "app": {workflowgen.APP_TOKEN_ENV}}.get(str(leaf.token), set())
-    out: dict[str, str] = {}
-    for name in leaf.env_pass:
-        if name in filled:
-            continue
-        if name.upper().startswith("GITHUB_"):
-            raise ValueError(
-                f"{where}: '{words}' passes {name} in `env: pass:`, and the release workflow fills such a name "
-                f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
-                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
-                f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")
-        out[name] = _SECRET.format(name=name)
-    return out
-
-
 def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mapping[str, object],
                 entry: workflowgen.Workflow | None, *, product: str) -> workflowgen.Workflow:
     """The model as the `workflowgen.Workflow` the renderer writes: the model's trigger, its token scopes and the
@@ -1139,7 +1134,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 if env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name):
                     needed.setdefault(env.env_name, []).append(step.command_words)
     steps: list[workflowgen.Step] = []
-    for step in job.step:
+    for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
                 step.command_words for other in checked for step in other.step if step.command is not None)))
@@ -1188,6 +1183,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                     "if": step.condition, "run": tail}))
         elif step.kernel_step == REPORT:
             steps.extend(archive)
+        elif step.kernel_step == PREPARE:
+            first = not any(other.kernel_step == PREPARE for other in job.step[:at])
+            steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
+                                                       if p.param_name == PREPARE_PARAM),
+                                          note=PREPARE_NOTE if first else ""))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         else:

@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from simplon.manifest import artifactsection, launcherenv, merge, ports, runners, sources, yamlkeys
 from simplon.model import task, workflowschema
-from simplon.model.command import (AggregateCommand, CiGate, CiRelease, CiVariant, Command, Deploy, EnvValue, ParamPresentation,
+from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiRelease, CiVariant, Command, Deploy, EnvValue, ParamPresentation,
                                     ReleaseCommand, TaskCommand, param_value)
 from simplon.model.artifactschema import Port
 from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, merge_trees
@@ -80,7 +80,7 @@ class Manifest(NamedTuple):
     # commands when one declares a secret, because the launcher then forwards that secret.
     sources: tuple[sources.Source, ...] = ()
     # `ci: prepare:` (si#992): the command words every derived job runs before its leaves, in the order written,
-    # each one a command of the merged tree. Empty when unwritten, and then the preparation is `support:install`'s.
+    # each one a command of the merged tree. Empty when unwritten, and then no derived job prepares (si#1003).
     prepare: tuple[str, ...] = ()
 
     def area_of(self, group: str) -> str | None:
@@ -1042,7 +1042,8 @@ def _release_commands(manifest: Manifest) -> dict[str, str]:
     return {words: spec.release for words, spec in release_commands(manifest)}
 
 
-def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False) -> str:
+def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False,
+             publishing: bool = False) -> str:
     """The reason a command opts out of the derived CI (si#858), "" when it does not.
 
     `ci: { skip: "<reason>" }` is the opt-out; the other keys are the variant keys `_ci_variant` reads
@@ -1057,16 +1058,27 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
     review), naming the `ci:` as written. So is `skip:` beside a variant key (si#860): the leaf does not run, so the
     variant would shape nothing.
 
+    `publishing` (si#994) is an aggregate under `ci release` that names no release bundle: its `ci:` may hold
+    `publish:` alone, which `_ci_publish` reads; anything else beside it takes the aggregate path below.
+
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
     raw = spec.ci
     if raw is None:
         return ""
     written = str(next(iter(raw), "skip")) if isinstance(raw, Mapping) else "skip"
+    if publishing and isinstance(raw, Mapping) and "publish" in raw:
+        others = [str(key) for key in raw if key != "publish"]
+        if others:
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: {others[0]}:` beside `publish:`, and a publishing aggregate's "
+                f"`ci:` holds `publish:` alone, the triggers of the workflow derived for it - the key would shape "
+                f"nothing there")
+        return ""
     if release:
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
-        held = ("emulates", "timeout_minutes", "runner")
+        held: tuple[str, ...] = ("emulates", "timeout_minutes", "runner")
         offending = [str(key) for key in raw if key not in held] if isinstance(raw, Mapping) else [written]
         if not isinstance(raw, Mapping):
             said = f"`ci: {json.dumps(raw, default=str)}`"
@@ -1081,10 +1093,11 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"one job a derived release runs in - any other key would shape nothing there")
         return ""
     if spec.depends_on:
-        # si#861: an aggregate's `ci:` holds `gate:`, with `cadence:` and `timeout_minutes:` beside it; every
-        # other key shapes a leaf, and a derived CI runs leaves.
-        held = ("gate", "cadence", "timeout_minutes")
-        offending = [str(key) for key in raw if key not in held] if isinstance(raw, Mapping) else [written]
+        # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
+        # beside either, and since si#1018 (F4, Marco 2026-12-08) `env:` beside `gate:`; every other key shapes a
+        # leaf, and a derived CI runs leaves.
+        aggregate_held = ("gate", *MATRIX_AXES, "cadence", "timeout_minutes", "env")
+        offending = [str(key) for key in raw if key not in aggregate_held] if isinstance(raw, Mapping) else [written]
         if isinstance(raw, Mapping) and not raw:
             said = "`ci: {}`"
         elif not isinstance(raw, Mapping):
@@ -1093,8 +1106,9 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             said = f"`ci: {offending[0] if offending else written}:`"
         if offending and (raw or not isinstance(raw, Mapping)):
             raise ValueError(
-                f"aggregate '{where}' declares {said}, and an aggregate's `ci:` holds `gate:`, and "
-                f"`cadence:`/`timeout_minutes:` beside it - a derived CI runs leaves, so declare any other key on "
+                f"aggregate '{where}' declares {said}, and an aggregate's `ci:` holds `gate:` or a matrix axis "
+                f"({_AXES_SAID}), `cadence:`/`timeout_minutes:` beside either and `env:` beside `gate:` - a derived "
+                f"CI runs leaves, so declare any other key on "
                 f"the member commands it is meant for; `runner:` and `emulates:` belong on the release "
                 f"aggregate under `ci release`")
     if not ci_leaf:
@@ -1104,11 +1118,27 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             f"'{where}' declares {said}, and a derived CI runs only the leaves under `ci build` and "
             f"`ci test`, so the key would do nothing here - take it off")
     if spec.depends_on:
-        if not (isinstance(raw, Mapping) and "gate" in raw):
+        axes = [axis for axis in MATRIX_AXES if isinstance(raw, Mapping) and axis in raw]
+        if not (isinstance(raw, Mapping) and ("gate" in raw or axes)):
             raise ValueError(
-                f"aggregate '{where}' declares {said} without `gate:`, and an aggregate's `ci:` holds "
-                f"`gate:`, and `cadence:`/`timeout_minutes:` beside it: the key would shape nothing - add a "
-                f"`gate:`, or declare it on the member commands")
+                f"aggregate '{where}' declares {said} without `gate:` or a matrix axis, and an aggregate's `ci:` "
+                f"holds `gate:` or a matrix axis ({_AXES_SAID}), `cadence:`/`timeout_minutes:` beside either and "
+                f"`env:` beside `gate:`: the key would shape nothing - add a `gate:` or an axis, or declare it on "
+                f"the member commands")
+        if "gate" in raw and axes:
+            # si#993 F1: a gate's file runs its members in one job on the product's machine; no derived workflow
+            # runs a gated matrix, so one of the two keys would be ignored.
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: gate:` and `ci: {axes[0]}:`, and a gate's file runs its "
+                f"members in one job on the product's machine: no derived workflow runs a gated matrix, so one of "
+                f"the two would shape nothing - drop one of them")
+        if "env" in raw and "gate" not in raw:
+            # si#1018 F4 beside si#993: `env:` on an aggregate is its gated job's; an aggregate's matrix job does not
+            # read it yet, so without `gate:` the mapping would be dropped without a word.
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: env:` without `gate:`, and an aggregate's `env:` is its gated "
+                f"job's: the matrix job of `ci: {axes[0]}:` does not read it, so it would shape nothing - declare "
+                f"it on the member commands")
         return ""
     if isinstance(raw, bool):
         raise ValueError(
@@ -1122,7 +1152,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         raise ValueError(
             f"'{where}' declares `ci: gate:`, and `ci: gate:` sits on an aggregate: the gate runs its members in "
             f"a workflow of their own, so a single leaf is gated by wrapping it, `depends_on: [{where.split()[-1]}]`")
-    known = ("skip", "cadence", "platforms", "python", "timeout_minutes", "emulates", "params")
+    known = ("skip", "cadence", "platforms", "python", "timeout_minutes", "emulates", "params", "routes", "env")
     unknown = [str(key) for key in raw if key not in known]
     if unknown:
         raise ValueError(
@@ -1158,6 +1188,9 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
     product of cells and interpreters nobody measured a need for, and `platforms:` with `emulates:` asks a
     macOS or Windows cell for binfmt it does not have. Over the eight reachable manifests neither costs
     anything, since none writes `ci:` on a command; each reopens when a product asks for that combination.
+    si#1018 adds a third on the same ground, `routes:` with `platforms:` or `python:` (a route cell runs on the
+    product's machine, the others on hosted ones), and a diagnosis: DELIVERY_ROUTE in `env:` beside `routes:`
+    would put every cell on one route, since a step's env wins over its job's.
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
@@ -1177,9 +1210,22 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
             f"'{where}' declares `ci: platforms:` and `ci: emulates:` on one leaf. A cell runs on its "
             f"platform's own machine, and the macOS and Windows cells have no binfmt to register an emulator "
             f"with - emulate on a leaf without `platforms:`, or name the native cell (si#860)")
+    routes = _ci_routes(raw.get("routes"), where)
+    other = "platforms" if platforms else "python" if python else ""
+    if routes and other:
+        raise ValueError(
+            f"'{where}' declares `ci: routes:` and `ci: {other}:` on one leaf. A route cell runs on the product's "
+            f"own machine and a `{other}:` cell on a hosted one, and a cross product of the two is one no product "
+            f"has asked for - put the routes on a leaf of their own, or ask for the cross product (si#1018)")
+    env = _ci_env(raw.get("env"), where, "ci: env")
+    if routes and ROUTE_VARIABLE in env:
+        raise ValueError(
+            f"'{where}' declares `ci: routes:` and sets {ROUTE_VARIABLE} in `ci: env:`, and the leaf's own env "
+            f"wins over its cell's, so every cell would run on `{env[ROUTE_VARIABLE]}` - drop {ROUTE_VARIABLE} "
+            f"from `ci: env:`, or drop `ci: routes:` to run on that one route")
     return CiVariant(cadence=_ci_cadence(raw.get("cadence"), where), platforms=platforms, python=python,
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), emulates=emulates,
-                     params=_ci_params(raw.get("params"), where))
+                     params=_ci_params(raw.get("params"), where), routes=routes, env=env)
 
 
 def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
@@ -1199,6 +1245,33 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), runner_kind=kind, runner_labels=labels)
 
 
+#: si#994: the triggers `ci: { publish: }` may name - after a green CI run of a push to the default branch, and by
+#: hand with an optional tag (`publishpipeline`).
+PUBLISH_TRIGGERS = ("push", "dispatch")
+
+
+def _ci_publish(spec: "_CommandSpecModel", where: str) -> tuple[str, ...]:
+    """si#994: the triggers of the publish workflow an aggregate under `ci release` asks for with `ci: { publish:
+    [push, dispatch] }`, in the order written; () when it writes none.
+
+    A DIAGNOSIS: a value that is not a non-empty list of known triggers, without repeats, would derive a
+    workflow that never starts, or one whose trigger nobody asked for.
+
+    `spec` first: the refusal census records a rule's first argument as the population it rules on.
+    """
+    raw = spec.ci
+    if not isinstance(raw, Mapping) or "publish" not in raw:
+        return ()
+    said = raw["publish"]
+    if (not isinstance(said, list) or not said or len(set(map(str, said))) != len(said)
+            or any(trigger not in PUBLISH_TRIGGERS for trigger in said)):
+        raise ValueError(
+            f"aggregate '{where}' declares `ci: publish: {json.dumps(said, default=str)}`, and `publish:` names "
+            f"the triggers of the publish workflow derived for it, each once: {', '.join(PUBLISH_TRIGGERS)} - "
+            f"`push` publishes after a green CI run of a push to the default branch, `dispatch` by hand")
+    return tuple(said)
+
+
 def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
     """si#861: how a derived CI gates this aggregate's members, from the `ci: { gate: }` `_ci_skip` has let
     stand on an aggregate. None when the aggregate writes no `gate:`.
@@ -1206,9 +1279,11 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
     Every refusal is a diagnosis: a value of no reading, or a gate that could never fire. `paths:` are the
     `*`/`**` subset of GitHub's filter syntax (the derivation translates them); a glob that starts with `!` or
     holds `?`, `+`, `[` or `]` is refused, since GitHub gives those a meaning the decide step does not implement
-    and the gate would silently never match. `env:` literals only - a secret reaches a job through the
-    secrets module (si#833). `cadence:` and `timeout_minutes:` beside `gate:` are the si#860 keys, read by the
-    same readers.
+    and the gate would silently never match. `cadence:` and `timeout_minutes:` beside `gate:` are the si#860 keys,
+    read by the same readers, and so is `env:` (si#1018, F4: one env form, `_ci_env`, on an aggregate as on a
+    leaf), the gated job's literals. `ci: gate: env:`, the form si#861 gave them, is retired and refused naming
+    `ci: env:` - a retired form fails loudly rather than being kept as an alias (CLAUDE.md); measured
+    2026-12-09, none of the ten reachable manifests declares a `ci: gate:` at all, so nobody migrates.
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
@@ -1219,8 +1294,12 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
     if not isinstance(gate, Mapping):
         raise ValueError(
             f"'{where}' declares `ci: gate: {json.dumps(gate, default=str)}`, but `ci: gate:` is a mapping of "
-            f"`paths:`, `label:` and `env:`")
-    known = ("paths", "label", "env")
+            f"`paths:` and `label:`")
+    if "env" in gate:
+        raise ValueError(
+            f"'{where}' declares `ci: gate: env:`, which is retired (si#1018): the gated job's literals are the "
+            f"aggregate's `ci: env:`, beside `gate:` - move the mapping there")
+    known = ("paths", "label")
     unknown = [str(key) for key in gate if key not in known]
     if unknown:
         raise ValueError(
@@ -1249,35 +1328,7 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
         raise ValueError(
             f"'{where}' declares `ci: gate: label:` with a `${{{{` expression. GitHub would evaluate it in the decide "
             f"job, and the gate would never open on the label written: name the label as it is spelt on GitHub")
-    env = gate.get("env")
-    if env is not None and not isinstance(env, Mapping):
-        raise ValueError(
-            f"'{where}' declares `ci: gate: env: {json.dumps(env, default=str)}`. `env:` is a mapping of "
-            f"variable names to literal values")
-    literals: dict[str, str] = {}
-    for name, value in (env or {}).items():
-        if not isinstance(name, str):
-            raise ValueError(
-                f"'{where}' declares `ci: gate: env:` name {json.dumps(name, default=str)}, which YAML read as a "
-                f"{type(name).__name__} and not as written: quote it, as `\"{str(name).lower()}\": ...`")
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name)):
-            raise ValueError(
-                f"'{where}' declares `ci: gate: env:` name {json.dumps(str(name))}, which is no environment "
-                f"variable name: it starts with a letter or `_` and holds letters, digits and `_`")
-        if isinstance(value, float):
-            raise ValueError(
-                f"'{where}' declares `ci: gate: env: {name}: {json.dumps(value)}`, which YAML read as a number "
-                f"and not as written (3.10 reads as 3.1): quote it, as `{name}: \"...\"`")
-        if value is None or not isinstance(value, (str, int, float, bool)):
-            raise ValueError(
-                f"'{where}' declares `ci: gate: env: {name}: {json.dumps(value, default=str)}`. An env value is "
-                f"a scalar: a string, a number or true/false")
-        text = json.dumps(value) if isinstance(value, bool) else str(value)
-        if "${{" in text:
-            raise ValueError(
-                f"'{where}' declares `ci: gate: env: {name}` with a `${{{{` expression. `env:` holds literals, "
-                f"and secrets reach a job through the secrets module (si#833)")
-        literals[str(name)] = text
+    literals = _ci_env(raw.get("env"), where, "ci: env")
     if not paths and not label:
         raise ValueError(
             f"'{where}' declares a `ci: gate:` with no start: a gate with neither `paths:` "
@@ -1286,6 +1337,64 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
     return CiGate(paths=tuple(path.strip() for path in paths or ()), label=(label or "").strip(), env=literals,
                   cadence=_ci_cadence(raw.get("cadence"), where),
                   timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where))
+
+
+#: si#993 decision F1 (Marco, 2026-12-08): the matrix axes, each allowed on a leaf or on an aggregate without a gate,
+#: one per command (`_ci_variant`'s si#860 rule). si#1018 adds `routes`.
+MATRIX_AXES = ("platforms", "python")
+_AXES_SAID = ", ".join(f"`{axis}:`" for axis in MATRIX_AXES)
+
+
+def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
+    """si#993: the cells a derived CI runs this aggregate's members in, as the steps of one matrix job, from the
+    matrix axis (`MATRIX_AXES`) `_ci_skip` has let stand on an aggregate. None when the aggregate writes no axis.
+    Each value is read by the reader a leaf's own uses, so a value has one message wherever it is written, and two
+    axes on one aggregate are `_ci_variant`'s si#860 refusal, as on a leaf; this reader refuses nothing of its own.
+
+    `spec` first: the refusal census records a rule's first argument as the population it rules on.
+    """
+    raw = spec.ci
+    if not isinstance(raw, Mapping) or not any(axis in raw for axis in MATRIX_AXES):
+        return None
+    return CiMatrix(platforms=_ci_platforms(raw.get("platforms"), where), python=_ci_python(raw.get("python"), where),
+                    cadence=_ci_cadence(raw.get("cadence"), where),
+                    timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where))
+
+
+def _ci_env(value: object, where: str, key: str) -> dict[str, str]:
+    """The literals of a `ci:` `env:` mapping (si#861 a gate's, si#1018 a leaf's), every value a string as GitHub
+    would read it; empty when unwritten. `key` is the path as written, `ci: gate: env` or `ci: env`. Literals
+    only: a secret reaches a job through the secrets module (si#833), and a `${{ }}` value would be evaluated by
+    GitHub rather than read as written. Each refusal is a diagnosis."""
+    if value is not None and not isinstance(value, Mapping):
+        raise ValueError(
+            f"'{where}' declares `{key}: {json.dumps(value, default=str)}`. `env:` is a mapping of "
+            f"variable names to literal values")
+    literals: dict[str, str] = {}
+    for name, scalar in (value or {}).items():
+        if not isinstance(name, str):
+            raise ValueError(
+                f"'{where}' declares `{key}:` name {json.dumps(name, default=str)}, which YAML read as a "
+                f"{type(name).__name__} and not as written: quote it, as `\"{str(name).lower()}\": ...`")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name)):
+            raise ValueError(
+                f"'{where}' declares `{key}:` name {json.dumps(str(name))}, which is no environment "
+                f"variable name: it starts with a letter or `_` and holds letters, digits and `_`")
+        if isinstance(scalar, float):
+            raise ValueError(
+                f"'{where}' declares `{key}: {name}: {json.dumps(scalar)}`, which YAML read as a number "
+                f"and not as written (3.10 reads as 3.1): quote it, as `{name}: \"...\"`")
+        if scalar is None or not isinstance(scalar, (str, int, float, bool)):
+            raise ValueError(
+                f"'{where}' declares `{key}: {name}: {json.dumps(scalar, default=str)}`. An env value is "
+                f"a scalar: a string, a number or true/false")
+        text = json.dumps(scalar) if isinstance(scalar, bool) else str(scalar)
+        if "${{" in text:
+            raise ValueError(
+                f"'{where}' declares `{key}: {name}` with a `${{{{` expression. `env:` holds literals, "
+                f"and secrets reach a job through the secrets module (si#833)")
+        literals[str(name)] = text
+    return literals
 
 
 #: si#860 final review: the five cron fields by name, and the names the fourth and fifth also take (GitHub's cron,
@@ -1359,6 +1468,30 @@ def _ci_platforms(value: object, where: str) -> tuple[str, ...]:
         raise ValueError(
             f"'{where}' declares `ci: platforms:` {', '.join(unknown)}, which is no platform cell this kernel "
             f"knows. The cells are {', '.join(workflowschema.PLATFORMS)}")
+    return tuple(str(name) for name in value)
+
+
+#: si#1018: the variable the launcher reads its route from (launch.sh.j2, launch.cmd.j2), and the routes a
+#: `ci: routes:` cell can name. `auto` is the launcher's default, resolved to one of the two on the machine, and
+#: `inside` is the value the container route sets on the way in, which no caller types.
+ROUTE_VARIABLE = "DELIVERY_ROUTE"
+ROUTES = ("venv", "container")
+
+
+def _ci_routes(value: object, where: str) -> tuple[str, ...]:
+    """si#1018: the launcher routes a leaf runs on, a cell each, in the order written, () when unwritten."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not value or len({str(name) for name in value}) != len(value):
+        raise ValueError(
+            f"'{where}' declares `ci: routes: {json.dumps(value, default=str)}`. `ci: routes:` is a non-empty "
+            f"list of distinct launcher routes, e.g. `[venv, container]`")
+    unknown = [str(name) for name in value if str(name) not in ROUTES]
+    if unknown:
+        raise ValueError(
+            f"'{where}' declares `ci: routes:` {', '.join(unknown)}, which is no route a cell can name. The "
+            f"routes are {', '.join(ROUTES)}: `auto` resolves to one of them on the machine, and `inside` is the "
+            f"container route's own")
     return tuple(str(name) for name in value)
 
 
@@ -1440,14 +1573,17 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     top = group.split(".", 1)[0]
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
     release = bool(spec.depends_on and spec.produces)
-    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release)
+    publishing = bool(spec.depends_on) and not spec.produces and (areas.get(top), top) == ("ci", "release")
+    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
     if spec.depends_on:
         aggregate: dict[str, Any] = {"depends_on": spec.depends_on, "passes": spec.passes,
                                      "stop_on_failure": spec.stop_on_failure, "parallel": spec.parallel,
                                      "keep_awake": spec.keep_awake}
         if not spec.produces:
-            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, f"{group.replace('.', ' ')} {name}"))
+            words = f"{group.replace('.', ' ')} {name}"
+            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, words), matrix=_ci_matrix(spec, words),
+                                    publish=_ci_publish(spec, words) if publishing else ())
         # Rule 8 (spec C.4): a `ReleaseCommand` holds ONE bundle by name, so a `produces:` it cannot hold is
         # refused here, where the written map is still in hand. Placement first: a misplaced aggregate's
         # fix is to drop `produces:`, and naming its shape first would send the reader to reshape it (final

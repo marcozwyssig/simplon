@@ -23,6 +23,7 @@ import platform
 import shutil
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -86,31 +87,89 @@ def colima_start_argv(vm_cpu: int, vm_mem_gb: int, *, rosetta: bool) -> list[str
     return argv
 
 
-def parse_colima_resources(list_json: str) -> tuple[int, int, int] | None:
-    """Parse `colima list --json` (one JSON object per line) into (cpu, mem_gb, disk_gb) for the lab
-    profile, or None when nothing parses (colima absent / no VM). memory + disk are reported in bytes,
-    cpus as an int. Pure - unit-tested against a captured colima payload."""
+#: The profile `colima_start_argv` starts (it passes no --profile). colima lists it under its short name
+#: "default" (abiosoft/colima v0.10.3, config/profile.go `ProfileFromName`).
+COLIMA_PROFILE = "default"
+
+
+class VmUnreadable(Exception):
+    """The Colima VM's size could not be read (si#889). Never the same answer as "no VM": a size nobody
+    could read is not a size that is fine."""
+
+
+@dataclass(frozen=True)
+class VmSize:
+    """What `colima list --json` says about the lab profile: running or not, and its cpu/memory/disk."""
+    running: bool
+    cpu: int
+    mem_gb: int
+    disk_gb: int
+
+
+def parse_colima_resources(list_json: str, profile: str = COLIMA_PROFILE) -> VmSize | None:
+    """Parse `colima list --json` into the `profile` VM's size. None means colima lists no such VM; a line
+    that is not JSON, or a record without cpus/memory/disk, raises VmUnreadable (si#889: it used to read
+    as None, "no VM", and a VM nobody could measure passed as one with nothing to size).
+
+    Format (abiosoft/colima v0.10.3, cmd/list.go + limautil.InstanceInfo): one JSON object per line,
+    `name` the profile's short name, `status` "Running" when up, `cpus` an int, `memory` and `disk` in
+    bytes. Every field is `omitempty`, so a missing `cpus` is unreadable, not zero."""
     for line in list_json.splitlines():
         line = line.strip()
         if not line:
             continue
         try:
             rec = json.loads(line)
-        except ValueError:
+        except ValueError as exc:
+            raise VmUnreadable(f"`colima list --json` printed a line that is not JSON: {line[:120]!r}") from exc
+        if not isinstance(rec, dict):
+            raise VmUnreadable(f"`colima list --json` printed a line that is not an object: {line[:120]!r}")
+        if rec.get("name") != profile:
             continue
-        cpu = int(rec.get("cpus", 0) or 0)
-        mem_gb = round(int(rec.get("memory", 0) or 0) / _BYTES_PER_GB)
-        disk_gb = round(int(rec.get("disk", 0) or 0) / _BYTES_PER_GB)
-        if cpu or mem_gb or disk_gb:
-            return cpu, mem_gb, disk_gb
+        missing = [key for key in ("cpus", "memory", "disk") if not isinstance(rec.get(key), int)]
+        if missing:
+            raise VmUnreadable(f"`colima list --json` lists profile {profile!r} without {', '.join(missing)}: "
+                               f"{line[:200]!r}")
+        return VmSize(running=rec.get("status") == "Running", cpu=rec["cpus"],
+                      mem_gb=round(rec["memory"] / _BYTES_PER_GB), disk_gb=round(rec["disk"] / _BYTES_PER_GB))
     return None
+
+
+def read_vm_size() -> VmSize | None:
+    """The lab VM's size as colima reports it now. None = colima lists no such VM (rc 0, nothing printed
+    for the profile); a colima that answers no raises VmUnreadable."""
+    res = run(["colima", "list", "--json"])
+    if not res.ok:
+        raise VmUnreadable(f"`colima list --json` failed (rc {res.rc}): "
+                           f"{(res.not_started or res.err or res.out).strip() or 'no output'}")
+    return parse_colima_resources(res.out or "")
+
+
+def vm_containers() -> list[str]:
+    """Names of the containers running in the Colima VM, asked of the VM's own daemon (`colima stop`
+    ends every one of them, whatever started it). A probe that fails raises VmUnreadable: "could not
+    ask" is not "nothing runs"."""
+    res = run(["colima", "ssh", "--", "sudo", "docker", "ps", "--format", "{{.Names}}"])
+    if not res.ok:
+        raise VmUnreadable(f"could not list the containers in the Colima VM (rc {res.rc}): "
+                           f"{(res.not_started or res.err).strip() or 'no output'}")
+    return [name for name in (res.out or "").split() if name]
+
+
+def _size_text(cpu: int, mem_gb: int, disk_gb: int) -> str:
+    return f"{cpu} CPU / {mem_gb} GB RAM / {disk_gb} GB disk"
+
+
+def _start_flags(cpu: int, mem_gb: int) -> str:
+    return f"--cpu {cpu} --memory {mem_gb} --disk {VM_DISK_GB} --vm-type vz --mount-type {VM_MOUNT_TYPE}"
 
 
 def vm_underprovisioned(cpu: int, mem_gb: int, disk_gb: int,
                         min_cpu: int, min_mem_gb: int, min_disk_gb: int) -> tuple[str, ...]:
     """The dimensions where an EXISTING VM falls short of what this host should now provision. Empty tuple
     = adequately resourced. Pure so it decides without a VM (#425: an under-resourced reused VM is the
-    leading cause of a Raft partition; a resize needs a stop+start, so the caller only warns)."""
+    leading cause of a Raft partition; a resize needs a stop+start, which `ensure_vm_size` does only on an
+    idle VM, si#889)."""
     short: list[str] = []
     if cpu < min_cpu:
         short.append("cpu")
@@ -122,32 +181,118 @@ def vm_underprovisioned(cpu: int, mem_gb: int, disk_gb: int,
 
 
 def _host_capacity() -> tuple[int, int]:
-    """(host_mem_gb, host_cores) read from sysctl on macOS. Thin I/O around the pure vm_sizing."""
-    host_mem_gb = int(run(["sysctl", "-n", "hw.memsize"]).out or "0") // _BYTES_PER_GB
-    host_cores = int(run(["sysctl", "-n", "hw.logicalcpu"]).out or "2")
-    return host_mem_gb, host_cores
+    """(host_mem_gb, host_cores) read from sysctl on macOS. Thin I/O around the pure vm_sizing. A failed
+    read is red (si#889): a fallback value lowers the size the VM is held to, until a short VM passes."""
+    def read(key: str) -> int:
+        res = run(["sysctl", "-n", key])
+        value = (res.out or "").strip()
+        if not res.ok or not value.isdigit() or int(value) == 0:
+            log.die(f"could not read this host's size: `sysctl -n {key}` gave rc {res.rc}, "
+                    f"output {value!r}{', ' + res.err.strip() if res.err and res.err.strip() else ''}")
+        return int(value)
+    return read("hw.memsize") // _BYTES_PER_GB, read("hw.logicalcpu")
 
 
-def warn_if_vm_underprovisioned() -> tuple[str, ...]:
-    """Detect an EXISTING Colima VM that is under-resourced vs what this host should now provision and warn
-    (a resize needs stop+start, so we NEVER auto-apply it mid-lab). No-op off macOS / when no VM parses.
-    Returns the short dimensions (for callers/tests). #425 remediation surface: a reused VM silently keeps
-    whatever CPU/mem it was first created with, which is how a node ends up starved on repeated up/down."""
-    if not IS_DARWIN:
-        return ()
-    current = parse_colima_resources(run(["colima", "list", "--json"]).out or "")
-    if current is None:
-        return ()
-    want_mem, want_cpu = vm_sizing(*_host_capacity())
-    cpu, mem_gb, disk_gb = current
-    short = vm_underprovisioned(cpu, mem_gb, disk_gb, want_cpu, want_mem, VM_DISK_GB)
+def ensure_vm_size(start_argv: list[str], want_cpu: int, want_mem: int) -> VmSize:
+    """`install`'s VM size gate, the one place the VM gets its size (si#889). Three outcomes, then the
+    size read back after the start:
+
+    - a running VM below what this host warrants: `colima stop`, then `start_argv` - but only when no
+      container runs in it (the stop would kill a live lab); otherwise refuse, naming them;
+    - no VM, a stopped VM, or a running VM that is big enough: `start_argv` (colima applies the flags on
+      a cold start; on a running VM it says "already running, ignoring" and exits 0);
+    - a size that cannot be read: red.
+
+    Then the size is read again: still short, not running, or unreadable is red. `colima start`'s exit 0
+    cannot tell "applied" from "ignored", so only the read-back is the verdict."""
+    try:
+        before = read_vm_size()
+    except VmUnreadable as exc:
+        log.die(f"could not read the Colima VM's size before starting it: {exc}. Nothing was changed; "
+                f"check `colima list --json`, then rerun install.")
+    if before is not None and before.running:
+        short = vm_underprovisioned(before.cpu, before.mem_gb, before.disk_gb, want_cpu, want_mem, VM_DISK_GB)
+        if short:
+            now, want = (_size_text(before.cpu, before.mem_gb, before.disk_gb),
+                         _size_text(want_cpu, want_mem, VM_DISK_GB))
+            try:
+                busy = vm_containers()
+            except VmUnreadable as exc:
+                log.die(f"the Colima VM is {now}, this host warrants {want} (short on: {', '.join(short)}); "
+                        f"resizing needs `colima stop`, and {exc} - refusing to stop a VM that may run a "
+                        f"lab. Way out: tear the lab down, then rerun install.")
+            if busy:
+                log.die(f"the Colima VM is {now}, this host warrants {want} (short on: {', '.join(short)}); "
+                        f"resizing needs `colima stop`, which would kill the {len(busy)} running "
+                        f"container(s): {', '.join(busy)}. Way out: tear the lab down (stop those "
+                        f"containers), then rerun install.")
+            log.info(f"Colima VM is {now}, this host warrants {want}: resizing (colima stop, then start)")
+            stopped = run(["colima", "stop"], capture=False)
+            if not stopped.ok:
+                log.die(f"colima stop failed (rc {stopped.rc}); the VM was not resized. Resize by hand: "
+                        f"colima stop && colima start {_start_flags(want_cpu, want_mem)}")
+    started = run(start_argv, capture=False)
+    if not started.ok:
+        log.die(f"colima start failed (rc {started.rc}): {' '.join(start_argv)}")
+    return _read_back(want_cpu, want_mem, after="the start")
+
+
+def _read_back(want_cpu: int, want_mem: int, *, after: str) -> VmSize:
+    """The verdict on the VM's size, read from colima after `after` ran: only a running VM that is big
+    enough is green; still short, not running, or unreadable is red (si#889)."""
+    try:
+        vm = read_vm_size()
+    except VmUnreadable as exc:
+        log.die(f"could not read the Colima VM's size after {after}: {exc}. Whether it has "
+                f"{_size_text(want_cpu, want_mem, VM_DISK_GB)} is unknown; check `colima list --json`.")
+    if vm is None or not vm.running:
+        log.die(f"{after} finished, but `colima list --json` lists no running {COLIMA_PROFILE!r} VM "
+                f"afterwards ({'none at all' if vm is None else 'it is not running'}).")
+    short = vm_underprovisioned(vm.cpu, vm.mem_gb, vm.disk_gb, want_cpu, want_mem, VM_DISK_GB)
     if short:
-        log.warn(f"Colima VM under-resourced ({cpu} CPU / {mem_gb} GB RAM / {disk_gb} GB disk); this host "
-                 f"warrants {want_cpu} CPU / {want_mem} GB / {VM_DISK_GB} GB. Short on: {', '.join(short)}. "
-                 f"An under-resourced VM starves the Raft mesh (#425). A resize needs a restart: "
-                 f"colima stop && colima start --cpu {want_cpu} --memory {want_mem} --disk {VM_DISK_GB} "
-                 f"--vm-type vz --mount-type {VM_MOUNT_TYPE}")
-    return short
+        log.die(f"the Colima VM is still {_size_text(vm.cpu, vm.mem_gb, vm.disk_gb)} after {after}, "
+                f"this host warrants {_size_text(want_cpu, want_mem, VM_DISK_GB)} (short on: "
+                f"{', '.join(short)}). Resize it: colima stop && colima start {_start_flags(want_cpu, want_mem)}"
+                f" - or, if colima keeps the old size, recreate it (this deletes the VM and its images): "
+                f"colima delete && colima start {_start_flags(want_cpu, want_mem)}")
+    log.ok(f"Colima VM: {_size_text(vm.cpu, vm.mem_gb, vm.disk_gb)}")
+    return vm
+
+
+def _size_vm_for_up(install: Callable[[], object]) -> None:
+    """`up`'s share of the VM size (si#889): `install` owns it. A short VM with nothing running in it is
+    handed to `install`, which resizes; with containers running (or when that cannot be asked) `up` only
+    warns, as before, because a resize mid-lab kills the lab. No VM listed -> `install`. An unreadable
+    size is red, and so is a VM `install` left short: the callback's verdict does not cross the seam
+    (netctl's discards `./netctl.sh install`'s rc), so `up` reads the size back itself."""
+    try:
+        current = read_vm_size()
+    except VmUnreadable as exc:
+        log.die(f"could not read the Colima VM's size: {exc}. Check `colima list --json`.")
+    want_mem, want_cpu = vm_sizing(*_host_capacity())
+    if current is None:
+        log.warn(f"colima lists no {COLIMA_PROFILE!r} VM - running install")
+        install()
+        _read_back(want_cpu, want_mem, after="install")
+        return
+    short = vm_underprovisioned(current.cpu, current.mem_gb, current.disk_gb, want_cpu, want_mem, VM_DISK_GB)
+    if not short:
+        return
+    try:
+        busy = vm_containers()
+        why = f"{len(busy)} container(s) run in it: {', '.join(busy)}" if busy else ""
+    except VmUnreadable as exc:
+        busy, why = [], f"{exc}"
+    if not why:
+        log.warn(f"Colima VM under-resourced ({_size_text(current.cpu, current.mem_gb, current.disk_gb)}) "
+                 f"and idle - running install to resize it")
+        install()
+        _read_back(want_cpu, want_mem, after="install")
+        return
+    log.warn(f"Colima VM under-resourced ({_size_text(current.cpu, current.mem_gb, current.disk_gb)}); this "
+             f"host warrants {_size_text(want_cpu, want_mem, VM_DISK_GB)}. Short on: {', '.join(short)}. "
+             f"An under-resourced VM starves the Raft mesh (#425). Not resized now: {why}. Tear the lab "
+             f"down, then run install, which resizes the VM.")
 
 
 # --- amd64 emulation + the deploy-scoped rosetta watchdog (Darwin only) -----------------------------
@@ -299,9 +444,9 @@ def ensure_colima_vm(*, install: Callable[[], object]) -> None:
                 log.warn("colima start failed - running install")
                 install()
     # #425: a reused VM keeps whatever CPU/mem it was first created with (a resize needs a stop+start), so
-    # an under-resourced VM silently starves the Raft mesh into a partition. Detect + warn only, never
-    # resize mid-lab.
-    warn_if_vm_underprovisioned()
+    # an under-resourced VM silently starves the Raft mesh into a partition. si#889: install owns the size;
+    # `up` hands an idle short VM to it and only warns while containers run.
+    _size_vm_for_up(install)
 
 
 # --- docker-disk guard toggle ------------------------------------------------------------------------
@@ -461,9 +606,9 @@ def _install_macos(*, extra_tooling: Callable[[], object] | None = None, min_hos
     # freezes the host's upstream DNS at VM-creation time, so a later network/VPN switch strands the VM on a
     # dead resolver -> hard `000` egress timeouts), AND to virtiofs + explicit CPU/mem/disk so a heavy build
     # cannot starve the live mesh into a Raft partition (#425). See colima_start_argv for the reconciliation.
-    if not run(colima_start_argv(vm_cpu, vm_mem, rosetta=rosetta), capture=False).ok:
-        log.warn(f"colima start returned non-zero (it may already be running; resize needs: "
-                 f"colima stop && colima start --cpu {vm_cpu} --memory {vm_mem})")
+    # si#889: `colima start` exits 0 over a running VM and ignores every flag, so the size is read, resized
+    # when short and idle, and read back - the read-back is the verdict, not start's exit code.
+    ensure_vm_size(colima_start_argv(vm_cpu, vm_mem, rosetta=rosetta), vm_cpu, vm_mem)
     _install_containerlab_in_vm()
     log.ok("containerlab installed inside the Colima VM")
     log.warn("macOS notes:")

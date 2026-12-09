@@ -430,8 +430,9 @@ jobs:
       # run that passed.
       - id: prepare_disk
         run: exec ./netctl.sh support ci-disk-preflight
-      # si#858: the product declares `toolchains:`, so the job provisions them before any leaf runs.
-      # Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red.
+      # si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
+      # before any leaf. Every later leaf waits for their success: a failed preparation would otherwise turn every
+      # leaf red.
       - id: prepare_install
         run: exec ./netctl.sh support install
       - id: leaf_deploy_down

@@ -203,44 +203,40 @@ jobs:
       # run that passed.
       - id: prepare_disk
         run: exec ./simplon.sh support ci-disk-preflight
-      # si#858: the product declares `toolchains:`, so the job provisions them before any leaf runs.
-      # Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red.
-      - id: prepare_install
-        run: exec ./simplon.sh support install
       - run: exec ./simplon.sh build wheel
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh build reference
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh build acceptance
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh build site
       - id: leaf_build_image
         if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh build image --platform linux/amd64
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh test suite
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh test typecheck-python
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh test release-notes
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh test generated
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' && steps.leaf_build_image.outcome == 'success' }}
+          && steps.leaf_build_image.outcome == 'success' }}
         run: exec ./simplon.sh test image --platform linux/amd64
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh test model
       - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.prepare_install.outcome == 'success' }}
+          }}
         run: exec ./simplon.sh test manifest-model
       - if: always()
         run: exec ./simplon.sh test report
@@ -397,10 +393,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
-      # si#858: the product declares `toolchains:`, so the job provisions them before any leaf runs.
-      # Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red.
-      - id: prepare_install
-        run: exec ./simplon.sh support install
       # si#860: the leaves' `ci: emulates:`, registered once for the job before any leaf runs; every later leaf waits for its success. The image is the kernel's binfmt pin, as the release uses.
       - name: Register emulation for linux/arm64
         id: prepare_emulation
@@ -553,8 +545,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
-      # si#858: the product declares `toolchains:`, so the job provisions them before any leaf runs.
-      # Every later leaf waits for this step's success: a missing toolchain would otherwise turn every leaf red.
-      - id: prepare_install
-        run: exec ./simplon.sh support install
       - run: exec ./simplon.sh test typecheck-python

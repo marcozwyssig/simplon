@@ -69,7 +69,7 @@ import yaml
 
 from simplon.manifest import artifactsection, context, runners, signatures, sources
 from simplon.model import task, workflowschema
-from simplon.adapters import disk, docker, tools
+from simplon.adapters import disk, docker, estates, tools
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import handoff
@@ -433,6 +433,8 @@ class Job:
     #: falls back to a docker binary in the job's workspace, a previous job's leftover on a shared self-hosted
     #: machine, and the auto-merge job's token writes.
     reap: bool = True
+    #: si#994: the commit the generated checkout takes (`ref:`), a GitHub expression; "" is the run's own.
+    checkout_ref: str = ""
 
 
 @dataclass(frozen=True)
@@ -1656,11 +1658,12 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         # registered ProductContext to render.
         artifacts = artifactsection.declared(context.current().manifest_data())
     handoffs = handoff.plan(workflow.key, runs, artifacts or {})
+    estate = _CiEstate(environments)
     for job in jobs:
         lines += _render_job(job, expanded=expanded[job.name], crossing=handoffs[job.name],
                              artifacts=artifacts or {}, manifest=manifest, product=product, workflow=workflow.key,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
-                             declared_sources=workflow.sources)
+                             declared_sources=workflow.sources, estate=estate)
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -1857,7 +1860,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 artifacts: "Mapping[str, artifactsection.Declared]", manifest: Manifest, product: str,
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
                 workflow_extras: "Mapping[str, object]",
-                declared_sources: "Sequence[sources.Source]" = ()) -> list[str]:
+                declared_sources: "Sequence[sources.Source]" = (),
+                estate: "_CiEstate | None" = None) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     steps: list[Step] = []
     for at, step in enumerate(expanded):
@@ -1895,6 +1899,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         lines.append(f"      - uses: {CHECKOUT_ACTION}")
         lines.append("        with:")
         lines.append(f"          fetch-depth: {FETCH_DEPTH}")
+        if job.checkout_ref:
+            lines.append(f"          ref: {_scalar(job.checkout_ref)}")
         # si#622 (si#507 for the release job first): no generated checkout persists the job's token. A job
         # that needs git to authenticate in a step of its own says `checkout: false` and writes its own.
         lines += _comment(NO_PERSIST_NOTE, "          ")
@@ -1955,17 +1961,58 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             # bash, which waits out its foreground child on SIGINT and dies alone on SIGTERM, orphaning
             # the kernel and its pytest with no junit. Safe because this `run:` is one command with
             # nothing after it; an `if: always()` follow-up is a step of its own, in a shell of its own.
+            # The parameters first: a step that passes one its command does not take is refused on the
+            # manifest alone, before `--estate` reaches for the document (si#883).
+            parameters = _parameters(manifest, group, name, step.params, where=f"{where}, step {index + 1}",
+                                     env=workflow_env | _names(job.extras.get("env"))
+                                     | _names(step.modifiers.get("env")))
+            option = (estate or _CiEstate(None)).option(manifest, group, step,
+                                                         where=f"{where}, step {index + 1}")
             line = (f"{'exec ' if _execs(_shell(step.modifiers, job.extras, workflow_extras)) else ''}"
-                    f"{job.entry or launcher(product)} {group.replace('.', ' ')} {name}")
-            body = {**step.modifiers,
-                    "run": line + _parameters(manifest, group, name, step.params,
-                                              where=f"{where}, step {index + 1}",
-                                              env=workflow_env | _names(job.extras.get("env"))
-                                              | _names(step.modifiers.get("env")))}
+                    f"{job.entry or launcher(product)} {group.replace('.', ' ')}{option} {name}")
+            body = {**step.modifiers, "run": line + parameters}
             lines += _dumped_step(body, "      ")
         else:
             lines += _dumped_step(step.verbatim or {}, "      ")
     return lines
+
+
+class _CiEstate:
+    """The `--estate <name>` a derived run line carries after an env-first group (si#883 c).
+
+    THE NAME IS A LITERAL, the `estate:` of the environment the step targets, next to the `deploys:` the
+    rollout writes for the same reason: a value nobody outside the repository chose, never a dispatch input
+    interpolated into a job holding deployment credentials. The environment is the one the step's own
+    `env:` names (a rollout stage's), else the matrix's `cd: default:`, which is what a line without an env
+    token selects. An environment that names no estate gets no option, and there is no default estate: a
+    deploy that reads one refuses on the runner (`estates.ci_estate` says why that is not refused here). A
+    manifest without `cd: estates:` gets no option either, and its run lines are what they were.
+
+    Read lazily, once, and only for a step in an env-first group: `_rollout`'s reason, an ordinary workflow
+    must not need a registered ProductContext to render.
+    """
+
+    def __init__(self, registry: "Mapping[str, object] | None") -> None:
+        self._registry = registry
+        self._spec: "estates.EstateSpec | None" = None
+        self._read = False
+
+    def option(self, manifest: Manifest, group: str, step: Step, *, where: str) -> str:
+        if not manifest.taxonomy().group_requires_env(group):
+            return ""
+        data = self._registry if self._registry is not None else context.current().manifest_data()
+        self._registry = data
+        if not self._read:
+            self._spec, self._read = estates.declared(data), True
+        if self._spec is None:
+            return ""
+        env = step.modifiers.get("env")
+        named = env.get(context.ENVIRONMENT_ENV) if isinstance(env, Mapping) else None
+        try:
+            name = estates.ci_estate(data, self._spec, str(named) if named else None)
+        except ValueError as refused:
+            raise ValueError(f"{where}: `{step.command}`: {refused}") from None
+        return f" {estates.FLAG} {shlex.quote(name)}" if name else ""
 
 
 def _shell(*levels: Mapping[str, object]) -> object:
@@ -2146,8 +2193,10 @@ def trigger_of(doc: Mapping[object, object]) -> object:
 GENERATED_PREFIX = "# GENERATED from "
 
 
-#: The coordinate `support install` instantiates; the derived job writes it where the product declares
-#: `toolchains:` (`cipipeline._install`).
+#: The coordinate `support install` instantiates. The derived job wrote it where the product declared
+#: `toolchains:` (si#858) until si#1003; now only where `ci: prepare:` names it (`cipipeline._install`). It stays in
+#: `KERNEL_SUPPORT`: a generated file's install step was the kernel's, so regenerating without it loses nothing
+#: the product wrote.
 INSTALL_TASK = "support:install"
 
 #: si#996: the support coordinates the derived job writes ITSELF, around the leaves: the install, the disk and

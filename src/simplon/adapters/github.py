@@ -36,6 +36,7 @@ import os
 import re
 from pathlib import Path
 from typing import Literal, NamedTuple
+from urllib.parse import quote
 
 import requests
 from github import Auth, Github, GithubException, UnknownObjectException
@@ -221,6 +222,22 @@ def delete(asset: GitReleaseAsset) -> None:
         asset.delete_asset()
     except requests.exceptions.RequestException as unreachable:
         raise Unanswered(f"could not delete asset {asset.name}: {unreachable}") from None
+
+
+def rename_branch(repo: Repository, branch: str, new_name: str) -> None:
+    """`POST /repos/{owner}/{repo}/branches/{branch}/rename` (si#1020), which GitHub answers 201 Created.
+
+    NOT PyGithub's `Repository.rename_branch`: it asks with `requestJson`, which raises on no status, and
+    returns `status == 201`, so a 403 and a 422 both come back as a bare False with GitHub's words dropped
+    (measured on PyGithub 2.10 against the stand-in). `requestJsonAndCheck` is the call its other methods
+    make, and it raises the GithubException a refusal is. A refusal (403, 404, 422) is that exception as it
+    is, as for `upload`, because which refusal it was decides what the caller says; a transport failure is
+    Unanswered."""
+    try:
+        repo.requester.requestJsonAndCheck("POST", f"{repo.url}/branches/{quote(branch, safe='')}/rename",
+                                           input={"new_name": new_name})
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not ask GitHub to rename {branch}: {unreachable}") from None
 
 
 def said(refused: GithubException) -> str:

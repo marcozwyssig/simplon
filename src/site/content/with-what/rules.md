@@ -71,13 +71,57 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 477 | nothing - the declaration had no working meaning |
-| expression rule | 63 | something it could otherwise have said |
-| **all load-time refusals** | **540** | |
+| diagnosis | 549 | nothing - the declaration had no working meaning |
+| expression rule | 71 | something it could otherwise have said |
+| **all load-time refusals** | **620** | |
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
 would render a preparation step that fails on every run, with every leaf after it skipped.
+
+si#1010 brought the rendering of a workflow into the count. A workflow is rendered from the validated
+manifest, which neither seam hands on, so what the kernel refuses while it writes one was invisible to the
+census: the artifact hand-off between jobs, a step's `params:` against the command it runs, the GitHub App
+token step, a rollout stage against the environment matrix, and the read-back of the rendered file. Each
+is decided on the manifest with nothing running, so the census now walks from the rendering too. No message
+changed and no rule was written. All are diagnoses but four **expression rules**. Two are on the App token
+step (si#534): an aggregate step that runs a `token: app` leaf among others (one `run:` line would hand the
+token to every leaf), and a step that sets `GH_APP_TOKEN` in its own `env:` beside `token: app` (the minted
+token would replace it silently). What they cost, measured 2026-12-08 over the ten reachable manifests:
+nothing, since none writes `token: app` or `GH_APP_TOKEN`; the one `token: app` leaf is the catalogue's
+`release:homebrew-tap`, which simplon runs as its own step. Two are checks narrower than their cause, so some
+inputs they refuse would have worked: an artifact name outside letters, digits, `.`, `_` and `-` crossing
+between jobs (upload-artifact rejects only `" : < > | * ? \ /`, so `app+checked` would cross), and a
+`params:` value read from a variable no `env:` sets and outside `GITHUB_*`, `RUNNER_*` and `CI` (`HOME` is
+set on every runner). What they cost, measured 2026-12-09 over the same ten manifests: nothing. No artifact
+name falls outside the narrow set, and every `params:` value read from the environment names
+`RELEASE_VERSION`, which an `env:` sets. si#1024 narrows both to their cause, which makes them diagnoses
+again. All four bind the kernel's own release workflow too. The
+refusal to overwrite a file the kernel did not generate sits one call above the rendering and stays outside
+the count: it is decided on disk. The same change counts the other generator the validated manifest feeds,
+the rendering of a product's task modules: a command name that is no Python identifier, a value with no
+Python literal, two commands rendering one function, a parameter both pinned by `with:` and described in
+`params:`, an undeclared group selected for generation, and a `passes:` aggregate a generated module
+cannot dispatch. All of these are diagnoses: the module would not parse, or would dispatch or describe the
+wrong thing.
+
+si#1016 added one diagnosis and no expression rule, by moving a refusal from run time to load: `archive:`
+bound on `build:image` or `release:image` beside an image that declares no `platforms:`. The body refused it
+when it ran (a single-platform build makes no index to archive), after a generation that was green and a CI
+that would have been red on every push. The message names the way out, `platforms: [linux/amd64]` on the
+image's entry.
+
+si#883 added four diagnoses with `cd: estates:`: a section that is not a mapping, `paths:` missing or empty,
+a path that is not a file path, and an environment's `estate:` naming an estate `paths:` does not declare.
+Each names a manifest from which no run could resolve the estate it asks for.
+
+si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a commit that is not a release:
+a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
+aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow to wait for, a
+planned leaf a publish would skip, a job name GitHub keeps once, and a `workflows:` entry of the same name.
+
+si#880 added five diagnoses and three expression rules with `backend: docker`: an environment key no reader
+reads (the list is derived from `parse_data`'s reads), and the shape of the `container:` block.
 
 si#928 brought the fronts of the task bodies into the count. A body that read its manifest section
 itself - `artifacts:`, `releases:`, `tracker:`, `instance:`, `cd:` - and refused on what it found was
@@ -112,7 +156,8 @@ some other non-mapping, a key under it other than the ones it reads (`skip` and 
 leaf would run as if it
 were not written), and any of them on a command no derived CI selects (outside `ci build`
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
-reads `gate:`, `cadence:` and `timeout_minutes:`, and any other key does nothing.
+reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`) in place
+of `gate:`, and any other key does nothing.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -163,6 +208,14 @@ are diagnoses too: a member that may not run with nobody watching, a member with
 already keeps it out of the main job), a member with `cadence:`, `platforms:` or `python:` (the gate's file
 decides when and where it runs), and an artifact handed between a gate member and a leaf of another file in
 either direction, unless it has a `registry:`: artifacts do not cross workflow files.
+Since si#993 an aggregate with a matrix axis (`ci: { platforms: }` or `ci: { python: }`) runs its members as the
+steps of one matrix job, a cell per value, so each member sees the tree the members before it left in that cell.
+Two axes on one aggregate are si#860's expression rule, as on a leaf. The diagnoses mirror the gate's:
+`gate:` and an axis on one aggregate (no derived workflow runs a gated matrix, so one would shape nothing), a
+member that may not run with nobody watching, a member with `ci: skip:`, a member with an axis, `cadence:` or `emulates:` (decision F1: the matrix job decides when and where it runs, and a macOS or Windows cell has no binfmt),
+an aggregate whose members all run `after_all` (its job would run nothing), an artifact handed into the job or out
+of it unless it has a `registry:` (each cell builds on its own tree, and one run hands an artifact over once), and
+a matrix job whose file the product declares as its own (the key would shape nothing).
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
@@ -358,7 +411,8 @@ different population with a different cost, and are not counted here.
 
 {{< callout type="info" >}}
 **None of these three numbers is typed.** They are computed by walking out from the two places a manifest
-enters the kernel - `manifest.load(text)` and `ProductContext.manifest_data()` - and compared with this
+enters the kernel - `manifest.load(text)` and `ProductContext.manifest_data()` - and from where a workflow
+or a task module is rendered from it (`workflowgen.render`, `taskgen.render`), and compared with this
 table by `tests/test_refusal_census.py`, which is also what makes a new refusal impossible to add quietly:
 an unclassified one has no census entry, and the suite goes red naming it until somebody says which kind
 it is. A number typed onto a page is wrong on the first day nobody checks it, and this repository has
@@ -390,7 +444,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 55 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 63 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -414,7 +468,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **87** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **94** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

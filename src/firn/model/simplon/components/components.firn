@@ -226,6 +226,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_interact typeOf simplon.architecture.Module {
     path = "adapters.interact"
   }
+  module m_adapters_estates typeOf simplon.architecture.Module {
+    path = "adapters.estates"
+  }
   module m_adapters_labegress typeOf simplon.architecture.Module {
     path = "adapters.labegress"
   }
@@ -327,6 +330,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_releasepipeline typeOf simplon.architecture.Module {
     path = "tasks.releasepipeline"
   }
+  module m_tasks_publishpipeline typeOf simplon.architecture.Module {
+    path = "tasks.publishpipeline"
+  }
   module m_tasks_ciprivileges typeOf simplon.architecture.Module {
     path = "tasks.ciprivileges"
   }
@@ -354,11 +360,20 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_deploy typeOf simplon.architecture.Module {
     path = "tasks.deploy"
   }
+  module m_tasks_composestack typeOf simplon.architecture.Module {
+    path = "tasks.composestack"
+  }
+  module m_tasks_dockercontainer typeOf simplon.architecture.Module {
+    path = "tasks.dockercontainer"
+  }
   module m_tasks_devservers typeOf simplon.architecture.Module {
     path = "tasks.devservers"
   }
   module m_tasks_docs typeOf simplon.architecture.Module {
     path = "tasks.docs"
+  }
+  module m_tasks_workflowscensus typeOf simplon.architecture.Module {
+    path = "tasks.workflowscensus"
   }
   module m_tasks_fetchfile typeOf simplon.architecture.Module {
     path = "tasks.fetchfile"
@@ -383,6 +398,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_gitops typeOf simplon.architecture.Module {
     path = "tasks.gitops"
+  }
+  module m_tasks_defaultbranch typeOf simplon.architecture.Module {
+    path = "tasks.defaultbranch"
   }
   module m_tasks_handoff typeOf simplon.architecture.Module {
     path = "tasks.handoff"
