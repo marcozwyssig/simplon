@@ -117,7 +117,7 @@ protected regions is red in `test generated`. The renamed attributes are listed 
   (si#1041).
 - The kernel image is pinned to v0.54.0 (#1048).
 - si#916, si#1018, si#1037 and si#1041 reached main through one batch, #1065, folding #1043, #1051 and
-  #1063. si#881 came through #1045 and #1050, and si#1021 through #1046.
+  #1063. si#881 came through #1045 and #1050, and si#1021 through #1046. These notes came through #1066.
 
 ## 0.54.0
 
