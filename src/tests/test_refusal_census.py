@@ -856,8 +856,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
     ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
-    # si#1018 F4 beside si#993: `env:` on an aggregate is its gated job's; its matrix job does not read it.
-    ("load", "_ci_skip", "an aggregate's `env:` is its gated job's"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
     # si#860: the variant keys beside `skip:`. A value of the wrong shape has no reading (a cadence that is
     # no word and no five-field cron, a platform cell the kernel does not carry, an unquoted version YAML has
@@ -900,7 +898,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_variant", "`ci: routes:` and `ci: {other}:` on one leaf"): EXPRESSION,
     # si#1018: DELIVERY_ROUTE in the leaf's env beside `routes:` puts every cell on one route (a step's env wins
     # over its job's): the cells would all verify the same thing under different names - a diagnosis.
-    ("load", "_ci_variant", "and the leaf's own env wins over its cell's"): DIAGNOSIS,
+    ("load", "_ci_variant", "to its own route, so one of the two would be dropped"): DIAGNOSIS,
     # si#1018: a route list of no reading, or a route no cell can name (`auto` and `inside` are the launcher's own).
     ("load", "_ci_routes", "`ci: routes:` is a non-empty list of distinct launcher routes"): DIAGNOSIS,
     ("load", "_ci_routes", "which is no route a cell can name"): DIAGNOSIS,
@@ -1558,6 +1556,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "_refuse_chain_member", "so it runs in a matrix job with nobody watching"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the skip would not keep it out of the matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_member", "the aggregate's matrix job decides when and where it runs"): DIAGNOSIS,
+    # si#1018 F1: under an aggregate's `routes:`, DELIVERY_ROUTE in a member's own `ci: env:` wins over the cell's (a
+    # step's env over its job's), so every cell would run that member on one route under another route's name.
+    ("cipipeline", "_refuse_chain_member", "a member's env is its own step's and wins over the cell's"): DIAGNOSIS,
     ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.

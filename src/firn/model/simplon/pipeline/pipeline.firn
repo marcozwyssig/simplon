@@ -419,9 +419,9 @@ CiGate typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// An aggregate's `ci:` under `ci build` or `ci test`: its `gate` (si#861) or one matrix axis, `platforms` or
-// `python` (si#993), never both, with the si#860 `cadence` and `timeout_minutes` beside either, and `env`
-// (si#1018) the gated job's literals.
+// An aggregate's `ci:` under `ci build` or `ci test`: its `gate` (si#861) or one matrix axis, `platforms`,
+// `python` (si#993) or `routes` (si#1018), never both, with the si#860 `cadence` and `timeout_minutes` beside
+// either, and `env` (si#1018) the literals of the one job it runs in, gated or matrix.
 CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property gate typeOf firn.core.Composition {
     range = simplon.pipeline.CiGate
@@ -433,6 +433,10 @@ CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
     subjectCardinality = 0..N
   }
   property python typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property routes typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }

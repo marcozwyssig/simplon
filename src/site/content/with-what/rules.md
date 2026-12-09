@@ -159,8 +159,8 @@ some other non-mapping, a key under it other than the ones it reads (`skip` and 
 leaf would run as if it
 were not written), and any of them on a command no derived CI selects (outside `ci build`
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
-reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`) in place
-of `gate:`, and any other key does nothing.
+reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`, and
+si#1018 `routes:`) in place of `gate:`, si#1018 `env:` beside either, and any other key does nothing.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -219,6 +219,10 @@ member that may not run with nobody watching, a member with `ci: skip:`, a membe
 an aggregate whose members all run `after_all` (its job would run nothing), an artifact handed into the job or out
 of it unless it has a `registry:` (each cell builds on its own tree, and one run hands an artifact over once), and
 a matrix job whose file the product declares as its own (the key would shape nothing).
+Since si#1018 `routes:` is the third axis on an aggregate and `env:` sits beside any axis as the matrix job's
+literals, so the diagnosis that refused `env:` beside an axis is gone. One diagnosis is new in its place: under
+`routes:`, a member whose own `ci: env:` sets `DELIVERY_ROUTE`, which wins over the cell's and would run that
+member on one route in every cell.
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are

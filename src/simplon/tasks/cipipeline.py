@@ -432,8 +432,8 @@ def _runs_where(manifest: Manifest, group: str, spec: TaskCommand, words: str, g
 
 #: The `ci:` keys a member of an aggregate with a matrix axis may not carry (decision F1: no axis, no cadence, no
 #: emulates): the aggregate's matrix job decides when it runs and on which machine, and a macOS or Windows cell has
-#: no binfmt to register an emulator with. si#1018 adds its `routes` axis here with the loader's `MATRIX_AXES`.
-_CHAIN_DECIDES = ("cadence", "platforms", "python", "emulates")
+#: no binfmt to register an emulator with. si#1018 adds its `routes` axis here, as the loader's `MATRIX_AXES` does.
+_CHAIN_DECIDES = ("cadence", "platforms", "python", "routes", "emulates")
 
 
 class ChainRun(NamedTuple):
@@ -452,8 +452,9 @@ def chains(manifest: Manifest) -> tuple[ChainRun, ...]:
     The members are `Manifest.plan_tree_for`'s leaves, what `./<product>.sh <words>` runs locally. Each is a
     DIAGNOSIS away from a matrix job that would not do what the manifest says, as a gate member is (`gates`): it
     must have ruled on `unattended:` and be `true`; `ci: skip:` would opt it out of a main job its membership
-    already keeps it out of; and `cadence:`, `platforms:`, `python:` and `emulates:` would place or prepare a run
-    the aggregate's matrix job already places."""
+    already keeps it out of; `cadence:`, `platforms:`, `python:`, `routes:` and `emulates:` would place or prepare
+    a run the aggregate's matrix job already places; and on a `routes:` aggregate (si#1018) DELIVERY_ROUTE in the
+    member's `ci: env:`, its own step's, would win over the cell's and run it on one route in every cell."""
     out: list[ChainRun] = []
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
@@ -494,7 +495,7 @@ def matrix_of(spec: object) -> CiMatrix | None:
 
 def _axis(matrix: CiMatrix) -> str:
     """The `ci:` key an aggregate's matrix is written under (decision F1: one axis per command)."""
-    return "platforms" if matrix.platforms else "python"
+    return "platforms" if matrix.platforms else "routes" if matrix.routes else "python"
 
 
 def _refuse_axis_in_gate(tree: "PlanNode", gate: str) -> None:
@@ -548,6 +549,11 @@ def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
             raise ValueError(
                 f"{said}, and declares `ci: {key}:` - the aggregate's matrix job decides when and where it runs. "
                 f"Take `ci: {key}:` off '{member.words}', or take it out of `{chain}`")
+    if axis == "routes" and ROUTE_VARIABLE in member.spec.ci.env:
+        raise ValueError(
+            f"{said}, and sets {ROUTE_VARIABLE} in `ci: env:` - a member's env is its own step's and wins over the "
+            f"cell's, so it would run on `{member.spec.ci.env[ROUTE_VARIABLE]}` in every cell. Drop "
+            f"{ROUTE_VARIABLE} from its `ci: env:`, or take it out of `{chain}`")
 
 
 def _chained(runs: Sequence[ChainRun]) -> dict[str, ChainRun]:
@@ -1472,25 +1478,47 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     In each cell the aggregate's members run as steps in plan order, so a member sees what the members before it
     left in the cell's checkout. A platform cell checks its architecture first; then `support sources` and
     `support install` where the product declares them. Each member keeps its own `timeout_minutes:` as its
-    step's, and the aggregate's is the job's. No report: a cell's result is its job's colour."""
+    step's, and the aggregate's is the job's. No report: a cell's result is its job's colour.
+
+    si#1018: a `routes:` cell runs on the product's own machine and is prepared as a leaf's route cell is
+    (`_route_job`). The aggregate's `ci: env:` is the job's env on every axis (F4)."""
+    env = tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in run.matrix.env.items())
+    members = [_leaf_step(member, f"derived job '{_chain_key(run)}'", timeout_minutes=member.spec.ci.timeout_minutes)
+               for member in run.members]
+    if run.matrix.routes:
+        runner, labels = runner_of(data)
+        kernel, _ = _kernel_steps(manifest, data, runner)
+        routes = run.matrix.routes
+        steps = [workflowschema.Step(kernel_step=ANONYMOUS_PULL)] if "container" in routes else []
+        steps += [workflowschema.Step(kernel_step=name)
+                  for name in (SOURCES, DOCKER_PREFLIGHT, DISK_PREFLIGHT, *_install_steps(kernel)) if name in kernel]
+        steps += members
+        if DISK_CLEANUP in kernel:
+            steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
+        return workflowschema.Job(
+            key=_chain_key(run), step=tuple(steps), condition=condition, matrix=workflowschema.Matrix(route=routes),
+            timeout_minutes=run.matrix.timeout_minutes, env=env,
+            runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
+                                         python=python_of(data)))
     hosted, labels = runner_of({})
     kernel, _ = _kernel_steps(manifest, data, hosted)
     platforms = run.matrix.platforms
     steps = [workflowschema.Step(kernel_step=ARCH_CHECK)] if platforms else []
     steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, *_install_steps(kernel)) if name in kernel]
-    steps += [_leaf_step(member, f"derived job '{_chain_key(run)}'", timeout_minutes=member.spec.ci.timeout_minutes)
-              for member in run.members]
+    steps += members
     if platforms:
         labels = tuple(workflowschema.PLATFORMS[cell].label for cell in platforms)
     return workflowschema.Job(
         key=_chain_key(run), step=tuple(steps), condition=condition,
         matrix=workflowschema.Matrix(platform=platforms, python=run.matrix.python),
-        timeout_minutes=run.matrix.timeout_minutes,
+        timeout_minutes=run.matrix.timeout_minutes, env=env,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[hosted.kind], labels=labels))
 
 
 def _chain_note(run: ChainRun) -> str:
     where = ("once on each platform cell its `ci: platforms:` names" if run.matrix.platforms else
+             "once on each launcher route its `ci: routes:` names (si#1018), on the product's own machine with the "
+             "cell's route as DELIVERY_ROUTE" if run.matrix.routes else
              "once per Python version its `ci: python:` names, on GitHub-hosted Ubuntu")
     check = "the architecture check or " if run.matrix.platforms else ""
     return textwrap.fill(
@@ -1929,7 +1957,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         leaf = leaves[0]
         if chain is not None:
             # si#993: nothing crosses into a chain's job (`_refuse_chain_crossings`), so no hand-off is unpacked.
-            parts = [*unplaced, _chain_note(chain)]
+            parts = [*((machine,) if route else ()), *unplaced, _chain_note(chain)]
             if stops:
                 parts.append(textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95))
         else:
