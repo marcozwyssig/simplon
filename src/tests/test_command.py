@@ -2,6 +2,8 @@
 AggregateCommand, ReleaseCommand). AAA."""
 import dataclasses
 import pickle
+import re
+from pathlib import Path
 
 import pytest
 
@@ -121,3 +123,26 @@ support:
 
     # act / assert
     assert isinstance(mf.spec_for("support.cluster", "fix"), command.Deploy)
+
+
+#: The Ci* classes command.firnt writes no dataclass for: entries the loader holds as a mapping by name.
+_ENTRIES = {"CiParam", "CiEnv"}
+_PIPELINE = Path(__file__).resolve().parents[1] / "firn" / "model" / "simplon" / "pipeline" / "pipeline.firn"
+
+
+def test_every_ci_property_is_a_field_of_its_generated_dataclass():
+    """si#1021: command.firnt writes a field only for the ranges and cardinalities it has a branch for, and drops
+    any other property with rc 0 - `test generated` stays green, because regenerating writes the same short class.
+    So every Ci* class's fields are held to pipeline.firn's own property list, as test_generated_workflowschema
+    holds workflowschema's."""
+    # arrange
+    blocks = re.split(r"^(?=\w+ typeOf firn\.core\.Class)", _PIPELINE.read_text(encoding="utf-8"), flags=re.M)[1:]
+    model = {block.split()[0]: re.findall(r"^\s+property (\w+) typeOf", block, re.M) for block in blocks
+             if block.startswith("Ci") and block.split()[0] not in _ENTRIES}
+    assert {"CiVariant", "CiMatrix", "CiRelease", "CiPublish", "CiGate", "CiRunner"} <= set(model)
+
+    # act
+    generated = {name: [f.name for f in dataclasses.fields(getattr(command, name))] for name in model}
+
+    # assert
+    assert generated == model
