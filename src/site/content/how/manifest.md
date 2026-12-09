@@ -1864,7 +1864,9 @@ ci:
       build:
         depends_on: [fetch-bundle, compile, package]
         stop_on_failure: true
-        ci: { platforms: [linux-x64, macos-arm64, windows-x64], cadence: manual }
+        ci:
+          platforms: [linux-x64, macos-arm64, windows-x64]
+          cadence: manual
 ```
 
 A member carries no axis, no `cadence:` and no `emulates:` of its own, may not be attended or skipped, and
