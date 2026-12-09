@@ -407,7 +407,7 @@ READS_DYNAMIC: dict[tuple[str, str], str] = {
     ("simplon.adapters.portainer", "from_carrier"):
         "copies `<prefix>_URL`/`_TOKEN` onto `PORTAINER_URL`/`_TOKEN` in a local copy; the token was read "
         "through `secrets.read` two lines above, so its value is registered",
-    ("simplon.cli", "_environment_handed"):
+    ("simplon.cli", "resolve_environment"):
         "`DELIVERY_ENVIRONMENT` and the product's `ENV_VAR`, each an environment's name (si#1037)",
     ("simplon.kernel.secrets", "read"): "the reader itself",
     ("simplon.kernel.secrets", "register_present"): "the registration itself",

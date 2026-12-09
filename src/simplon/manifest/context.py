@@ -55,7 +55,7 @@ MANIFEST_ENV = "DELIVERY_MANIFEST"
 #: the manifest's default, which would put a fact in a transcript that no run produced.
 #:
 #: AND AN INPUT (si#1037). A derived rollout stage names its environment here, and ``main`` reads it back
-#: (``simplon.cli._environment_handed``) instead of overwriting it with the product's default.
+#: (``simplon.cli.resolve_environment``) instead of overwriting it with the product's default.
 ENVIRONMENT_ENV = "DELIVERY_ENVIRONMENT"
 
 

@@ -141,7 +141,7 @@ def test_with_nothing_named_the_manifest_default_still_applies(product, monkeypa
 
 
 def test_the_products_own_variable_still_selects(product, monkeypatch):
-    # act / assert: netctl's `NETCTL_ENV` route, unchanged
+    # act / assert: netctl's `NETCTL_ENV` route: a declared name is honoured, as before si#1037
     assert _selected(product, ["deploy", "up"], {PRODUCT_ENV: "prod"}, monkeypatch) == ("prod", 0)
 
 
@@ -169,6 +169,9 @@ def test_the_two_variables_disagreeing_is_refused_naming_both(product, monkeypat
     err = capsys.readouterr().err
     assert (seen, code) == (None, 1)
     assert f"{PRODUCT_ENV}=dev" in err and f"{context.ENVIRONMENT_ENV}=prod" in err
+    # the way out must always be possible: an env token cannot name an environment that is also a group
+    assert "Unset one of them, or set both to the same environment" in err
+    assert "first on the line" not in err
 
 
 @pytest.mark.parametrize("variable", [context.ENVIRONMENT_ENV, PRODUCT_ENV])
@@ -182,3 +185,56 @@ def test_a_variable_naming_no_declared_environment_is_refused_not_read_as_the_de
     err = capsys.readouterr().err
     assert (seen, code) == (None, 1)
     assert f"{variable}=prdo" in err and "dev, prod, test" in err
+
+
+# --- netctl#2246: the same precedence, public, for a product's gate before dispatch ----------------------
+
+
+def _provider() -> environments.Provider:
+    return environments.Provider(PRODUCT_ENV, shim="app", valid_backends=("local", "portainer"))
+
+
+def _groups(ctx: context.ProductContext) -> set[str]:
+    return set(ctx.manifest().taxonomy().groups)
+
+
+def test_the_public_resolver_reads_a_raw_line_before_dispatch_and_changes_nothing(product, monkeypatch):
+    # arrange: the line as a product's gate sees it, `--no-tui` still on it, and an inherited variable
+    argv = ["app", "--no-tui", "prod", "deploy", "up"]
+    monkeypatch.setenv(context.ENVIRONMENT_ENV, "dev")
+
+    # act
+    name = cli.resolve_environment(argv, _provider(), _groups(product))
+
+    # assert: the token wins, and neither the line nor the variable was touched
+    assert name == "prod"
+    assert argv == ["app", "--no-tui", "prod", "deploy", "up"]
+    assert os.environ[context.ENVIRONMENT_ENV] == "dev"
+
+
+def test_a_token_that_is_also_a_group_is_read_as_the_group(product, monkeypatch):
+    """`test` is an environment AND a group here, as in netctl and biz-cockpit: `app test gate` is the test
+    group, so the environment comes from the variables, not from the word."""
+    # arrange
+    assert "test" in _provider().names() and "test" in _groups(product)
+    monkeypatch.setenv(context.ENVIRONMENT_ENV, "prod")
+
+    # act / assert
+    assert cli.env_token(["app", "test", "gate"], _provider(), _groups(product)) == ""
+    assert cli.resolve_environment(["app", "test", "gate"], _provider(), _groups(product)) == "prod"
+    monkeypatch.delenv(context.ENVIRONMENT_ENV)
+    assert cli.resolve_environment(["app", "test", "gate"], _provider(), _groups(product)) == "dev"
+
+
+def test_the_public_resolver_makes_the_same_refusal(product, monkeypatch, capsys):
+    # arrange
+    monkeypatch.setenv(context.ENVIRONMENT_ENV, "prod")
+    monkeypatch.setenv(PRODUCT_ENV, "dev")
+
+    # act
+    with pytest.raises(SystemExit) as stop:
+        cli.resolve_environment(["app", "deploy", "up"], _provider(), _groups(product))
+
+    # assert
+    assert stop.value.code == 1
+    assert "Unset one of them, or set both to the same environment" in capsys.readouterr().err

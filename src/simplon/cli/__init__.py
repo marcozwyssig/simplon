@@ -23,7 +23,8 @@ import inspect
 import contextlib
 import os
 import sys
-from typing import Any, Callable, Iterable, Mapping, NamedTuple, Protocol, TypedDict, cast
+from typing import (Any, Callable, Collection, Iterable, Mapping, NamedTuple, Protocol, Sequence, TypedDict,
+                    cast)
 
 import click
 import typer
@@ -837,22 +838,45 @@ def run_host() -> runhost.RunHost:
                            instance=labinstance.declared_id, render=_render, walk=_walk)
 
 
-def _environment_handed(environments: EnvironmentProvider) -> str:
-    """The environment a run with no env token on its line targets: the one its variables name, else the
-    product's default. ONE precedence, decided here (si#1037):
+def env_token(argv: Sequence[str], environments: EnvironmentProvider, groups: Collection[str]) -> str:
+    """The leading env token of a command line (`argv[0]` the program), or "" when it has none.
+
+    A leading `--no-tui` is looked past, on a copy, so a caller before dispatch can hand the raw line.
+    A word that names a GROUP is the command layer, never an env token: `netctl test unit` dispatches the
+    `test` group, although `test` is also one of netctl's environments (and biz-cockpit's). Such an
+    environment is reachable only through a variable - see `resolve_environment`."""
+    line = list(argv)
+    consume_no_tui(line)
+    word = line[1] if len(line) >= 2 else ""
+    return word if word in environments.names() and word not in groups else ""
+
+
+def resolve_environment(argv: Sequence[str], environments: EnvironmentProvider,
+                        groups: Collection[str]) -> str:
+    """The environment a command line targets, by THE one precedence of a run (si#1037); `main` selects
+    through this function, and a product's own gate before dispatch calls it rather than copying the rule
+    (netctl#2246). Reads `argv` and the process environment; changes neither.
 
         env token on the line  >  `DELIVERY_ENVIRONMENT` / the product's ENV_VAR  >  `environments.default()`
 
+    ``groups`` are the manifest's group names (`context.manifest().taxonomy().groups`): a leading word
+    that is a group is read as the group, never as an environment, exactly as `env_token` says.
+
     `DELIVERY_ENVIRONMENT` IS AN INPUT TOO. A derived rollout names each stage's environment there, in the
     kernel's own namespace, because the kernel does not know the product's variable's name when it writes a
-    workflow - and a stage whose name is also a group name (`test`, in netctl and biz-cockpit) cannot be
-    named by a token at all. This used to read the product's provider alone and overwrite the variable with
-    its answer, so every stage of a rollout ran against the default.
+    workflow - and a stage whose name is also a group name cannot be named by a token at all. `main` used to
+    read the product's provider alone and overwrite the variable with its answer, so every stage of a
+    rollout ran against the default.
 
-    A RUN THAT CANNOT TELL REFUSES. A variable naming no declared environment, or the two naming different
-    ones, is refused with both values: falling back to the default would deploy somewhere nobody named.
-    A nested run of the same product is no conflict, because `main` exports both with one answer.
+    A RUN THAT CANNOT TELL REFUSES (exit 1, through `log.die`). With no token, a variable naming no declared
+    environment, or the two naming different ones, is refused with both values: falling back to the default
+    would deploy somewhere nobody named. A token wins over inherited variables without a check, because it
+    is the line's own word. A nested run of the same product is no conflict: `main` exports both variables
+    with one answer.
     """
+    token = env_token(argv, environments, groups)
+    if token:
+        return token
     known = environments.names()
     named = {var: os.environ.get(var, "").strip() for var in (ENVIRONMENT_ENV, environments.ENV_VAR)}
     for var, name in named.items():
@@ -863,7 +887,7 @@ def _environment_handed(environments: EnvironmentProvider) -> str:
     if len(handed) > 1:
         said = " and ".join(f"{var}={name}" for var, name in named.items())
         log.die(f"this run is handed two environments, {said}; it cannot tell which to target. "
-                f"Set one of them, or put the environment first on the line")
+                f"Unset one of them, or set both to the same environment")
     return handed.pop() if handed else environments.default()
 
 
@@ -911,15 +935,15 @@ def main(*, app: typer.Typer, context: ProductContext,
 
     # Environment-first selection (#15): a leading `dev|test|uat|prod` token picks the target
     # environment and is consumed here; with none, the environment the run was handed applies (see
-    # `_environment_handed`). So Typer only ever sees `<command> ...`, and `<product> up` == `<product> dev up`.
+    # `resolve_environment`). So Typer only ever sees `<command> ...`, and `<product> up` == `<product> dev up`.
     # capture whether an env was given EXPLICITLY before consuming it, so an agnostic group can reject it.
-    # A leading token that names a GROUP is the command layer, never an env token - this resolves the one
-    # env/group name collision (`test` is BOTH the exoscale env and the CI gate group): `netctl test unit`
-    # dispatches the test GROUP, not env=test, so the whole taxonomy stays reachable. No runnable capability
-    # is lost: env `test` is an unimplemented exoscale #11 stub that already dies at the backend gate.
-    env_explicit = (len(sys.argv) >= 2 and sys.argv[1] in environments.names()
-                    and sys.argv[1] not in taxonomy.groups)
-    env = sys.argv.pop(1) if env_explicit else _environment_handed(environments)
+    # A leading token that names a GROUP is the command layer, never an env token (`env_token`) - this
+    # resolves the env/group name collision (`test` is BOTH netctl's exoscale env and the CI gate group):
+    # `netctl test unit` dispatches the test GROUP, not env=test, so the whole taxonomy stays reachable.
+    env = resolve_environment(sys.argv, environments, taxonomy.groups)
+    env_explicit = bool(env_token(sys.argv, environments, taxonomy.groups))
+    if env_explicit:
+        sys.argv.pop(1)
     os.environ[environments.ENV_VAR] = env
     # ... and again in the kernel's own namespace, because the variable above is the PRODUCT's and its
     # name arrives through the injected provider - so no kernel leaf can read the answer back out of it.
