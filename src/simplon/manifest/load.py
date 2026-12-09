@@ -1042,7 +1042,8 @@ def _release_commands(manifest: Manifest) -> dict[str, str]:
     return {words: spec.release for words, spec in release_commands(manifest)}
 
 
-def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False) -> str:
+def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False,
+             publishing: bool = False) -> str:
     """The reason a command opts out of the derived CI (si#858), "" when it does not.
 
     `ci: { skip: "<reason>" }` is the opt-out; the other keys are the variant keys `_ci_variant` reads
@@ -1057,12 +1058,23 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
     review), naming the `ci:` as written. So is `skip:` beside a variant key (si#860): the leaf does not run, so the
     variant would shape nothing.
 
+    `publishing` (si#994) is an aggregate under `ci release` that names no release bundle: its `ci:` may hold
+    `publish:` alone, which `_ci_publish` reads; anything else beside it takes the aggregate path below.
+
     `spec` first: the refusal census records a rule's first argument as the population it rules on.
     """
     raw = spec.ci
     if raw is None:
         return ""
     written = str(next(iter(raw), "skip")) if isinstance(raw, Mapping) else "skip"
+    if publishing and isinstance(raw, Mapping) and "publish" in raw:
+        others = [str(key) for key in raw if key != "publish"]
+        if others:
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: {others[0]}:` beside `publish:`, and a publishing aggregate's "
+                f"`ci:` holds `publish:` alone, the triggers of the workflow derived for it - the key would shape "
+                f"nothing there")
+        return ""
     if release:
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
@@ -1231,6 +1243,33 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
         runners.resolve(raw["runner"], f"'{where}' ci:"))
     return CiRelease(emulates=_ci_emulates(raw.get("emulates"), where),
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), runner_kind=kind, runner_labels=labels)
+
+
+#: si#994: the triggers `ci: { publish: }` may name - after a green CI run of a push to the default branch, and by
+#: hand with an optional tag (`publishpipeline`).
+PUBLISH_TRIGGERS = ("push", "dispatch")
+
+
+def _ci_publish(spec: "_CommandSpecModel", where: str) -> tuple[str, ...]:
+    """si#994: the triggers of the publish workflow an aggregate under `ci release` asks for with `ci: { publish:
+    [push, dispatch] }`, in the order written; () when it writes none.
+
+    A DIAGNOSIS: a value that is not a non-empty list of known triggers, without repeats, would derive a
+    workflow that never starts, or one whose trigger nobody asked for.
+
+    `spec` first: the refusal census records a rule's first argument as the population it rules on.
+    """
+    raw = spec.ci
+    if not isinstance(raw, Mapping) or "publish" not in raw:
+        return ()
+    said = raw["publish"]
+    if (not isinstance(said, list) or not said or len(set(map(str, said))) != len(said)
+            or any(trigger not in PUBLISH_TRIGGERS for trigger in said)):
+        raise ValueError(
+            f"aggregate '{where}' declares `ci: publish: {json.dumps(said, default=str)}`, and `publish:` names "
+            f"the triggers of the publish workflow derived for it, each once: {', '.join(PUBLISH_TRIGGERS)} - "
+            f"`push` publishes after a green CI run of a push to the default branch, `dispatch` by hand")
+    return tuple(said)
 
 
 def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
@@ -1534,7 +1573,8 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     top = group.split(".", 1)[0]
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
     release = bool(spec.depends_on and spec.produces)
-    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release)
+    publishing = bool(spec.depends_on) and not spec.produces and (areas.get(top), top) == ("ci", "release")
+    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
     if spec.depends_on:
         aggregate: dict[str, Any] = {"depends_on": spec.depends_on, "passes": spec.passes,
@@ -1542,7 +1582,8 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
                                      "keep_awake": spec.keep_awake}
         if not spec.produces:
             words = f"{group.replace('.', ' ')} {name}"
-            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, words), matrix=_ci_matrix(spec, words))
+            return AggregateCommand(**common, **aggregate, gate=_ci_gate(spec, words), matrix=_ci_matrix(spec, words),
+                                    publish=_ci_publish(spec, words) if publishing else ())
         # Rule 8 (spec C.4): a `ReleaseCommand` holds ONE bundle by name, so a `produces:` it cannot hold is
         # refused here, where the written map is still in hand. Placement first: a misplaced aggregate's
         # fix is to drop `produces:`, and naming its shape first would send the reader to reshape it (final

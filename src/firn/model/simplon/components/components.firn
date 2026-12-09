@@ -330,6 +330,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_releasepipeline typeOf simplon.architecture.Module {
     path = "tasks.releasepipeline"
   }
+  module m_tasks_publishpipeline typeOf simplon.architecture.Module {
+    path = "tasks.publishpipeline"
+  }
   module m_tasks_ciprivileges typeOf simplon.architecture.Module {
     path = "tasks.ciprivileges"
   }

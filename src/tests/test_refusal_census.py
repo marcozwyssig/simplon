@@ -1582,6 +1582,19 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
+    # si#994 (Marco, 2026-12-08, option A): `ci: { publish: [push, dispatch] }` derives a publish workflow per
+    # aggregate. Every refusal is a diagnosis: a trigger the derivation has no reading for (or none, or one twice), a
+    # `ci:` key beside `publish:` that would shape nothing, a workflow that would publish nothing or hand no leaf
+    # its tag, a push publish with no CI workflow to wait for, a leaf a publish would skip, two jobs GitHub keeps
+    # one of, and a file a `workflows:` entry already owns (Marco's collision diagnosis).
+    ("load", "_ci_publish", "names the triggers of the publish workflow derived for it"): DIAGNOSIS,
+    ("load", "_ci_skip", "holds `publish:` alone"): DIAGNOSIS,
+    ("publishpipeline", "derive", "passes no `tag`, so the publish tag"): DIAGNOSIS,
+    ("publishpipeline", "derive", "cannot run in the publish workflow unattended"): DIAGNOSIS,
+    ("publishpipeline", "derive", "plans no leaf whose task publishes"): DIAGNOSIS,
+    ("publishpipeline", "derive", "and the product has no CI workflow"): DIAGNOSIS,
+    ("publishpipeline", "_promotion_jobs", "the workflow already has a job of that name"): DIAGNOSIS,
+    ("publishpipeline", "refuse_declared", "one file has one owner"): DIAGNOSIS,
     # si#862 task 4: `website: { pages: release, by: }` switches on the derived `docs` and `pages` jobs (si#851's
     # boundary). Every one is a diagnosis: a switch value the derivation has no reading for (si#995 added `push`),
     # half of a pair that is useless alone, a

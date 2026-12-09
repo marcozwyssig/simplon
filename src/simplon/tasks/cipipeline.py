@@ -2014,6 +2014,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     site_model = releasepipeline.derive_pages(manifest, data, {w.key: w for w in out}.get(KEY), read)
     if site_model is not None:
         out = (*out, releasepipeline.pages_workflow(site_model, manifest, data, product=product))
+    out = (*out, *_publish_workflows(manifest, data, out, read, product=product))
     if merge.declared(data) and automerge.KEY not in own:
         # si#874: the auto-merge workflow listens to the CI workflow and each gate's, whoever writes them.
         keyed = {workflow.key: workflow for workflow in out}
@@ -2022,6 +2023,26 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
         out = (*out, to_workflow(merging, manifest, data, product=product))
     workflowgen._reject_duplicate_paths(out)
     return out
+
+
+def _publish_workflows(manifest: Manifest, data: Mapping[str, object], out: Sequence[workflowgen.Workflow],
+                       read: "automerge.Reader | None", *, product: str) -> tuple[workflowgen.Workflow, ...]:
+    """si#994: the publish workflow of each aggregate that declares `ci: { publish: }` (`publishpipeline`), after
+    the CI workflow it listens to, derived or declared (`out`); a hand-written one's `name:` is read by `read`, as
+    the auto-merge workflow reads it. () where no aggregate declares one, so no other product's output moves."""
+    from simplon.tasks import automerge, publishpipeline  # both build on this module
+    publishing = publishpipeline.publish_commands(manifest)
+    if not publishing:
+        return ()
+    ci = next((workflow for workflow in out if workflow.key == KEY), None)
+    made = []
+    for words, spec in publishing:
+        publishpipeline.refuse_declared(words, [workflow for workflow in out if not workflow.derived])
+        name = (automerge._trigger(ci, "the CI workflow", read).name
+                if ci is not None and publishpipeline.PUSH in spec.publish else "")
+        made.append(publishpipeline.to_workflow(publishpipeline.derive(manifest, data, words, spec, ci, name),
+                                                words, data, product=product))
+    return tuple(made)
 
 
 def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow], *,

@@ -703,6 +703,15 @@ def test_pages_push_derives_a_pages_workflow_after_green_ci_and_on_dispatch():
     assert "pages: push" in pages.jobs[0].note
 
 
+def test_pages_push_docs_job_runs_the_named_preparation_before_its_command():
+    """si#992 F5 beside si#995: pages.yml's `docs` job runs a command of the product, so `ci: prepare:` holds it
+    as it holds release.yml's `docs`; `pages` runs none and gets none."""
+    doc = _pages_doc(PUSH.replace("\nci:\n", "\nci:\n  prepare: [support install]\n", 1))
+    launched = [step["run"] for step in doc["jobs"]["docs"]["steps"] if "./app.sh" in str(step.get("run", ""))]
+    assert launched == ["exec ./app.sh support install", "exec ./app.sh build site"]
+    assert "support install" not in str(doc["jobs"]["pages"])
+
+
 def test_pages_push_beside_a_release_adds_no_job_to_release_yml():
     # arrange
     product = WEB.replace("pages: release", "pages: push")

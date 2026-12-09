@@ -500,18 +500,19 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
             for path in rollouts)),)
 
 
-def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
+def _leaf_step(leaf: TaskCommand, line: str, where: str, tag_env: str = workflowgen.RELEASE_ENV) -> workflowschema.Step:
     """One release-workflow leaf as a model step, the same in `release` and `artifacts` (si#789):
     - skipped on a dry run where its task `publishes:` (si#490 decision 5);
     - the run's GITHUB_TOKEN for a `token: github` leaf, and only that one (decision 4);
     - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `cipipeline.passed_secrets`);
-    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433).
+    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433),
+      or to `tag_env` where the tag comes from elsewhere (si#994: a publish's `$PUBLISH_TAG`).
     No `ci: params:`: those narrow a CI run, and the release builds what it publishes."""
     env = cipipeline.leaf_env(leaf, line, where)
     # The takers are read off the body's signature, as `cli.receivers` reads them, so the command line
     # and the workflow hand the same leaves the version (final review of si#490, Important 3).
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
-    params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
+    params = ((workflowschema.StepParam(param_name="tag", param_env=tag_env),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
                                env=env, params=params)
@@ -584,11 +585,13 @@ def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[Le
     return _on_tag(manifest, data)[1]
 
 
-def _on_tag(manifest: Manifest, data: Mapping[str, object]
-            ) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
-    """`producers_on_tag` and `left_off_the_tag`, from one walk."""
-    pairs = [pair for step in _release_steps(manifest, data)
-             for pair in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}'")]
+def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[workflowgen.Step] | None = None,
+            key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+    """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
+    `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
+    aggregate's."""
+    pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
+             for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
         return (), ()
     candidates: list[cipipeline.Leaf] = []
