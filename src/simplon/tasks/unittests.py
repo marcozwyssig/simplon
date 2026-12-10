@@ -17,7 +17,7 @@ change. It lives INSIDE the venv and is written only after every install succeed
 a finished one.
 
 THE VENV LIVES IN THE KERNEL'S CACHE (si#1069), not in the product tree: `<cache root>/<product>/venvs/unit/
-<requirements path>-<digest>`, under the root `simplon.adapters.cachedir` resolves for the directory caches
+<requirements path>-<checkout>-<digest>`, under the root `simplon.adapters.cachedir` resolves for the directory caches
 (si#865), made as the caller. Not beside the requirements file, which is where `test:gate` puts its suite
 venv: a product's unit requirements are typically its orchestrator's `requirements.txt` (cleon, asbundle,
 cleon-firn), and the `.venv` beside that file is the LAUNCHER'S own venv, which a rebuild would wipe. And no
@@ -26,18 +26,27 @@ in a container as root on the bind-mounted workspace, so `build/` was root's by 
 and the runner's uid could not create the venv there (netctl CI run 48416361419). No container mounts
 `venvs/`: a `dir:` cache entry is always `<name>-<instance>`, and this level has no dash.
 
-THE NAME CARRIES THE DIGEST, and the stamp stays. The digest is of the content and of the resolved paths
-(`_digest`), so a changed requirements file gets a directory of its own, and two checkouts or worktrees of
-one product never rebuild each other's venv under a run that is using it - a single directory per file in
-a cache shared by checkouts would. The stamp still decides finished from half-built. What this costs is
-stated rather than hidden: nothing prunes the directories an old digest left, so they accumulate until
-somebody removes `<cache root>/<product>/venvs`; that is safe at any time, and the next run rebuilds.
+THE NAME CARRIES THE CHECKOUT AND THE DIGEST, and the stamp stays. `<checkout>` is a hash of the product
+root and the digest is of the content (`_digest`), so a changed requirements file gets a directory of its
+own, and two checkouts or worktrees of one product never rebuild or prune each other's venv. The stamp still
+decides finished from half-built.
+
+A LOCK PER VENV, because the cache is shared where `build/` was not: two runs of one checkout (or of two
+checkouts on the container route, where the root inside is the same) would both see no stamp, and both
+wipe and pip into one directory. `<venv>.lock` is held EXCLUSIVE around check, build and stamp, then
+SHARED until the suite has finished, so a venv in use is never pruned under it.
+
+OLD DIGESTS ARE PRUNED after a new stamp: every sibling with this checkout's prefix whose lock can be
+taken at once is removed, lock file included; one held by a running suite is skipped and goes next time.
+A checkout that is gone leaves its last venv behind; removing `<cache root>/<product>/venvs` reclaims it,
+and is safe when no suite is running from it.
 
 pytest IS ADDED ONLY WHEN THE REQUIREMENTS DID NOT BRING IT, AND UNPINNED (Marco, 2026-11-25), and the run
 says so in one line. A product that pins pytest gets exactly that pin. One that does not gets the release
 of the day the venv was built, and keeps it: the stamp freezes the venv until the requirements change.
-On a CI runner the cache root is `$RUNNER_TOOL_CACHE/simplon/caches`, which outlives the job, so the venv
-and its fallback pytest are reused across jobs until the requirements change, as on a developer's checkout.
+On a CI runner the cache root is `$RUNNER_TOOL_CACHE/simplon/caches`. A persistent self-hosted runner keeps
+it between jobs, so the venv is reused there as on a developer's checkout; a GitHub-hosted or other
+ephemeral runner starts with an empty tool cache and builds the venv in every job.
 
 A ROOT WITH NO TESTS IS RED (si#859, merged from #674). pytest exits 5 when it collected nothing, and a
 gate that read that as anything but a failure would be green precisely because the suite it guards is
@@ -46,10 +55,12 @@ collected on its own first.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
 import shlex
 import shutil
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from simplon.adapters import cachedir, pyvenv
@@ -68,6 +79,9 @@ VENVS = Path("venvs") / "unit"
 #: How many hex digits of the digest name a venv: enough that two contents do not meet, short enough for
 #: a path that ends up in every launcher's shebang.
 KEY_DIGITS = 16
+
+#: How many hex digits of the product root's hash name the checkout a venv belongs to.
+CHECKOUT_DIGITS = 8
 
 #: The file inside a venv recording what it was built from (see the module docstring).
 STAMP = "simplon-unit-requirements.sha256"
@@ -185,15 +199,86 @@ def _install(pip: str, args: list[str], what: str) -> bool:
     return False
 
 
-def _venv(product: str, root: Path, requirements: Path) -> str | None:
-    """The interpreter of a venv holding exactly `requirements` (plus pytest), or None after saying why."""
+@contextlib.contextmanager
+def _locked(venv: Path) -> Iterator[int]:
+    """Hold `<venv>.lock` exclusively; the descriptor is handed out so the caller can share it later.
+
+    `_prune` removes the lock file of a venv it removes, and a run that was waiting on that file would
+    then hold a lock nobody else opens; so once the lock is taken the path must still name that file, or
+    it is opened again.
+    """
+    import fcntl  # POSIX only, as the venv layout `pyvenv` builds is
+    path = f"{venv}.lock"
+    while True:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            same = os.stat(path).st_ino == os.fstat(fd).st_ino
+        except FileNotFoundError:
+            same = False
+        if same:
+            break
+        os.close(fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _prune(venv: Path, prefix: str) -> None:
+    """Remove this checkout's other venvs for the same requirements file, skipping any a run holds."""
+    import fcntl
+    for other in sorted(venv.parent.iterdir()):
+        if other == venv or not other.name.startswith(prefix) or other.suffix == ".lock" or not other.is_dir():
+            continue
+        lock = f"{other}.lock"
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                log.info(f"test:unit: {other.name} is in use by another run; it is pruned next time")
+                continue
+            shutil.rmtree(other, ignore_errors=True)
+            os.unlink(lock)
+        finally:
+            os.close(fd)
+
+
+def _venv(product: str, root: Path, requirements: Path, held: contextlib.ExitStack) -> str | None:
+    """The interpreter of a venv holding exactly `requirements` (plus pytest), or None after saying why.
+
+    The venv's lock stays in `held`, shared, for as long as the caller keeps it open: the suite's run."""
+    import fcntl
     rel = requirements.relative_to(root.resolve())
     digest = _digest(requirements)
-    held, fault = cachedir.prepare(cachedir.root() / product / VENVS.parts[0], "test:unit", cachedir.root())
-    if held is None:
+    home, fault = cachedir.prepare(cachedir.root() / product / VENVS.parts[0], "test:unit", cachedir.root())
+    if home is None:
         log.error(f"{fault} The unit venv lives there; nothing was run.")
         return None
-    venv = held / VENVS.parts[1] / f"{'--'.join(rel.parts)}-{digest[:KEY_DIGITS]}"
+    checkout = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:CHECKOUT_DIGITS]
+    prefix = f"{'--'.join(rel.parts)}-{checkout}-"
+    venv = home / VENVS.parts[1] / f"{prefix}{digest[:KEY_DIGITS]}"
+    venv.parent.mkdir(mode=0o700, exist_ok=True)
+    lock = held.enter_context(_locked(venv))
+    built = _build(venv, rel, requirements, digest)
+    if built is None:
+        return None
+    if built:
+        _prune(venv, prefix)
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    if _stamp(venv) != digest:
+        # flock converts by releasing first, so in that instant another run of this checkout could prune
+        # the venv. Asked again rather than assumed.
+        log.error(f"test:unit: the venv for {rel} was removed by another run while this one took it over; "
+                  f"nothing was run. Run this again")
+        return None
+    return str(venv / "bin" / "python")
+
+
+def _build(venv: Path, rel: Path, requirements: Path, digest: str) -> bool | None:
+    """Under the venv's exclusive lock: False when it was reused, True when built and stamped, None after
+    saying why it could not be."""
     if _stamp(venv) != digest:
         # Ignoring errors is safe: a tree that survives is rebuilt or refused by `ensure_venv` (it dies when
         # it cannot), and a leftover stamp in it would still differ from `digest`, so nothing stale is reused.
@@ -202,7 +287,7 @@ def _venv(product: str, root: Path, requirements: Path) -> str | None:
     python, pip = str(venv / "bin" / "python"), str(venv / "bin" / "pip")
     if _stamp(venv) == digest:
         log.info(f"test:unit: venv for {rel} reused ({venv}, requirements unchanged)")
-        return python
+        return False
     log.info(f"test:unit: building the venv for {rel} in {venv}")
     if not _install(pip, ["-r", str(requirements)], f"the requirements in {rel}"):
         return None
@@ -211,7 +296,7 @@ def _venv(product: str, root: Path, requirements: Path) -> str | None:
         if not _install(pip, ["pytest"], "pytest"):
             return None
     (venv / STAMP).write_text(digest + "\n", encoding="utf-8")
-    return python
+    return True
 
 
 def _empty_roots(python: str, root: Path, config_args: list[str], roots: list[str], timeout: int) -> list[str]:
@@ -245,7 +330,14 @@ def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
     config_args = ["-c", str(_file(root, config, "config"))] if config else []
     limit = _timeout(timeout)
 
-    python = _venv(product.name, root, requirements_path)
+    with contextlib.ExitStack() as held:
+        return _suite(product.name, root, requirements_path, roots, config_args, limit, held)
+
+
+def _suite(product: str, root: Path, requirements: Path, roots: list[str], config_args: list[str], limit: int,
+           held: contextlib.ExitStack) -> int:
+    """Build or reuse the venv and run the suite in it, while `held` keeps the venv's lock shared."""
+    python = _venv(product, root, requirements, held)
     if python is None:
         return 1
     empty = _empty_roots(python, root, config_args, roots, limit)

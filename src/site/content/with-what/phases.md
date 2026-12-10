@@ -325,11 +325,18 @@ ci:
   that fallback pytest until the requirements change.
 - **The venv lives outside the product tree** (si#1069), in the kernel's cache root (the one the directory
   caches use: `DELIVERY_DIR_CACHE`, else `$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else
-  `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<digest>`. The
-  digest is of the requirements and their includes, so a change gets a venv of its own and two checkouts
-  never rebuild each other's. It used to sit under `build/`, which a root container run earlier in the same
-  job could leave unwritable for the runner. Old digests are not pruned; removing `<product>/venvs` is safe
-  at any time.
+  `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<checkout>-<digest>`.
+  The digest is of the requirements and their includes, so a change gets a venv of its own, and the one it
+  replaced is removed once the new one is built (unless a running suite still holds it; it goes next time).
+  Two checkouts never rebuild or remove each other's, and two runs that meet on one venv build it once: a
+  lock beside it is held while it is built and while a suite runs from it. A persistent self-hosted runner
+  keeps the cache root between jobs and reuses the venv; a GitHub-hosted or other ephemeral runner starts
+  with an empty tool cache and builds it in every job. On the launcher's container route the root is
+  mounted from the host; when the launcher cannot mount it (it warns), the root falls back to the
+  container's own home, which goes with the container, so the venv is built on every run. It used to sit
+  under `build/`, which a root container run earlier in the same job could leave unwritable for the
+  runner. A checkout that is gone leaves its last venv behind; removing `<product>/venvs` reclaims it and
+  is safe when no suite is running from it.
 - **`config`** is optional and is passed to pytest as `-c`.
 - **`timeout`** is optional, in seconds. It bounds the pytest runs only: provisioning the venv and the pip
   installs run outside it, so a slow index cannot turn into a red suite. The pip installs have no limit of their own;

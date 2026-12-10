@@ -16,7 +16,10 @@ tests whose subject IS the venv (rebuild, a failed install, which pytest runs) b
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -243,21 +246,92 @@ def test_a_cache_root_the_venv_cannot_be_held_in_is_red_and_named(tmp_path: Path
     assert not (loose / "demo").exists()
 
 
-def test_a_changed_requirements_file_gets_a_venv_of_its_own(tmp_path: Path, cache: Path,
-                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    # The key is the content: two checkouts (or two worktrees) of one product with different requirements
-    # never rebuild each other's venv, and a venv that exists under a key was built from that content.
+def _venvs(unit: Path) -> set[Path]:
+    return {path for path in unit.iterdir() if path.is_dir()} if unit.is_dir() else set()
+
+
+def test_a_changed_requirements_file_replaces_its_old_venv(tmp_path: Path, cache: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    # The key is the content, so a change gets a directory of its own; the one it replaces is pruned
+    # once the new one is stamped, or every edit of the file would leave a venv behind for good.
     root = _product(tmp_path / "keyed")
     _as_current(monkeypatch, root)
     _write(root, "t/test_t.py", PASSING)
     unit = cache / "demo" / "venvs" / "unit"
-    before = set(unit.iterdir()) if unit.is_dir() else set()
+    before = _venvs(unit)
 
     assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    first = _venvs(unit) - before
     (root / "requirements.txt").write_text("# changed\n")
     assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
 
-    assert len(set(unit.iterdir()) - before) == 2
+    now = _venvs(unit) - before
+    assert len(first) == 1 and len(now) == 1 and now != first, (first, now)
+    assert not any(path.name.startswith(next(iter(first)).name) for path in unit.iterdir()), \
+        "the old venv's lock file goes with it"
+
+
+def test_another_checkouts_venv_is_not_pruned(tmp_path: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two checkouts of one product share the cache; neither may remove what the other built.
+    one, two = _product(tmp_path / "one"), _product(tmp_path / "two", "# two\n")
+    unit = cache / "demo" / "venvs" / "unit"
+    before = _venvs(unit)
+    for root in (one, two):
+        _write(root, "t/test_t.py", PASSING)
+        _as_current(monkeypatch, root)
+        assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+
+    assert len(_venvs(unit) - before) == 2
+
+
+def test_a_venv_a_running_suite_holds_is_not_pruned(tmp_path: Path, cache: Path,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    # A shared hold on `<venv>.lock` is what a run keeps while its suite runs; pruning must skip it.
+    import fcntl
+    root = _product(tmp_path / "held")
+    _as_current(monkeypatch, root)
+    _write(root, "t/test_t.py", PASSING)
+    unit = cache / "demo" / "venvs" / "unit"
+    before = _venvs(unit)
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    (old,) = _venvs(unit) - before
+    hold = os.open(f"{old}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(hold, fcntl.LOCK_SH)
+        (root / "requirements.txt").write_text("# changed while the old one runs\n")
+
+        assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+
+        assert old.is_dir() and (old / unittests.STAMP).is_file(), "a venv in use was pruned"
+    finally:
+        os.close(hold)
+
+
+_RACE = """
+import sys
+from pathlib import Path
+from simplon.manifest import context
+from simplon.tasks import unittests
+root = Path(sys.argv[1])
+context.set_current(context.ProductContext("demo", root, root / "demo.yaml"))
+sys.exit(unittests.run(paths=["t"], requirements="requirements.txt"))
+"""
+
+
+def test_two_runs_that_meet_on_a_fresh_venv_build_it_once(tmp_path: Path, cache: Path) -> None:
+    # Two runs of one checkout started together both find no stamp; without a lock both wipe the
+    # directory and pip into it. With it, one builds and the other waits and reuses.
+    root = _product(tmp_path / "race")
+    _write(root, "t/test_t.py", PASSING)
+    env = {**os.environ, cachedir.CACHE_ENV: str(cache),
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(unittests.__file__).parents[2]),
+                                                       os.environ.get("PYTHONPATH", "")]))}
+    runs = [subprocess.Popen([sys.executable, "-c", _RACE, str(root)], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+    said = [run.communicate(timeout=600)[0] for run in runs]
+
+    assert [run.returncode for run in runs] == [0, 0], said
+    assert sum(out.count("building the venv") for out in said) == 1, said
 
 
 def test_an_unchanged_requirements_file_reuses_the_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
