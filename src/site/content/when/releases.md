@@ -23,6 +23,81 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.57.0
+
+**What a product has to do:** re-render its launchers (`./simplon.sh support launchers`) and let `test
+generated` say whether anything moved: the launcher now makes the kernel's cache root under umask 077
+(si#1069). Beyond that, check these where a product relies on the old behaviour:
+
+- **`build:model-binary` with `bootstrap: true` needs firn v0.22.0** (si#1074). The kernel now passes
+  `-Pbootstrap=true`, the name firn v0.22.0 gave the property; a product build script still reading
+  `firn.bootstrap` (cleon-firn) can drop that name. A product on an older firn that sets `bootstrap: true`
+  no longer gets the property its build reads, so its first binary stops at firn's rc 7 again.
+- **A blank `ci: runner:` on the release or gated aggregate is refused** (si#1076). `runner:`, `runner:
+  null` and `runner: ~` used to move the job to github-ubuntu without a word; name a runner, or drop the
+  key to keep the product's `runner:`.
+- **The `test:unit` venv no longer lives in `build/venvs/unit`** (si#1069). It is built in the kernel's
+  cache root; an old `build/venvs/unit` tree is never read again and can be deleted. On CI every job
+  builds it fresh.
+- **A non-root runner can run containerised gates after `test:unit` in one job** (si#1068, si#1069): the
+  ownership preflight no longer blames the venv's links to the host interpreter, and the venv no longer
+  sits in a `build/` tree a root container leaves behind. netctl can retry its switch to `test:unit`.
+
+### firn v0.22.0's bootstrap property (si#1074)
+
+firn v0.22.0 (firn#1454) renamed the Gradle property a product's bootstrap build reads from
+`firn.bootstrap` to `bootstrap`, and the kernel still passed the old one. `build:model-binary` now passes
+`-Pbootstrap=true` for a product's first binary, unconditionally: cleon-firn is the only reachable manifest
+setting `bootstrap: true`, and every firn image it pins is v0.22.0, so no product would be served by
+choosing the name per pinned version. The catalogue's parameter help and the refusal of a `bootstrap` value
+other than `true` or `false` name firn v0.22.0 as the floor.
+
+### A blank `ci: runner:` is a diagnosis (si#1076)
+
+`ci: runner:` on a release aggregate (si#862) or beside a gate (si#1049) handed a key written with no value
+to the runner resolver as `None`, which reads it as github-ubuntu: the release or gated job left the
+product's runner, and its `python:` pin with it, without a word. Written and blank is not missing: a
+missing key still keeps the product's runner, and a blank one is now refused at load, naming the aggregate
+and the way out. The refusal is counted as a diagnosis on `with-what/rules.md`.
+
+### A link is asked for its owner (si#1068)
+
+The ownership preflight before a containerised tool run (`toolchain:run`, the site, vsix, maven and nuget
+builds) followed links, so the caller's own `bin/python` links in the `test:unit` venv were read as owned
+by root, the owner of the host interpreter, and every containerised gate after `test:unit` in one job on a
+non-root runner was refused. A link below the top of the walk is now judged by the link itself, so the
+caller's link passes and a foreign link that dangles is reported rather than skipped. The top is still
+judged by its target: it is a bind source, and docker resolves a linked one. The docs render's writability
+check, which would have dropped the render to `--user 0:0` for the same links, makes the same split.
+
+### The `test:unit` venv in the kernel cache (si#1069)
+
+A venv `python3 -m venv` could not create used to surface as a missing pip, blamed on ensurepip with the
+advice to install `python3-venv`. A failed `python3 -m venv` or `get-pip.py` now dies with its exit code
+and its own words, and when the nearest existing path on the way to the venv is not writable by the caller,
+the run names that path, the caller's uid and, when another uid owns it, that owner and the way out.
+
+The venv itself moved out of `build/`, which a root container run earlier in the same CI job could leave
+unwritable for the runner (netctl CI run 48416361419), into the cache root the directory caches use:
+`cachedir.root()/<product>/venvs/unit/<requirements path>-<checkout>-<digest>`. The digest covers the
+requirements and their includes, the checkout part is a hash of the product root, so two checkouts never
+rebuild or prune each other's venv. A lock beside each venv is held while it is built and while a suite
+runs from it; after a new build, this checkout's older venvs for the same requirements are removed unless a
+running suite holds them. A checkout that is gone leaves its last venv behind; removing `<product>/venvs`
+reclaims it when no suite is running. On a CI run (`CI` or `GITHUB_ACTIONS` true) the stamp is not trusted
+and the venv is rebuilt on every `test:unit` step, so an unpinned fallback pytest is the current release
+there; off CI the stamp's reuse stays.
+
+A cache root the kernel made itself under umask 002 used to be refused as group-writable. Each missing
+level is now made with mode 0700, and the launcher makes it under umask 077 on the container route; a root
+that was already there is left alone, so a loose one somebody else made is still refused.
+
+### Also in this release
+
+- The kernel image is pinned to v0.56.0 (#1079).
+- si#1074 reached main through #1080. si#1076, si#1068 and si#1069 reached main through one batch, #1085,
+  folding #1081, #1082 and #1083. These notes came through #NOTES.
+
 ## 0.56.0
 
 **What a product has to do:** run `./simplon.sh support tasks generate --check` (or `test generated`) and
