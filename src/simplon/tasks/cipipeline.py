@@ -1121,7 +1121,8 @@ def _gate_cron(cadence: str) -> tuple[str, ...]:
 def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) -> Derivation:
     """A gate's own workflow file (si#861): a decide job, and the gated job behind it.
 
-    The decide job runs on the product's machine with no checkout and no preparation, and carries the gate as
+    The decide job runs on the product's machine with no checkout and no preparation (the gated job on the
+    aggregate's `ci: runner:` where it names one, si#1049), and carries the gate as
     data (`Gate`: the globs, the label, the ERE `glob_pattern` makes of them). The gated job is built as `_job`
     builds the main one, over the gate's members in order (preparation, the members, the `after_all` ones, the
     report upload, cleanup), and it waits for the decide job's verdict, carries the gate's `env:` and the
@@ -1145,17 +1146,23 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
         _refuse_unbound_required(member, gate=run.words)
     selection = Selection(tuple(members), tuple(regenerated))
     runner, labels = runner_of(data)
-    kernel, _ = _kernel_steps(manifest, data, runner)
     ci = run.ci
     gate = ci.gate
     assert gate is not None  # `gates` keeps an aggregate that writes one
+    # si#1049 (Marco, 2026-12-10): the gated job runs on the aggregate's `ci: runner:` where it names one, with the
+    # kernel steps of that machine; the decide job stays on the product's.
+    own = None if ci.runner is None else runners.resolve(
+        {"kind": ci.runner.kind, "labels": list(ci.runner.labels)}, f"the gate of `{run.words}` ci:")
+    gated_runner, gated_labels = own or (runner, labels)
+    kernel, _ = _kernel_steps(manifest, data, gated_runner)
     decide = workflowschema.Job(
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
         gate=workflowschema.Gate(paths=gate.paths, label=gate.label,
                                  pattern=glob_pattern(gate.paths) if gate.paths else ""))
     gated = dataclasses.replace(
-        _job(manifest, data, run.words.replace(" ", "-"), selection, runner, labels, kernel, run.path),
+        _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
+             own_machine=own is not None),
         needs=(decide,), condition=GATE_OPEN, timeout_minutes=ci.timeout_minutes,
         env=tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in ci.env.items()))
     events = (workflowschema.Trigger(event="pull_request_gate"),
@@ -1282,8 +1289,12 @@ def _merged(selections: Sequence[Selection]) -> Selection:
 
 
 def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Selection, runner: runners.Runner,
-         labels: tuple[str, ...], kernel: Mapping[str, object], path: str, *, condition: str = "") -> workflowschema.Job:
-    """One derived job over `selection`'s leaves: the preparation, the leaves in order, the `after_all` leaves, the report upload and the cleanup (see `derive`)."""
+         labels: tuple[str, ...], kernel: Mapping[str, object], path: str, *, condition: str = "",
+         own_machine: bool = False) -> workflowschema.Job:
+    """One derived job over `selection`'s leaves: the preparation, the leaves in order, the `after_all` leaves, the report upload and the cleanup (see `derive`).
+
+    `own_machine` (si#1049): the job runs on a machine its gate names rather than the product's, so the product
+    runner's `python:`, which describes that machine, is not its pin (si#997's rule for a release on its own)."""
     runs = _runs(selection)
     last = [leaf for leaf in selection.leaves if leaf.spec.after_all and not _replaced(leaf)]
     if not runs:
@@ -1303,7 +1314,8 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
     return workflowschema.Job(key=key, step=tuple(steps), condition=condition,
-                              runner=workflowschema.Runner(kind=kind, labels=labels, python=python_of(data)))
+                              runner=workflowschema.Runner(kind=kind, labels=labels,
+                                                           python="" if own_machine else python_of(data)))
 
 
 def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
@@ -2116,15 +2128,18 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     if not releasepipeline.release_commands(manifest):
         if entry is not None:
             releasepipeline.refuse_an_empty_entry(entry)
+        releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
     if entry is not None and not entry.generated:
         releasepipeline.refuse_ci_where_handwritten(manifest, entry)
         why = f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml"
+        releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, why)
         releasepipeline.refuse_pages_nobody_derives(data, why)
         releasepipeline.refuse_untriggered_rollouts(rollouts, why)
         return tuple(declared)
+    releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data)
     release = releasepipeline.to_workflow(
         releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts)), manifest, data,
         entry, product=product)

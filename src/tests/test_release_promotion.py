@@ -8,6 +8,7 @@ is firn's: `release open-vsx` outside `release all`, publishing the .vsix and it
 AAA throughout.
 """
 import json
+import re
 
 import pytest
 import yaml
@@ -421,3 +422,92 @@ def test_a_promotion_named_like_a_job_not_derived_here_is_kept_as_a_promotion(na
     assert "SET_OVSX_PAT" in check["env"]
     assert f"si#916: `release {name}` promotes what this run built" in rendered
     assert rendered.count("si#916, on a REHEARSAL only: the release job's own cut") == 1
+
+
+# --- si#1064: a promotion job's own time limit -----------------------------------------------------------------
+
+
+def _timed(minutes: object = 30, key: str = "timeout_minutes") -> str:
+    """The firn shape with `ci: { <key>: <minutes> }` on `release open-vsx`."""
+    text = _product().replace("env: { pass: [OVSX_PAT] } }", f"env: {{ pass: [OVSX_PAT] }}, ci: {{ {key}: {minutes} }} }}")
+    assert f"ci: {{ {key}: {minutes} }}" in text
+    return text
+
+
+def test_a_promotions_own_time_limit_is_its_jobs():
+    """firn's `open-vsx` had 30 minutes in its declared job and got the release job's 120 once derived (firn#1549):
+    a hung read-back held the one self-hosted runner four times as long. The promoting command's `ci: {
+    timeout_minutes: }` is its job's, and the `release` job keeps its own."""
+    # act
+    jobs = _jobs(_timed(30))
+
+    # assert
+    assert jobs["open-vsx"]["timeout-minutes"] == 30
+    assert jobs["release"]["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES
+
+
+@pytest.mark.parametrize("value", [0, -5, "thirty", 1.5])
+def test_a_promotion_limit_that_is_no_positive_whole_number_is_refused(value):
+    # act / assert: the reader every `timeout_minutes:` takes
+    with pytest.raises(ValueError, match=r"`ci: timeout_minutes:` is a positive whole number of minutes"):
+        _load(_timed(value))
+
+
+def test_another_ci_key_on_a_publishing_command_of_the_release_group_is_refused():
+    """Only the time limit shapes a promotion job: its machine is the release job's, and a CI key would shape
+    nothing, since a derived CI never runs a command of the release group."""
+    # act / assert
+    with pytest.raises(ValueError, match=r"declares `ci: emulates:`, and a publishing command of `ci release` "
+                                         r"holds `ci: timeout_minutes:` alone, the time limit of the job derived"):
+        _load(_timed("[linux/arm64]", key="emulates"))
+
+
+def test_a_time_limit_on_a_release_command_that_does_not_publish_is_still_refused():
+    # arrange: `release notes` publishes nothing, so no promotion job is ever derived for it
+    text = _product().replace('notes: { task: "release:notes",', 'notes: { task: "release:notes", '
+                                                                 'ci: { timeout_minutes: 30 },')
+    assert "ci: { timeout_minutes: 30 }" in text
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"a derived CI runs only the leaves under `ci build` and"):
+        _load(text)
+
+
+_DECLARED_JOB = """workflows:
+  release:
+    jobs:
+      publish-vsx:
+        runs-on: ubuntu-latest
+        needs: release
+        steps:
+          - command: release open-vsx
+            params: { tag: { env: RELEASE_VERSION } }
+            if: "${{ !inputs.dry_run }}"
+        env: { RELEASE_VERSION: "${{ inputs.version }}" }
+"""
+
+
+@pytest.mark.parametrize(("change", "why"), [
+    (lambda text: text.replace("check, notes, extension, vsix, tag, gh-publish",
+                               "check, notes, extension, vsix, open-vsx, tag, gh-publish"),
+     "the release aggregate 'release all' plans it, so it runs in the `release` job"),
+    (lambda text: text + _DECLARED_JOB, "a job declared under `workflows: release:` runs it"),
+    (lambda text: text.replace("ci: { timeout_minutes: 30 }", "ci: { timeout_minutes: 30 }, unattended: false"),
+     "it declares `unattended: false`, so a person runs it"),
+    (lambda text: text + "workflows:\n  release: { handwritten: true, path: .github/workflows/release.yml }\n",
+     "`workflows: release:` is `handwritten:`, so the kernel derives no release.yml"),
+    (lambda text: text.replace("produces: { release: app-release },", ""),
+     "this manifest declares no ReleaseCommand"),
+], ids=["planned", "declared", "unattended-false", "handwritten", "no-release"])
+def test_a_promotion_limit_where_no_promotion_job_is_derived_is_refused(change, why):
+    """The key shapes only a derived promotion job. Where none is derived for the command, it would shape nothing
+    and say nothing: a DIAGNOSIS, with the reason the command has no job of its own."""
+    # arrange
+    text = change(_timed(30))
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"'release open-vsx' declares `ci: timeout_minutes:`, the time limit of "
+                                         r"the job the release derives for it \(si#1064\), and no such job is "
+                                         r"derived: " + re.escape(why) + r", and no publish aggregate plans it"):
+        cipipeline.workflows(loaded, data, product="app")

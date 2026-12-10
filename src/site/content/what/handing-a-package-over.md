@@ -228,7 +228,8 @@ job confirms rather than publishes twice.
 The release derives the promotion job (si#916). Place the `release:open-vsx` command in the release group and
 leave it out of the release aggregate: release.yml then runs it in a job of its own, named after the command,
 after the jobs that built the `.vsix` and its record, which hand both over. Its token scopes are its task's in the
-catalogue. A rehearsal runs it with `--dry-run` and without the secret; the `release` job checks that the secret
+catalogue, and its time limit the release job's, unless the command says `ci: { timeout_minutes: 30 }`
+(si#1064): a hung read-back then frees the runner after that limit. A rehearsal runs it with `--dry-run` and without the secret; the `release` job checks that the secret
 is set before it cuts the tag. A job a product still declares for the command keeps running it, through
 `command:` or a `run:` line that calls the launcher with it, and no second job is derived. A command declared
 `unattended: false` gets no job: release.yml names it in a comment, and a person runs it. A publish placed in the derived `release` job while the

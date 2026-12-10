@@ -105,6 +105,73 @@ def test_check_reports_drift_as_a_failing_exit_code_and_writes_nothing(product):
     assert target.read_text(encoding="utf-8") == "# hand-edited\n"
 
 
+def test_a_group_the_catalogue_places_is_generated_with_no_manifest_edit(product):
+    # arrange: the manifest names `support.git` only; the catalogue places `support.claude` (si#867), which a
+    # hand-kept list left out and a kernel bump therefore dropped (si#1059, netctl#2240)
+    # act
+    rc = taskverbs.generate("pkg/_generated_cli.py")
+
+    # assert
+    assert rc == 0
+    module = (product.root / "pkg" / "_generated_cli.py").read_text(encoding="utf-8")
+    assert '("support.claude", "md")' in module
+    assert '("support.git", "stamp")' in module
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_generate_list_still_present_is_said_to_be_unread(product, capsys, check):
+    # arrange: the fixture still carries `generate: [support.git]`, as netctl's manifest does (si#1059: option A,
+    # accepted and no longer read; retiring it with a load diagnosis reopens once no reachable manifest has it)
+    # act
+    taskverbs.generate("pkg/_generated_cli.py", check=check)
+
+    # assert
+    assert "`generate:` is no longer read: the groups are derived; delete it" in capsys.readouterr().out
+
+
+def test_a_manifest_without_a_generate_list_is_not_warned_about_one(product, capsys):
+    # arrange
+    product.manifest_path.write_text(_MANIFEST.replace("generate: [support.git]\n", ""), encoding="utf-8")
+
+    # act
+    taskverbs.generate("pkg/_generated_cli.py")
+
+    # assert
+    assert "generate:" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_a_held_back_group_is_named_on_generate_and_on_check(product, capsys, check):
+    # arrange: a command whose body still carries Typer in its signature (netctl#1444's migration state)
+    import typer as _typer
+    import simplon.test_impls as impls
+
+    def legacy(dry_run: bool = _typer.Option(False, "--dry-run")):
+        """A body that still has Typer in it."""
+
+    impls.legacy = legacy
+    try:
+        product.manifest_path.write_text(_MANIFEST.replace(
+            '  stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }\n',
+            '  stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }\n'
+            '  old: { impl: "simplon.test_impls:legacy", help: "Old." }\n').replace(
+            '        stamp: { task: "stamp" }\n',
+            '        stamp: { task: "stamp" }\n        old: { task: "old" }\n'), encoding="utf-8")
+        if check:
+            taskverbs.generate("pkg/_generated_cli.py")
+            capsys.readouterr()
+
+        # act
+        taskverbs.generate("pkg/_generated_cli.py", check=check)
+
+        # assert: the group left out is said, with the body that holds it back
+        out = capsys.readouterr().out
+        assert "`support git` is held back from pkg/_generated_cli.py" in out
+        assert "OptionInfo" in out
+    finally:
+        del impls.legacy
+
+
 def test_check_reports_a_module_that_was_never_generated_rather_than_creating_it(product):
     # arrange: a missing file is drift, not a reason to silently succeed - a gate that generates what it
     # was asked to verify can never fail

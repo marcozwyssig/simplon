@@ -72,6 +72,9 @@ PAGES_DEPLOY = "pages-deploy"
 #: si#789: the job that runs the release's producers once more, on the tag (design 4.3).
 ARTIFACTS_JOB = "artifacts"
 
+#: si#1064: the phase of `ci:` whose publishing commands a release promotes, as the loader reads it (`load._command`).
+RELEASE_PHASE = "release"
+
 #: si#916: the parameter a promotion job's rehearsal step sets, where the task's body takes it.
 DRY_RUN_PARAM = "dry_run"
 
@@ -815,6 +818,48 @@ def _publishing_outside(manifest: Manifest, release: tuple[str, ReleaseCommand],
                  and line not in run and not any(_runs_verbatim(script, line) for script in scripts))
 
 
+def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, object], why: str = "") -> None:
+    """si#1064: a publishing command of `ci release` whose `ci: { timeout_minutes: }` no derived job reads. The key
+    is the time limit of the job derived for the command alone: the release's promotion job (`_promotion_jobs`)
+    and a publish aggregate's job for it (`publishpipeline._promotion_jobs`). Where neither is derived - the
+    release aggregate plans the command, a declared job runs it, it declares `unattended: false`, or no release.yml
+    is derived at all (`why`), and no publish aggregate plans it - it would shape nothing and say nothing. A
+    DIAGNOSIS, as `refuse_ci_where_handwritten` is for the release aggregate's own `ci:`."""
+    from simplon.tasks import publishpipeline  # it builds on this module
+    timed = [cipipeline.Leaf(cipipeline._words(group, name), member)
+             for group, members in manifest.commands.items()
+             if group.split(".", 1)[0] == RELEASE_PHASE and manifest.area_of(group) == "ci"
+             for name, member in members.items()
+             if isinstance(member, TaskCommand) and member.publishes and member.ci.timeout_minutes is not None]
+    if not timed:
+        return
+    found = None if why else _derived_release(manifest, data)
+    promoted = {leaf.words for leaf in _promotions(manifest, *found)} if found is not None else set()
+    promoted |= {line for words, _ in publishpipeline.publish_commands(manifest)
+                 for line, leaf in workflowgen._leaves(manifest, workflowgen.Step(command=words),
+                                                       f"publish aggregate '{words}'") if leaf.publishes}
+    planned: set[str] = set()
+    if found is not None:
+        words = found[0][0]
+        planned = {line for line, _ in workflowgen._leaves(manifest, workflowgen.Step(command=words),
+                                                           f"workflow '{workflowgen.RELEASE_KEY}'")}
+    for leaf in timed:
+        if leaf.words in promoted:
+            continue
+        if found is None:
+            reason = why
+        elif leaf.words in planned:
+            reason = f"the release aggregate '{found[0][0]}' plans it, so it runs in the `release` job"
+        elif leaf.spec.unattended is False:
+            reason = "it declares `unattended: false`, so a person runs it"
+        else:
+            reason = f"a job declared under `{workflowgen.SECTION}: {workflowgen.RELEASE_KEY}:` runs it"
+        raise ValueError(
+            f"'{leaf.words}' declares `ci: timeout_minutes:`, the time limit of the job the release derives for it "
+            f"(si#1064), and no such job is derived: {reason}, and no publish aggregate plans it. Take the key off, "
+            f"or let the release derive the command's job")
+
+
 def _runs_verbatim(script: str, words: str) -> bool:
     """True when a verbatim `run:` script invokes a launcher (`./<product>.sh`, `workflowgen.launcher`) with the
     command `words`, followed by its arguments or the end of the command.
@@ -939,7 +984,9 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                     built: Sequence[workflowschema.Job], rollouts: Sequence[str] = ()
                     ) -> tuple[workflowschema.Job, ...]:
     """si#916: one job per `promotions` leaf, named after its command, on the release job's machine and time limit,
-    in `cipipeline.order`, so a promotion comes after the one whose output it consumes.
+    in `cipipeline.order`, so a promotion comes after the one whose output it consumes. si#1064: the leaf's own
+    `ci: { timeout_minutes: }` is its job's time limit where written, over every step of the job - the producers
+    `placed` puts there too, as the release aggregate's is the `release` job's over every member it plans.
 
     It `needs:` the jobs that produce what its steps consume and the job does not make itself - `release` for what
     its plan (`planned`) makes, `artifacts` (`built`) for the producers on the tag, another promotion job, a
@@ -1023,7 +1070,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
             key=key, runner=release.runner, needs=tuple(needs),
             needs_declared=tuple(dict.fromkeys(name for artifact in consumed
                                                for name in made_declared.get(artifact, ()))),
-            step=tuple(steps), timeout_minutes=release.timeout_minutes,
+            step=tuple(steps), timeout_minutes=leaf.spec.ci.timeout_minutes or release.timeout_minutes,
             permission=_permissions(_raised({"contents": "read"},
                                             *(artifactschema.PERMISSIONS.get(each.spec.task, {}) for each in runs))),
             environment=(workflowschema.DeployEnvironment(environment_name=environment)

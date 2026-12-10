@@ -1325,6 +1325,13 @@ What the kernel writes:
   `RELEASE_TIMEOUT_MINUTES` (the source of its value is named where it is set, in `workflowgen.py`), so a
   hung release does not hold its runner for GitHub's default of 360 minutes. `ci: { timeout_minutes: <n> }`
   on the release aggregate sets another; a value that is not a positive whole number is refused at load.
+  A promotion job (si#916) runs on the release job's machine and takes its time limit too, unless the
+  publishing command it is derived for writes its own `ci: { timeout_minutes: <n> }` (si#1064). That limit
+  covers the whole job, the producers placed in it before the command included, as the release aggregate's
+  covers every member of the `release` job. It is the one `ci:` key such a command holds: another is refused
+  at load. The key on a command no job is derived for (the aggregate plans it, a declared job runs it, it
+  declares `unattended: false`, or no release.yml is derived, and no publish aggregate plans it) is refused
+  when the workflows are generated, because it would shape nothing.
 
 The version reaches each leaf that takes `tag` unpinned as `"$RELEASE_VERSION"`, exactly as
 `release all --tag v1.4.0` would hand it on the command line. Two task fields decide the rest. They are
@@ -1867,7 +1874,7 @@ native cell instead). All would have rendered, so all are expression rules on
 request touches the paths or carries the label** (si#861). It is for the long verdict a push should not
 pay for: netctl's containerlab lab, tens of minutes long, run when the lab's own files change or somebody
 asks. `gate:` sits on an aggregate only (a leaf is gated by wrapping it in one, `depends_on: [<leaf>]`), and
-the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:` and `env:` beside it, nothing else.
+the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:`, `env:` and `runner:` beside it, nothing else.
 
 ```yaml
 ci:
@@ -1883,6 +1890,7 @@ ci:
           env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }
           cadence: nightly
           timeout_minutes: 95
+          runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }
 ```
 
 - **`paths:`** are the `*`/`**` subset of GitHub's filter syntax (`on.pull_request.paths`): `**` crosses
@@ -1898,6 +1906,12 @@ ci:
 - **`cadence:`** beside the gate adds a schedule to the gate's own file (`nightly` is `17 2 * * *`, a cron
   string itself, `manual` nothing beyond dispatch). The gate never moves into `ci-nightly.yml`.
   **`timeout_minutes:`** is the gated job's `timeout-minutes`.
+- **`runner:`** beside the gate is the gated job's machine (si#1049), in the release aggregate's form and with its
+  refusals: a kind, or `{ kind, labels }`. The gated job takes those labels and that machine's docker and disk
+  steps, and no `python:` pin from the product's `runner:`, which describes another machine. The decide job
+  stays on the product's `runner:`: it is a path check of seconds. Unwritten, the gated job runs on the
+  product's machine too. `runner:` sits beside a gate only: an aggregate with a matrix axis and no gate runs its
+  cells where the axis puts them, so the load refuses it there.
 - **The file** is `.github/workflows/ci-<aggregate words, dashed>.yml`, so `test lab` is `ci-test-lab.yml`;
   its workflow name is the same stem. The one switch of [`workflows:`](#a-product-with-no-workflows-ci)
   holds: a declared `workflows:` key equal to the stem switches off that gate's file and no other, and the
@@ -2029,7 +2043,8 @@ The kernel derives `publish.yml`, named after the aggregate, so several such agg
   takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
 - **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
   with the CI producers of what it consumes and the plan's leaves that publish nothing; then one job per
-  publishing leaf, with `contents: read` and its task's scopes. Nothing is cut and nothing is rehearsed.
+  publishing leaf, with `contents: read` and its task's scopes, and the leaf's own `ci: { timeout_minutes: }`
+  as its time limit where it writes one (si#1064). Nothing is cut and nothing is rehearsed.
   Concurrency is one group per file, never cancelled.
 
 The refusals are diagnoses: a trigger other than `push` and `dispatch`, another `ci:` key beside `publish:`,

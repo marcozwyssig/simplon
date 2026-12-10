@@ -71,9 +71,17 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 557 | nothing - the declaration had no working meaning |
+| diagnosis | 560 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **629** | |
+| **all load-time refusals** | **632** | |
+
+si#1064 added two diagnoses with a promotion job's own time limit, `ci: { timeout_minutes: }` on a publishing
+command of `ci release`: another key there shapes nothing, since the job runs on the release job's machine and a
+derived CI never runs the command, and the key on a command the release derives no job for would shape nothing
+either.
+
+si#1049 added one diagnosis with `ci: runner:` beside a gate, the machine of the gate's gated job: on an aggregate
+without a gate, alone or beside a matrix axis, no derived job reads it, so it would shape nothing.
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -160,7 +168,8 @@ leaf would run as if it
 were not written), and any of them on a command no derived CI selects (outside `ci build`
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
 reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`, and
-si#1018 `routes:`) in place of `gate:`, si#1018 `env:` beside either, and any other key does nothing.
+si#1018 `routes:`) in place of `gate:`, si#1018 `env:` beside either, si#1049 `runner:` beside a gate, and any
+other key does nothing.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -509,6 +518,26 @@ An expression rule has to answer three questions before it is built - in the tic
   no rule to watch it.
 
 The census, the three questions and the reasoning behind them are [#48](https://github.com/marcozwyssig/simplon/issues/48).
+
+**The third question, answered by deleting** ([#1059](https://github.com/marcozwyssig/simplon/issues/1059)).
+`generate:` was a hand-kept list of the groups a product's CLI module registers. A kernel bump moved two
+commands into a new subgroup the list did not name, the module dropped them, and the drift gate agreed with
+the list it was rendered from. The first fix was a guard: refuse a group the list leaves out. Review found
+it locked a renderable subgroup out behind a migrating parent and still dropped a group whose body did not
+import. What replaced it is derivation: `support tasks generate` registers every group holding commands,
+minus the ones held back, and a group added by the catalogue is in it with no manifest edit. Two things
+hold a group back: a body whose sole blocker is a default with no literal form (the migration state the list
+was made for), and an aggregate that `passes:` a value, which binds only at assembly. Either holds back its
+whole top-level tree (`support` with everything under it) and nothing beside it, because a tree split
+between the generated module and the reflective assembly loses a parent or registers one twice. Each
+held-back group is named with its reason on every run. Every other reason a command cannot be rendered
+refuses, naming the command and the cause.
+
+**A list still written is accepted and not read.** The run warns that it is unread (the wording is in
+`simplon.tasks.taskverbs.generate`), and a list naming a group the manifest does not declare is still
+refused at load, as before. Retiring the key with a load diagnosis reopens once no reachable manifest carries
+`generate:` - which manifests still do is measured over the reachable set at that time, not recorded here.
+The guard stays rejected until a product needs a group left out deliberately while it renders.
 
 ---
 
