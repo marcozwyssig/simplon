@@ -167,6 +167,16 @@ def test_the_release_aggregates_ci_names_the_machine_and_the_time_limit():
     assert job["env"] == {"RELEASE_VERSION": "${{ inputs.version }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
 
 
+@pytest.mark.parametrize("blank", ["{ runner: }", "{ runner: null }", "{ runner: ~ }"])
+def test_a_release_runner_written_with_no_value_is_refused_naming_the_way_out(blank):
+    """si#1076: a blank `runner:` loaded as github-ubuntu, moving the release off the product's runner without a word.
+    Written and blank is not missing: missing keeps the product's runner (the tests above)."""
+    product = _with_ci(PRODUCT + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n", blank)
+    with pytest.raises(ValueError, match=r"aggregate 'release all' declares `ci: runner:` with no value.*"
+                                         r"name a runner.*or drop the key to run on the product's `runner:`"):
+        manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
 def test_a_declared_release_entry_adds_its_jobs_after_the_derived_one():
     """(b) `workflows: release:` holds jobs only; they land in release.yml after `release`."""
     # arrange

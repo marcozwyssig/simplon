@@ -859,6 +859,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1049 (Marco, 2026-12-10, option 2): `ci: runner:` on an aggregate is its gated job's machine; with no gate,
     # beside an axis or alone, no derived job reads it.
     ("load", "_ci_skip", "declares `ci: runner:` without `gate:`"): DIAGNOSIS,
+    # si#1076: a `ci: runner:` written with no value reached `runners.resolve` as None, read as github-ubuntu, and
+    # moved the release or gated job off the product's runner without a word. Blank is not missing: a diagnosis.
+    ("load", "_ci_runner", "declares `ci: runner:` with no value"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
     # si#1064: a publishing command of `ci release` may carry `ci: { timeout_minutes: }`, its promotion job's time
     # limit; any other key would shape nothing there.

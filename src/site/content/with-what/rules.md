@@ -71,14 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 560 | nothing - the declaration had no working meaning |
+| diagnosis | 561 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **632** | |
+| **all load-time refusals** | **633** | |
 
 si#1064 added two diagnoses with a promotion job's own time limit, `ci: { timeout_minutes: }` on a publishing
 command of `ci release`: another key there shapes nothing, since the job runs on the release job's machine and a
 derived CI never runs the command, and the key on a command the release derives no job for would shape nothing
 either.
+
+si#1076 added one diagnosis with `ci: runner:` written with no value on a release or gated aggregate: the kernel
+read the blank key as github-ubuntu and moved the job off the product's runner without a word, so the way out is
+to name a runner or drop the key.
 
 si#1049 added one diagnosis with `ci: runner:` beside a gate, the machine of the gate's gated job: on an aggregate
 without a gate, alone or beside a matrix axis, no derived job reads it, so it would shape nothing.

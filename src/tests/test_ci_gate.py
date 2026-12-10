@@ -115,6 +115,15 @@ def test_a_gate_runner_is_refused_as_runners_resolve_refuses_it():
         _loaded("ci: { gate: { label: x }, runner: self-hosted-debian }")
 
 
+@pytest.mark.parametrize("blank", ["runner:", "runner: null", "runner: ~"])
+def test_a_gate_runner_written_with_no_value_is_refused_naming_the_way_out(blank):
+    """si#1076: a blank `runner:` reached `runners.resolve` as None, which reads it as github-ubuntu, so the gated job
+    moved to a hosted machine without a word. Written and blank is not missing; missing keeps the product's runner."""
+    with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: runner:` with no value.*"
+                                         r"name a runner.*or drop the key to run on the product's `runner:`"):
+        _loaded(f"ci: {{ gate: {{ label: x }}, {blank} }}")
+
+
 @pytest.mark.parametrize("written", ["runner: github-ubuntu", "routes: [direct], runner: github-ubuntu",
                                      "platforms: [linux], runner: github-ubuntu", "cadence: nightly, runner: github-ubuntu"])
 def test_a_runner_on_an_aggregate_without_a_gate_is_refused(written):
