@@ -1325,6 +1325,13 @@ What the kernel writes:
   `RELEASE_TIMEOUT_MINUTES` (the source of its value is named where it is set, in `workflowgen.py`), so a
   hung release does not hold its runner for GitHub's default of 360 minutes. `ci: { timeout_minutes: <n> }`
   on the release aggregate sets another; a value that is not a positive whole number is refused at load.
+  A promotion job (si#916) runs on the release job's machine and takes its time limit too, unless the
+  publishing command it is derived for writes its own `ci: { timeout_minutes: <n> }` (si#1064). That limit
+  covers the whole job, the producers placed in it before the command included, as the release aggregate's
+  covers every member of the `release` job. It is the one `ci:` key such a command holds: another is refused
+  at load. The key on a command no job is derived for (the aggregate plans it, a declared job runs it, it
+  declares `unattended: false`, or no release.yml is derived, and no publish aggregate plans it) is refused
+  when the workflows are generated, because it would shape nothing.
 
 The version reaches each leaf that takes `tag` unpinned as `"$RELEASE_VERSION"`, exactly as
 `release all --tag v1.4.0` would hand it on the command line. Two task fields decide the rest. They are
@@ -2029,7 +2036,8 @@ The kernel derives `publish.yml`, named after the aggregate, so several such agg
   takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
 - **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
   with the CI producers of what it consumes and the plan's leaves that publish nothing; then one job per
-  publishing leaf, with `contents: read` and its task's scopes. Nothing is cut and nothing is rehearsed.
+  publishing leaf, with `contents: read` and its task's scopes, and the leaf's own `ci: { timeout_minutes: }`
+  as its time limit where it writes one (si#1064). Nothing is cut and nothing is rehearsed.
   Concurrency is one group per file, never cancelled.
 
 The refusals are diagnoses: a trigger other than `push` and `dispatch`, another `ci:` key beside `publish:`,

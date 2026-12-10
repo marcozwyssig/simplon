@@ -2116,15 +2116,18 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     if not releasepipeline.release_commands(manifest):
         if entry is not None:
             releasepipeline.refuse_an_empty_entry(entry)
+        releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
     if entry is not None and not entry.generated:
         releasepipeline.refuse_ci_where_handwritten(manifest, entry)
         why = f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml"
+        releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, why)
         releasepipeline.refuse_pages_nobody_derives(data, why)
         releasepipeline.refuse_untriggered_rollouts(rollouts, why)
         return tuple(declared)
+    releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data)
     release = releasepipeline.to_workflow(
         releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts)), manifest, data,
         entry, product=product)

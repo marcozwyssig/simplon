@@ -209,7 +209,9 @@ def _promotion_jobs(manifest: Manifest, words: str, publishing: Sequence[tuple[s
                     leaves: Sequence[tuple[str, TaskCommand]]) -> tuple[workflowschema.Job, ...]:
     """One job per publishing leaf, named after its command, on the artifacts job's machine: the launcher
     provisioned with no token, the tag named, then the leaf. It needs `artifacts` and every earlier publishing
-    job that produces what it consumes. A name taken twice, or `artifacts`, is refused: GitHub keeps one."""
+    job that produces what it consumes. Its time limit is the leaf's `ci: { timeout_minutes: }` where written
+    (si#1064, as a release's promotion job's), else the artifacts job's. A name taken twice, or `artifacts`, is
+    refused: GitHub keeps one."""
     jobs: list[workflowschema.Job] = []
     made: dict[str, list[workflowschema.Job]] = {}
     for line, leaf in publishing:
@@ -225,7 +227,7 @@ def _promotion_jobs(manifest: Manifest, words: str, publishing: Sequence[tuple[s
         needs = [artifacts, *{job.key: job for artifact in consumed for job in made.get(artifact, ())}.values()]
         job = workflowschema.Job(
             key=key, runner=artifacts.runner, needs=tuple(needs), condition=artifacts.condition,
-            timeout_minutes=artifacts.timeout_minutes,
+            timeout_minutes=leaf.ci.timeout_minutes or artifacts.timeout_minutes,
             step=(workflowschema.Step(kernel_step=releasepipeline.PROVISION), *releasepipeline._prepare(manifest),
                   workflowschema.Step(kernel_step=PUBLISH_TAG), _tagged(real)),
             permission=releasepipeline._permissions({"contents": "read",

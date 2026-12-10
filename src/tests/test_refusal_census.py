@@ -857,6 +857,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
     ("load", "_ci_skip", "a derived CI runs only the leaves under `ci build` and"): DIAGNOSIS,
+    # si#1064: a publishing command of `ci release` may carry `ci: { timeout_minutes: }`, its promotion job's time
+    # limit; any other key would shape nothing there.
+    ("load", "_ci_skip", "a publishing command of `ci release` holds `ci: timeout_minutes:`"): DIAGNOSIS,
     # si#860: the variant keys beside `skip:`. A value of the wrong shape has no reading (a cadence that is
     # no word and no five-field cron, a platform cell the kernel does not carry, an unquoted version YAML has
     # already turned into a float, a time limit that is not a positive whole number, an emulation buildx
@@ -1630,6 +1633,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#862: with `workflows: release: { handwritten: }` no release.yml is derived, so a ReleaseCommand's `ci:` key
     # would shape nothing - `cipipeline._refuse_variants_nobody_derives`'s diagnosis, for the release.
     ("releasepipeline", "refuse_ci_where_handwritten", "so the kernel derives no release.yml"): DIAGNOSIS,
+    # si#1064: a publishing command's `ci: { timeout_minutes: }` is the time limit of its promotion job; where none
+    # is derived for it (planned, run by a declared job, `unattended: false`, no release.yml) it would shape nothing.
+    ("releasepipeline", "refuse_promotion_limits_nobody_reads", "and no such job is derived"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
