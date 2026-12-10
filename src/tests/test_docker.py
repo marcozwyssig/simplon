@@ -487,6 +487,24 @@ def test_a_link_the_caller_owns_is_not_flagged_for_its_target(tmp_path):
     assert docker.not_owned(tops) == []
 
 
+def test_a_top_that_is_a_link_is_judged_by_where_it_points(tmp_path):
+    """The other side of si#1068: a TOP is a bind source, and docker resolves a linked bind source, so
+    what the container writes into is the target. `build` as the caller's link to somebody else's
+    directory is that somebody's tree, and asking the link alone called it the caller's."""
+    if os.geteuid() != 0:
+        pytest.skip("needs a directory owned by another uid, which only root can make")
+    # arrange
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.chown(elsewhere, 4242, 4242)
+    top = tmp_path / "build"
+    top.symlink_to(elsewhere, target_is_directory=True)
+    assert top.lstat().st_uid == os.getuid() != top.stat().st_uid   # the case, not a lookalike
+
+    # act / assert
+    assert docker.not_owned([top]) == [top]
+
+
 def test_a_link_somebody_else_owns_is_flagged_even_when_it_dangles(tmp_path, monkeypatch):
     """The other half of asking the link rather than its target: a link left by somebody else is theirs
     whatever it points at, and one pointing nowhere is no reason to stop looking (`stat` raised on it,

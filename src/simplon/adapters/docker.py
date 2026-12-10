@@ -440,6 +440,8 @@ def not_owned(tops: Iterable[Path]) -> list[Path]:
     and reported root, so every containerised gate after `test:unit` in one job refused a tree the caller
     owned entirely. The link is the caller's to remove; its target is not in the tree. `lstat` also sees
     a link that somebody else left pointing nowhere, which `stat` could not look at and passed over.
+    A TOP is the exception and is followed: it is a bind source, docker resolves a linked one, and the
+    target is what the container writes into.
 
     Empty on a host with no uid concept: the mount carries no ownership to get wrong there, which is the
     same reason `user_args` hands over nothing.
@@ -453,7 +455,7 @@ def not_owned(tops: Iterable[Path]) -> list[Path]:
             continue
         for path in (top, *sorted(top.rglob("*"))):
             try:
-                if path.lstat().st_uid != mine:
+                if (path.stat() if path == top else path.lstat()).st_uid != mine:
                     found.append(path)
             except OSError:
                 # A path that cannot be stat'ed at all is somebody else's problem to report: this
