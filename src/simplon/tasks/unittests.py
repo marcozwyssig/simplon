@@ -43,10 +43,16 @@ and is safe when no suite is running from it.
 
 pytest IS ADDED ONLY WHEN THE REQUIREMENTS DID NOT BRING IT, AND UNPINNED (Marco, 2026-11-25), and the run
 says so in one line. A product that pins pytest gets exactly that pin. One that does not gets the release
-of the day the venv was built, and keeps it: the stamp freezes the venv until the requirements change.
-On a CI runner the cache root is `$RUNNER_TOOL_CACHE/simplon/caches`. A persistent self-hosted runner keeps
-it between jobs, so the venv is reused there as on a developer's checkout; a GitHub-hosted or other
-ephemeral runner starts with an empty tool cache and builds the venv in every job.
+of the day the venv was built, and keeps it: off CI the stamp freezes the venv until the requirements change.
+
+ON A CI RUN EVERY JOB BUILDS THE VENV FRESH, so an unpinned fallback pytest is the current release in
+every CI job, and that is intended (Marco, 2026-11-25, reaffirmed 2026-12-10). Under `build/` the checkout
+emptied it; in the cache nothing does, so the run refuses the stamp itself when `CI` or `GITHUB_ACTIONS`
+is `true` (`hostinstall.ci_variable`, the predicate `support install` already asks). It rebuilds on EVERY
+`test:unit` of the job, not once per job: telling "this job built it" would need the run's and the job's
+id in the stamp, and `GITHUB_RUN_ID`/`GITHUB_JOB` do not cross into the launcher's container (only `CI`
+does), so a second step with the same requirements pays one more build rather than trust a guess. The
+rebuild happens under the venv's lock, like any other.
 
 A ROOT WITH NO TESTS IS RED (si#859, merged from #674). pytest exits 5 when it collected nothing, and a
 gate that read that as anything but a failure would be green precisely because the suite it guards is
@@ -63,7 +69,7 @@ import shutil
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from simplon.adapters import cachedir, pyvenv
+from simplon.adapters import cachedir, hostinstall, pyvenv
 from simplon.kernel import log
 from simplon.kernel.run import run as _run
 from simplon.manifest import context
@@ -279,7 +285,10 @@ def _venv(product: str, root: Path, requirements: Path, held: contextlib.ExitSta
 def _build(venv: Path, rel: Path, requirements: Path, digest: str) -> bool | None:
     """Under the venv's exclusive lock: False when it was reused, True when built and stamped, None after
     saying why it could not be."""
-    if _stamp(venv) != digest:
+    ci = hostinstall.ci_variable(os.environ)
+    if ci and _stamp(venv) == digest:
+        log.info(f"test:unit: {ci}=true, so the venv for {rel} is built fresh, as in every CI job")
+    if ci or _stamp(venv) != digest:
         # Ignoring errors is safe: a tree that survives is rebuilt or refused by `ensure_venv` (it dies when
         # it cannot), and a leftover stamp in it would still differ from `digest`, so nothing stale is reused.
         shutil.rmtree(venv, ignore_errors=True)

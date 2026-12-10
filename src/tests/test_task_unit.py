@@ -30,6 +30,8 @@ from simplon.tasks import unittests
 
 PASSING = "def test_passes():\n    assert True\n"
 
+CI_VARIABLES = ("CI", "GITHUB_ACTIONS")
+
 
 def _product(root: Path, requirements: str = "# no runtime dependencies\n") -> Path:
     root.mkdir(parents=True, exist_ok=True)
@@ -56,6 +58,9 @@ def cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(autouse=True)
 def _cache_root(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(cachedir.CACHE_ENV, str(cache))
+    # Off CI unless a test says otherwise: on a CI run the venv is never reused, and this suite runs on one.
+    for name in CI_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(scope="module")
@@ -323,7 +328,7 @@ def test_two_runs_that_meet_on_a_fresh_venv_build_it_once(tmp_path: Path, cache:
     # directory and pip into it. With it, one builds and the other waits and reuses.
     root = _product(tmp_path / "race")
     _write(root, "t/test_t.py", PASSING)
-    env = {**os.environ, cachedir.CACHE_ENV: str(cache),
+    env = {**{k: v for k, v in os.environ.items() if k not in CI_VARIABLES}, cachedir.CACHE_ENV: str(cache),
            "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(unittests.__file__).parents[2]),
                                                        os.environ.get("PYTHONPATH", "")]))}
     runs = [subprocess.Popen([sys.executable, "-c", _RACE, str(root)], env=env, stdout=subprocess.PIPE,
@@ -332,6 +337,26 @@ def test_two_runs_that_meet_on_a_fresh_venv_build_it_once(tmp_path: Path, cache:
 
     assert [run.returncode for run in runs] == [0, 0], said
     assert sum(out.count("building the venv") for out in said) == 1, said
+
+
+@pytest.mark.parametrize("variable", CI_VARIABLES)
+def test_on_a_ci_run_a_valid_stamp_is_not_trusted_and_the_venv_is_rebuilt(
+        variable: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    # Marco, 2026-11-25, reaffirmed 2026-12-10: every CI job builds the unit venv fresh, so an unpinned
+    # fallback pytest is the current release there. Before si#1069 the checkout emptied `build/`; in the
+    # cache nothing does, so the run itself has to refuse the stamp.
+    root = _product(tmp_path / variable)
+    _as_current(monkeypatch, root)
+    _write(root, "t/test_t.py", PASSING)
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    capfd.readouterr()
+    monkeypatch.setenv(variable, "true")
+
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+
+    out = capfd.readouterr().out
+    assert "reused" not in out and "building the venv" in out, out
+    assert f"{variable}=true" in out, out
 
 
 def test_an_unchanged_requirements_file_reuses_the_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
