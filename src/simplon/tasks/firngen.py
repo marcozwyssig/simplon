@@ -188,7 +188,7 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     # case-blind, like `online`: workflowgen renders a step's `params: {bootstrap: true}` as `--bootstrap True`.
     # A `with:` pin arrives as written, so an unquoted YAML bool is refused before this (si#578).
     if bootstrap.strip().lower() not in BOOTSTRAP:
-        raise ValueError(f"bootstrap must be 'true' (a product's first binary, firn v0.6.0 on) or 'false', got "
+        raise ValueError(f"bootstrap must be 'true' (a product's first binary, firn v0.22.0 on) or 'false', got "
                          f"{bootstrap!r}")
     first = BOOTSTRAP[bootstrap.strip().lower()]
     if no_limit(where, timeout):
