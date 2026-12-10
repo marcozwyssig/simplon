@@ -2,6 +2,7 @@
 netctl - the gate is platform's now (netctl#649). No network, no real downloads, no real PATH mutation
 beyond the monkeypatched environment; AAA throughout."""
 import os
+from pathlib import Path
 
 import pytest
 
@@ -456,6 +457,67 @@ def test_a_writable_directory_the_caller_does_not_own_is_flagged(tmp_path, monke
     # assert: the tops and what is under them, first one first
     assert flagged and flagged[0] == tops[0]
     assert (tmp_path / "build" / "home") in flagged
+
+
+def _foreign_target(tmp_path):
+    """A file the caller does NOT own, outside the tree: chowned away when the suite runs as root, and
+    `/dev/null` (root's, on every unix host) when it does not. A venv's `bin/python` is exactly such a
+    link: the caller's own, pointing at the host interpreter, which root owns (si#1068)."""
+    if os.geteuid() == 0:
+        target = tmp_path / "interp" / "python3"
+        target.parent.mkdir()
+        target.touch()
+        os.chown(target, 4242, 4242)
+        return target
+    return Path(os.devnull)
+
+
+def test_a_link_the_caller_owns_is_not_flagged_for_its_target(tmp_path):
+    """si#1068, measured on a GitHub runner (uid 1001): `test:unit` builds `build/venvs/unit/<req>/` on
+    the host, its `bin/python` links to the root-owned interpreter, and every containerised gate after it
+    refused with "not owned by uid 1001 - first: build/venvs/unit/.../bin/python". The link is the
+    caller's; only its target is root's, and the target is not under the tree and not ours to remove."""
+    # arrange
+    tops = _tree(tmp_path)
+    link = tmp_path / "build" / "venvs" / "unit" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(_foreign_target(tmp_path))
+    assert link.lstat().st_uid == os.getuid() != link.stat().st_uid   # the case, not a lookalike
+
+    # act / assert
+    assert docker.not_owned(tops) == []
+
+
+def test_a_top_that_is_a_link_is_judged_by_where_it_points(tmp_path):
+    """The other side of si#1068: a TOP is a bind source, and docker resolves a linked bind source, so
+    what the container writes into is the target. `build` as the caller's link to somebody else's
+    directory is that somebody's tree, and asking the link alone called it the caller's."""
+    if os.geteuid() != 0:
+        pytest.skip("needs a directory owned by another uid, which only root can make")
+    # arrange
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.chown(elsewhere, 4242, 4242)
+    top = tmp_path / "build"
+    top.symlink_to(elsewhere, target_is_directory=True)
+    assert top.lstat().st_uid == os.getuid() != top.stat().st_uid   # the case, not a lookalike
+
+    # act / assert
+    assert docker.not_owned([top]) == [top]
+
+
+def test_a_link_somebody_else_owns_is_flagged_even_when_it_dangles(tmp_path, monkeypatch):
+    """The other half of asking the link rather than its target: a link left by somebody else is theirs
+    whatever it points at, and one pointing nowhere is no reason to stop looking (`stat` raised on it,
+    and the old walk passed it over as "could not look")."""
+    # arrange: nothing is ours, and the link points nowhere
+    tops = _tree(tmp_path)
+    link = tmp_path / "build" / "home" / "dangling"
+    link.symlink_to(tmp_path / "nowhere")
+    monkeypatch.setattr(os, "getuid", lambda: os.lstat(tmp_path).st_uid + 1)
+
+    # act / assert
+    assert link in docker.not_owned(tops)
 
 
 def test_a_path_that_is_not_there_is_not_a_finding(tmp_path):

@@ -92,9 +92,20 @@ def machine_skip_reason(env: Mapping[str, str], container: bool, what: str = "ho
     sentence: every gate `support install` drives asks this one rule (#670 item 15)."""
     if container:
         return CONTAINER_ROUTE_SKIP
+    variable = ci_variable(env)
+    if variable:
+        return f"{variable}=true: {what} are for a machine somebody develops on"
+    return ""
+
+
+def ci_variable(env: Mapping[str, str]) -> str:
+    """The variable that says this is a CI run (`CI`, then `GITHUB_ACTIONS`, set to `true`), or "".
+
+    `CI` is the one the launcher forwards into its container (`launcherenv.FORWARDED`), so the answer is the
+    same on both routes; `test:unit` asks it too (si#1069), to rebuild its venv in every CI job."""
     for variable in ("CI", "GITHUB_ACTIONS"):
         if env.get(variable, "").lower() == "true":
-            return f"{variable}=true: {what} are for a machine somebody develops on"
+            return variable
     return ""
 
 

@@ -105,7 +105,7 @@ def prepare(path: Path, label: str, base: Path) -> tuple[Path | None, str]:
     stops anybody else renaming the caller's entries (the shape of /tmp).
     """
     try:
-        base.mkdir(parents=True, exist_ok=True)
+        _make_private(base)
     except OSError as failed:
         return None, (f"{label}: {base} could not be made ({failed}). Point {CACHE_ENV} at a directory you "
                       f"can write, and run this again.")
@@ -123,6 +123,23 @@ def prepare(path: Path, label: str, base: Path) -> tuple[Path | None, str]:
         return None, (f"{label} needs {path} under the cache root {base.resolve()}; it resolves to "
                       f"{resolved}. Remove it (rm -rf {path}) and run this again.")
     return resolved, ""
+
+
+def _make_private(base: Path) -> None:
+    """Make every missing level of `base`, each mode 0700, and leave the ones that were there alone.
+
+    NOT `mkdir(parents=True)`, si#1069 review: its mode is masked by the umask, so under `umask 002` the
+    root came out 0775 and the check below refused, as group-writable, a directory the kernel had made
+    a moment earlier. The `chmod` after each `mkdir` sets the mode the umask would have changed. A root
+    that was already there is not touched, so a loose one somebody else made is still refused.
+    """
+    missing = [level for level in (base, *base.parents) if not level.exists()]
+    for level in reversed(missing):
+        try:
+            level.mkdir()
+        except FileExistsError:
+            continue
+        level.chmod(0o700)
 
 
 def _held(path: Path, label: str) -> str:
