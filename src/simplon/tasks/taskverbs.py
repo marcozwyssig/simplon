@@ -48,6 +48,10 @@ def generate(target: str, check: bool = False) -> int:
     # The groups are derived, never read off a list (si#1059): every group holding commands, minus the ones a
     # body still holds back - and those are named on every run, so none leaves the CLI without a word.
     chosen = taskgen.selection(mf)
+    # Option A (Marco, 2026-12-10): a list still written is accepted and not read, and said so. Retiring it with a
+    # load diagnosis (option B) reopens once no reachable manifest carries `generate:`.
+    if mf.generate:
+        log.warn("`generate:` is no longer read: the groups are derived; delete it")
     for group, reasons in sorted(chosen.held_back.items()):
         log.warn(f"`{group.replace('.', ' ')}` is held back from {target}, left to the reflective assembly: "
                  f"{'; '.join(reasons)}")

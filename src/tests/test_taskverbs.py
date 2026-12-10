@@ -119,6 +119,28 @@ def test_a_group_the_catalogue_places_is_generated_with_no_manifest_edit(product
 
 
 @pytest.mark.parametrize("check", [False, True])
+def test_a_generate_list_still_present_is_said_to_be_unread(product, capsys, check):
+    # arrange: the fixture still carries `generate: [support.git]`, as netctl's manifest does (si#1059: option A,
+    # accepted and no longer read; retiring it with a load diagnosis reopens once no reachable manifest has it)
+    # act
+    taskverbs.generate("pkg/_generated_cli.py", check=check)
+
+    # assert
+    assert "`generate:` is no longer read: the groups are derived; delete it" in capsys.readouterr().out
+
+
+def test_a_manifest_without_a_generate_list_is_not_warned_about_one(product, capsys):
+    # arrange
+    product.manifest_path.write_text(_MANIFEST.replace("generate: [support.git]\n", ""), encoding="utf-8")
+
+    # act
+    taskverbs.generate("pkg/_generated_cli.py")
+
+    # assert
+    assert "generate:" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("check", [False, True])
 def test_a_held_back_group_is_named_on_generate_and_on_check(product, capsys, check):
     # arrange: a command whose body still carries Typer in its signature (netctl#1444's migration state)
     import typer as _typer
