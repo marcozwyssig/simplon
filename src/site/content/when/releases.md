@@ -100,7 +100,7 @@ committed) is red where it was green, and the gate runs fewer commands.
 
 - The kernel image is pinned to v0.55.0 (#1067).
 - si#1047, si#1049, si#1059 and si#1064 reached main through one batch, #1077, folding #1070, #1071, #1072
-  and #1073. These notes came through #NOTES.
+  and #1073. These notes came through #1078.
 
 ## 0.55.0
 
