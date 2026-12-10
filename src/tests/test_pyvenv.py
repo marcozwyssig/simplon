@@ -342,6 +342,74 @@ def test_a_failed_venv_creation_is_quoted_not_blamed_on_ensurepip(monkeypatch, t
     assert "ensurepip" not in message and "python3-venv" not in message, message
 
 
+def test_a_failed_venv_creation_without_ensurepip_is_quoted_before_any_download(monkeypatch, tmp_path):
+    # arrange: no ensurepip, so the `--without-pip` route, and that venv creation fails with its reason
+    venv = tmp_path / ".venv"
+    said = f"Error: [Errno 13] Permission denied: '{venv}'"
+
+    def fake_run(argv, **kw):
+        if argv[:3] == ["python3", "-m", "venv"]:
+            return Result(rc=1, out="", err=said + "\n")
+        return Result(rc=1, out="", err="")
+
+    monkeypatch.setattr(pyvenv, "run", fake_run)
+    monkeypatch.setattr(pyvenv.fetch, "download", lambda *a, **kw: _boom("downloaded into a venv that is not there"))
+    monkeypatch.setattr(pyvenv.log, "die", _boom)
+
+    # act
+    with pytest.raises(SystemExit) as refused:
+        pyvenv.ensure_venv(venv)
+
+    # assert
+    message = str(refused.value)
+    assert said in message, message
+    assert "python3-venv" not in message, message
+
+
+def test_a_failed_get_pip_is_quoted_and_names_its_egress(monkeypatch, tmp_path):
+    # arrange: no ensurepip, the venv is created, and get-pip.py fails the way a runner without egress does
+    venv = tmp_path / ".venv"
+    said = "ERROR: Could not find a version that satisfies the requirement pip (from versions: none)"
+
+    def fake_run(argv, **kw):
+        if argv[:3] == ["python3", "-m", "venv"]:
+            _executable(venv / "bin" / "python")
+            return Result(rc=0, out="", err="")
+        if argv and argv[0] == str(venv / "bin" / "python"):
+            return Result(rc=1, out="", err=said + "\n")
+        return Result(rc=1, out="", err="")
+
+    monkeypatch.setattr(pyvenv, "run", fake_run)
+    monkeypatch.setattr(pyvenv.fetch, "download", lambda url, dest, **kw: _executable(pyvenv.Path(dest)))
+    monkeypatch.setattr(pyvenv.log, "die", _boom)
+
+    # act
+    with pytest.raises(SystemExit) as refused:
+        pyvenv.ensure_venv(venv)
+
+    # assert: pip's own words, and the network named next to the apt route
+    message = str(refused.value)
+    assert said in message, message
+    assert "get-pip.py" in message and "rc 1" in message, message
+
+
+def test_a_path_this_uid_owns_but_cannot_write_is_not_blamed_on_a_container(monkeypatch, tmp_path):
+    # arrange: the denial is not about ownership (a read-only mount, an ACL, root on /proc): the owner is
+    # this uid, so "owned by uid N and not writable by uid N - remove that tree" would contradict itself
+    venv = tmp_path / "ro" / ".venv"
+    venv.parent.mkdir()
+    real_access = os.access
+
+    # act
+    with monkeypatch.context() as m:
+        m.setattr(pyvenv.os, "access",
+                  lambda path, mode, **kw: False if Path(path) == venv.parent else real_access(path, mode, **kw))
+        said = pyvenv._blocked_by(venv)
+
+    # assert
+    assert said == f"{venv.parent} is not writable by uid {os.getuid()}.", said
+
+
 _STRANGER = 65534
 
 
@@ -351,7 +419,13 @@ _STRANGER = 65534
 def test_a_venv_under_a_tree_a_root_container_left_names_the_path_and_its_owner():
     """The real instance, not a double: a root-owned `build/venvs` at 755, and `ensure_venv` run as a uid
     that owns none of it, with the host's own python3 doing the failing."""
-    # arrange: a tree every uid can traverse (tmp_path is root's alone), with the kernel copied into it
+    # arrange: the PATH python3 has to be one the stranger can run at all, or there is nothing to measure
+    python3 = shutil.which("python3")
+    probe = subprocess.run(["setpriv", f"--reuid={_STRANGER}", f"--regid={_STRANGER}", "--clear-groups",
+                            python3, "-c", "pass"], capture_output=True, timeout=60)
+    if probe.returncode != 0:
+        pytest.skip(f"uid {_STRANGER} cannot run {python3} here")
+    # a tree every uid can traverse (tmp_path is root's alone), with the kernel copied into it
     where = Path(tempfile.mkdtemp(prefix="simplon-si1069-"))
     try:
         where.chmod(0o755)

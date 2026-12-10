@@ -128,10 +128,14 @@ def _blocked_by(venv: Path) -> str:
     there = next((path for path in (venv, *venv.parents) if path.exists()), None)
     if there is None or os.access(there, os.W_OK | os.X_OK):
         return ""
-    return (f"{there} is owned by uid {there.stat().st_uid} and not writable by uid {os.getuid()}. If it "
-            f"is a build output an earlier container left (one that ran as root without --user), remove "
-            f"that tree - it takes a root shell - then run this again; otherwise give uid {os.getuid()} "
-            f"write access to it.")
+    owner, me = there.stat().st_uid, os.getuid()
+    if owner == me:
+        # Not an ownership fault (a read-only mount, an ACL, root on /proc): the owner and the remedy
+        # below would contradict the denial, so only the denial is named.
+        return f"{there} is not writable by uid {me}."
+    return (f"{there} is owned by uid {owner} and not writable by uid {me}. If it is a build output an "
+            f"earlier container left (one that ran as root without --user), remove that tree - it takes a "
+            f"root shell - then run this again; otherwise give uid {me} write access to it.")
 
 
 def _create(venv: Path, args: list[str]) -> None:
@@ -169,8 +173,15 @@ def ensure_venv(venv: Path) -> Path:
             fetch.download(GET_PIP_URL, script, label="get-pip.py", sha256=GET_PIP_SHA256)
         except fetch.DownloadError as exc:
             log.die(f"could not provision pip into {venv}: {exc} Nothing was run.")
-        run([str(venv / "bin" / "python"), str(script), "-q"])
+        fetched = run([str(venv / "bin" / "python"), str(script), "-q"])
         script.unlink(missing_ok=True)
+        if not fetched.ok:
+            # get-pip.py fetches pip from the package index, so a runner without egress ends here; its own
+            # words say which, and the apt route is the one that needs no network (si#1069 review).
+            said = (fetched.err or fetched.out).rstrip() or "(it wrote nothing at all)"
+            log.die(f"could not provision pip into {venv}: get-pip.py exited rc {fetched.rc}:\n{said}\n"
+                    f"It downloads pip from the package index, so it needs egress there; or install venv "
+                    f"support (sudo apt install python3-venv) and ensurepip is used instead.")
     if not os.access(pip, os.X_OK):
         log.die(f"could not provision pip into {venv} (ensurepip missing and get-pip.py failed); "
                 f"install venv support: sudo apt install python3-venv")
