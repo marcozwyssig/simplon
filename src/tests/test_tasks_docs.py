@@ -321,7 +321,7 @@ def test_a_venv_link_to_a_root_owned_interpreter_is_not_unusable(monkeypatch, tm
     real = os.access
 
     def access(path, mode, *, follow_symlinks=True, **kwargs):
-        if mode == os.W_OK and follow_symlinks and os.path.realpath(path) == str(target):
+        if mode == os.W_OK and follow_symlinks and os.path.realpath(path) == os.path.realpath(target):
             return False
         return real(path, mode, follow_symlinks=follow_symlinks, **kwargs)
 
@@ -330,6 +330,28 @@ def test_a_venv_link_to_a_root_owned_interpreter_is_not_unusable(monkeypatch, tm
 
     # act / assert
     assert docs_cmd._unusable(tmp_path) == []
+
+
+def test_a_written_top_that_is_a_link_is_judged_by_where_it_points(monkeypatch, tmp_path):
+    """The other side of si#1068: `build` is a bind source, docker resolves a linked bind source, and the
+    render writes into the target. A link to a directory the caller cannot write must still decide the
+    render's uid, even though links BELOW the tops are not asked."""
+    # arrange: `build` is the caller's link to a directory the caller cannot write
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    top = tmp_path / "build"
+    top.symlink_to(elsewhere, target_is_directory=True)
+    real = os.access
+
+    def access(path, mode, *, follow_symlinks=True, **kwargs):
+        if mode == os.W_OK and follow_symlinks and os.path.realpath(path) == os.path.realpath(elsewhere):
+            return False
+        return real(path, mode, follow_symlinks=follow_symlinks, **kwargs)
+
+    monkeypatch.setattr(os, "access", access)
+
+    # act / assert
+    assert top in docs_cmd._unusable(tmp_path)
 
 
 def _ownership_follows_the_tops(monkeypatch, blocked):
