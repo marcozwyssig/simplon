@@ -1276,9 +1276,17 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
 
 def _ci_runner(raw: Mapping[str, object], where: str) -> CiRunner | None:
     """The machine a `ci: { runner: }` names (si#862 on a release aggregate, si#1049 beside a gate), None when the
-    `ci:` writes none: the kind and the labels `runners.resolve` accepted, which owns every refusal of the value."""
+    `ci:` writes none: the kind and the labels `runners.resolve` accepted, which owns every refusal of the value.
+
+    A DIAGNOSIS, si#1076: a `runner:` written with no value is not a missing one. `runners.resolve` reads None as
+    github-ubuntu, so the blank key moved the job off the product's runner without a word."""
     if "runner" not in raw:
         return None
+    if raw["runner"] is None:
+        raise ValueError(
+            f"aggregate '{where}' declares `ci: runner:` with no value, which would run its job on github-ubuntu "
+            f"rather than on the product's runner - name a runner (`runner: <kind>` or `runner: {{ kind:, "
+            f"labels: }}`), or drop the key to run on the product's `runner:`")
     runner, labels = runners.resolve(raw["runner"], f"'{where}' ci:")
     return CiRunner(kind=runner.kind, labels=labels)
 
