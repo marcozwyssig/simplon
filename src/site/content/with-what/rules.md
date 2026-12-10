@@ -515,6 +515,26 @@ An expression rule has to answer three questions before it is built - in the tic
 
 The census, the three questions and the reasoning behind them are [#48](https://github.com/marcozwyssig/simplon/issues/48).
 
+**The third question, answered by deleting** ([#1059](https://github.com/marcozwyssig/simplon/issues/1059)).
+`generate:` was a hand-kept list of the groups a product's CLI module registers. A kernel bump moved two
+commands into a new subgroup the list did not name, the module dropped them, and the drift gate agreed with
+the list it was rendered from. The first fix was a guard: refuse a group the list leaves out. Review found
+it locked a renderable subgroup out behind a migrating parent and still dropped a group whose body did not
+import. What replaced it is derivation: `support tasks generate` registers every group holding commands,
+minus the ones held back, and a group added by the catalogue is in it with no manifest edit. Two things
+hold a group back: a body whose sole blocker is a default with no literal form (the migration state the list
+was made for), and an aggregate that `passes:` a value, which binds only at assembly. Either holds back its
+whole top-level tree (`support` with everything under it) and nothing beside it, because a tree split
+between the generated module and the reflective assembly loses a parent or registers one twice. Each
+held-back group is named with its reason on every run. Every other reason a command cannot be rendered
+refuses, naming the command and the cause.
+
+**A list still written is accepted and not read.** The run warns that it is unread (the wording is in
+`simplon.tasks.taskverbs.generate`), and a list naming a group the manifest does not declare is still
+refused at load, as before. Retiring the key with a load diagnosis reopens once no reachable manifest carries
+`generate:` - which manifests still do is measured over the reachable set at that time, not recorded here.
+The guard stays rejected until a product needs a group left out deliberately while it renders.
+
 ---
 
 ## A missing tool is not a failed tool

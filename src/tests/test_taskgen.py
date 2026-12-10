@@ -1261,6 +1261,212 @@ support:
     assert _sub(root, "test") is None
 
 
+# --- si#1059: the groups a module registers are derived, and every group left out is named ----------------
+
+# The bump netctl#2240 measured: the kernel moved two commands into a NEW subgroup `support.claude`, the
+# product's hand-kept `generate:` list did not name it, and both commands vanished with the drift gate green.
+_BUMPED = """
+tasks:
+  commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
+  md: { impl: "simplon.test_impls:nullary", help: "Write CLAUDE.md." }
+  plugins: { impl: "simplon.test_impls:nullary", help: "Install the plugins." }
+  unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
+
+ci:
+  test:
+    commands:
+      unit: { task: "unit" }
+support:
+  groups:
+    git:
+      commands:
+        commit: { task: "commit" }
+    claude:
+      commands:
+        md: { task: "md" }
+        plugins: { task: "plugins" }
+"""
+
+
+@pytest.fixture
+def legacy_body():
+    """`simplon.test_impls:legacy`, a body still carrying Typer in its signature (netctl#1444's state)."""
+    import typer as _typer
+    import simplon.test_impls as impls
+
+    def legacy(dry_run: bool = _typer.Option(False, "--dry-run")):
+        """A body that still has Typer in it."""
+
+    impls.legacy = legacy
+    yield
+    del impls.legacy
+
+
+def test_the_selection_is_every_group_holding_commands_with_nothing_listed():
+    # arrange: no list anywhere - the selection is computed, so a subgroup the kernel adds is simply in it
+    # act
+    chosen = taskgen.selection(_load(_BUMPED))
+
+    # assert
+    assert chosen.groups == frozenset({"test", "support.git", "support.claude"})
+    assert chosen.held_back == {}
+
+
+def test_a_held_back_parent_holds_its_subtree_back_and_the_rest_still_writes(tmp_path, legacy_body):
+    # arrange: the review's B1 probe - `support` holds a Typer-default body, `support.git` a clean one. The
+    # guard refused this; derived, the module writes `test`, and `support` takes `support.git` with it, because
+    # the module cannot hang `support git` from a `support` sub-app it does not register.
+    m = _load("""
+tasks:
+  old: { impl: "simplon.test_impls:legacy", help: "Old." }
+  commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
+  unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
+
+ci:
+  test:
+    commands:
+      unit: { task: "unit" }
+support:
+  commands:
+    old: { task: "old" }
+  groups:
+    git:
+      commands:
+        commit: { task: "commit" }
+""")
+    target = tmp_path / "_generated_cli.py"
+
+    # act
+    chosen = taskgen.selection(m)
+    taskgen.write(m, target, source="demo.yaml", product="sample", groups=chosen.groups)
+
+    # assert: written, and each group left out is named with the body that holds it back
+    assert chosen.groups == frozenset({"test"})
+    assert set(chosen.held_back) == {"support", "support.git"}
+    assert all("OptionInfo" in reasons[0] for reasons in chosen.held_back.values())
+    assert '("test", "unit")' in target.read_text()
+
+
+def test_a_blocked_child_holds_back_its_whole_top_level_tree_and_the_assembly_takes_it(tmp_path, legacy_body):
+    # arrange: re-review I1 - `support` clean, `support.git` on Typer defaults. Selecting `support` alone left
+    # `simplon.cli.assemble(skip=COVERED)` hanging `support git` from a parent it never built (`KeyError:
+    # 'support'`). One blocked node holds back its top-level group with everything under it; `test` is a
+    # separate tree and stays generated.
+    from simplon import cli as simplon_cli
+    m = _load("""
+tasks:
+  doctor: { impl: "simplon.test_impls:nullary", help: "Doctor." }
+  old: { impl: "simplon.test_impls:legacy", help: "Old." }
+  unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
+
+ci:
+  test:
+    commands:
+      unit: { task: "unit" }
+support:
+  commands:
+    doctor: { task: "doctor" }
+  groups:
+    git:
+      commands:
+        old: { task: "old" }
+""")
+
+    # act
+    chosen = taskgen.selection(m)
+    module = _module(m, tmp_path, groups=chosen.groups)
+    app = typer.Typer(add_completion=False)
+    module.register(app, aggregate=lambda name, group: 0)
+    simplon_cli.assemble(app, m, product="sample", skip=module.COVERED)
+    root = get_command(app)
+
+    # assert: the whole support tree is held back and named, and both halves hang where they belong
+    assert chosen.groups == frozenset({"test"})
+    assert set(chosen.held_back) == {"support", "support.git"}
+    assert all("`support git old`" in reasons[0] for reasons in chosen.held_back.values())
+    assert _sub(_sub(root, "support"), "doctor") is not None
+    assert _sub(_sub(_sub(root, "support"), "git"), "old") is not None
+    assert _sub(_sub(root, "test"), "unit") is not None
+
+
+def test_a_blocked_subgroup_leaves_a_separate_top_level_tree_generated(legacy_body):
+    # arrange: sibling trees are independent - `support.git` blocked does not hold back `test`
+    m = _load(_BUMPED.replace('commit: { impl: "simplon.test_impls:no_context"',
+                              'commit: { impl: "simplon.test_impls:legacy"'))
+
+    # act
+    chosen = taskgen.selection(m)
+
+    # assert
+    assert chosen.groups == frozenset({"test"})
+    assert set(chosen.held_back) == {"support.git", "support.claude"}
+
+
+def test_an_aggregate_that_passes_a_value_holds_its_tree_back_rather_than_failing_the_render(tmp_path):
+    # arrange: re-review I2 - `passes:` binds at assembly, so the group cannot go into the module; selecting
+    # it made `render` refuse with a way out the derivation no longer offers
+    m = _load("""
+tasks:
+  tagit: { impl: "simplon.test_impls:nullary", help: "Tag it." }
+  unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
+
+ci:
+  test:
+    commands:
+      unit: { task: "unit" }
+  release:
+    commands:
+      all: { depends_on: ["tagit"], help: "Release.", passes: [tag] }
+      tagit: { task: "tagit" }
+""")
+
+    # act
+    chosen = taskgen.selection(m)
+    taskgen.write(m, tmp_path / "_generated_cli.py", source="demo.yaml", product="sample", groups=chosen.groups)
+
+    # assert: written without it, and named with the reason
+    assert chosen.groups == frozenset({"test"})
+    assert "`release all` passes tag" in chosen.held_back["release"][0]
+    assert "binds at assembly" in chosen.held_back["release"][0]
+
+
+def test_a_body_module_that_fails_to_import_with_another_error_names_the_command(tmp_path, monkeypatch):
+    # arrange: N2 - a module raising something other than ImportError at import keeps its cause and says which
+    # command it was generating
+    (tmp_path / "si1059_broken.py").write_text("raise RuntimeError('boom at import')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    m = _load(_BUMPED.replace('md: { impl: "simplon.test_impls:nullary"', 'md: { impl: "si1059_broken:md"'))
+
+    # act / assert
+    with pytest.raises(RuntimeError, match="boom at import") as raised:
+        taskgen.selection(m)
+    assert "`support claude md`" in "\n".join(getattr(raised.value, "__notes__", []))
+
+
+def test_a_body_that_does_not_import_is_refused_naming_the_command_and_the_cause():
+    # arrange: an import failure is not migration state; counted as held back it would be dropped silently
+    m = _load(_BUMPED.replace('md: { impl: "simplon.test_impls:nullary"',
+                              'md: { impl: "simplon.no_such_module:md"'))
+
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        taskgen.selection(m)
+    assert "`support claude md`" in str(refused.value)
+    assert "cannot import module 'simplon.no_such_module'" in str(refused.value)
+
+
+def test_a_with_value_with_no_literal_is_refused_rather_than_held_back():
+    # arrange: a manifest defect, not a body still migrating
+    import datetime
+    m = _load(_MANIFEST)
+    spec = m.commands["lab"]["seed"]
+    m.commands["lab"]["seed"] = dataclasses.replace(spec, with_={"sites": datetime.date(2026, 1, 1)})
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`lab seed`: .* cannot be written into generated source"):
+        taskgen.selection(m)
+
+
 # --- unrenderable(): which bodies still hold the migration back ---------------------------------------
 
 def test_unrenderable_names_the_commands_whose_bodies_cannot_be_written():

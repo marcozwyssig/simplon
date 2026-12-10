@@ -444,6 +444,89 @@ def _function_names(manifest: Manifest) -> dict[tuple[str, str], str]:
     return out
 
 
+class Selection(NamedTuple):
+    """The groups a generated module registers, derived rather than listed (si#1059), and the groups it leaves
+    to the reflective assembly with the reason for each."""
+    groups: frozenset[str]
+    held_back: dict[str, tuple[str, ...]]
+
+
+def _held_back_by(body: Callable[..., object], overrides: Mapping[str, object], *, where: str) -> str | None:
+    """Why a command cannot be rendered YET, or None. The one blocker that is migration state (netctl#1444): a
+    body default with no literal form, which today means a body still carrying `typer.Option` /
+    `typer.Argument` in its signature. A `with:` value is the manifest's and refuses in `_params` instead."""
+    for param in signatures.bindable(body):
+        if param.name in overrides or param.required:
+            continue
+        try:
+            signatures.literal(param.default, where=where)
+        except ValueError as exc:
+            return str(exc)
+    return None
+
+
+def selection(manifest: Manifest) -> Selection:
+    """Every group holding commands, minus the groups held back (si#1059, decision Marco 2026-12-10).
+
+    A hand-kept list of groups was a second source for the tree, and a kernel bump that moved commands into a
+    new subgroup (`support.claude`, netctl#2240) left them out of it: the module dropped them and the drift
+    gate agreed with itself. So the selection is computed, and a group the catalogue comes to place is in it
+    with no manifest edit.
+
+    HELD BACK is the one exception: a command whose body has a default with no literal form (`_held_back_by`,
+    netctl#1444), or an aggregate that `passes:` a value (it binds at assembly). One such command holds back
+    its whole TOP-LEVEL tree - the first segment of its group path, `support` for `support.git` - and
+    nothing outside it (re-review of si#1059, I1 and I2, decision Marco 2026-12-10). The tree, not the node:
+    a group registers one sub-app, `render` pulls every ancestor of a selected group into the module, and
+    `simplon.cli.assemble(skip=...)` drops a skipped ancestor, so a tree split between the two mechanisms
+    either loses a parent (`KeyError`) or registers one sub-app twice. Each held-back group is named with
+    the reasons of its tree, for the caller to say out loud.
+
+    Anything ELSE that stops a command rendering is not migration state and is refused, naming the group, the
+    command and the cause: a body that does not import, a `with:` value with no literal, a pinned parameter
+    also described in `params:`. Counted as held back it would be dropped without a word (si#1059 review).
+    """
+    blocked: dict[str, list[str]] = {}
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            where = f"`{group.replace('.', ' ')} {name}`"
+            tree = group.split(".", 1)[0]
+            if isinstance(spec, AggregateCommand) and spec.passes:
+                # `passes:` (si#433) binds at assembly: the generated dispatcher takes a name and a group only.
+                blocked.setdefault(tree, []).append(
+                    f"{where} passes {', '.join(spec.passes)} to its leaves, which binds at assembly "
+                    f"(`simplon.cli.assemble`) and a generated module cannot render")
+                continue
+            if not isinstance(spec, TaskCommand):
+                continue
+            # A ValueError is not caught: each one already names the command (`where`) and its cause, and is
+            # counted where it is raised. Anything else a body module raises at import keeps its type and its
+            # traceback, and is told which command it was generating.
+            try:
+                body = task.body_of(spec, where=where)
+            except ValueError:
+                raise
+            except Exception as exc:
+                exc.add_note(f"raised while importing the body of {where} for the generated module")
+                raise
+            reason = _held_back_by(body, spec.with_ or {}, where=where)
+            if reason is None:
+                _params(body, spec.with_ or {}, spec.params or {}, where=where)
+            else:
+                blocked.setdefault(tree, []).append(reason)
+    held_back: dict[str, tuple[str, ...]] = {}
+    selected: set[str] = set()
+    for group, names in manifest.groups.items():
+        if not names:
+            continue
+        reasons = blocked.get(group.split(".", 1)[0], [])
+        if reasons:
+            held_back[group] = tuple(reasons)
+        else:
+            selected.add(group)
+    return Selection(frozenset(selected), held_back)
+
+
 def write(manifest: Manifest, target: Path, *, source: str, product: str,
           groups: frozenset[str] | None = None) -> bool:
     """Render the module to `target`. Returns True iff the bytes changed."""
