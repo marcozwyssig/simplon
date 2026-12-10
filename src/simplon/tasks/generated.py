@@ -36,6 +36,14 @@ regeneration overwrote back to HEAD's bytes was green. So the files under each e
 the command runs and again after, and only a file the command wrote differently, created or removed is
 stale - plus any file it leaves that git does not track, as before. On a clean checkout, which is what
 CI has, both readings give the same verdict.
+
+EVERY "BEFORE" IS READ BEFORE ANY COMMAND RUNS, AND EACH `by:` RUNS ONCE (si#1047). Until then each entry
+was read, regenerated and compared in turn. Most of this kernel's own entries share `build model`, so the
+first of them regenerated every file the command writes, and every later entry read its "before" from a
+tree that was already regenerated: no change, green, whatever the file had carried. A template change
+pushed without its regenerated output passed for every entry but the first. Now every entry is read
+first, every distinct command runs once in the order the section first names it, and every entry is
+compared against what it carried before anything ran.
 """
 from __future__ import annotations
 
@@ -148,11 +156,13 @@ def check() -> int:
 
     Returns 0 when every entry regenerated and matched, 1 otherwise. Every entry is ruled on before the
     verdict - a gate that stopped at the first stale file would hide the second one behind a fix for the
-    first.
+    first. Every entry's "before" is read before ANY command runs, and each distinct `by:` runs once
+    (si#1047): see the module docstring.
     """
     entries = declared()
     root = context.current().root
     stale: list[str] = []
+    before: dict[str, dict[str, bytes | None]] = {}
     for entry in entries:
         if not _tracked(root, entry.path):
             log.error(f"{entry.name}: {entry.path} is not tracked by git, so nothing could be compared. "
@@ -161,12 +171,18 @@ def check() -> int:
             stale.append(entry.name)
             continue
         try:
-            before = _snapshot(root, entry.path)
+            before[entry.name] = _snapshot(root, entry.path)
         except ValueError as e:
             log.error(f"{entry.name}: {e}, so what {entry.path} carried before `{entry.by}` is unknown")
             stale.append(entry.name)
+    rcs: dict[str, int] = {}
+    for entry in entries:
+        if entry.name in before and entry.by not in rcs:
+            rcs[entry.by] = _regenerate(entry, root)
+    for entry in entries:
+        if entry.name not in before:
             continue
-        rc = _regenerate(entry, root)
+        rc = rcs[entry.by]
         if rc != 0:
             log.error(f"{entry.name}: `{entry.by}` exited {rc}, so {entry.path} was NOT regenerated and "
                       f"this says nothing about whether it is fresh")
@@ -184,7 +200,7 @@ def check() -> int:
             stale.append(entry.name)
             continue
         try:
-            changed = _changed(before, _snapshot(root, entry.path))
+            changed = _changed(before[entry.name], _snapshot(root, entry.path))
         except ValueError as e:
             log.error(f"{entry.name}: {e}, so what `{entry.by}` changed is unknown")
             stale.append(entry.name)
