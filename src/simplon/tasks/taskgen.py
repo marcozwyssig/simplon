@@ -473,11 +473,14 @@ def selection(manifest: Manifest) -> Selection:
     gate agreed with itself. So the selection is computed, and a group the catalogue comes to place is in it
     with no manifest edit.
 
-    HELD BACK is the one exception, and it is narrow: a group is left to the reflective assembly when it OR AN
-    ANCESTOR holds a command whose body has a default with no literal form (`_held_back_by`). The ancestor
-    half is forced: a group registers one sub-app, and the module cannot hang `support.git` from a `support`
-    it does not register, so a held-back parent holds its whole subtree back. Each held-back group is named
-    with its reason, for the caller to say out loud.
+    HELD BACK is the one exception: a command whose body has a default with no literal form (`_held_back_by`,
+    netctl#1444), or an aggregate that `passes:` a value (it binds at assembly). One such command holds back
+    its whole TOP-LEVEL tree - the first segment of its group path, `support` for `support.git` - and
+    nothing outside it (re-review of si#1059, I1 and I2, decision Marco 2026-12-10). The tree, not the node:
+    a group registers one sub-app, `render` pulls every ancestor of a selected group into the module, and
+    `simplon.cli.assemble(skip=...)` drops a skipped ancestor, so a tree split between the two mechanisms
+    either loses a parent (`KeyError`) or registers one sub-app twice. Each held-back group is named with
+    the reasons of its tree, for the caller to say out loud.
 
     Anything ELSE that stops a command rendering is not migration state and is refused, naming the group, the
     command and the cause: a body that does not import, a `with:` value with no literal, a pinned parameter
@@ -486,25 +489,37 @@ def selection(manifest: Manifest) -> Selection:
     blocked: dict[str, list[str]] = {}
     for group, members in manifest.commands.items():
         for name, spec in members.items():
+            where = f"`{group.replace('.', ' ')} {name}`"
+            tree = group.split(".", 1)[0]
+            if isinstance(spec, AggregateCommand) and spec.passes:
+                # `passes:` (si#433) binds at assembly: the generated dispatcher takes a name and a group only.
+                blocked.setdefault(tree, []).append(
+                    f"{where} passes {', '.join(spec.passes)} to its leaves, which binds at assembly "
+                    f"(`simplon.cli.assemble`) and a generated module cannot render")
+                continue
             if not isinstance(spec, TaskCommand):
                 continue
-            where = f"`{group.replace('.', ' ')} {name}`"
-            # Not caught: each refusal below already names the command (`where`) and its cause, and is counted
-            # where it is raised. Caught, it would have to be re-raised as a refusal of its own.
-            body = task.body_of(spec, where=where)
+            # A ValueError is not caught: each one already names the command (`where`) and its cause, and is
+            # counted where it is raised. Anything else a body module raises at import keeps its type and its
+            # traceback, and is told which command it was generating.
+            try:
+                body = task.body_of(spec, where=where)
+            except ValueError:
+                raise
+            except Exception as exc:
+                exc.add_note(f"raised while importing the body of {where} for the generated module")
+                raise
             reason = _held_back_by(body, spec.with_ or {}, where=where)
             if reason is None:
                 _params(body, spec.with_ or {}, spec.params or {}, where=where)
-            if reason is not None:
-                blocked.setdefault(group, []).append(reason)
+            else:
+                blocked.setdefault(tree, []).append(reason)
     held_back: dict[str, tuple[str, ...]] = {}
     selected: set[str] = set()
     for group, names in manifest.groups.items():
         if not names:
             continue
-        parts = group.split(".")
-        reasons = [reason for depth in range(1, len(parts) + 1)
-                   for reason in blocked.get(".".join(parts[:depth]), [])]
+        reasons = blocked.get(group.split(".", 1)[0], [])
         if reasons:
             held_back[group] = tuple(reasons)
         else:
