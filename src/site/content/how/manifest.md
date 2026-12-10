@@ -1874,7 +1874,7 @@ native cell instead). All would have rendered, so all are expression rules on
 request touches the paths or carries the label** (si#861). It is for the long verdict a push should not
 pay for: netctl's containerlab lab, tens of minutes long, run when the lab's own files change or somebody
 asks. `gate:` sits on an aggregate only (a leaf is gated by wrapping it in one, `depends_on: [<leaf>]`), and
-the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:` and `env:` beside it, nothing else.
+the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:`, `env:` and `runner:` beside it, nothing else.
 
 ```yaml
 ci:
@@ -1890,6 +1890,7 @@ ci:
           env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }
           cadence: nightly
           timeout_minutes: 95
+          runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }
 ```
 
 - **`paths:`** are the `*`/`**` subset of GitHub's filter syntax (`on.pull_request.paths`): `**` crosses
@@ -1905,6 +1906,12 @@ ci:
 - **`cadence:`** beside the gate adds a schedule to the gate's own file (`nightly` is `17 2 * * *`, a cron
   string itself, `manual` nothing beyond dispatch). The gate never moves into `ci-nightly.yml`.
   **`timeout_minutes:`** is the gated job's `timeout-minutes`.
+- **`runner:`** beside the gate is the gated job's machine (si#1049), in the release aggregate's form and with its
+  refusals: a kind, or `{ kind, labels }`. The gated job takes those labels and that machine's docker and disk
+  steps, and no `python:` pin from the product's `runner:`, which describes another machine. The decide job
+  stays on the product's `runner:`: it is a path check of seconds. Unwritten, the gated job runs on the
+  product's machine too. `runner:` sits beside a gate only: an aggregate with a matrix axis and no gate runs its
+  cells where the axis puts them, so the load refuses it there.
 - **The file** is `.github/workflows/ci-<aggregate words, dashed>.yml`, so `test lab` is `ci-test-lab.yml`;
   its workflow name is the same stem. The one switch of [`workflows:`](#a-product-with-no-workflows-ci)
   holds: a declared `workflows:` key equal to the stem switches off that gate's file and no other, and the

@@ -422,7 +422,8 @@ CiGate typeOf firn.core.Class extends firn.core.NamedResource {
 
 // An aggregate's `ci:` under `ci build` or `ci test`: its `gate` (si#861) or one matrix axis, `platforms`,
 // `python` (si#993) or `routes` (si#1018), never both, with the si#860 `cadence` and `timeout_minutes` beside
-// either, and `env` (si#1018) the literals of the one job it runs in, gated or matrix.
+// either, and `env` (si#1018) the literals of the one job it runs in, gated or matrix. `runner` (si#1049) is the
+// machine of a gate's gated job, beside `gate` only; its decide job stays on the product's machine.
 CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property gate typeOf firn.core.Composition {
     range = simplon.pipeline.CiGate
@@ -454,10 +455,15 @@ CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
+  property runner typeOf firn.core.Composition {
+    range = simplon.pipeline.CiRunner
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
 }
 
-// The machine a release job runs on (si#862), `runner:` under a release aggregate's `ci:`: a runner kind and the
-// labels `runners.resolve` accepted for it.
+// The machine a release job runs on (si#862) or a gate's gated job (si#1049), `runner:` under a release or gate
+// aggregate's `ci:`: a runner kind and the labels `runners.resolve` accepted for it.
 CiRunner typeOf firn.core.Class extends firn.core.NamedResource {
   property kind typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
