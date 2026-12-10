@@ -1137,11 +1137,12 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"beside either: the key would shape nothing - add a `gate:` or an axis, or declare it on the "
                 f"member commands")
         if "gate" in raw and axes:
-            # si#993 F1: a gate's file runs its members in one job on the product's machine; no derived workflow
+            # si#993 F1: a gate's file runs its members in one job on the gate's machine (si#1049); no derived workflow
             # runs a gated matrix, so one of the two keys would be ignored.
             raise ValueError(
                 f"aggregate '{where}' declares `ci: gate:` and `ci: {axes[0]}:`, and a gate's file runs its "
-                f"members in one job on the product's machine: no derived workflow runs a gated matrix, so one of "
+                f"members in one job on the gate's machine (the product's unless `runner:` sits beside the gate): "
+                f"no derived workflow runs a gated matrix, so one of "
                 f"the two would shape nothing - drop one of them")
         return ""
     if isinstance(raw, bool):

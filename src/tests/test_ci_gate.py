@@ -125,6 +125,13 @@ def test_a_runner_on_an_aggregate_without_a_gate_is_refused(written):
         _loaded(f"ci: {{ {written} }}")
 
 
+def test_a_gated_matrix_refusal_names_the_gates_machine_and_not_only_the_products():
+    """si#1049: with `runner:` beside a gate, the gate's job no longer always runs on the product's machine."""
+    with pytest.raises(ValueError, match=r"one job on the gate's machine \(the product's unless `runner:` sits beside "
+                                         r"the gate\)"):
+        _loaded("ci: { gate: { label: x }, routes: [direct], runner: github-ubuntu }")
+
+
 @pytest.mark.parametrize("key", ["runner: github-ubuntu", "timeout_minutes: 5"])
 def test_a_job_key_inside_the_gate_names_where_it_goes(key):
     """si#1049: the ticket's own example wrote `timeout_minutes:` and `runner:` inside `gate:`; the refusal says
