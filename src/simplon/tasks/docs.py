@@ -150,7 +150,12 @@ def _unusable(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[Pat
         if not top.exists():
             continue
         for path in (top, *sorted(top.rglob("*"))):
-            if not os.access(path, os.W_OK):
+            # A link below the top is not asked at all (si#1068): `os.access` follows it, and a venv's
+            # `bin/python` is the caller's link to root's interpreter, which made a tree the caller owns
+            # unusable. A link's own mode says nothing; replacing it is up to its directory, which this
+            # walk asks anyway. The top is asked even as a link: it is the bind source, docker resolves
+            # it, and its target is what the render writes into.
+            if (path == top or not path.is_symlink()) and not os.access(path, os.W_OK):
                 blocked.append(path)
     # The ownership half, from `simplon.adapters.docker` rather than restated: one question asked in two task
     # bodies is one that drifts in one of them. Order is preserved and duplicates dropped - a path can

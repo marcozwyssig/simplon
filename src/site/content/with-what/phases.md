@@ -322,9 +322,21 @@ ci:
 - **`requirements`** is the file installed into the venv. A `-r` or `-c` include inside it is part of the
   venv's stamp, so moving a pin in an included file rebuilds the venv. pytest is added **unpinned** only
   when the requirements do not bring it, and the run says so; a product's own pin wins. The stamp keeps
-  that fallback pytest on a developer's checkout, but in derived CI the checkout (`actions/checkout` without
-  `clean: false`, which runs `git clean -ffdx`) removes the ignored `build/` directory, so every CI job builds
-  the venv fresh and the fallback is the current release. That is intended.
+  that fallback pytest on a developer's checkout until the requirements change. On a CI run (`CI` or
+  `GITHUB_ACTIONS` set to `true`) every job builds the venv fresh, so the fallback is the current release
+  in every CI job. That is intended. It is rebuilt on every `test:unit` step of the job, not once per job.
+- **The venv lives outside the product tree** (si#1069), in the kernel's cache root (the one the directory
+  caches use: `DELIVERY_DIR_CACHE`, else `$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else
+  `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<checkout>-<digest>`.
+  The digest is of the requirements and their includes, so a change gets a venv of its own, and the one it
+  replaced is removed once the new one is built (unless a running suite still holds it; it goes next time).
+  Two checkouts never rebuild or remove each other's, and two runs that meet on one venv never build it at
+  the same time (off CI they build it once): a lock beside it is held while it is built and while a suite runs from it. On the launcher's container route the root is
+  mounted from the host; when the launcher cannot mount it (it warns), the root falls back to the
+  container's own home, which goes with the container, so the venv is built on every run. It used to sit
+  under `build/`, which a root container run earlier in the same job could leave unwritable for the
+  runner. A checkout that is gone leaves its last venv behind; removing `<product>/venvs` reclaims it and
+  is safe when no suite is running from it.
 - **`config`** is optional and is passed to pytest as `-c`.
 - **`timeout`** is optional, in seconds. It bounds the pytest runs only: provisioning the venv and the pip
   installs run outside it, so a slow index cannot turn into a red suite. The pip installs have no limit of their own;

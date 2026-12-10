@@ -582,3 +582,54 @@ def test_a_cache_root_that_cannot_be_made_is_a_warning_and_nothing_is_declared(t
     last = done.docker[-1]
     assert DIRS not in last and "DELIVERY_DIR_CACHE" not in last
     assert "directory cache root" in done.stderr and str(blocker / "caches") in done.stderr
+
+
+# --- si#1069 review: under umask 002 the kernel refused the cache root it had just made ------------------
+
+def test_a_cache_root_the_kernel_makes_under_umask_002_is_accepted_and_private(tmp_path):
+    # arrange: a umask many desktops and some runners use; mkdir's mode is masked by it, not set
+    base = tmp_path / "xdg" / "simplon" / "caches"
+    before = os.umask(0o002)
+    try:
+        # act
+        held, fault = cachedir.prepare(cachedir.directory(base, "firn", "gradle", "lab"), "toolchain run", base)
+    finally:
+        os.umask(before)
+
+    # assert: no refusal of its own making, and every level it made is closed to group and other
+    assert fault == "" and held is not None, fault
+    for level in (tmp_path / "xdg", tmp_path / "xdg" / "simplon", base):
+        assert level.stat().st_mode & 0o077 == 0, f"{level} is {level.stat().st_mode & 0o777:04o}"
+
+
+def test_a_loose_cache_root_that_was_already_there_is_still_refused_under_umask_002(tmp_path):
+    # arrange
+    base = tmp_path / "loose"
+    base.mkdir()
+    os.chmod(base, 0o775)
+    before = os.umask(0o002)
+    try:
+        # act
+        held, fault = cachedir.prepare(cachedir.directory(base, "firn", "gradle", "lab"), "toolchain run", base)
+    finally:
+        os.umask(before)
+
+    # assert
+    assert held is None and "writable by its owner alone or sticky" in fault, fault
+
+
+def test_the_launcher_makes_the_cache_root_private_under_umask_002(tmp_path):
+    # arrange: the container route's launcher makes the root before the kernel sees it, so a loose one
+    # made there would be refused by the kernel as "already there"
+    before = os.umask(0o002)
+    try:
+        # act
+        done = _launch(tmp_path)
+    finally:
+        os.umask(before)
+
+    # assert
+    host = tmp_path / "xdg" / "simplon" / "caches"
+    assert done.returncode == 0, done.stderr
+    # (`simplon/` above it is made first by the download cache's own mkdir, which this does not change)
+    assert host.stat().st_mode & 0o022 == 0, f"{host} is {host.stat().st_mode & 0o777:04o}"

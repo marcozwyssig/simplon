@@ -114,6 +114,46 @@ def _pip_is_this_venvs(venv: Path) -> bool:
         return False
 
 
+def _blocked_by(venv: Path) -> str:
+    """Why `venv` cannot be written, named by the path that stops it and that path's owner, or ''.
+
+    The nearest path on the way to `venv` that exists is the one `python3 -m venv` has to write into; when
+    this uid cannot, its owner is the fact the reader needs. A root container that ran without --user is
+    how a build tree comes to be root's (si#1069: gradle in `gradle:jdk25`, ahead of `test:unit`), and the
+    way out is the one `docker.ownership_fault` gives for such a tree. Not that function itself: it asks
+    about ownership and calls the tree a build output, and a venv's parent may be a suite's source directory.
+    """
+    if not hasattr(os, "getuid"):
+        return ""
+    there = next((path for path in (venv, *venv.parents) if path.exists()), None)
+    if there is None or os.access(there, os.W_OK | os.X_OK):
+        return ""
+    owner, me = there.stat().st_uid, os.getuid()
+    if owner == me:
+        # Not an ownership fault (a read-only mount, an ACL, root on /proc): the owner and the remedy
+        # below would contradict the denial, so only the denial is named.
+        return f"{there} is not writable by uid {me}."
+    return (f"{there} is owned by uid {owner} and not writable by uid {me}. If it is a build output an "
+            f"earlier container left (one that ran as root without --user), remove that tree - it takes a "
+            f"root shell - then run this again; otherwise give uid {me} write access to it.")
+
+
+def _create(venv: Path, args: list[str]) -> None:
+    """`python3 -m venv`, refused by its own words when it fails (si#1069).
+
+    THE RESULT USED TO BE DROPPED. A venv that could not be created then had no pip, and the pip check
+    after it blamed ensurepip and sent the reader to `apt install python3-venv` - measured as uid 1001
+    against a root-owned `build/venvs` on a host whose ensurepip works, where the venv module had said
+    `Error: [Errno 13] Permission denied` and nobody printed it.
+    """
+    made = run(["python3", "-m", "venv", *args, str(venv)])
+    if made.ok:
+        return
+    said = (made.err or made.out).rstrip() or "(it wrote nothing at all)"
+    log.die(f"could not create the venv at {venv} (python3 -m venv rc {made.rc}):\n{said}\n"
+            f"{_blocked_by(venv)}".rstrip())
+
+
 def ensure_venv(venv: Path) -> Path:
     """Ensure a usable venv (python + pip) at `venv` and return it. Idempotent: a healthy venv
     short-circuits; a half-created one, or one whose pip is bound to another venv's python (moved or
@@ -124,17 +164,24 @@ def ensure_venv(venv: Path) -> Path:
     _require_host_python(venv)
     shutil.rmtree(venv, ignore_errors=True)
     if run(["python3", "-m", "ensurepip", "--version"]).ok:
-        run(["python3", "-m", "venv", str(venv)])
+        _create(venv, [])
     else:
         log.info(f"python3 lacks ensurepip; bootstrapping pip into {venv.name} via get-pip.py")
-        run(["python3", "-m", "venv", "--without-pip", str(venv)])
+        _create(venv, ["--without-pip"])
         script = venv / "get-pip.py"
         try:
             fetch.download(GET_PIP_URL, script, label="get-pip.py", sha256=GET_PIP_SHA256)
         except fetch.DownloadError as exc:
             log.die(f"could not provision pip into {venv}: {exc} Nothing was run.")
-        run([str(venv / "bin" / "python"), str(script), "-q"])
+        fetched = run([str(venv / "bin" / "python"), str(script), "-q"])
         script.unlink(missing_ok=True)
+        if not fetched.ok:
+            # get-pip.py fetches pip from the package index, so a runner without egress ends here; its own
+            # words say which, and the apt route is the one that needs no network (si#1069 review).
+            said = (fetched.err or fetched.out).rstrip() or "(it wrote nothing at all)"
+            log.die(f"could not provision pip into {venv}: get-pip.py exited rc {fetched.rc}:\n{said}\n"
+                    f"It downloads pip from the package index, so it needs egress there; or install venv "
+                    f"support (sudo apt install python3-venv) and ensurepip is used instead.")
     if not os.access(pip, os.X_OK):
         log.die(f"could not provision pip into {venv} (ensurepip missing and get-pip.py failed); "
                 f"install venv support: sudo apt install python3-venv")
