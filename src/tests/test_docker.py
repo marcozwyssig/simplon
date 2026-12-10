@@ -2,6 +2,7 @@
 netctl - the gate is platform's now (netctl#649). No network, no real downloads, no real PATH mutation
 beyond the monkeypatched environment; AAA throughout."""
 import os
+from pathlib import Path
 
 import pytest
 
