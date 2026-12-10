@@ -5,6 +5,8 @@ shebang; AAA throughout."""
 import os
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -92,9 +94,11 @@ def test_no_ensurepip_falls_back_to_get_pip(monkeypatch, tmp_path):
 
 
 def test_dies_when_pip_cannot_be_provisioned_at_all(monkeypatch, tmp_path):
-    # arrange: every strategy runs but nothing materialises a pip
+    # arrange: no ensurepip, the venv is created, and get-pip.py runs but materialises no pip
     venv = tmp_path / ".venv"
-    monkeypatch.setattr(pyvenv, "run", lambda argv, **kw: Result(rc=1, out="", err=""))
+    monkeypatch.setattr(pyvenv, "run",
+                        lambda argv, **kw: Result(rc=0 if argv[:3] == ["python3", "-m", "venv"] else 1,
+                                                  out="", err=""))
     monkeypatch.setattr(pyvenv.fetch, "download", lambda url, dest, **kw: _executable(pyvenv.Path(dest)))
     monkeypatch.setattr(pyvenv.log, "die", _boom)
 
@@ -306,3 +310,74 @@ def test_a_venv_that_cannot_be_rebuilt_is_refused_by_name_with_the_way_out(monke
         pyvenv.ensure_venv(venv)
     message = str(refused.value)
     assert f"Remove {venv}" in message, message
+
+
+# --- si#1069: a venv that cannot be created says why, not "ensurepip missing" ----------------------------
+#
+# Measured on netctl's runner (CI run 48416361419) and again here as uid 1001 against a root-owned
+# `build/venvs` at mode 755: `python3 -m venv` printed `Error: [Errno 13] Permission denied: '.../unit'`
+# and exited 1, `ensure_venv` dropped both, found no pip, and died with "ensurepip missing and get-pip.py
+# failed; install venv support: sudo apt install python3-venv" - on a host whose ensurepip works.
+
+def test_a_failed_venv_creation_is_quoted_not_blamed_on_ensurepip(monkeypatch, tmp_path):
+    # arrange: ensurepip is there, and `python3 -m venv` fails with its own reason
+    venv = tmp_path / "build" / "venvs" / "unit" / "x"
+    said = f"Error: [Errno 13] Permission denied: '{venv.parent}'"
+
+    def fake_run(argv, **kw):
+        if argv[:3] == ["python3", "-m", "venv"]:
+            return Result(rc=1, out="", err=said + "\n")
+        return Result(rc=0, out="", err="")
+
+    monkeypatch.setattr(pyvenv, "run", fake_run)
+    monkeypatch.setattr(pyvenv.log, "die", _boom)
+
+    # act
+    with pytest.raises(SystemExit) as refused:
+        pyvenv.ensure_venv(venv)
+
+    # assert: the venv's own words reach the reader, and the wrong fix is not offered
+    message = str(refused.value)
+    assert said in message, message
+    assert "ensurepip" not in message and "python3-venv" not in message, message
+
+
+_STRANGER = 65534
+
+
+@pytest.mark.skipif(not (hasattr(os, "geteuid") and os.geteuid() == 0 and shutil.which("setpriv")
+                         and shutil.which("python3")),
+                    reason="needs root and setpriv to leave a tree owned by root and build into it as another uid")
+def test_a_venv_under_a_tree_a_root_container_left_names_the_path_and_its_owner():
+    """The real instance, not a double: a root-owned `build/venvs` at 755, and `ensure_venv` run as a uid
+    that owns none of it, with the host's own python3 doing the failing."""
+    # arrange: a tree every uid can traverse (tmp_path is root's alone), with the kernel copied into it
+    where = Path(tempfile.mkdtemp(prefix="simplon-si1069-"))
+    try:
+        where.chmod(0o755)
+        shutil.copytree(Path(pyvenv.__file__).parents[1], where / "src" / "simplon",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        for path in [where / "src", *(where / "src").rglob("*")]:
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        blocked = where / "build" / "venvs"
+        blocked.mkdir(parents=True)
+        (where / "build").chmod(0o755)
+        blocked.chmod(0o755)
+        venv = blocked / "unit" / "x"
+        drive = (f"from pathlib import Path\nfrom simplon.adapters import pyvenv\n"
+                 f"pyvenv.ensure_venv(Path({str(venv)!r}))\n")
+
+        # act
+        done = subprocess.run(["setpriv", f"--reuid={_STRANGER}", f"--regid={_STRANGER}", "--clear-groups",
+                               "python3", "-c", drive], cwd=where, capture_output=True, text=True, timeout=120,
+                              env={**os.environ, "HOME": str(where), "PYTHONPATH": str(where / "src")})
+
+        # assert: refused, naming the path that blocks it, its owner, the caller, and the venv's own words
+        said = done.stdout + done.stderr
+        assert done.returncode != 0, said
+        assert "ensurepip" not in said and "python3-venv" not in said, said
+        assert f"{blocked} is owned by uid 0" in said, said
+        assert f"uid {_STRANGER}" in said, said
+        assert "Permission denied" in said, said
+    finally:
+        shutil.rmtree(where, ignore_errors=True)
