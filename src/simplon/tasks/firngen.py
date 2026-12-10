@@ -167,8 +167,10 @@ def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
 
 #: si#575: the Gradle property a product's own build script reads to go on past firn's rc 7 (firn v0.6.0, ADR
-#: 0105). It is the script's, not firn's, so `firnBinary` itself still ends 0 or 1.
-BOOTSTRAP_PROPERTY = "-Pfirn.bootstrap=true"
+#: 0105). It is the script's, not firn's, so `firnBinary` itself still ends 0 or 1. si#1074: firn v0.22.0
+#: (firn#1454, adr/0160) renamed it from `firn.bootstrap`; passed unconditionally, because every reachable
+#: manifest that sets `bootstrap: true` pins firn v0.22.0 (measured 2026-12-10: cleon-firn, the only one).
+BOOTSTRAP_PROPERTY = "-Pbootstrap=true"
 BOOTSTRAP = {"": False, "false": False, "true": True}
 
 

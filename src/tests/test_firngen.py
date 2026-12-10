@@ -604,12 +604,14 @@ def test_fmt_check_names_its_rc_1_as_unformatted_not_a_broken_model(ran, capsys)
 # --- si#575: the first binary of a product, under firn v0.6.0 (firn#1196, ADR 0105) ---------------------
 
 def test_model_binary_with_bootstrap_passes_the_property_gradle_reads(ran, tmp_path):
+    """si#1074: firn v0.22.0 (firn#1454, adr/0160) renamed the property to `bootstrap`; `firn.bootstrap` is
+    read by no build script that follows firn any more. Every reachable `bootstrap: true` pins v0.22.0."""
     calls, _ = ran
     _binary(tmp_path)
 
-    firngen.model_binary(_Ctx(), image="firn-builder:v0.6.0", cwd="src", bootstrap="True")
+    firngen.model_binary(_Ctx(), image="firn-builder:v0.22.0", cwd="src", bootstrap="True")
 
-    assert calls[0]["argv"] == ["gradle", "--offline", "-Pfirn.bootstrap=true", "firnBinary"]
+    assert calls[0]["argv"] == ["gradle", "--offline", "-Pbootstrap=true", "firnBinary"]
 
 
 @pytest.mark.parametrize("value", ["", "false", "FALSE"])
