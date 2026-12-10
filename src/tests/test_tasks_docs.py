@@ -302,6 +302,36 @@ def test_render_falls_back_to_root_for_an_unwritable_directory_below_the_tree(mo
     assert argv[argv.index("--user") + 1] == "0:0"
 
 
+def test_a_venv_link_to_a_root_owned_interpreter_is_not_unusable(monkeypatch, tmp_path):
+    """si#1068: `test:unit` builds its venv under `build/`, and `bin/python` links to the host's
+    interpreter, which root owns. Measured as uid 1001 against `/usr/bin/python3.13`:
+    `os.access(link, W_OK)` is False (it asks about the TARGET), `os.access(link, W_OK,
+    follow_symlinks=False)` is True. The link is the caller's to replace or remove; the interpreter is not
+    in the tree at all. A render after `test:unit` in one job took the first answer and ran as root.
+
+    The pin below is that measurement, not a guess: run as root, `os.access` says yes to everything and
+    the case would be unreachable (si#261)."""
+    # arrange: a tree the caller owns, holding a link whose target it cannot write
+    link = tmp_path / "build" / "venvs" / "unit" / "req.txt" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    target = tmp_path / "interp" / "python3"
+    target.parent.mkdir()
+    target.touch()
+    link.symlink_to(target)
+    real = os.access
+
+    def access(path, mode, *, follow_symlinks=True, **kwargs):
+        if mode == os.W_OK and follow_symlinks and os.path.realpath(path) == str(target):
+            return False
+        return real(path, mode, follow_symlinks=follow_symlinks, **kwargs)
+
+    monkeypatch.setattr(os, "access", access)
+    assert not os.access(link, os.W_OK)          # the pin answers like the measured runner
+
+    # act / assert
+    assert docs_cmd._unusable(tmp_path) == []
+
+
 def _ownership_follows_the_tops(monkeypatch, blocked):
     """`_as` answers `not_owned` for ANY tops; these two tests are about WHICH tops are asked, so the
     answer is restricted to the blocked paths that sit under a top actually handed over."""

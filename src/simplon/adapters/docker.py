@@ -435,6 +435,12 @@ def not_owned(tops: Iterable[Path]) -> list[Path]:
     mixture is real - the top belongs to the caller and something under it belongs to root - and a
     shallow look calls that tree fine.
 
+    ASKS THE LINK, NOT WHAT IT POINTS AT (si#1068). `test:unit` builds its venv under `build/` on the
+    host, and its `bin/python` links to the host interpreter, which root owns. `stat` followed that link
+    and reported root, so every containerised gate after `test:unit` in one job refused a tree the caller
+    owned entirely. The link is the caller's to remove; its target is not in the tree. `lstat` also sees
+    a link that somebody else left pointing nowhere, which `stat` could not look at and passed over.
+
     Empty on a host with no uid concept: the mount carries no ownership to get wrong there, which is the
     same reason `user_args` hands over nothing.
     """
@@ -447,7 +453,7 @@ def not_owned(tops: Iterable[Path]) -> list[Path]:
             continue
         for path in (top, *sorted(top.rglob("*"))):
             try:
-                if path.stat().st_uid != mine:
+                if path.lstat().st_uid != mine:
                     found.append(path)
             except OSError:
                 # A path that cannot be stat'ed at all is somebody else's problem to report: this
