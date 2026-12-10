@@ -96,7 +96,7 @@ that was already there is left alone, so a loose one somebody else made is still
 
 - The kernel image is pinned to v0.56.0 (#1079).
 - si#1074 reached main through #1080. si#1076, si#1068 and si#1069 reached main through one batch, #1085,
-  folding #1081, #1082 and #1083. These notes came through #NOTES.
+  folding #1081, #1082 and #1083. These notes came through #1086.
 
 ## 0.56.0
 
