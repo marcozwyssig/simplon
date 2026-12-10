@@ -280,7 +280,9 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     if [[ "$DIR_CACHE" == *:* ]]; then
         printf '%s: the directory cache root %s contains a colon, which docker -v splits on; it is not mounted.\n' \
             "$LAUNCH_PRODUCT" "$DIR_CACHE" >&2
-    elif mkdir -p "$DIR_CACHE" 2>/dev/null && DIR_CACHE="$(cd "$DIR_CACHE" && pwd)"; then
+    # Made under umask 077 (si#1069 review): the kernel refuses a group-writable root, and under the
+    # caller's umask 002 the levels made here came out 0775. Levels that were already there keep theirs.
+    elif (umask 077 && mkdir -p "$DIR_CACHE") 2>/dev/null && DIR_CACHE="$(cd "$DIR_CACHE" && pwd)"; then
         DOCKER_RUN+=(-v "$DIR_CACHE:/cache/dirs" -e DELIVERY_DIR_CACHE=/cache/dirs -e "DELIVERY_DIR_CACHE_HOST=$DIR_CACHE")
     else
         printf '%s: the directory cache root %s could not be created; it is not mounted.\n' \
