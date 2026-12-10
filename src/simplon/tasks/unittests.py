@@ -16,19 +16,28 @@ change. It lives INSIDE the venv and is written only after every install succeed
 `ensure_venv` had to rebuild, or one a failed pip left half-built, carries no stamp and is never taken for
 a finished one.
 
-THE VENV LIVES UNDER `build/` and not beside the requirements file, which is where `test:gate` puts its
-suite venv. Beside the file would be wrong here: a product's unit requirements are typically its
-orchestrator's `requirements.txt` (cleon, asbundle, cleon-firn), and the `.venv` beside that file is the
-LAUNCHER'S own venv, which a rebuild would wipe. `build/` is the kernel's output directory, already
-ignored by every scaffolded product.
+THE VENV LIVES IN THE KERNEL'S CACHE (si#1069), not in the product tree: `<cache root>/<product>/venvs/unit/
+<requirements path>-<digest>`, under the root `simplon.adapters.cachedir` resolves for the directory caches
+(si#865), made as the caller. Not beside the requirements file, which is where `test:gate` puts its suite
+venv: a product's unit requirements are typically its orchestrator's `requirements.txt` (cleon, asbundle,
+cleon-firn), and the `.venv` beside that file is the LAUNCHER'S own venv, which a rebuild would wipe. And no
+longer under `build/`, where it was until si#1069: the gates that run before it in one CI job run gradle
+in a container as root on the bind-mounted workspace, so `build/` was root's by the time `test:unit` ran
+and the runner's uid could not create the venv there (netctl CI run 48416361419). No container mounts
+`venvs/`: a `dir:` cache entry is always `<name>-<instance>`, and this level has no dash.
+
+THE NAME CARRIES THE DIGEST, and the stamp stays. The digest is of the content and of the resolved paths
+(`_digest`), so a changed requirements file gets a directory of its own, and two checkouts or worktrees of
+one product never rebuild each other's venv under a run that is using it - a single directory per file in
+a cache shared by checkouts would. The stamp still decides finished from half-built. What this costs is
+stated rather than hidden: nothing prunes the directories an old digest left, so they accumulate until
+somebody removes `<cache root>/<product>/venvs`; that is safe at any time, and the next run rebuilds.
 
 pytest IS ADDED ONLY WHEN THE REQUIREMENTS DID NOT BRING IT, AND UNPINNED (Marco, 2026-11-25), and the run
 says so in one line. A product that pins pytest gets exactly that pin. One that does not gets the release
 of the day the venv was built, and keeps it: the stamp freezes the venv until the requirements change.
-In derived CI the checkout (`actions/checkout` without `clean: false`, which runs `git clean -ffdx`)
-removes the ignored `build/` directory, so every CI job builds the unit venv fresh and an unpinned
-fallback pytest is the current release. The stamp's reuse holds on a developer's checkout. Rebuilding
-fresh is intended.
+On a CI runner the cache root is `$RUNNER_TOOL_CACHE/simplon/caches`, which outlives the job, so the venv
+and its fallback pytest are reused across jobs until the requirements change, as on a developer's checkout.
 
 A ROOT WITH NO TESTS IS RED (si#859, merged from #674). pytest exits 5 when it collected nothing, and a
 gate that read that as anything but a failure would be green precisely because the suite it guards is
@@ -43,7 +52,7 @@ import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
-from simplon.adapters import pyvenv
+from simplon.adapters import cachedir, pyvenv
 from simplon.kernel import log
 from simplon.kernel.run import run as _run
 from simplon.manifest import context
@@ -53,8 +62,12 @@ from simplon.manifest import context
 #: WHOLE unit suite in one pytest run, not one test. Venv provisioning is not inside it.
 UNIT_TIMEOUT = 1800
 
-#: Where the unit venvs live, relative to the product root: one per requirements file.
-VENVS = Path("build") / "venvs" / "unit"
+#: The level under `<cache root>/<product>` holding the unit venvs, one per requirements file and content.
+VENVS = Path("venvs") / "unit"
+
+#: How many hex digits of the digest name a venv: enough that two contents do not meet, short enough for
+#: a path that ends up in every launcher's shebang.
+KEY_DIGITS = 16
 
 #: The file inside a venv recording what it was built from (see the module docstring).
 STAMP = "simplon-unit-requirements.sha256"
@@ -172,11 +185,15 @@ def _install(pip: str, args: list[str], what: str) -> bool:
     return False
 
 
-def _venv(root: Path, requirements: Path) -> str | None:
+def _venv(product: str, root: Path, requirements: Path) -> str | None:
     """The interpreter of a venv holding exactly `requirements` (plus pytest), or None after saying why."""
     rel = requirements.relative_to(root.resolve())
-    venv = root / VENVS / "--".join(rel.parts)
     digest = _digest(requirements)
+    held, fault = cachedir.prepare(cachedir.root() / product / VENVS.parts[0], "test:unit", cachedir.root())
+    if held is None:
+        log.error(f"{fault} The unit venv lives there; nothing was run.")
+        return None
+    venv = held / VENVS.parts[1] / f"{'--'.join(rel.parts)}-{digest[:KEY_DIGITS]}"
     if _stamp(venv) != digest:
         # Ignoring errors is safe: a tree that survives is rebuilt or refused by `ensure_venv` (it dies when
         # it cannot), and a leftover stamp in it would still differ from `digest`, so nothing stale is reused.
@@ -184,9 +201,9 @@ def _venv(root: Path, requirements: Path) -> str | None:
     pyvenv.ensure_venv(venv)
     python, pip = str(venv / "bin" / "python"), str(venv / "bin" / "pip")
     if _stamp(venv) == digest:
-        log.info(f"test:unit: venv for {rel} reused ({venv.relative_to(root)}, requirements unchanged)")
+        log.info(f"test:unit: venv for {rel} reused ({venv}, requirements unchanged)")
         return python
-    log.info(f"test:unit: building the venv for {rel} in {venv.relative_to(root)}")
+    log.info(f"test:unit: building the venv for {rel} in {venv}")
     if not _install(pip, ["-r", str(requirements)], f"the requirements in {rel}"):
         return None
     if not _run([python, "-c", "import pytest"]).ok:
@@ -218,7 +235,8 @@ def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
     puts the product's own sources on `sys.path` (cleon, asbundle, cleon-firn) resolves as it does in their
     CI. `timeout` bounds the pytest run in seconds.
     """
-    root = context.current().root
+    product = context.current()
+    root = product.root
     roots = _roots(root, paths)
     if not requirements:
         raise context.TaskRefused(f"test:unit: no `requirements` file was named, so there is nothing to build "
@@ -227,7 +245,7 @@ def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
     config_args = ["-c", str(_file(root, config, "config"))] if config else []
     limit = _timeout(timeout)
 
-    python = _venv(root, requirements_path)
+    python = _venv(product.name, root, requirements_path)
     if python is None:
         return 1
     empty = _empty_roots(python, root, config_args, roots, limit)

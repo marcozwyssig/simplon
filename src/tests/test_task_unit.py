@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from simplon.adapters import cachedir
 from simplon.manifest import context
 from simplon.tasks import unittests
 
@@ -41,6 +42,17 @@ def _write(root: Path, rel: str, text: str) -> None:
 
 def _as_current(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     monkeypatch.setattr(context, "_current", context.ProductContext("demo", root, root / "demo.yaml"))
+
+
+@pytest.fixture(scope="module")
+def cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The kernel's cache root for this module, so no test writes into the machine's own cache."""
+    return tmp_path_factory.mktemp("cache")
+
+
+@pytest.fixture(autouse=True)
+def _cache_root(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(cachedir.CACHE_ENV, str(cache))
 
 
 @pytest.fixture(scope="module")
@@ -193,6 +205,59 @@ def test_a_changed_requirements_file_rebuilds_the_venv(tmp_path: Path, monkeypat
 
     (root / "requirements.txt").write_text("# six dropped again\n")
     assert unittests.run(paths=["t"], requirements="requirements.txt") != 0
+
+
+def test_the_venv_lives_in_the_kernel_cache_and_not_in_the_product_tree(tmp_path: Path, cache: Path,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    # si#1069: under `build/` the venv shared a tree with the container builds that ran before it as
+    # root, and a runner's uid could not create it there. The cache root is the caller's, made by the
+    # kernel as the caller, and no container mounts the venv's directory.
+    root = _product(tmp_path / "apart")
+    _as_current(monkeypatch, root)
+    _write(root, "t/test_t.py", PASSING)
+    unit = cache / "demo" / "venvs" / "unit"
+    before = set(unit.iterdir()) if unit.is_dir() else set()
+
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+
+    assert not (root / "build").exists(), "the unit venv must not be built inside the product tree"
+    built = [path for path in set(unit.iterdir()) - before if (path / unittests.STAMP).is_file()]
+    assert len(built) == 1 and built[0].name.startswith("requirements.txt-"), built
+
+
+def test_a_cache_root_the_venv_cannot_be_held_in_is_red_and_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                 capfd: pytest.CaptureFixture[str]) -> None:
+    # The cache root is the caller's choice; one that anybody may write is refused before a venv is built.
+    root = _product(tmp_path / "shared-root")
+    _as_current(monkeypatch, root)
+    _write(root, "t/test_t.py", PASSING)
+    loose = tmp_path / "loose"
+    loose.mkdir()
+    loose.chmod(0o777)
+    monkeypatch.setenv(cachedir.CACHE_ENV, str(loose))
+
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 1
+
+    err = capfd.readouterr().err
+    assert "test:unit needs the cache root" in err and "The unit venv lives there" in err, err
+    assert not (loose / "demo").exists()
+
+
+def test_a_changed_requirements_file_gets_a_venv_of_its_own(tmp_path: Path, cache: Path,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    # The key is the content: two checkouts (or two worktrees) of one product with different requirements
+    # never rebuild each other's venv, and a venv that exists under a key was built from that content.
+    root = _product(tmp_path / "keyed")
+    _as_current(monkeypatch, root)
+    _write(root, "t/test_t.py", PASSING)
+    unit = cache / "demo" / "venvs" / "unit"
+    before = set(unit.iterdir()) if unit.is_dir() else set()
+
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+    (root / "requirements.txt").write_text("# changed\n")
+    assert unittests.run(paths=["t"], requirements="requirements.txt") == 0
+
+    assert len(set(unit.iterdir()) - before) == 2
 
 
 def test_an_unchanged_requirements_file_reuses_the_venv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

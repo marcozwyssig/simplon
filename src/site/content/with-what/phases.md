@@ -322,9 +322,14 @@ ci:
 - **`requirements`** is the file installed into the venv. A `-r` or `-c` include inside it is part of the
   venv's stamp, so moving a pin in an included file rebuilds the venv. pytest is added **unpinned** only
   when the requirements do not bring it, and the run says so; a product's own pin wins. The stamp keeps
-  that fallback pytest on a developer's checkout, but in derived CI the checkout (`actions/checkout` without
-  `clean: false`, which runs `git clean -ffdx`) removes the ignored `build/` directory, so every CI job builds
-  the venv fresh and the fallback is the current release. That is intended.
+  that fallback pytest until the requirements change.
+- **The venv lives outside the product tree** (si#1069), in the kernel's cache root (the one the directory
+  caches use: `DELIVERY_DIR_CACHE`, else `$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else
+  `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<digest>`. The
+  digest is of the requirements and their includes, so a change gets a venv of its own and two checkouts
+  never rebuild each other's. It used to sit under `build/`, which a root container run earlier in the same
+  job could leave unwritable for the runner. Old digests are not pruned; removing `<product>/venvs` is safe
+  at any time.
 - **`config`** is optional and is passed to pytest as `-c`.
 - **`timeout`** is optional, in seconds. It bounds the pytest runs only: provisioning the venv and the pip
   installs run outside it, so a slow index cannot turn into a red suite. The pip installs have no limit of their own;
