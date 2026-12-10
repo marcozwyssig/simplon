@@ -23,6 +23,85 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.56.0
+
+**What a product has to do:** run `./simplon.sh support tasks generate --check` (or `test generated`) and
+read what it says: the groups a product's CLI module registers are derived now (si#1059), so a group the
+old `generate:` list left out is rendered, and every held-back tree is named with its reason. Beyond that,
+check these where a product relies on the old behaviour:
+
+- **Delete `generate:`** (si#1059). A list still written is accepted and no longer read, and `support tasks
+  generate` and `--check` warn that it should be deleted. A product whose own test compares its generated
+  module against that list (netctl's `test_generated_cli.py`) should switch the test to
+  `taskgen.selection(mf)` in the same pull request that deletes the key, or the test keeps checking a list
+  nothing reads.
+- **A command that cannot be rendered is refused by name** (si#1059). A body that does not import, a
+  `with:` value with no literal form, or a pinned parameter also described in `params:` used to drop its
+  group from the generated module without a word; it now refuses, naming the command and the cause.
+- **`ci: runner:` on an aggregate without `gate:` is refused** (si#1049), alone or beside a matrix axis: no
+  derived job would read it. A job key written inside `gate:` (`runner`, `timeout_minutes`, `cadence`) is
+  told it belongs beside the gate.
+- **`ci: { timeout_minutes: }` on a publishing command no job is derived for is refused** (si#1064) when
+  the workflows are generated: a command planned by the release aggregate, run by a declared job,
+  `unattended: false`, or in a product with no derived `release.yml` and no publish aggregate that plans it.
+  Any other `ci:` key on a publishing command of `ci release` is refused at load.
+- **`test generated` may go red on a stale file it used to pass** (si#1047). Where several entries share
+  one `by:` command, a stale file behind a later entry was refreshed by the first run before its own
+  snapshot was taken. A product that went green on such a file sees it red after the bump; regenerate and
+  commit.
+
+### The generated groups, derived (si#1059)
+
+`generate:` was a hand-kept list of the groups a product's CLI module registers, and a named group pulled in
+its ancestors, never its descendants. A kernel bump that moved commands into `support.claude` and
+`support.github` dropped them from netctl with nothing reporting it (netctl#2240): the module lost them and
+the drift gate agreed with the list it was rendered from. **`taskgen.selection(manifest)`** now computes
+every group holding commands, minus the held-back top-level trees, and `support tasks generate` and
+`--check` write and compare that selection.
+
+Two things hold a tree back: a body whose only blocker is a default with no literal form (a Typer
+`Option`/`Argument` default, the migration state the list was made for, netctl#1444), and an aggregate that
+`passes:` a value, which binds only at assembly. One such command holds back its whole top-level tree
+(`support` for `support.git`) and nothing beside it, because a tree split between the generated module and
+`simplon.cli.assemble(skip=...)` loses a parent or registers one sub-app twice. Each held-back tree is named
+with its reasons on every run. A body module raising something other than `ImportError` at import keeps its
+type and traceback and gains a note naming the command. The first fix, a guard refusing a group the list
+left out, was replaced by the derivation before it shipped; `with-what/rules.md` records the rejected guard
+and the trigger that reopens retiring the key with a load diagnosis.
+
+### A gated job on its own machine (si#1049)
+
+`ci: runner:` beside `gate:` on an aggregate moves the gated job to that machine, in the release
+aggregate's form and read by the same reader: the gated job takes the runner's kind and labels and that
+machine's docker and disk steps, and no `python:` pin from the product runner (si#997's rule for a release
+on its own machine). The decide job stays on the product's `runner:`. The gated-matrix refusal (si#993)
+now names "the gate's machine" rather than the product's, and the refusal of `runner:` on a non-release
+aggregate (si#862) names both places `runner:` shapes a job. `CiMatrix.runner` is modelled in
+`pipeline.firn`.
+
+### A promotion job's own time limit (si#1064)
+
+A derived promotion job (si#916) took the release job's time limit, and the publishing command could not
+set its own: `ci:` on a command of `ci release` was refused at load. firn's `open-vsx` went from its
+declared 30 minutes to the release job's 120 on its single self-hosted runner. A publishing command may now
+write `ci: { timeout_minutes: }` and nothing else under `ci:`. It is the limit of the job derived for that
+command: the release's promotion job, over every step of it (placed producers included), and the publish
+workflow's job for it (si#994). Unwritten, nothing changes.
+
+### `test generated` snapshots before it runs (si#1047)
+
+Each entry used to be snapshotted, regenerated and compared in turn, so where entries share one `by:`
+command the first regeneration refreshed every later entry's file before that entry's snapshot. Now every
+entry is snapshotted before any command runs, each distinct `by:` runs once in first-named order, and each
+entry is compared against its own snapshot. On simplon a stale `command.py` (template changed, output not
+committed) is red where it was green, and the gate runs fewer commands.
+
+### Also in this release
+
+- The kernel image is pinned to v0.55.0 (#1067).
+- si#1047, si#1049, si#1059 and si#1064 reached main through one batch, #1077, folding #1070, #1071, #1072
+  and #1073. These notes came through #NOTES.
+
 ## 0.55.0
 
 **What a product has to do:** regenerate its workflows (`./simplon.sh support github workflows`) and let
