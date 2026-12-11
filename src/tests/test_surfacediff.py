@@ -312,3 +312,14 @@ def test_a_class_re_exported_by_several_promised_modules_is_listed_once_where_it
     assert isinstance(got, surfacediff.Diff)
     assert got.changes == (surfacediff.Change(
         "simplon.model.command.Command (also importable from simplon.a, simplon.b)", ("field `gate` removed",)),)
+
+
+def test_the_spelled_surface_path_is_the_real_modules():
+    # arrange
+    from simplon.cli import surface
+
+    # act
+    real = Path(surface.__file__).resolve().relative_to(Path(surface.__file__).resolve().parents[2])
+
+    # assert
+    assert real.as_posix() == surfacediff.SURFACE_FILE

@@ -28,13 +28,14 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from simplon.cli import surface
 from simplon.tasks import gitops
 
-#: Where the promise lives, as a path below a source root: derived from the module that holds it.
-SURFACE_FILE = "/".join(surface.__name__.split(".")) + ".py"
-#: The package that path names (`simplon`): what an absolute import has to start with to be the kernel's.
-PACKAGE = surface.__name__.split(".")[0]
+#: The package (`simplon`): what an absolute import has to start with to be the kernel's.
+PACKAGE = __name__.split(".")[0]
+#: Where the promise lives, as a path below a source root: `simplon.cli.surface`'s file. Spelled, not
+#: derived from the module, because `tasks` may not import `cli` (si#390's layers);
+#: `test_surfacediff.py` holds it to the real module's path.
+SURFACE_FILE = f"{PACKAGE}/cli/surface.py"
 
 
 @dataclass(frozen=True)
