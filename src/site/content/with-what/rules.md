@@ -71,16 +71,17 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 566 | nothing - the declaration had no working meaning |
+| diagnosis | 568 | nothing - the declaration had no working meaning |
 | expression rule | 73 | something it could otherwise have said |
-| **all load-time refusals** | **639** | |
+| **all load-time refusals** | **641** | |
 
-si#1098 added one of each with `cadence: tag` beside `skip:`, a leaf that no ci file runs and the tag does. The
-expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false` is refused: the leaf would run
-on the tag all the same, and say nowhere why no ci file verifies it. It binds the kernel's catalogue too, as the
-skip's own rules do. The diagnosis refuses such a leaf that nothing on the tag runs (the release consumes nothing
-it produces, it is attended, or no release.yml is derived): it would run nowhere while the manifest says it runs
-on the tag.
+si#1098 added an expression rule and three diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
+runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
+is refused: the leaf would run on the tag all the same, and say nowhere why no ci file verifies it. It binds the
+kernel's catalogue too, as the skip's own rules do. The diagnoses refuse such a leaf that release.yml does not run
+(nothing there consumes what it produces, or it is attended), since it would run nowhere; one where no release.yml
+is derived, since the key shapes nothing the kernel derives; and a publish aggregate that consumes what only such a
+leaf produces with no `registry:`, since a publish run never runs it.
 
 si#1093 added one diagnosis for what a release consumes, nothing on the tag builds and no registry holds, such as
 the record of a check whose command says `ci: { skip: }`: the consuming step would fail on a missing file, and

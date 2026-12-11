@@ -652,7 +652,8 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
             key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
     """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
     `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
-    aggregate's."""
+    aggregate's. A leaf on the tag alone (si#1098) is a candidate for release.yml's walk only: a publish run, which
+    may start on every green push, never runs it (Marco, 2026-12-11), and names it among what is left out."""
     pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
              for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
@@ -667,6 +668,8 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
             words = cipipeline._words(group, name)
             if not in_ci:
                 why[words] = f"it is in the '{group}' group, not a build or test group of `ci:`"
+            elif spec.ci.skip and manifest_load.on_tag_alone(spec.ci) and steps is not None:
+                why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}; {TAG_ALONE}"
             elif spec.ci.skip and not manifest_load.on_tag_alone(spec.ci):
                 why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}"
             else:
@@ -925,30 +928,40 @@ def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, 
             f"or let the release derive the command's job")
 
 
+#: si#1098: why a publish run (si#994) leaves a leaf on the tag alone out.
+TAG_ALONE = "`cadence: tag`: it runs on the tag alone, in release.yml, never in a publish run"
+
+
 def refuse_tag_leaves_nothing_runs(manifest: Manifest, data: Mapping[str, object], why: str = "") -> None:
-    """si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) runs where a release builds what it
-    consumes, in the `artifacts` job (`producers_on_tag`), or a publish aggregate's (si#994, the same walk). One that
-    neither selects - nothing there consumes what it produces, it declares `unattended: false`, or no release.yml is
-    derived at all (`why`) - runs nowhere while the manifest says it runs on the tag: a DIAGNOSIS, as
-    `refuse_promotion_limits_nobody_reads` is for a key that shapes nothing."""
-    from simplon.tasks import publishpipeline  # it builds on this module
+    """si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) runs in release.yml and nowhere
+    else: in the `artifacts` job where the release consumes what it builds (`producers_on_tag`), or as any other step
+    of release.yml (`_release_steps`: the release aggregate's plan, a declared job's step, a promotion, a producer
+    placed in a promotion's job). One release.yml does not run - nothing there consumes what it produces, or it
+    declares `unattended: false` - would run nowhere while the manifest says it runs on the tag: a DIAGNOSIS. Where
+    no release.yml is derived (`why`: no ReleaseCommand, or a `handwritten:` one) the key shapes nothing the kernel
+    derives, as `refuse_promotion_limits_nobody_reads`' key does there. A publish run never runs it (`_on_tag`)."""
     tagged = [cipipeline.Leaf(cipipeline._words(group, name), member)
               for group, members in manifest.commands.items() for name, member in members.items()
               if isinstance(member, TaskCommand) and manifest_load.on_tag_alone(member.ci)]
     if not tagged:
         return
-    run = set() if why else {leaf.words for leaf in producers_on_tag(manifest, data)}
-    run |= {leaf.words for words, _ in publishpipeline.publish_commands(manifest)
-            for leaf in _on_tag(manifest, data, (workflowgen.Step(command=words),), publishpipeline.key_of(words))[0]}
+    if why:
+        raise ValueError(
+            f"'{tagged[0].words}' declares `ci: {{ skip: }}` with `cadence: tag`, the leaf the derived release.yml "
+            f"runs on the tag (si#1098), and no release.yml is derived ({why}), so the key shapes nothing the kernel "
+            f"derives. Drop `cadence: tag` and let the skip stand alone")
+    where = f"workflow '{workflowgen.RELEASE_KEY}'"
+    run = {leaf.words for leaf in producers_on_tag(manifest, data)}
+    run |= {line for step in _release_steps(manifest, data) for line, _ in workflowgen._leaves(manifest, step, where)}
     for leaf in tagged:
         if leaf.words in run:
             continue
-        reason = why or ("it declares `unattended: false`, so a person runs it" if leaf.spec.unattended is False
-                         else "no step of release.yml consumes what it produces")
+        reason = ("it declares `unattended: false`, so a person runs it" if leaf.spec.unattended is False
+                  else "no step of release.yml consumes what it produces")
         raise ValueError(
-            f"'{leaf.words}' declares `ci: {{ skip: }}` with `cadence: tag`, and nothing on the tag runs it: {reason}, "
-            f"and no publish aggregate builds with it - the leaf would run nowhere. Consume what it produces in a "
-            f"step of the release, or drop `cadence: tag` and let the skip stand alone (si#1098)")
+            f"'{leaf.words}' declares `ci: {{ skip: }}` with `cadence: tag`, and nothing on the tag runs it: {reason} "
+            f"- the leaf would run nowhere. Consume what it produces in a step of the release, or drop `cadence: tag` "
+            f"and let the skip stand alone (si#1098)")
 
 
 def _runs_verbatim(script: str, words: str) -> bool:

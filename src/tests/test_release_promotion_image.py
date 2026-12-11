@@ -313,6 +313,45 @@ def test_a_tag_leaf_without_a_release_is_refused():
     loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
 
     # act / assert
-    with pytest.raises(ValueError, match=r"'test builder-arm64' declares `ci: \{ skip: \}` with `cadence: tag`, and "
-                                         r"nothing on the tag runs it: this manifest declares no ReleaseCommand"):
+    with pytest.raises(ValueError, match=r"'test builder-arm64' declares `ci: \{ skip: \}` with `cadence: tag`, the "
+                                         r"leaf the derived release.yml runs on the tag \(si#1098\), and no "
+                                         r"release.yml is derived \(this manifest declares no ReleaseCommand\), so "
+                                         r"the key shapes nothing the kernel derives"):
         cipipeline.workflows(loaded, data, product="firn")
+
+
+def test_a_tag_leaf_beside_a_handwritten_release_shapes_nothing_the_kernel_derives():
+    """A hand-written release.yml may run the leaf itself; the kernel cannot tell, so it says the key shapes nothing
+    it derives rather than that the leaf runs nowhere (si#1098 review)."""
+    # arrange
+    text = _with_arm64(_declared(FIRN)) + 'workflows:\n  release: { handwritten: "ours", path: .github/workflows/release.yml }\n'
+    loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"no release.yml is derived \(`workflows: release:` is `handwritten:`.*\), so "
+                                         r"the key shapes nothing the kernel derives") as refused:
+        cipipeline.workflows(loaded, data, product="firn")
+    assert "run nowhere" not in str(refused.value)
+
+
+def test_a_tag_leaf_a_declared_release_job_runs_is_not_refused():
+    """si#1098 review: a step of a job declared under `workflows: release:` runs the leaf in release.yml, so it is on
+    the tag even where the `artifacts` job would also select it."""
+    # arrange
+    text = _with_arm64(_declared(FIRN)) + (
+        "workflows:\n  release:\n    jobs:\n      arm64:\n        runs-on: ubuntu-latest\n"
+        "        steps:\n          - command: test builder-arm64\n")
+    lsp = text.replace(
+        "  test:\n    commands:\n",
+        "      lsp-arm64:\n        ci: { skip: \"QEMU\", cadence: tag }\n        task: toolchain:run\n"
+        "        with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [true] }\n"
+        "  test:\n    commands:\n", 1).replace("          - command: test builder-arm64\n",
+                                                 "          - command: test builder-arm64\n          - command: build lsp-arm64\n", 1)
+
+    # act: the arm64 check run by the declared job; and beside it a tag leaf whose output nothing consumes
+    keys = [{w.key for w in cipipeline.workflows(
+        manifest_mod.load(each, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(each),
+        product="firn")} for each in (text, lsp)]
+
+    # assert
+    assert all("release" in each for each in keys)

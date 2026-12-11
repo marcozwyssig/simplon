@@ -1662,6 +1662,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while
     # the manifest says it runs on the tag; the key would shape nothing, as `refuse_promotion_limits_nobody_reads`'s.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "and nothing on the tag runs it"): DIAGNOSIS,
+    # si#1098 review: where no release.yml is derived (no ReleaseCommand, a `handwritten:` one) `cadence: tag` shapes
+    # nothing the kernel derives - `refuse_promotion_limits_nobody_reads`' reading of a key there.
+    ("releasepipeline", "refuse_tag_leaves_nothing_runs", "so the key shapes nothing the kernel"): DIAGNOSIS,
+    # si#1098 review (Marco, 2026-12-11): a publish run never runs a leaf on the tag alone, so what it consumes from
+    # one, with no `registry:`, would be a missing file; `handoff.plan` refused it later without saying why.
+    ("publishpipeline", "_refuse_tag_alone_producers", "runs on the tag alone (`ci: {{ skip: }}`"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,

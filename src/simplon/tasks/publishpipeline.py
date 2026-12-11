@@ -128,6 +128,21 @@ def refuse_declared(words: str, declared: Sequence[workflowgen.Workflow]) -> Non
                 f"{key}:` entry out and let the kernel derive it, or take `ci: publish:` off the aggregate")
 
 
+def _refuse_tag_alone_producers(left: Sequence[releasepipeline.LeftOut], where: str) -> None:
+    """si#1098 (Marco, 2026-12-11): a leaf on the tag alone runs in release.yml only, never in a publish run
+    (`releasepipeline._on_tag`). What the publish consumes, nothing in its run builds, no `registry:` holds and such a
+    leaf produces is refused, naming the leaf: the consuming step would fail on a missing file, which `handoff.plan`
+    refuses later without saying that the producer runs on the tag alone. A DIAGNOSIS."""
+    for item in left:
+        tagged = [words for words, reason in item.producers if releasepipeline.TAG_ALONE in reason]
+        if tagged and not item.registry:
+            raise ValueError(
+                f"{where} consumes '{item.artifact}' ({', '.join(repr(c) for c in item.consumers)}), and nothing in "
+                f"the publish run builds it: '{tagged[0]}' produces it and runs on the tag alone (`ci: {{ skip: }}` "
+                f"with `cadence: tag`), in release.yml, never in a publish run - the step would fail on a missing "
+                f"file. Let a producer of it run per push, or give it a `registry:` it is fetched from")
+
+
 def derive(manifest: Manifest, data: Mapping[str, object], words: str, spec: AggregateCommand,
            ci: workflowgen.Workflow | None, ci_name: str) -> workflowschema.Workflow:
     """The publish workflow of the aggregate `words` as the model. `ci` is the product's CI workflow, derived or
@@ -171,7 +186,8 @@ def derive(manifest: Manifest, data: Mapping[str, object], words: str, spec: Agg
     condition = (pushed if triggers == (PUSH,) else
                  f"github.event_name == 'workflow_dispatch' || ({pushed})" if PUSH in triggers else "")
 
-    producers, _ = releasepipeline._on_tag(manifest, data, (workflowgen.Step(command=words),), key)
+    producers, left = releasepipeline._on_tag(manifest, data, (workflowgen.Step(command=words),), key)
+    _refuse_tag_alone_producers(left, where)
     built_where = f"publish job '{releasepipeline.ARTIFACTS_JOB}'"
     steps: list[workflowschema.Step] = []
     if DISPATCH in triggers:

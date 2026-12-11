@@ -1626,9 +1626,11 @@ consumes what it builds: firn's linux/arm64 check of its builder image, native-i
 says why ci.yml leaves it out, and the file names it with that reason and `cadence: tag`. `cadence: tag`
 without `skip:` is refused for the reason a bare `ci: false` is; beside `skip:` no other value of
 `cadence:` and no other key stands. A leaf of a ci file that consumes what only such a leaf produces is refused
-by name (unless the artifact has a `registry:` it is fetched from), and so is a tag leaf nothing runs:
-no step of the release consumes what it produces, it says `unattended: false`, or no release.yml is
-derived. A publish aggregate's `artifacts` job (`ci: { publish: }`, below) selects it the same way.
+by name (unless the artifact has a `registry:` it is fetched from), and so is a tag leaf release.yml does
+not run (no step of it consumes what the leaf produces, or the leaf says `unattended: false`) and one in a
+product with no derived release.yml. A publish run (`ci: { publish: }`, below), which may start on every
+green push, never runs it: a publish aggregate consuming what only such a leaf produces is refused by name,
+unless the artifact has a `registry:`.
 
 ```yaml
 ci:
