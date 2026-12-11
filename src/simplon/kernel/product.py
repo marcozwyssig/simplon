@@ -56,11 +56,11 @@ class StepFactoryContext:
         the manifest cannot decide. Both spellings are what `Pipeline.usable_tree` accepts.
 
         The NAME is a plan word (si#580), and the words the step runs are `manifest.argv_for` it: a bare
-        name is its own flat CLI alias as it always was, and a qualified one (`build toolchain`, a name
-        several groups own and a `depends_on` names by its group) runs by its group path, because such a
-        name has no flat alias. A product's own factory that puts the word on the command line as ONE
-        argument reaches only the bare words, which are every word a manifest without a qualified entry
-        plans.
+        name of a top-level group's command is its own flat CLI alias as it always was, and a qualified one
+        (`build toolchain`, a name several groups own and a `depends_on` names by its group) runs by its
+        group path, because such a name has no flat alias - as does a bare name of a SUBGROUP's command,
+        whose alias carries the subgroup (si#1060: `git-commit`). A product's own factory that puts the
+        word on the command line as ONE argument reaches only the bare words of top-level groups.
 
         The stamp is not decoration, which is why this factory lives HERE rather than being rewritten in
         each product: an unstamped step names its own argv, the kernel cannot verify the leaf-to-step

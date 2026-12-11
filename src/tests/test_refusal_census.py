@@ -1726,6 +1726,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
     ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
     ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
+    # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
+    # a top-level group would put two registrations on one root word; Click keeps one and drops the other
+    # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
+    # The same shape as `_function_names` above. `cli.assemble` asks the same question; reached here first.
+    ("clitaxonomy", "check_no_shadowed_alias", "which is also a top-level group"): DIAGNOSIS,
 
     # --- si#1010: where a workflow is generated (`GENERATION_ENTRIES`) -------------------------------------
     # None of these is a new rule: each was raised by `workflowgen.render` before, and neither seam reached it.

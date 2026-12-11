@@ -200,7 +200,7 @@ def _declaration(name: str, param, presentation) -> object:
     generated module. Both ask `signatures.shape` so they cannot disagree: a body is meant to behave
     identically under either mechanism, and until netctl#1444 it did not - `assemble` bound the raw body,
     so a framework-free one lost every help text, every short flag and the positional-ness of its
-    arguments, silently turning `<product> commit some words` into `--message TEXT`.
+    arguments, silently turning `<product> support git commit some words` into `--message TEXT`.
 
     Undeclared means UNTOUCHED: the body's own default is returned as-is. That is what keeps a product
     whose bodies still carry `typer.Option(...)` defaults assembling exactly as before - their defaults
@@ -543,6 +543,9 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     meant for a human. See the loop below for how each registration shape threads the flag.
     """
     tax = mf.taxonomy()
+    clitaxonomy.check_no_shadowed_alias(tax)
+    # No `lost_shortcuts` warning here: this runs on every command, `--help` included, so it would be noise on
+    # stdout a caller may parse. `taskgen.render` warns at generate time instead (si#1060).
     skipped_groups = _skipped_groups(mf, skip)
     cd_panel = _cd_panel(product)
     # impl refs bound to MORE than one command (see the help override in the registration loop below).
@@ -585,7 +588,8 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
         panel = cd_panel if tax.group_requires_env(group) else _CI_PANEL
         target.add_typer(ga, name=leaf, rich_help_panel=panel)
 
-    # each command under its group + a HIDDEN flat alias (same callback); a collapsed flat group's member is
+    # each command under its group + a HIDDEN flat alias (same callback), spelt `clitaxonomy.flat_alias` -
+    # `support claude md` is `claude-md` (si#1060); a collapsed flat group's member is
     # registered ONCE as a VISIBLE flat top-level command. The callback comes from the manifest impl
     # (spec_for: the group-scoped declaration wins, #519). A name owned by SEVERAL groups gets NO flat
     # alias - it is addressable only via its group token (`test all` vs `<env> deploy all`), so a bare
@@ -624,8 +628,10 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
                 app.command(name=name, rich_help_panel=panel, hidden=spec.hidden, **kw)(fn)
             else:
                 group_apps[group].command(name=name, hidden=spec.hidden, **kw)(fn)
-                if not tax.is_ambiguous(name):
-                    app.command(name=name, hidden=True, **kw)(fn)
+                # The shortcut carries its subgroup (si#1060): `support claude md` is `claude-md`.
+                alias = clitaxonomy.flat_alias(group, name)
+                if not tax.is_ambiguous(alias):
+                    app.command(name=alias, hidden=True, **kw)(fn)
 
     # The provenance line, on the ROOT app only (si#125). Twenty group screens repeating it would be
     # noise, and the top level is where a reader looks for it. The epilog is the PRODUCT's slot, so a
