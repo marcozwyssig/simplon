@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 561 | nothing - the declaration had no working meaning |
+| diagnosis | 562 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **633** | |
+| **all load-time refusals** | **634** | |
+
+si#1084 added one diagnosis with the `artifacts` job's own time limit, `ci: { artifacts_timeout_minutes: }` on
+the release aggregate: where no CI leaf is rebuilt on the tag, the release derives no `artifacts` job and the key
+would shape nothing.
 
 si#1064 added two diagnoses with a promotion job's own time limit, `ci: { timeout_minutes: }` on a publishing
 command of `ci release`: another key there shapes nothing, since the job runs on the release job's machine and a

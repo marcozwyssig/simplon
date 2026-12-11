@@ -404,7 +404,9 @@ def refuse_ci_where_handwritten(manifest: Manifest, entry: workflowgen.Workflow)
     `ci:` key would shape nothing. A DIAGNOSIS, as `cipipeline._refuse_variants_nobody_derives` is for a CI leaf."""
     for words, spec in release_commands(manifest):
         written = [key for key, value in (("runner", spec.ci.runner), ("emulates", spec.ci.emulates),
-                                          ("timeout_minutes", spec.ci.timeout_minutes)) if value not in ("", (), None)]
+                                          ("timeout_minutes", spec.ci.timeout_minutes),
+                                          ("artifacts_timeout_minutes", spec.ci.artifacts_timeout_minutes))
+                   if value not in ("", (), None)]
         if written:
             raise ValueError(
                 f"the release aggregate '{words}' declares `ci: {written[0]}:`, and `{workflowgen.SECTION}: "
@@ -509,7 +511,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         env=(_VERSION_ENV,))
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
-    built = _artifacts(manifest, data, spec, job)
+    built = _artifacts(manifest, data, (words, spec), job)
     promoted = _promotion_jobs(manifest, data, entry, job, leaves, built, rollouts)
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
                                    job=(job, *built, *promoted, *_website(manifest, data, entry, job, promoted),
@@ -715,15 +717,26 @@ def _manual_note(left: Sequence[cipipeline.Leaf]) -> str:
                                                break_on_hyphens=False)) for leaf in left)
 
 
-def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand,
+def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[str, ReleaseCommand],
                release: workflowschema.Job) -> tuple[workflowschema.Job, ...]:
     """si#789: the `artifacts` job, or none when `producers_on_tag` selects nothing.
 
     After `release`, on its machine with its emulation and time limit: the launcher provisioned first, the tag
     cut on a rehearsal and required on origin on a real run, the build stamped, then each selected leaf as the
-    release job runs its own (`_leaf_step`)."""
+    release job runs its own (`_leaf_step`). si#1084: the release aggregate's `ci: { artifacts_timeout_minutes: }`
+    is this job's time limit where written, over every step of it, as `timeout_minutes:` is the `release` job's.
+
+    That key where no `artifacts` job is derived would shape nothing and say nothing, so it is refused here: a
+    DIAGNOSIS, as `refuse_promotion_limits_nobody_reads` is for a promotion's limit (si#1064)."""
+    words, spec = aggregate
     selected = producers_on_tag(manifest, data)
     if not selected:
+        if spec.ci.artifacts_timeout_minutes is not None:
+            raise ValueError(
+                f"the release aggregate '{words}' declares `ci: artifacts_timeout_minutes:`, the "
+                f"time limit of the `{ARTIFACTS_JOB}` job (si#1084), and no such job is derived: no CI leaf builds "
+                f"on the tag what release.yml consumes and does not make itself. Take the key off, or leave to CI "
+                f"the producers the release should rebuild on the tag")
         return ()
     where = f"release job '{ARTIFACTS_JOB}'"
     leaves = [_leaf_step(leaf.spec, leaf.words, where) for leaf in selected]
@@ -739,7 +752,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], spec: ReleaseComm
               workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
               workflowschema.Step(kernel_step=RELEASE_STAMP), *leaves]
     return (workflowschema.Job(key=ARTIFACTS_JOB, runner=release.runner, needs=(release,), step=tuple(steps),
-                               timeout_minutes=release.timeout_minutes,
+                               timeout_minutes=spec.ci.artifacts_timeout_minutes or release.timeout_minutes,
                                permission=_permissions({"contents": "read"}), env=(_VERSION_ENV,)),)
 
 

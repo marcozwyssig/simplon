@@ -511,3 +511,74 @@ def test_a_promotion_limit_where_no_promotion_job_is_derived_is_refused(change, 
                                          r"the job the release derives for it \(si#1064\), and no such job is "
                                          r"derived: " + re.escape(why) + r", and no publish aggregate plans it"):
         cipipeline.workflows(loaded, data, product="app")
+
+
+# --- si#1084: the `artifacts` job's own time limit -------------------------------------------------------------
+
+#: The members that leave the extension and its check to `artifacts`, which builds them on the tag.
+_ON_TAG = "check, notes, tag, gh-publish"
+
+
+def _artifacts_timed(minutes: object = 240, members: str = _ON_TAG, release: object = None) -> str:
+    """The product with `ci: { artifacts_timeout_minutes: <minutes> }` (and the release job's own limit, where
+    given) on the release aggregate `release all`."""
+    own = f"timeout_minutes: {release}, " if release is not None else ""
+    text = _product(members).replace("stop_on_failure: true,",
+                                     f"stop_on_failure: true, ci: {{ {own}artifacts_timeout_minutes: {minutes} }},")
+    assert f"artifacts_timeout_minutes: {minutes} }}" in text
+    return text
+
+
+def test_the_artifacts_job_takes_the_release_jobs_limit_when_it_has_none_of_its_own():
+    # act
+    jobs = _jobs(_product(_ON_TAG))
+
+    # assert: unwritten, nothing changes
+    assert jobs["artifacts"]["timeout-minutes"] == jobs["release"]["timeout-minutes"]
+
+
+def test_the_artifacts_job_takes_its_own_limit_from_the_release_aggregate():
+    """firn's `builder` job (build release-builder 57.4 min, test builder-arm64 53.8 min, 1 h 57 min in all in run
+    45722147118) stays declared while the `artifacts` job can only take the release job's 120 minutes (si#1084).
+    The release aggregate's `ci: { artifacts_timeout_minutes: }` is that job's limit; the `release` job and a
+    promotion job keep theirs."""
+    # act
+    jobs = _jobs(_artifacts_timed(240, release=120))
+
+    # assert
+    assert jobs["artifacts"]["timeout-minutes"] == 240
+    assert jobs["release"]["timeout-minutes"] == 120
+    assert jobs["open-vsx"]["timeout-minutes"] == 120
+
+
+@pytest.mark.parametrize("value", [0, -5, "thirty", 1.5])
+def test_an_artifacts_limit_that_is_no_positive_whole_number_is_refused(value):
+    # act / assert: the reader every `timeout_minutes:` takes, naming the key as written
+    with pytest.raises(ValueError, match=r"`ci: artifacts_timeout_minutes:` is a positive whole number of minutes"):
+        _load(_artifacts_timed(value))
+
+
+def test_an_artifacts_limit_where_no_artifacts_job_is_derived_is_refused():
+    """The key shapes only the derived `artifacts` job. firn's shape today builds everything in `release all`, so
+    no `artifacts` job is derived and the key would shape nothing and say nothing: a DIAGNOSIS."""
+    # arrange
+    text = _artifacts_timed(240, members=_FIRN_SHAPE)
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"the release aggregate 'release all' declares `ci: "
+                                         r"artifacts_timeout_minutes:`, the time limit of the `artifacts` job "
+                                         r"\(si#1084\), and no such job is derived: no CI leaf builds on the tag "
+                                         r"what release.yml consumes and does not make itself"):
+        cipipeline.workflows(loaded, data, product="app")
+
+
+def test_an_artifacts_limit_beside_a_handwritten_release_is_refused():
+    # arrange
+    text = _artifacts_timed(240) + "workflows:\n  release: { handwritten: true, path: .github/workflows/release.yml }\n"
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act / assert: the reading si#862 gives every key of the release aggregate's `ci:`
+    with pytest.raises(ValueError, match=r"the release aggregate 'release all' declares `ci: "
+                                         r"artifacts_timeout_minutes:`, and `workflows: release:` is `handwritten:`"):
+        cipipeline.workflows(loaded, data, product="app")
