@@ -10,6 +10,9 @@ template WorkflowSchema {
   // is its name, anything else (Step.command, a simplon.pipeline.TaskCommand) is `object`; 1..1 has no default,
   // 0..1 defaults to empty or None, 0..N and 1..N are tuples defaulting to (). The classes are kw_only, so a
   // required field may follow a defaulted one and the fields keep the model's order.
+  //
+  // The class filter compares (`== true`): since firn v0.22.0 (firn#1510) a filter keeps an element whose
+  // predicate is a function's `false`, so the bare `[.fullName().startsWith(...)]` kept every class (si#918).
   file "model/workflowschema.py" language python {
     |# GENERATED from src/firn/model/simplon/workflow/workflow.firn (the classes) and runners.firn (the runner
     |# kinds) by `./simplon.sh build model`. Do not edit: firn rewrites the whole file on every run, and this
@@ -19,7 +22,7 @@ template WorkflowSchema {
     |from __future__ import annotations
     |
     |from dataclasses import dataclass
-    for c : `firn.core.Class`[.fullName().startsWith("simplon.workflow.")] {
+    for c : `firn.core.Class`[.fullName().startsWith("simplon.workflow.") == true] {
       |
       |
       |@dataclass(frozen=True, kw_only=True)
