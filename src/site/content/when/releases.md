@@ -23,6 +23,50 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.59.0
+
+**What a product has to do:** nothing, unless it wants the new form below. The `cadence: tag` value
+and the four diagnoses around it refuse no manifest that loaded before.
+
+- **A leaf can run on the tag alone** (si#1098): `ci: { skip: "<reason>", cadence: tag }`. No ci file
+  runs it; the derived `artifacts` job of release.yml runs it wherever the release consumes what it builds.
+  firn's `test builder-arm64` is the measured case: with it, firn can drop its declared `builder` release
+  job (si#893); the declarations are listed in PR #1102.
+- **`simplon.adapters.tools` is promised surface** (si#1089). biz-cockpit imports `bin_dir` and
+  `prepend_to_path`; from this release on, a change to them is listed by `release:notes`.
+- **`simplon.manifest.yamlkeys` stays internal** (si#1089). netctl's unit test is asked to read its YAML
+  with `yaml.safe_load` instead (netctl#2275).
+
+### A leaf on the tag alone (si#1098)
+
+`ci: { skip: }` kept a leaf out of every ci file and, since si#1093, off the tag too; `cadence: nightly`
+could not carry a producer the release consumes. A leaf that is too slow for every push but must run before
+a release had no form. `cadence: tag` beside `skip:` is that form: one new value of an existing key, and the
+reason is the skip's own. ci.yml's "Left out" note names the reason and that the leaf runs on the tag alone,
+in release.yml.
+
+- `cadence: tag` without `skip:` is refused (an expression rule, on the ground of `ci: false`: the leaf
+  would say nowhere why ci.yml never verifies it). Every other key beside a skip stays refused.
+- A ci-file leaf that consumes what only a tag leaf produces is refused, naming the producer; a `registry:`
+  artifact stays exempt.
+- A tag leaf runs in release.yml only, never in a publish workflow (si#994). A publish aggregate that
+  consumes what only a tag leaf produces, or that plans a tag leaf itself, is refused, naming both.
+- A tag leaf nothing in release.yml runs (no step consumes its output, or `unattended: false`) is refused;
+  where no release.yml is derived (`handwritten:` or no release aggregate), the refusal says the key shapes
+  nothing the kernel derives.
+
+### Who installs the kernel (si#1089)
+
+`surface.CONSUMERS` lists every product that installs the kernel, measured on 2026-12-11 over every
+repository of the account, and now includes cleon-firn and smcctl. `adapters.tools` moves from internal to
+promised; `manifest.yamlkeys` stays internal. Two sentences that typed the size of that set are dated to the
+measurement they came from, among them si#935's "six manifests".
+
+### Also in this release
+
+- si#1089 and si#1098 reached main through one batch, #1104, folding #1101 and #1102. These notes came
+  through their own PR.
+
 ## 0.58.0
 
 **What a product has to do:** check the shortcut table below against your scripts, runbooks and manifest
