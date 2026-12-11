@@ -1772,15 +1772,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("handoff", "plan", "and no job in this workflow produces it"): DIAGNOSIS,
     ("handoff", "plan", "which is produced in more than one job"): DIAGNOSIS,
     ("handoff", "plan", "runs once per matrix entry"): DIAGNOSIS,
-    # THE ONE EXPRESSION RULE in the hand-off (review of #1023, Marco's choice C on 2026-12-09). The measured cause
-    # is upload-artifact's reject list, `" : < > | * ? \ /`; `_SAFE_NAME` is narrower than that, so `app+checked`,
-    # `app@checked` and `app checked` are legal artifact names that would cross (the archive path is double-quoted
-    # in the `tar` line) and are refused. Some refused inputs work, so as written this is an expression rule.
-    # The three questions, measured 2026-12-09 over the ten reachable manifests: none of their artifact names
-    # (the top-level `artifacts:` sections, read with a YAML parser) falls outside `[A-Za-z0-9._-]`, so it has
-    # refused nothing. Deleting is not cheaper than narrowing it to its cause, which is si#1024; that narrowing
-    # makes it a diagnosis again.
-    ("handoff", "plan", "handed over only under a name of letters"): EXPRESSION,
+    # A DIAGNOSIS again (si#1024). Review of #1023 counted it an expression rule: it refused every name outside
+    # `[A-Za-z0-9._-]`, and `app+checked` would have crossed. Narrowed to its cause, it refuses exactly
+    # upload-artifact's own reject list (`handoff.UPLOAD_ARTIFACT_REFUSES`, pinned against the action's source by
+    # `test_handoff`), which GitHub would refuse at upload; the archive's file name is encoded, so no shell or
+    # glob reads more into a name.
+    ("handoff", "plan", "and upload-artifact rejects"): DIAGNOSIS,
     ("handoff", "plan", "is absolute or leaves the checkout"): DIAGNOSIS,
     ("handoff", "plan", "and a skipped job is not a red one"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "declares no `path:`, so there is no file to hand over"): DIAGNOSIS,
@@ -1796,14 +1793,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_parameters", "declares no parameter"): DIAGNOSIS,
     ("workflowgen", "_parameters", "has no `--no-{flag}`"): DIAGNOSIS,
     ("workflowgen", "_parameters", "as a flag: give it true or false"): DIAGNOSIS,
-    # AN EXPRESSION RULE AS WRITTEN (review of #1023, Marco's choice C on 2026-12-09). A `$VAR` that expands to
-    # nothing is the cause, but `GITHUB_SETS` knows only `GITHUB_*`, `RUNNER_*` and `CI`: `{ env: HOME }` is
-    # refused, and HOME is set on every runner, as are PATH, a self-hosted runner's own environment and a variable
-    # an earlier step wrote to `$GITHUB_ENV`. Some refused inputs work. The three questions, measured 2026-12-09
-    # over the ten reachable manifests: five `params:` values read the environment (simplon three, firn two),
-    # all `{ env: RELEASE_VERSION }`, which an `env:` of the release workflow sets, so it has refused nothing. The
-    # fix costs a product a line of `env:`. Narrowing it to its cause is si#1024, which makes it a diagnosis again.
-    ("workflowgen", "_parameters", "is set by no `env:` of this step"): EXPRESSION,
+    # si#1024 struck "is set by no `env:` of this step": the generator cannot prove a variable unset (HOME, PATH, a
+    # self-hosted runner's own environment, `$GITHUB_ENV`), so it was an expression rule. The diagnosis moved to
+    # where absence is provable - the rendered `"${NAME?...}"` stops the step on the runner (`_rendered`).
     # A rollout stage naming no environment of the matrix, or one whose environment says no version: no
     # `deploy up --version` line could be written (the refusal si#928 found and left for its own ticket).
     ("workflowgen", "_rollout", "names no declared environment"): DIAGNOSIS,
@@ -2027,10 +2019,6 @@ REACH: dict[tuple[str, str, str], str] = {
     # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
-    # si#1010 review. MERGED: every workflow the kernel renders goes through both, simplon's own included - its
-    # release.yml hands artifacts between jobs and reads `{ env: RELEASE_VERSION }` in `params:`.
-    ("handoff", "plan", "handed over only under a name of letters"): REACH_MERGED,
-    ("workflowgen", "_parameters", "is set by no `env:` of this step"): REACH_MERGED,
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
     # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
     # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.

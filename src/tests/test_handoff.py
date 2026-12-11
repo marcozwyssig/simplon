@@ -449,13 +449,41 @@ def _variant(old, new):
             artifactsection.declared(yaml.safe_load(text)))
 
 
-def test_an_artifact_name_the_shell_or_upload_would_choke_on_is_refused():
-    # arrange: `app:checked` is a legal manifest name, and upload-artifact rejects the colon
-    run, artifacts = _variant("app-checked", "app:checked")
+def test_the_forbidden_characters_are_upload_artifacts_own_at_the_pinned_version():
+    """si#1024: a second source, pinned. The list is `invalidArtifactNameCharacters` in @actions/artifact's
+    `src/internal/upload/path-and-artifact-name-validation.ts`, as bundled into actions/upload-artifact's
+    `dist/upload/index.js` at tag v4 (commit ea165f8d65b6e75b540449e92b4886f43607fa02, package 4.6.2), fetched
+    2026-12-11 with `gh api repos/actions/upload-artifact/contents/dist/upload/index.js?ref=v4`. A bump of the
+    pinned action turns this red until the list is read again at the new version."""
+    from simplon.tasks import workflowgen
 
+    assert workflowgen.UPLOAD_ACTION == "actions/upload-artifact@v4"
+    assert handoff.UPLOAD_ARTIFACT_REFUSES == ('"', ":", "<", ">", "|", "*", "?", "\r", "\n", "\\", "/")
+
+
+def _crossing(name):
+    """`plan` for the split workflow, with the handed-over artifact named `name` (YAML-quoted, so any name is one)."""
+    import json
+    run, artifacts = _variant("app-checked", json.dumps(name))
+    return handoff.plan("ci", [run("test", "build image", "test image"), run("release", "build image", "release push-image")],
+                        artifacts)
+
+
+@pytest.mark.parametrize("character", ['"', ":", "<", ">", "|", "*", "?", "\r", "\n", "\\", "/"])
+def test_an_artifact_name_upload_artifact_rejects_is_refused_naming_the_character(character):
     # act / assert
-    with pytest.raises(ValueError, match="can be handed over only under a name of letters, digits, `.`, `_` and `-`"):
-        handoff.plan("ci", [run("test", "build image", "test image"), run("release", "build image", "release push-image")], artifacts)
+    with pytest.raises(ValueError, match=r"consumes 'app.*, so it would be uploaded under that name, and upload-artifact rejects '.*' in an artifact name"):
+        _crossing(f"app{character}checked")
+
+
+@pytest.mark.parametrize("name", ["app+checked", "app@checked", "app checked", "app$HOME", "app`id`", "app[1]",
+                                  "app'checked", "app%41", "app~1", "ä-checked"])
+def test_an_artifact_name_upload_artifact_takes_is_handed_over(name):
+    # act
+    out = _crossing(name)
+
+    # assert
+    assert out["release"] == handoff.Handoff(needs=("test",), downloads={0: (name,)})
 
 
 @pytest.mark.parametrize("path", ["/tmp/app.json", "../up/app.json", "a/../../app.json", "C:/app.json"])

@@ -293,3 +293,66 @@ def test_a_job_level_if_on_the_producer_alone_stops_generation():
     # act / assert
     with pytest.raises(ValueError, match=r"runs only `if: github.ref == 'refs/heads/main'`, and job 'release' does not"):
         _render(body)
+
+
+def _render_named(name):
+    """`SPLIT` rendered with the handed-over artifact named `name` (YAML-quoted, so any name is one)."""
+    import json
+    text = TEXT.replace("app-checked", json.dumps(name))
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="demo.yaml")
+    picked = next(w for w in workflowgen.parse(yaml.safe_load(textwrap.dedent(SPLIT))) if w.key == "ci")
+    return yaml.safe_load(workflowgen.render(picked, manifest=loaded, product="demo", source="demo.yaml",
+                                             artifacts=artifactsection.declared(yaml.safe_load(text))))
+
+
+#: si#1024: names upload-artifact takes that a shell or a glob would not read as written: `$` and a backtick
+#: expand inside double quotes, and upload-artifact's `path:` is a glob (@actions/glob, minimatch with `noext`,
+#: `nobrace`, `nonegate`, `nocomment` - so `[1]` is a character class, `+(` and `@(` are not patterns).
+_ODD_NAMES = ["app+checked", "app@checked", "app checked", "app$HOME", "app`id`", "app[1]", "app'checked", "ä-checked"]
+
+
+@pytest.mark.parametrize("name", _ODD_NAMES)
+def test_an_odd_name_crosses_under_its_own_name_through_an_archive_no_shell_or_glob_reads_into(name):
+    # act
+    doc = _render_named(name)
+
+    # assert: the artifact keeps the manifest's name; the archive the upload globs for is the one tar writes, and
+    # its file name holds nothing a glob or a double-quoted shell word reads as more than itself
+    pack, upload = _steps(doc, "test")[3:5]
+    download, unpack = _steps(doc, "release")[1:3]
+    assert upload["with"]["name"] == name and download["with"]["name"] == name
+    archive = upload["with"]["path"]
+    assert pack["run"].startswith(f'tar -cf "{archive}" ') and unpack["run"] == f'tar -xf "{archive}"'
+    filename = archive.removeprefix("${{ runner.temp }}/")
+    assert not set(filename) & set('$`"\\[]*?!{}'), filename
+
+
+@pytest.mark.parametrize("name", _ODD_NAMES)
+def test_an_odd_names_handoff_lines_restore_the_path_in_a_real_shell(tmp_path, name):
+    # arrange
+    pack, unpack = _lines(_render_named(name))
+    producer, consumer, temp = tmp_path / "producer", tmp_path / "consumer", tmp_path / "temp"
+    for d in (producer, consumer, temp):
+        d.mkdir()
+    made = producer / "build" / "test" / "app.json"
+    made.parent.mkdir(parents=True)
+    made.write_text('{"rc": 0}\n', encoding="utf-8")
+
+    # act
+    packed = _sh(pack, producer, temp)
+    unpacked = _sh(unpack, consumer, temp)
+
+    # assert: one archive, the one both lines name, and the path restored
+    assert packed.returncode == 0 and unpacked.returncode == 0, packed.stderr + unpacked.stderr
+    assert len(list(temp.iterdir())) == 1
+    assert (consumer / "build" / "test" / "app.json").read_text(encoding="utf-8") == '{"rc": 0}\n'
+
+
+def test_a_name_of_letters_digits_and_dot_underscore_hyphen_keeps_its_archive_name():
+    """si#1024: the archive's file name is the artifact's name wherever that name was safe before, so no
+    workflow generated before the narrowing changes a byte."""
+    # act
+    doc = _render_named("App_1.checked-x")
+
+    # assert
+    assert _steps(doc, "test")[4]["with"]["path"] == "${{ runner.temp }}/simplon-handoff-App_1.checked-x.tar"

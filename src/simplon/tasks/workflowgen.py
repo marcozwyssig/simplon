@@ -60,6 +60,7 @@ import difflib
 import re
 import shlex
 import textwrap
+import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -131,6 +132,17 @@ RELEASE_TIMEOUT_MINUTES = 120
 
 #: The one file that crosses, in the runner's temp directory, never in the product's tree.
 HANDOFF_ARCHIVE = "${{{{ runner.temp }}}}/simplon-handoff-{artifact}.tar"
+
+
+def archive_name(artifact: str) -> str:
+    """The archive's path for `artifact`: its name percent-encoded but for letters, digits and `. _ - ~` (si#1024).
+
+    The artifact keeps its own name in upload-artifact's `name:`, which takes anything but `handoff.
+    UPLOAD_ARTIFACT_REFUSES`. The archive's FILE name is the kernel's choice, and it lands where more is read into
+    a name: a double-quoted shell word (`$`, a backtick) and upload-artifact's `path:`, which is a glob (`[1]`). So
+    it is encoded, and a name of letters, digits, `.`, `_` and `-` - every name the narrower rule took - is its
+    own encoding, so no workflow generated before changes."""
+    return HANDOFF_ARCHIVE.format(artifact=urllib.parse.quote(artifact, safe=""))
 
 #: si#944: how long a hand-off archive is kept, one kernel value for every hand-off. Long enough that a red job
 #: (a publish, a promotion) can be rerun alone days later instead of the whole run rebuilding.
@@ -1057,9 +1069,25 @@ def _step(item: object, where: str) -> Step:
     return Step(verbatim=rest, note=note)
 
 
-def _rendered(value: "str | EnvValue") -> str:
-    """A value as the shell receives it: a literal shell-quoted, a variable double-quoted (si#488)."""
-    return f'"${value.name}"' if isinstance(value, EnvValue) else shlex.quote(value)
+#: si#1024: what the shell says when a `{ env: NAME }` the generator saw no `env:` set is unset on the runner. It
+#: follows bash's own `NAME: ` in the step's log, so it reads as one sentence there. Short and without `: `, so
+#: the `run:` line stays a plain scalar on one line.
+UNSET_NOTE = "is unset, and no env of the workflow sets it"
+
+
+def _rendered(value: "str | EnvValue", env: "frozenset[str]" = frozenset()) -> str:
+    """A value as the shell receives it: a literal shell-quoted, a variable double-quoted (si#488).
+
+    A variable no `env:` of the step, its job or the workflow sets, and GitHub does not set either, is GUARDED
+    with `${NAME?...}` (si#1024): the generator cannot prove it unset - HOME and PATH are set on every runner, a
+    self-hosted runner brings its own environment, an earlier step may write `$GITHUB_ENV` - but the shell can,
+    and it stops the step there rather than running the command as if no value were given. Set is all it asks:
+    an empty value passes, as it always did. A name the generator saw set is written as it always was."""
+    if not isinstance(value, EnvValue):
+        return shlex.quote(value)
+    if value.name in env or GITHUB_SETS.fullmatch(value.name):
+        return f'"${value.name}"'
+    return f'"${{{value.name}?{UNSET_NOTE}}}"'
 
 
 def _names(env: object) -> "frozenset[str]":
@@ -1105,12 +1133,6 @@ def _parameters(manifest: Manifest, group: str, name: str,
                 f"would fail on a runner, with the manifest looking correct")
     reads_positionally = {key for key in params
                           if key in signature and signatures.positional(signature[key], declared.get(key))}
-    for key, value in params.items():
-        if isinstance(value, EnvValue) and value.name not in env and not GITHUB_SETS.fullmatch(value.name):
-            raise ValueError(
-                f"{where}: `params: {key}` reads ${value.name}, and {value.name} is set by no `env:` of this "
-                f"step, its job or the workflow, nor by GitHub - it would expand to nothing and the command "
-                f"would run as if no value were given. Set it in an `env:`")
     # si#789: a `bool` the body takes as an OPTION is a FLAG on the command line (Typer reads it so), so `true` writes
     # the flag and `false` leaves it out; `--dry-run true` would be a usage error on the runner. A bool the CLI reads
     # positionally - one the body takes without a default - is no flag: its value is the argument (si#681).
@@ -1138,11 +1160,11 @@ def _parameters(manifest: Manifest, group: str, name: str,
                 f"run it with `{key}` {default}. Drop the parameter, or bind it with `with:` where the body reads it")
     options = [f"--no-{key.replace('_', '-')}" if key in negated
                else f"--{key.replace('_', '-')}" if key in flags
-               else f"--{key.replace('_', '-')} {_rendered(value)}"
+               else f"--{key.replace('_', '-')} {_rendered(value, env)}"
                for key, value in params.items()
                if key not in reads_positionally
                and not (key in flags and key not in negated and str(value).lower() == "false")]
-    positionals = [_rendered(params[key]) for key in signature if key in reads_positionally]
+    positionals = [_rendered(params[key], env) for key in signature if key in reads_positionally]
     # `--` before the positionals, so a value starting with `-` cannot be read as an option - the
     # convention an aggregate's `passes:` already follows, built by the same function.
     line = " ".join(signatures.command_line(options, positionals))
@@ -1844,7 +1866,7 @@ def _with_needs(extras: Mapping[str, object], added: Sequence[str]) -> Mapping[s
 
 
 def _send(artifact: str, path: str) -> tuple[Step, Step]:
-    archive = HANDOFF_ARCHIVE.format(artifact=artifact)
+    archive = archive_name(artifact)
     return (Step(verbatim={"run": f'tar -cf "{archive}" {shlex.quote(path)}'},
                  note=HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)),
             Step(verbatim={"uses": UPLOAD_ACTION,
@@ -1853,7 +1875,7 @@ def _send(artifact: str, path: str) -> tuple[Step, Step]:
 
 
 def _receive(artifact: str) -> tuple[Step, Step]:
-    archive = HANDOFF_ARCHIVE.format(artifact=artifact)
+    archive = archive_name(artifact)
     return (Step(verbatim={"uses": DOWNLOAD_ACTION, "with": {"name": artifact, "path": "${{ runner.temp }}"}},
                  note=HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)),
             Step(verbatim={"run": f'tar -xf "{archive}"'}))
