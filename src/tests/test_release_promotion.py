@@ -569,7 +569,33 @@ def test_an_artifacts_limit_where_no_artifacts_job_is_derived_is_refused():
     with pytest.raises(ValueError, match=r"the release aggregate 'release all' declares `ci: "
                                          r"artifacts_timeout_minutes:`, the time limit of the `artifacts` job "
                                          r"\(si#1084\), and no such job is derived: no CI leaf builds on the tag "
-                                         r"what release.yml consumes and does not make itself"):
+                                         r"what release.yml consumes and does not make itself - release.yml makes "
+                                         r"everything it consumes itself\. A producer runs on the tag only when"):
+        cipipeline.workflows(loaded, data, product="app")
+
+
+def _skipped(text: str, *commands: str) -> str:
+    """`ci: { skip: }` on each of the named CI leaves of `_HEAD` (`extension`, `vsix`)."""
+    for name in commands:
+        text = text.replace(f"      {name}: {{ task:", f"      {name}: {{ ci: {{ skip: 'arm64 under QEMU' }}, task:", 1)
+        assert f"{name}: {{ ci: {{ skip:" in text
+    return text
+
+
+def test_an_artifacts_limit_whose_every_producer_skips_ci_names_them_in_its_refusal():
+    """firn's `build release-builder` and `test builder-arm64` say `ci: { skip: }`, and the tag runs only what
+    ci.yml would run, so the key does not reach them. In this shape skipping one producer alone is refused by
+    ci.yml or the promotion first (its consumer would lack the file); with both skipped no `artifacts` job is
+    derived, and the refusal names each producer left off the tag and why."""
+    # arrange: both producers of what `open-vsx` consumes skip CI
+    text = _skipped(_artifacts_timed(240), "extension", "vsix")
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"no such job is derived: .*'build extension' builds 'ext' and is left off "
+                                         r"the tag \(`ci: \{ skip: \}`: arm64 under QEMU\); 'test vsix' builds "
+                                         r"'ext-check' and is left off the tag \(`ci: \{ skip: \}`: arm64 under "
+                                         r"QEMU\)\. A producer runs on the tag only when ci.yml would run it"):
         cipipeline.workflows(loaded, data, product="app")
 
 

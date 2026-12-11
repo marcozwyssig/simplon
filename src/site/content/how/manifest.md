@@ -1716,8 +1716,9 @@ built: it builds again, on the tag, in its own run. The derived release.yml gets
 `ci: { skip: }`) that produce an artifact a leaf of release.yml consumes, and the tests whose `evidence:` a
 release step consumes, then the producers of what those consume. What release.yml makes itself is not rebuilt.
 The job runs on the release job's machine, with its emulation and time limit (its own where the release
-aggregate writes `ci: { artifacts_timeout_minutes: <n> }`, si#1084), and with the release's parameters, not a leaf's `ci: params:`, so what is built and tested is what the release publishes. It hands
-each artifact over to the jobs that consume it in the same run. On a real run it requires the tag the
+aggregate writes `ci: { artifacts_timeout_minutes: <n> }`, si#1084), and with the release's parameters,
+not a leaf's `ci: params:`, so what is built and tested is what the release publishes. It hands each
+artifact over to the jobs that consume it in the same run. On a real run it requires the tag the
 `release` job pushed to be on origin at this commit; on a dry run, which pushes no tag, it cuts the tag in
 its own checkout, so the build is stamped with the version a real run would release. A product whose CI
 builds nothing the release consumes gets no `artifacts` job. Which commands those are for your manifest is

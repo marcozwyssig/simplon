@@ -637,10 +637,12 @@ def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[Le
 
 
 def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[workflowgen.Step] | None = None,
-            key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+            key: str = workflowgen.RELEASE_KEY, *, every: bool = False
+            ) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
     """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
     `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
-    aggregate's."""
+    aggregate's. `every` (si#1084) leaves out what nothing builds whether or not it has a `registry:`, so a
+    refusal can name every producer left off the tag and why."""
     pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
              for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
@@ -691,7 +693,7 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
                       for name, spec in members.items() if isinstance(spec, TaskCommand)
                       for words in (cipipeline._words(group, name),)
                       if any(artifact in names for names in spec.produces.values())))
-        for artifact in sorted(wanted - built) if artifact in declared and declared[artifact].registry)
+        for artifact in sorted(wanted - built) if artifact in declared and (every or declared[artifact].registry))
     return cipipeline.order([leaf for leaf in candidates if leaf in chosen]), left
 
 
@@ -732,11 +734,17 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
     selected = producers_on_tag(manifest, data)
     if not selected:
         if spec.ci.artifacts_timeout_minutes is not None:
+            left = [(item.artifact, words_, reason) for item in _on_tag(manifest, data, every=True)[1]
+                    for words_, reason in item.producers]
+            said = ("; ".join(f"'{producer}' builds '{artifact}' and is left off the tag ({reason})"
+                              for artifact, producer, reason in left) if left
+                    else "release.yml makes everything it consumes itself")
             raise ValueError(
-                f"the release aggregate '{words}' declares `ci: artifacts_timeout_minutes:`, the "
-                f"time limit of the `{ARTIFACTS_JOB}` job (si#1084), and no such job is derived: no CI leaf builds "
-                f"on the tag what release.yml consumes and does not make itself. Take the key off, or leave to CI "
-                f"the producers the release should rebuild on the tag")
+                f"the release aggregate '{words}' declares `ci: artifacts_timeout_minutes:`, the time limit of the "
+                f"`{ARTIFACTS_JOB}` job (si#1084), and no such job is derived: no CI leaf builds on the tag what "
+                f"release.yml consumes and does not make itself - {said}. A producer runs on the tag only when "
+                f"ci.yml would run it: a build or test command of `ci:` with no `ci: {{ skip: }}` and `unattended: "
+                f"true`. Take the key off, or let such a producer build what the release consumes")
         return ()
     where = f"release job '{ARTIFACTS_JOB}'"
     leaves = [_leaf_step(leaf.spec, leaf.words, where) for leaf in selected]
