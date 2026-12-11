@@ -23,6 +23,109 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.58.0
+
+**What a product has to do:** check the shortcut table below against your scripts, runbooks and manifest
+comments (si#1060); that is the one change every product with a `support` subgroup sees. Beyond that, check
+these where a product relies on the old behaviour:
+
+- **A subgroup command's root shortcut carries its subgroup** (si#1060). The old bare words fail as unknown
+  commands; no alias is kept. The long forms (`support git commit`) are unchanged.
+
+  | command | old shortcut | new shortcut |
+  | --- | --- | --- |
+  | `support claude md` | `md` | `claude-md` |
+  | `support claude plugins` | `plugins` | `claude-plugins` |
+  | `support firn editor` | `editor` | `firn-editor` |
+  | `support github workflows` | `workflows` | `github-workflows` |
+  | `support git commit` | `commit` | `git-commit` |
+  | `support git push` | `push` | `git-push` |
+  | `support git prune-branches` | `prune-branches` | `git-prune-branches` |
+  | `support git clean` | `clean` | `git-clean` |
+  | `support git submodules` | `submodules` | `git-submodules` |
+  | `support git auth-scopes` | `auth-scopes` | `git-auth-scopes` |
+  | `support tasks catalogue` | `catalogue` | `tasks-catalogue` |
+  | `support tasks generate` | `generate` | `tasks-generate` |
+  | `support manifest migrate` | `migrate` | `manifest-migrate` |
+  | `support manifest model` | `model` | `manifest-model` |
+
+  - `test manifest-model` loses its shortcut where `support manifest model` is placed too (simplon,
+    cleon-firn): `./simplon.sh manifest-model` is an unknown command; call `test manifest-model`. A plan that
+    names the bare word still runs it, by its group path.
+  - firn and smcctl still place their own `support claude-plugins` beside the kernel's `support claude
+    plugins`; both now spell `claude-plugins`, so neither gets the shortcut until the duplicate placement is
+    dropped. `support claude-plugins` keeps working.
+  - netctl's `clean` and firn's `workflows`, ambiguous with the kernel's `support git clean` and `support
+    github workflows` until now, get their shortcut back.
+- **The kernel pins firn v0.23.0 and no longer deletes `src/.firn-cache/` before `firn gen`** (si#918). A
+  product on firn older than v0.22.0 that checks out another firn output gets a false W303 again; delete
+  `.firn-cache/` by hand, or move to firn v0.22.0 or later. cleon-firn, the only product placing
+  `build:model`, already pins v0.22.0.
+- **A release that consumes an artifact nothing on the tag builds, and no `registry:` holds, is refused at
+  generation** (si#1093), naming the artifact, its consumer, each producer left off the tag and why. The same
+  workflow used to be refused later by the hand-off, without the why.
+- **An `archive:` on a `build:image` whose `with:` pins one platform of several is refused at load**
+  (si#1094): such a build writes no archive. Narrow ci.yml's build with `ci: { params: { platform: } }`.
+- Promised surface, as `release:notes` lists it (si#1062): `artifactsection.Declared.platforms` is the
+  declared tuple, was a bool (its truth value is unchanged); `CommandTaxonomy.is_ambiguous` takes the shortcut
+  `word`, was the command `name`.
+
+### A subgroup's shortcut names its subgroup (si#1060)
+
+A grouped command's hidden root shortcut is every segment of its group path below the top-level group, then
+its name, joined with `-` (`clitaxonomy.flat_alias`); a member of a top-level group keeps its bare name. One
+copy of the rule serves `cli.assemble`, `taskgen.render`, the command reference and `Manifest.argv_for`.
+Ambiguity is decided on the shortcut word, so a subgroup's `status` no longer meets a top-level `status`. A
+shortcut spelt like a top-level group is now refused (Click silently kept the group and dropped the
+shortcut); no reachable manifest triggers it. Where several commands spell one shortcut word and a
+subgroup's command is among them, rendering the task modules (`taskgen.render`) warns, naming each command.
+
+### firn v0.23.0, and the firn-cache bridge out (si#918)
+
+The kernel's three firn pins (`build model`, `test model`, `test manifest-model`) move from v0.21.0 to
+v0.23.0, which carries firn#1478: a checkout of another firn output is no hand edit. The bridge that deleted
+`src/.firn-cache/` before each `firn gen` is gone. Two templates are fixed for firn v0.22.0's filter semantics
+(firn#1510, a filter keeps an element whose predicate is a function's `false`): `workflowschema.firnt` and
+`tasks.firnt` now compare with `== true`. Every committed generated file regenerates byte for byte.
+
+### The `artifacts` job's own time limit (si#1084)
+
+The release aggregate's `ci:` takes `artifacts_timeout_minutes:`, the limit of the derived `artifacts` job of
+release.yml over all its steps; unwritten, that job keeps the release job's limit. Where no `artifacts` job is
+derived, the key is refused, naming each producer left off the tag and why.
+
+### What is left off the tag is named (si#1093)
+
+A producer with `ci: { skip: }` or `unattended: false` is not run on the tag. What a release consumes from it
+used to be named only for a registry artifact (si#920); any other one fell through to the hand-off's "no job
+in this workflow produces it", or to nothing. Every such artifact is now named at generation, registry or not;
+the registry case stays a note, the rest is refused, one artifact per line. Steps a declared `workflows:
+release:` job takes through `derive:` count as on the tag, as the render expands them.
+
+### An image crosses to its promotion job as its archive (si#1094)
+
+An image built and tested in the derived `artifacts` job reaches its promotion job as its OCI archive: bind
+`archive:` on the `build:image` and on the `release:image` that pushes it. The push from such an archive was
+run against a real registry. A build pinned to the image's only declared platform now writes the archive;
+`platforms:` is read through the schema (stripped and deduplicated) wherever it is compared. `test:image`
+gains a `source:` port, a directory it mounts, so the product build that writes it runs in the same job.
+
+### `release:notes` lists the promised-surface changes (si#1062)
+
+After writing the notes, `release:notes` diffs `surface.LIBRARY` between the previous tag and the release's
+end, reading both with `ast`, and prints every removed name, changed return type and removed or changed
+parameter for the releaser to check against the notes. It refuses nothing. A repository without
+`surface.py`, and a look that could not be completed, each print their own line, never the green one. The
+0.54.0 notes now also name `labhost.parse_colima_resources` returning a `VmSize` and
+`githubpackages.newest_tag` gone.
+
+### Also in this release
+
+- The kernel image is pinned to v0.57.0 (#1087).
+- si#918, si#1062, si#1084 and si#1060 reached main through one batch, #1095, folding #1090, #1088, #1091
+  and #1092. si#1093 and si#1094 came through #1099, folding #1096 and #1097. These notes came through
+  their own PR.
+
 ## 0.57.0
 
 **What a product has to do:** re-render its launchers (`./simplon.sh support launchers`) and let `test
