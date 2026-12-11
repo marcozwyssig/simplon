@@ -826,6 +826,15 @@ test_image typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.image.f_dockerfile
     needs = simplon.vocabulary.image.f_context
   }
+  // si#1094: the directory the run reads through `mount:`, when a command of the product writes it - firn's
+  // `test builder` mounts the product `build builder-product` writes. Bound, it is an edge like any other: the
+  // release's `artifacts` job runs its producer before the test, and a job boundary hands it over as its `path:`.
+  // No parameter: `mount:` still says where it goes in the container, as `toolchain:run`'s `source` leaves the
+  // mount to the command.
+  input source typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
+    needs = simplon.vocabulary.artifact.f_path
+  }
   output test_result typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
     param = "results"

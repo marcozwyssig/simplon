@@ -86,13 +86,15 @@ def _verified(spec: "TaskCommand") -> set[str]:
             if (spec.task, port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
 
 
-def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str, test: str) -> str:
+def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str, test: str, pinned: str = "") -> str:
     """The way out a pathless artifact has when `spec`'s task reads a port that verifies against the evidence
     (si#997): the artifact on that port, written beside it by `maker`, the build of `artifact` the evidence's
     producer `test` saw - the last one in `job` before `test` ("" when `job` produces none of the evidence, which
     then comes from a registry: the last in the job, though any build would do). si#1004: the
     hand-off had read the first producer, then the last in the job; neither is the build that was tested. "" for a
-    task with no such port, where running producer and consumer in one job is the only way out."""
+    task with no such port, where running producer and consumer in one job is the only way out. `pinned` is the
+    platform `maker`'s `with:` pins (si#1094, firn's `build builder`): such a build writes no archive, so the way
+    out moves the pin to `ci: { params: }` first."""
     ports = [port for port in artifactschema.PORTS.get(spec.task, ())
              if (spec.task, port.name) in artifactschema.VERIFIED_AGAINST_EVIDENCE]
     if not ports:
@@ -100,6 +102,11 @@ def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str
     bound = " or ".join(f"`{port.name}:`" for port in ports)
     kinds = " or ".join(dict.fromkeys(f"`{port.accepts}`" for port in ports))
     before = f" before '{test}'" if test else ""
+    if pinned:
+        return (f"'{maker}', the last command in job '{job}' that produces '{artifact}'{before}, pins `platform: "
+                f"{pinned}` in `with:` and so writes no archive: move that pin to `ci: {{ params: }}`, which narrows "
+                f"ci.yml alone, bind a {kinds} artifact with a `path:` as {bound} on '{maker}' and on '{path}', and it "
+                f"crosses as that archive; or ")
     return (f"bind a {kinds} artifact with a `path:` as {bound} on '{maker}', the last command in job '{job}' that "
             f"produces '{artifact}'{before}, and on '{path}', and it crosses as that archive; or ")
 
@@ -115,8 +122,19 @@ def _evidence(spec: "TaskCommand") -> list[str]:
     return [artifact for port, names in spec.consumes.items() if port in ports for artifact in names]
 
 
+def _pinned(spec: "TaskCommand | None", artifacts: Mapping[str, "Declared"]) -> str:
+    """The platform a `build:image` command's `with:` pins, "" for none (si#1094): such a build writes no archive -
+    unless it is the one platform the image declares, which narrows nothing ("" too)."""
+    if spec is None or spec.task != "build:image":
+        return ""
+    pinned = str(spec.with_.get("platform") or "")
+    images = [artifacts[name] for name in spec.produces.get("image", ()) if name in artifacts]
+    return "" if pinned and images and images[0].platforms == (pinned,) else pinned
+
+
 def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifact: str, source: str,
-                             made: Mapping[tuple[str, str], list[_At]], artifacts: Mapping[str, "Declared"]) -> None:
+                             made: Mapping[tuple[str, str], list[_At]], artifacts: Mapping[str, "Declared"],
+                             specs: Mapping[str, "TaskCommand"]) -> None:
     """Refuse `artifact` (no `path:`) crossing from `source` to `path` unless it crosses as an archive holding the
     build that was tested (si#1004, Marco's exact rule): for every evidence `spec` consumes that `source` produces,
     the last build of `artifact` before the evidence's last producer must be the last producer of an archive `spec`
@@ -140,7 +158,8 @@ def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifac
         raise ValueError(
             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and '{artifact}' declares "
             f"no `path:`, so there is no file to hand over - "
-            f"{_carrier(spec, artifact, path, source, tested[2], test)}run its producer and '{path}' in one job")
+            f"{_carrier(spec, artifact, path, source, tested[2], test, _pinned(specs.get(tested[2]), artifacts))}run its "
+            f"producer and '{path}' in one job")
     for anchor, tested in checks:
         if any(holder == tested for _, holder in holders):
             continue
@@ -177,6 +196,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                     first.setdefault(artifact, {}).setdefault(run.job, (at, path))
                     last.setdefault(artifact, {})[run.job] = at
                     made.setdefault((artifact, run.job), []).append((at, place, path))
+    specs = {path: spec for run in runs for leaves in run.steps for path, spec in leaves}
     matrix = {run.job: run.matrix for run in runs}
     condition = {run.job: run.condition for run in runs}
     added: dict[str, set[str]] = {run.job: set() for run in runs}
@@ -216,7 +236,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"runs once per matrix entry - one run uploads an artifact once, so produce it in a "
                             f"job without `strategy:`, or run '{path}' in '{source}'")
                     if declared is None or not declared.path:
-                        _refuse_untested_archive(where, path, spec, artifact, source, made, artifacts)
+                        _refuse_untested_archive(where, path, spec, artifact, source, made, artifacts, specs)
                         continue
                     if not _SAFE_NAME.fullmatch(artifact):
                         raise ValueError(

@@ -1459,13 +1459,15 @@ involved, and the artifact where one is the cause:
 | consume an artifact that no job in it produces, and that has no `registry:` | nothing puts it there. A release whose evidence no job writes would be green with no test run |
 | consume, in one job, before the step of that job that produces it | the order is yours; the data only checks it |
 | consume an artifact that is produced in more than one job, or in a matrix job | one run uploads one artifact once |
-| hand over an artifact with no `path:` | there is no file. An image stays in one job's docker daemon, so build and use it in one job - or, as `release:image` does since si#789, consume beside it an artifact with a `path:` that the same step produced (`build:image`'s `archive`), on a port that verifies it against the evidence ([the kinds page lists them](../../with-what/kinds/#ports)): that one crosses and carries it. On any other port the image is refused |
+| hand over an artifact with no `path:` | there is no file. An image stays in one job's docker daemon, so build and use it in one job - or, as `release:image` does since si#789, consume beside it an artifact with a `path:` that the same step produced (`build:image`'s `archive`), on a port that verifies it against the evidence ([the kinds page lists them](../../with-what/kinds/#ports)): that one crosses and carries it. The archive is written only by a build of every declared platform, so `archive:` on a `build:image` whose `with:` pins `platform:` is refused at load (si#1094): narrow ci.yml's build with `ci: { params: { platform: } }` instead, as simplon's own `build image` does. On any other port the image is refused |
 | hand over an artifact whose name has anything but letters, digits, `.`, `_` and `-` | the name goes into a shell line and into `upload-artifact`, which rejects `" : < > | * ? \ /` |
 | hand over an artifact whose `path:` is absolute or has a `..` segment | `tar` stores it somewhere else, so the consumer finds nothing where it looks |
 | hand over from a job with an `if:` that the consuming job does not share | a skipped producer skips its consumer, and a skipped job is not red: the run would be green with nothing done |
 | have jobs that need each other | GitHub refuses the file. If your own `needs:` form the loop, the message says so |
 
 A hand-off between two workflows is not generated: give the artifact a `registry:` and let the body fetch it.
+
+A test that reads a directory another command writes says so with an edge, or nothing runs that command before it where the kernel picks what runs: `test:image` takes it on `source:` (si#1094), beside the `mount:` that puts it in the container, and `toolchain:run` writes one on `out:`. The release's `artifacts` job then runs the writer before the test, and a job boundary hands the directory over by its `path:`.
 
 **`runner:` names a KIND of machine, and the kernel supplies what follows from it** (si#267). This is
 the answer to a day that was spent twice: moving one repository's CI to a self-hosted runner meant

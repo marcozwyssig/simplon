@@ -3314,6 +3314,26 @@ def test_a_narrowed_build_writes_no_archive_and_no_record(monkeypatch, _no_prove
     assert not (_multi / "build" / "image" / "multi.digests.json").exists()
 
 
+def test_a_build_pinned_to_the_one_platform_the_image_declares_writes_the_archive(monkeypatch, _no_provenance,
+                                                                                   _multi):
+    """si#1094: the pin narrows nothing, so the build is the release's build and archives it."""
+    # arrange
+    manifest = _multi / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        "    platforms: [linux/amd64, linux/arm64]\n    contexts: [base]", "    platforms: [linux/amd64]\n    contexts: [base]", 1),
+        encoding="utf-8")
+    fake = _fake(monkeypatch, loaded={"linux/amd64": "sha256:4e89"})
+
+    # act
+    rc = image.build(name="multi", tag="1.0", platform="linux/amd64", archive="multi-oci")
+
+    # assert
+    assert rc == 0
+    assert image.archive_target("multi") in fake.argv_starting("docker", "buildx", "bake")[0]
+    record = json.loads((_multi / "build" / "image" / "multi.digests.json").read_text(encoding="utf-8"))
+    assert record == {"index": _INDEX, "platforms": {"linux/amd64": "sha256:4e89"}}
+
+
 def test_an_archive_whose_index_digest_bake_did_not_report_is_a_failed_build(monkeypatch, _no_provenance,
                                                                              _multi, capsys):
     # arrange: a record from an earlier build must not pass for this one's

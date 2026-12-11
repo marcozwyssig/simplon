@@ -494,3 +494,26 @@ def test_a_loop_of_declared_needs_alone_is_not_blamed_on_artifacts():
     # act / assert
     with pytest.raises(ValueError, match=r"need each other: a -> b -> a - the jobs' own `needs:` form the loop"):
         handoff.plan("ci", runs, ARTIFACTS)
+
+
+#: si#1094: `build image` pins the one platform the image declares - a pin that narrows nothing, so the build
+#: writes the archive, and the way out must not tell the product to move the pin.
+ONE_PLATFORM_PINNED = TEXT.replace("  app: { kind: image,", "  app: { kind: image, platforms: [' linux/amd64', linux/amd64],", 1) \
+    .replace('image: { task: "build:image", produces: { image: app } }',
+             'image: { task: "build:image", produces: { image: app }, with: { platform: linux/amd64 } }', 1)
+
+
+def test_a_pin_to_the_one_declared_platform_gets_the_plain_way_out():
+    # arrange
+    loaded = manifest.load(ONE_PLATFORM_PINNED, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    leaf = lambda path: (path, loaded.spec_for(*path.rsplit(" ", 1)))
+    runs = [handoff.Run("artifacts", ((leaf("build image"),), (leaf("test image"),))),
+            handoff.Run("image", ((leaf("release push-image"),),))]
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        handoff.plan("release", runs, artifactsection.declared(yaml.safe_load(ONE_PLATFORM_PINNED)))
+
+    # assert
+    assert "bind a `directory` artifact with a `path:` as `archive:` on 'build image'" in str(refused.value)
+    assert "pins `platform:" not in str(refused.value)

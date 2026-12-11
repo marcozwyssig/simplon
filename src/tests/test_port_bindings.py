@@ -468,3 +468,74 @@ def test_an_archive_beside_an_image_with_platforms_loads():
 
     # assert
     assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
+
+
+#: si#1094: an image with two platforms, and the archive its build of both writes.
+TWO_PLATFORMS = ARCHIVE.replace("  local: { kind: image,", "  local: { kind: image, platforms: [linux/amd64, linux/arm64],", 1)
+
+
+def test_an_archive_on_a_build_pinned_to_one_platform_is_refused_at_load():
+    # act: firn's `build builder` pins `platform: linux/amd64`, and handoff.plan's way out named it as the build
+    # to bind the archive on (si#1094) - the body logs that it writes none and exits 0
+    message = _refusal("  build:\n    commands:\n"
+                       '      image: { task: "build:image", produces: { image: local, archive: local-oci },'
+                       " with: { platform: linux/amd64 } }\n",
+                       artifacts=TWO_PLATFORMS)
+
+    # assert: the whole text, pinned against the real message
+    assert message == ("command 'build image' binds 'local-oci' to port 'archive', and its `with:` pins `platform: "
+                       "linux/amd64` - a build of one platform writes no archive (it says so and exits 0), so the "
+                       "push that reads 'local-oci' would find nothing. Bind the archive on a command that builds "
+                       "every platform 'local' declares, and narrow ci.yml's build with `ci: { params: { platform: "
+                       "linux/amd64 } }` instead of `with:`")
+
+
+def test_an_archive_on_a_build_narrowed_only_in_ci_loads():
+    # act: simplon's own shape - ci.yml narrows the build, the release builds every platform and writes the archive
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local, archive: local-oci },'
+              " ci: { params: { platform: linux/amd64 } } }\n",
+              artifacts=TWO_PLATFORMS)
+
+    # assert
+    assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
+
+
+def test_a_test_of_an_image_consumes_the_directory_it_mounts():
+    # act: firn's `test builder` mounts what `build builder-product` writes (si#1094)
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local } }\n'
+              '      product: { task: "toolchain:run", produces: { out: local-oci }, with: { image: "x", argv: [true] } }\n'
+              "  test:\n    commands:\n"
+              '      image: { task: "test:image", consumes: { image: local, source: local-oci },'
+              ' with: { mount: "build/oci:/product" } }\n',
+              artifacts=ARCHIVE)
+
+    # assert: an edge, and no parameter - `mount:` still says where it goes
+    spec = m.spec_for("test", "image")
+    assert spec.consumes == {"image": ("local",), "source": ("local-oci",)}
+    assert spec.with_ == {"name": "local", "mount": "build/oci:/product"}
+
+
+def test_an_archive_on_a_build_pinned_to_the_one_platform_the_image_declares_loads():
+    # act: the pin narrows nothing - the build covers every declared platform and writes the archive (si#1094)
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local, archive: local-oci },'
+              " with: { platform: linux/amd64 } }\n",
+              artifacts=ARCHIVE.replace("  local: { kind: image,", "  local: { kind: image, platforms: [linux/amd64],", 1))
+
+    # assert
+    assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
+
+
+@pytest.mark.parametrize("declared", ["[linux/amd64, linux/amd64]", "[' linux/amd64']"],
+                         ids=["listed-twice", "padded"])
+def test_an_archive_on_a_build_pinned_to_the_one_platform_spelt_loosely_loads(declared):
+    # act: the image model strips and dedupes `platforms:`, so either is the one platform it builds (si#1094)
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local, archive: local-oci },'
+              " with: { platform: linux/amd64 } }\n",
+              artifacts=ARCHIVE.replace("  local: { kind: image,", f"  local: {{ kind: image, platforms: {declared},", 1))
+
+    # assert
+    assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
