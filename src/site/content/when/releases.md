@@ -298,7 +298,18 @@ github` or `env: pass:` leaf gets its token and secrets in `ci.yml`, a gate's fi
   start`'s exit 0, which colima also gives when it ignores the flags of a running VM. A short VM with nothing
   inside is stopped and started with the pinned size; one with containers running is red, naming them and
   the way out. Built from colima v0.10.3's source; not yet measured on a Mac.
-
+- **`simplon.adapters.labhost.parse_colima_resources` returns a `VmSize`, not a tuple** (si#889, missing
+  from these notes until si#1062). It returned `(cpu, mem_gb, disk_gb)`; it now returns a frozen
+  `VmSize(running, cpu, mem_gb, disk_gb)`, which can be neither indexed nor unpacked, so `parsed[1]` raises
+  `TypeError` - on macOS only, where the function runs, so a Linux CI does not see it (netctl#2240). Read
+  the fields by name: `parsed.mem_gb`. It also reads only the `default` profile, the one
+  `colima_start_argv` starts, instead of the first record, and a line that is not JSON, or that profile
+  without `cpus`, `memory` or `disk`, raises `labhost.VmUnreadable` where it used to return `None`. `None`
+  now means only that colima lists no such VM. `labhost.read_vm_size()` runs `colima list --json` and
+  parses it, and raises `VmUnreadable` when colima fails too. **`warn_if_vm_underprovisioned` is gone**:
+  `ensure_colima_vm` sizes the VM itself (a short idle VM goes to `install`, a short busy one is a
+  warning), so a product that called it drops the call; `vm_underprovisioned` still names the short
+  dimensions.
 - **`release push-image` refuses a stale test record beside a current one** (si#938). Until now one current
   `test:image` run beside a stale one pushed. Now any record that names the reference with other bytes
   refuses the push; re-run `test image` with the same `--tag`. A release command whose task has an evidence
