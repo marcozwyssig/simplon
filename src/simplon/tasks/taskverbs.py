@@ -84,7 +84,7 @@ def catalogue() -> int:
     # module's `help=` for this command - the kernel task `tasks:catalogue` declares its own `help:` in
     # catalogue.yaml, and the chain puts a command's help, then its task's, ahead of the body's docstring
     # (both `taskgen._docstring` and `cli._bound` render it), so that `help:` wins here and this
-    # docstring's first paragraph never renders as `netctl catalogue`/`netctl tasks catalogue`'s
+    # docstring's first paragraph never renders as `netctl tasks-catalogue`/`netctl support tasks catalogue`'s
     # summary line. Rewording the docstring therefore no longer moves that golden; only editing
     # `catalogue.yaml`'s `tasks:catalogue.help:` does. "Imports" is still not the full picture below -
     # `_reached_namespaces` reads the ASSEMBLED manifest, not what the product typed.

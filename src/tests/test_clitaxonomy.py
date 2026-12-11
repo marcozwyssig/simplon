@@ -361,6 +361,50 @@ def test_a_tree_whose_aliases_shadow_nothing_passes_the_shadow_check():
     }))
 
 
+def test_a_group_default_groups_sibling_spelt_like_a_top_level_group_is_refused():
+    # arrange: only the NAMESAKE `build` is the group's own token; its sibling `test` gets a root shortcut
+    # `test` like any member, which `cli.assemble` registers next to the top-level group `test`
+    tax = CommandTaxonomy.from_tree({
+        "build": TaxonomyNode(name="build", commands=("build", "test")),
+        "test": TaxonomyNode(name="test", commands=("unit", "lint")),
+    })
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`build test`.*`test`.*top-level group"):
+        clitaxonomy.check_no_shadowed_alias(tax)
+
+
+def test_a_shortcut_two_commands_spell_is_named_as_lost_with_both_owners_and_the_way_out():
+    # arrange: firn's and smcctl's case - a product's own `support claude-plugins` beside the kernel's
+    # `support claude plugins`; both spell `claude-plugins`, so neither gets the shortcut
+    tax = CommandTaxonomy.from_tree({
+        "support": TaxonomyNode(name="support", commands=("claude-plugins",), groups={
+            "claude": TaxonomyNode(name="claude", commands=("plugins", "md")),
+        }),
+    })
+
+    # act
+    lost = clitaxonomy.lost_shortcuts(tax)
+
+    # assert: one line, naming the word, both commands and both ways out
+    assert len(lost) == 1
+    assert "`claude-plugins`" in lost[0]
+    assert "`support claude-plugins`" in lost[0] and "`support claude plugins`" in lost[0]
+    assert "drop the duplicate" in lost[0] and "group path" in lost[0]
+
+
+def test_a_shortcut_only_top_level_groups_share_is_not_reported_as_lost():
+    # arrange: #519's `test all` beside `deploy all` has had no shortcut by design since before si#1060;
+    # reporting it on every run would be noise, not news
+    tax = CommandTaxonomy.from_tree({
+        "test": TaxonomyNode(name="test", commands=("all", "unit")),
+        "deploy": TaxonomyNode(name="deploy", commands=("all", "up"), env_first=True),
+    })
+
+    # act / assert
+    assert clitaxonomy.lost_shortcuts(tax) == []
+
+
 # --- merge: the catalogue takes the tree over one group at a time -----------------------------------
 
 def test_a_catalogue_group_and_a_product_group_merge_into_one_tree():

@@ -22,6 +22,7 @@ from typing import Callable, NamedTuple
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures
+from simplon.kernel import log
 from simplon.manifest import sources as declared_sources
 from simplon.model import task
 from simplon.tasks import deploy, testrun
@@ -155,6 +156,8 @@ def render(manifest: Manifest, *, source: str, product: str,
     """
     tax = manifest.taxonomy()
     clitaxonomy.check_no_shadowed_alias(tax)
+    for line in clitaxonomy.lost_shortcuts(tax):
+        log.warn(line)
     selected = _selected(manifest, groups)
     cd_panel = _cd_panel(product)
     tasks: list[dict[str, object]] = []

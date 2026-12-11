@@ -200,7 +200,7 @@ def _declaration(name: str, param, presentation) -> object:
     generated module. Both ask `signatures.shape` so they cannot disagree: a body is meant to behave
     identically under either mechanism, and until netctl#1444 it did not - `assemble` bound the raw body,
     so a framework-free one lost every help text, every short flag and the positional-ness of its
-    arguments, silently turning `<product> commit some words` into `--message TEXT`.
+    arguments, silently turning `<product> support git commit some words` into `--message TEXT`.
 
     Undeclared means UNTOUCHED: the body's own default is returned as-is. That is what keeps a product
     whose bodies still carry `typer.Option(...)` defaults assembling exactly as before - their defaults
@@ -544,6 +544,8 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     """
     tax = mf.taxonomy()
     clitaxonomy.check_no_shadowed_alias(tax)
+    for line in clitaxonomy.lost_shortcuts(tax):
+        log.warn(line)
     skipped_groups = _skipped_groups(mf, skip)
     cd_panel = _cd_panel(product)
     # impl refs bound to MORE than one command (see the help override in the registration loop below).

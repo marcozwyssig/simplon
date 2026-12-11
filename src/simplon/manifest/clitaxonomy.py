@@ -51,19 +51,42 @@ def check_no_shadowed_alias(taxonomy: "CommandTaxonomy") -> None:
     Both would be registered on the root under one word, and Click keeps only one of them: the shortcut
     disappears, or the group does, with nothing said. A diagnosis rather than a rule about names: the tree
     as declared cannot be put on one command line. An AMBIGUOUS shortcut is no case of this - it is
-    registered for neither owner - and neither is a collapsed group's or a group-default namesake's member,
-    which IS the top-level token rather than a second registration beside it.
+    registered for neither owner - and neither is a collapsed group's member or a group-default group's
+    NAMESAKE, which IS the top-level token rather than a second registration beside it. A group-default
+    group's SIBLINGS are ordinary members: `build`'s `test` gets the root shortcut `test` like any other.
     """
-    for word, owners in taxonomy.command_groups.items():
+    for word, owners in taxonomy.alias_owners.items():
         if len(owners) != 1 or word not in taxonomy.tree:
             continue
-        group = owners[0]
-        if taxonomy.is_flat_command_group(group) or taxonomy.is_group_default_command(group):
+        group, name = owners[0]
+        if taxonomy.is_flat_command_group(group) or (
+                taxonomy.is_group_default_command(group) and name == group.rsplit(".", 1)[-1]):
             continue
         raise ValueError(
-            f"command `{group.replace('.', ' ')} {taxonomy.leaf_of[word]}` gets the hidden root shortcut `{word}`, which is also "
+            f"command `{group.replace('.', ' ')} {name}` gets the hidden root shortcut `{word}`, which is also "
             f"a top-level group, so one would shadow the other on the command line: rename the command, its "
             f"group or the top-level group `{word}`")
+
+
+def lost_shortcuts(taxonomy: "CommandTaxonomy") -> list[str]:
+    """One warning per root shortcut that several commands spell, so none of them gets it (si#1060).
+
+    Not a refusal: an ambiguous word failing as unknown is the long-standing rule (#519), and the commands
+    stay reachable by their group path. But since si#1060 a subgroup's prefixed word can meet a command of
+    that spelling elsewhere (a product's own `support claude-plugins` beside the kernel's `support claude
+    plugins`), and a shortcut that worked yesterday would then vanish without a word. Only words a
+    SUBGROUP's command takes part in are reported: `test all` beside `deploy all` has had no shortcut by
+    design since #519, and repeating that on every run would be noise rather than news.
+    """
+    out: list[str] = []
+    for word, owners in taxonomy.alias_owners.items():
+        if len(owners) < 2 or all("." not in group for group, _ in owners):
+            continue
+        spelt = " and ".join(f"`{group.replace('.', ' ')} {name}`" for group, name in owners)
+        both = "both" if len(owners) == 2 else "all"
+        out.append(f"no root shortcut `{word}`: {spelt} {both} spell it, so none of them gets it - "
+                   f"drop the duplicate placement, or type the command by its group path")
+    return out
 
 
 def group_paths(groups: Iterable[str], *, exclude: Container[str] = frozenset()) -> list[str]:
@@ -209,7 +232,7 @@ class CommandTaxonomy:
         unknown and a CLI knows not to register a flat alias for it.
         """
         owners: dict[str, tuple[str, ...]] = {}
-        leaves: dict[str, str] = {}
+        pairs: dict[str, tuple[tuple[str, str], ...]] = {}
 
         def walk(children: Mapping[str, TaxonomyNode], prefix: str) -> None:
             for name, node in children.items():
@@ -218,7 +241,7 @@ class CommandTaxonomy:
                 for cmd in node.commands:
                     word = cmd if collapsed else flat_alias(here, cmd)
                     owners[word] = (*owners.get(word, ()), here)
-                    leaves[word] = cmd
+                    pairs[word] = (*pairs.get(word, ()), (here, cmd))
                 walk(node.groups, here)
 
         walk(self.tree, "")
@@ -226,8 +249,8 @@ class CommandTaxonomy:
         self.command_group: dict[str, str] = {
             word: paths[0] for word, paths in owners.items() if len(paths) == 1
         }
-        #: root word -> the command NAME it stands for, for a message that has to name the command
-        self.leaf_of: dict[str, str] = leaves
+        #: root word -> every (group path, command name) that spells it, for a message that names them
+        self.alias_owners: dict[str, tuple[tuple[str, str], ...]] = pairs
 
     def is_ambiguous(self, word: str) -> bool:
         """True iff the root word (`flat_alias`) is owned by MORE than one group (so it has no flat form)."""

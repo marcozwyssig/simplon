@@ -885,6 +885,32 @@ support:
     assert _sub(root, "commit") is None
 
 
+def test_render_warns_when_two_commands_spell_one_shortcut_and_neither_gets_it(capsys):
+    # arrange: `lab git-commit` and `support git commit` both spell `git-commit`
+    m = _load("""
+tasks:
+  commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
+
+ci:
+  lab:
+    commands:
+      git-commit: { task: "commit" }
+support:
+  groups:
+    git:
+      commands:
+        commit: { task: "commit" }
+""")
+
+    # act
+    text = taskgen.render(m, source="demo.yaml", product="sample")
+    out = capsys.readouterr().out
+
+    # assert: warned, and the module really registers no root `git-commit`
+    assert "`git-commit`" in out and "`lab git-commit`" in out and "`support git commit`" in out
+    assert "app.command(name='git-commit'" not in text
+
+
 def test_a_flat_alias_that_would_shadow_a_top_level_group_is_refused_at_render():
     # arrange: `support git commit`'s shortcut is `git-commit`, which a top-level group already is - the
     # generated module would register one root word twice and Click would keep only one of them

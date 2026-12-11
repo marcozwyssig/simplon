@@ -1031,6 +1031,40 @@ support:""", 1)
         sys.modules.pop("demo_impls", None)
 
 
+def test_assembly_warns_when_two_commands_spell_one_shortcut_and_neither_gets_it(capsys):
+    # arrange: `code git-push` and `support git push` both spell `git-push`
+    text = _NESTED_MANIFEST.replace("support:", """ci:
+  code:
+    commands:
+      git-push: { task: "doctor" }
+support:""", 1)
+    sys.modules["demo_impls"] = _impls_module()
+    try:
+        app = typer.Typer(add_completion=False, no_args_is_help=True)
+
+        # act
+        cli.assemble(app, manifest.load(text), product="demo")
+        out = capsys.readouterr().out
+    finally:
+        sys.modules.pop("demo_impls", None)
+
+    # assert
+    assert "`git-push`" in out and "`code git-push`" in out and "`support git push`" in out
+
+
+def test_assembly_says_nothing_about_shortcuts_when_none_is_lost(capsys):
+    # arrange / act
+    sys.modules["demo_impls"] = _impls_module()
+    try:
+        cli.assemble(typer.Typer(add_completion=False), manifest.load(_NESTED_MANIFEST), product="demo")
+        out = capsys.readouterr().out
+    finally:
+        sys.modules.pop("demo_impls", None)
+
+    # assert
+    assert "shortcut" not in out
+
+
 def test_a_flat_alias_that_would_shadow_a_top_level_group_is_refused_at_assembly():
     # arrange: the top-level group `git-push` and `support git push`'s shortcut are one root word
     text = _NESTED_MANIFEST.replace("support:", """ci:
