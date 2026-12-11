@@ -254,6 +254,10 @@ class _Export:
             lines += _block(f"environments {name} typeOf simplon.pipeline.Environment", body)
         return lines
 
+    def main_queue(self) -> list[str]:
+        """`ci: main_queue:` (si#1075) as written, a word `load` has held to `MAIN_QUEUES`; nothing when unwritten."""
+        return [f"main_queue = {_q(self.manifest.main_queue)}"] if self.manifest.main_queue else []
+
     def prepare(self) -> list[str]:
         """`ci: prepare:` (si#992), one reference per command in the order written. `load` resolved every entry
         against the merged tree, so each names a group `name_groups` has already given a path."""
@@ -332,6 +336,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     body += run.task_lines()
     body += run.environments(document)
     body += run.prepare()
+    body += run.main_queue()
     body += run.artifacts(document)
     body += run.sections(document, frozenset(kernel_sections))
     lines = [

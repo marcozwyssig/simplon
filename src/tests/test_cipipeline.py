@@ -1615,6 +1615,76 @@ def test_push_ci_cancels_a_superseded_pull_request_run_only(tmp_path, monkeypatc
     assert "main" not in push["concurrency"]["group"]
 
 
+_MAIN_GROUP = "ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}"
+
+
+def _with_main_queue(queue: str) -> str:
+    """`_NIGHTLY` with `ci: main_queue:` beside its groups."""
+    return textwrap.dedent(_NIGHTLY).replace("ci:\n", f"ci:\n  main_queue: {queue}\n", 1)
+
+
+def test_main_queue_single_collapses_waiting_push_runs_and_cancels_only_a_pull_request_run(tmp_path, monkeypatch):
+    """si#1075: `ci: main_queue: single` puts a push run in its ref's group, so of the push runs waiting behind one in
+    progress GitHub keeps the newest; only a pull-request run cancels the run in progress, and a dispatch keeps a
+    group of its own. The cadence file keeps its own group. Still no branch name."""
+    # act
+    files = _generated(tmp_path, monkeypatch, _with_main_queue("single"))
+
+    # assert
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {"group": _MAIN_GROUP,
+                                   "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+    assert "main" not in push["concurrency"]["group"]
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert nightly["concurrency"] == {"group": "ci-nightly", "cancel-in-progress": False}
+
+
+def test_main_queue_max_queues_every_push_in_order_and_never_cancels(tmp_path, monkeypatch):
+    """si#1075: `ci: main_queue: max` is GitHub's `queue: max`, which GitHub refuses beside `cancel-in-progress:
+    true`: every push runs in order, and no run in progress is cancelled, a pull request's included."""
+    files = _generated(tmp_path, monkeypatch, _with_main_queue("max"))
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {"group": _MAIN_GROUP, "cancel-in-progress": False, "queue": "max"}
+
+
+def test_main_queue_each_is_the_default_one_run_per_push(tmp_path, monkeypatch):
+    """si#1075: `main_queue: each` says what an unwritten key says (si#990), so the default did not move."""
+    (tmp_path / "each").mkdir()
+    (tmp_path / "none").mkdir()
+    written = _generated(tmp_path / "each", monkeypatch, _with_main_queue("each"))[_CI_PATH][0]
+    unwritten = _generated(tmp_path / "none", monkeypatch, _NIGHTLY)[_CI_PATH][0]
+
+    assert written["concurrency"] == unwritten["concurrency"] == {
+        "group": "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+        "cancel-in-progress": True}
+
+
+@pytest.mark.parametrize("value", ["newest", "true", "[single]"], ids=["word", "bool", "list"])
+def test_a_main_queue_that_names_no_queue_is_refused(value):
+    # arrange: a typo or a boolean would otherwise keep one run per push without a word
+    text = textwrap.dedent(_NIGHTLY).replace("ci:\n", f"ci:\n  main_queue: {value}\n", 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`ci: main_queue:` is `each` .* `single` .* or `max`"):
+        _load(text)
+
+
+def test_a_main_queue_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeypatch):
+    """si#1075 review: with `workflows: ci:` declared the kernel derives no ci.yml, so the key would do nothing."""
+    _product(tmp_path, monkeypatch, """
+        ci:
+          main_queue: single
+          build:
+            commands:
+              one: { task: ship, unattended: true }
+        """ + _DECLARED_CI)
+
+    with pytest.raises(ValueError, match=r"`ci: main_queue: single` shapes the derived ci.yml, and the manifest "
+                                         r"declares `workflows: ci:`"):
+        workflows_task.generate()
+
+
 def test_consumer_of_a_nightly_producer_is_refused():
     """Review Focus 4: the push run has no producer, so the consumer would fail on a missing file."""
     loaded = _load("""

@@ -96,6 +96,9 @@ tasks:
 runner: { kind: self-hosted-container, labels: ghr-8 }
 
 ci:
+  # si#1075 (Marco, 2026-12-11): one runner, so of the main-push runs waiting behind one in progress only the newest
+  # runs; a burst of merges costs one more run, not one per merge. Release the head, not a replaced commit.
+  main_queue: single
   build:
     commands:
       # `dist` is the directory the wheel lands in (si#537): `build homebrew-formula` consumes it, because the

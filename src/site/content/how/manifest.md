@@ -1776,9 +1776,52 @@ concurrency:
 Only pull-request runs share a group, one per ref. A run on the default branch or a dispatch takes a group
 of its own (its run id), so it is never cancelled and never displaced: GitHub keeps one pending run per
 group, so a per-ref group would let a newer push replace a waiting default-branch run. No branch name is
-written, so a product whose default branch is `master` gets the same rule. There is no key for it: a
+written, so a product whose default branch is `master` gets the same rule. There is no key for that: a
 product that wants every superseded run kept declares `workflows: ci:`. The gate and cadence files keep
-`cancel-in-progress: false`. A leaf with `ci: python:` or
+`cancel-in-progress: false`.
+
+**`ci: main_queue:` says what happens to the default-branch push runs waiting behind one in progress**
+(si#1075), in GitHub's own concurrency words. It stands beside the phase groups under `ci:`, as `prepare:`
+does:
+
+```yaml
+ci:
+  main_queue: single   # each (the default) | single | max
+```
+
+- **`each`**, or no key: the rule above, one run per push, each in a group of its own.
+- **`single`**: a push run shares its ref's group, so a default-branch run in progress finishes, and of the
+  push runs waiting behind it GitHub keeps the newest (one pending run per group). A burst of merges on one
+  machine costs one more run instead of one per merge. A pull request's run is still cancelled by the next
+  push to it.
+- **`max`**: the same group with GitHub's `queue: max`, so every push runs, in order, up to GitHub's 100
+  pending runs, and no verdict is replaced. GitHub refuses `queue: max` beside `cancel-in-progress: true`, so
+  no run in progress is cancelled under `max`, a pull request's included: every push to a pull request runs
+  too.
+
+```yaml
+concurrency:   # single
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+```yaml
+concurrency:   # max
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: false
+  queue: max
+```
+
+A dispatch keeps a group of its own under both, so nobody's dispatch is replaced. Under `single` a replaced
+run ends `cancelled`, and its commit gets no CI verdict of its own. Whatever follows a green CI run - a
+publish workflow, pages.yml, auto-merge - starts only for a run that succeeded, so it follows the newest
+commit and skips the replaced ones, as a publish workflow's own group already does. `release:check` refuses
+a replaced commit and names the way out: release the commit the default branch carries now, whose run is
+the one kept. Do not re-run the replaced run to release it: the re-run joins the same group and may replace
+the head's waiting run in turn. The cadence files keep their own groups. With `workflows: ci:` declared the
+kernel derives no ci.yml, and the key is refused there: it would shape nothing.
+
+A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
 **When nothing can run, there is no file.** A product that declares other workflows and has no leaf a
