@@ -65,6 +65,7 @@ from simplon.manifest import artifactsection, context
 from simplon.kernel import log
 from simplon.tasks import gitops
 from simplon.tasks import release
+from simplon.tasks import surfacediff
 
 #: The manifest section this task reads. Three values, and a product that declares none of them does not
 #: place the command - which is the right outcome, and why this coordinate is offered and not placed.
@@ -683,12 +684,7 @@ def render(root: Path, tag: str) -> str:
     newest one to `HEAD`, as every tag was before si#477. `write` refuses only an empty tag, and that is
     kept: a new refusal here would be a change to what a product may pass, not part of this fix.
     """
-    released = released_versions(root)
-    version = version_of(tag[1:]) if tag.startswith("v") else None
-    if version is not None:
-        previous, end = range_of(released, version)
-    else:
-        previous, end = (tag_of(released[-1]) if released else ""), "HEAD"
+    previous, end = _notes_range(root, tag)
     merges = merges_in(root, previous, end)
     lines = [f"## {tag}", ""]
     if not merges:
@@ -697,6 +693,15 @@ def render(root: Path, tag: str) -> str:
         tickets = sorted(tickets_of(root, sha, subject))
         lines.append(f"- {subject}" + (f" ({', '.join(f'#{n}' for n in tickets)})" if tickets else ""))
     return "\n".join(lines) + "\n"
+
+
+def _notes_range(root: Path, tag: str) -> tuple[str, str]:
+    """The range `render` writes `tag`'s notes over, and `write` diffs the promised surface over."""
+    released = released_versions(root)
+    version = version_of(tag[1:]) if tag.startswith("v") else None
+    if version is not None:
+        return range_of(released, version)
+    return (tag_of(released[-1]) if released else ""), "HEAD"
 
 
 def _notes_entry(document: Mapping[str, Any], name: str) -> artifactschema.Release_notesEntry:
@@ -724,4 +729,8 @@ def write(name: str = "", tag: str = "") -> int:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render(ctx.root, tag.strip()), encoding="utf-8")
     log.ok(f"wrote the notes for {tag.strip()} to {entry.path}")
+    # si#1062: the promised names a caller may break on, printed for the releaser and kept out of the
+    # notes file; a list to read, never a refusal (see `surfacediff`).
+    for level, text in surfacediff.lines(surfacediff.diff(ctx.root, *_notes_range(ctx.root, tag.strip()))):
+        {"ok": log.ok, "info": log.info, "warn": log.warn}[level](text)
     return 0

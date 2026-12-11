@@ -310,6 +310,10 @@ github` or `env: pass:` leaf gets its token and secrets in `ci.yml`, a gate's fi
   `ensure_colima_vm` sizes the VM itself (a short idle VM goes to `install`, a short busy one is a
   warning), so a product that called it drops the call; `vm_underprovisioned` still names the short
   dimensions.
+- **`simplon.adapters.githubpackages.newest_tag` is gone** (si#878, missing from these notes until
+  si#1062). It returned the last tag `oras repo tags` listed; `deploy up --version latest` now resolves
+  by the kernel's own rule (below), and no function replaces it. A product that called it lists the tags
+  with `githubpackages.tags(registry, repository)` and picks one itself.
 - **`release push-image` refuses a stale test record beside a current one** (si#938). Until now one current
   `test:image` run beside a stale one pushed. Now any record that names the reference with other bytes
   refuses the push; re-run `test image` with the same `--tag`. A release command whose task has an evidence

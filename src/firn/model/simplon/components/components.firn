@@ -471,6 +471,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_releasenotes typeOf simplon.architecture.Module {
     path = "tasks.releasenotes"
   }
+  module m_tasks_surfacediff typeOf simplon.architecture.Module {
+    path = "tasks.surfacediff"
+  }
   module m_tasks_stalebranch typeOf simplon.architecture.Module {
     path = "tasks.stalebranch"
   }
