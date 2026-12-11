@@ -2606,15 +2606,92 @@ def test_the_rendered_value_stays_one_argument_in_a_real_shell(kernel_manifest):
     assert out.splitlines() == ["<-->", "<v1.2.3; rm -rf / $(touch pwned)>"]
 
 
+@pytest.mark.parametrize("name", ["HOME", "PATH", "SET_BY_THE_RUNNER", "WRITTEN_TO_GITHUB_ENV"])
+def test_an_env_value_no_env_of_the_workflow_sets_is_guarded_not_refused(kernel_manifest, name):
+    """si#1024: the generator cannot prove a variable unset - HOME and PATH are set on every runner, a
+    self-hosted runner brings its own environment, and an earlier step may write `$GITHUB_ENV` - so it refuses
+    none of them. The value is guarded instead: the shell, which can prove absence, stops the step."""
+    # act
+    tail = _tag_line(kernel_manifest, name)
+
+    # assert
+    assert tail == f' -- "${{{name}?{workflowgen.UNSET_NOTE}}}"'
+
+
+def _tag_line(kernel_manifest, name: str) -> str:
+    """The `release tag` step's argument tail as the runner reads it, for a `{ env: name }` no `env:` sets. Read
+    through YAML: the emitter folds a long `run:` line, which changes nothing the runner sees."""
+    doc = yaml.safe_load(_render(kernel_manifest, _env_steps(
+        _NOTES + f"              - command: release tag\n                params: {{ tag: {{ env: {name} }} }}\n")))
+    run = next(step["run"] for step in doc["jobs"]["build"]["steps"]
+               if str(step.get("run", "")).startswith("exec ./sample.sh release tag"))
+    return run.split("exec ./sample.sh release tag", 1)[1]
+
+
+def test_an_unset_env_value_stops_the_step_in_a_real_shell_and_says_why(kernel_manifest):
+    # arrange
+    import subprocess
+    tail = _tag_line(kernel_manifest, "NOWHERE_SET")
+
+    # act: the line under GitHub's own `bash -e`, with the launcher replaced by printf
+    ran = subprocess.run(["bash", "-e", "-c", "printf '<%s>\\n'" + tail], capture_output=True, text=True, env={})
+
+    # assert: red, naming the variable, and the command never ran
+    assert ran.returncode != 0
+    assert "NOWHERE_SET: " + workflowgen.UNSET_NOTE in ran.stderr
+    assert ran.stdout == ""
+
+
+@pytest.mark.parametrize("shell", ["pwsh", "cmd", "python {0}"])
+def test_an_env_value_no_env_sets_is_refused_on_a_step_whose_shell_cannot_carry_the_guard(kernel_manifest, shell):
+    """si#1024 review: the guard is POSIX `${NAME?...}`; in pwsh it is braced-variable syntax and would pass an
+    empty value green. So an unseen name on such a step is refused, naming the shell and the way out."""
+    with pytest.raises(ValueError, match=re.escape(f"`params: tag` reads $NOWHERE_SET, which no `env:` of this step, "
+                                                   f"its job or the workflow sets, and the step runs in `shell: {shell}`")):
+        _render(kernel_manifest, _env_steps(
+            _NOTES + f"              - command: release tag\n                shell: {shell}\n"
+                     "                params: { tag: { env: NOWHERE_SET } }\n"))
+
+
+@pytest.mark.parametrize("shell", ["pwsh", "bash", "sh"])
+def test_an_env_value_an_env_sets_renders_in_any_shell_and_an_unseen_one_in_bash_or_sh(kernel_manifest, shell):
+    # act: a seen name under any shell
+    text = _render(kernel_manifest, _env_steps(
+        _NOTES + f"              - command: release tag\n                shell: {shell}\n"
+                 "                params: { tag: { env: RELEASE_VERSION } }\n", job_env=_JOB_ENV))
+
+    # assert
+    assert '-- "$RELEASE_VERSION"' in text
+    if shell != "pwsh":
+        guarded = _render(kernel_manifest, _env_steps(
+            _NOTES + f"              - command: release tag\n                shell: {shell}\n"
+                     "                params: { tag: { env: NOWHERE_SET } }\n"))
+        assert f'"${{NOWHERE_SET?{workflowgen.UNSET_NOTE}}}"' in guarded.replace("\n          ", " ")
+
+
+@pytest.mark.parametrize("value", ["v1.2.3; rm -rf / $(touch pwned)", ""])
+def test_a_guarded_env_value_the_runner_sets_reaches_the_command_as_one_argument(kernel_manifest, value):
+    """Set is all the guard asks: a value the runner set, even an empty one, passes through as it did."""
+    # arrange
+    import subprocess
+    tail = _tag_line(kernel_manifest, "SET_BY_THE_RUNNER")
+
+    # act
+    out = subprocess.run(["bash", "-e", "-c", "printf '<%s>\\n'" + tail], capture_output=True, text=True,
+                         env={"SET_BY_THE_RUNNER": value}, check=True).stdout
+
+    # assert
+    assert out.splitlines() == ["<-->", f"<{value}>"]
+
+
 @pytest.mark.parametrize("value, words", [
     ("{ env: 'RELEASE-VERSION' }", "is not an environment variable name"),
     ("{ env: '' }", "is not an environment variable name"),
-    ("{ env: NOWHERE_SET }", "NOWHERE_SET is set by no `env:`"),
     ("[v1, v2]", "must be a scalar or `{ env: NAME }`"),
     ("{ env: RELEASE_VERSION, default: v1 }", "must be a scalar or `{ env: NAME }`"),
     ("{ value: v1 }", "must be a scalar or `{ env: NAME }`"),
 ])
-def test_a_value_that_is_not_a_scalar_or_a_set_variable_is_refused(kernel_manifest, value, words):
+def test_a_value_that_is_not_a_scalar_or_a_variable_name_is_refused(kernel_manifest, value, words):
     with pytest.raises(ValueError, match=re.escape(words)):
         _render(kernel_manifest, _env_steps(
             _NOTES + f"              - command: release tag\n                params: {{ tag: {value} }}\n",

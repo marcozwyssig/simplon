@@ -1254,10 +1254,15 @@ argument. Writing `${{ inputs.version }}` into `params:` would put the input int
 which is the injection the callout above declines. A plain `$RELEASE_VERSION` value would not work
 either: it is quoted like any literal and reaches the command as those characters.
 
-The variable must be **set by an `env:`** of the step, its job or the workflow, or be one GitHub sets
-itself (`GITHUB_*`, `RUNNER_*`, `CI`). A name set nowhere would expand to nothing and the command would
-run as if no value were given, so generation refuses it. A `params:` value that is neither a scalar
-nor `{ env: NAME }` is refused too: it used to reach the command as its Python text.
+A variable an `env:` of the step, its job or the workflow sets, or one GitHub sets itself (`GITHUB_*`,
+`RUNNER_*`, `CI`), renders as above. Any other name is **guarded** (si#1024):
+`"${NAME?is unset, and no env of the workflow sets it}"`. The generator cannot prove such a name unset -
+`HOME` and `PATH` are set on every runner, a self-hosted runner brings its own environment, an earlier step
+may write it to `$GITHUB_ENV` - so it does not refuse it; the shell can, and an unset name stops the step
+red instead of running the command as if no value were given. An empty value is set, and passes. The
+guard is POSIX, so on a step whose `shell:` is not bash or sh such a name is refused: set it in an `env:`. A
+`params:` value that is neither a scalar nor `{ env: NAME }` is refused: it used to reach the command as
+its Python text.
 
 **A release aggregate derives `.github/workflows/release.yml`, the whole dispatch release** (si#490,
 si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseCommand) is
@@ -1460,7 +1465,8 @@ involved, and the artifact where one is the cause:
 | consume, in one job, before the step of that job that produces it | the order is yours; the data only checks it |
 | consume an artifact that is produced in more than one job, or in a matrix job | one run uploads one artifact once |
 | hand over an artifact with no `path:` | there is no file. An image stays in one job's docker daemon, so build and use it in one job - or, as `release:image` does since si#789, consume beside it an artifact with a `path:` that the same step produced (`build:image`'s `archive`), on a port that verifies it against the evidence ([the kinds page lists them](../../with-what/kinds/#ports)): that one crosses and carries it. The archive is written only by a build of every declared platform, so `archive:` on a `build:image` whose `with:` pins `platform:` is refused at load (si#1094): narrow ci.yml's build with `ci: { params: { platform: } }` instead, as simplon's own `build image` does. On any other port the image is refused |
-| hand over an artifact whose name has anything but letters, digits, `.`, `_` and `-` | the name goes into a shell line and into `upload-artifact`, which rejects `" : < > | * ? \ /` |
+| hand over an artifact whose name holds a `${{` expression | GitHub evaluates it in `with: name:`, so the artifact would be uploaded under a name other than the one written |
+| hand over an artifact whose name holds one of `" : < > | * ? \ /`, a carriage return or a line feed | `upload-artifact` rejects exactly these in an artifact name (si#1024, its own list, pinned). Any other name crosses as it is: `app+checked` and `app checked` included; the archive it crosses in is named with the name percent-encoded, so no shell or glob reads more into it |
 | hand over an artifact whose `path:` is absolute or has a `..` segment | `tar` stores it somewhere else, so the consumer finds nothing where it looks |
 | hand over from a job with an `if:` that the consuming job does not share | a skipped producer skips its consumer, and a skipped job is not red: the run would be green with nothing done |
 | have jobs that need each other | GitHub refuses the file. If your own `needs:` form the loop, the message says so |
@@ -1881,9 +1887,9 @@ outside the cell would not.
   person typing the command and the release's step get none of them, where a `with:` would pin them for
   both. Each value takes a declared workflow step's `params:` form and is rendered exactly as one is
   (si#368, si#471, si#488): a parameter the task takes positionally goes after `--`, any other as its
-  `--name`, a scalar shell-quoted, `{ env: NAME }` as `"$NAME"`. A variable must be one the job sets (a
-  gate's or the leaf's own `env:`) or GitHub does (`GITHUB_SHA`); any other is refused when the workflow is generated, since
-  it would expand to nothing. A name the task does not take is refused, naming the task's parameters, as
+  `--name`, a scalar shell-quoted, `{ env: NAME }` as `"$NAME"`. A variable no `env:` of the job sets (a
+  gate's or the leaf's own) and GitHub does not (`GITHUB_SHA`) is guarded instead, so the step stops on
+  the runner where it is unset (si#1024). A name the task does not take is refused, naming the task's parameters, as
   a `with:` key is. Simplon's own
   `build image` and `test image` carry `params: { platform: linux/amd64 }` (si#368): the kernel image
   declares arm64 too, and the release builds both, but a push should not pay for an emulated stage.

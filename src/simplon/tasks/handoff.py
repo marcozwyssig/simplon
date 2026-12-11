@@ -172,9 +172,15 @@ def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifac
             f"'{source}', or run '{anchor[2]}' after '{holder[2]}' with no other build of '{artifact}' between")
 
 
-#: What an artifact name that crosses may be made of. The name lands in a shell line and in upload-artifact's
-#: `name:`, which rejects `" : < > | * ? \\ /`.
-_SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+#: si#1024: the characters upload-artifact rejects in an artifact `name:` - a SECOND SOURCE. Copied from
+#: `invalidArtifactNameCharacters` in @actions/artifact's `path-and-artifact-name-validation`, as bundled into
+#: actions/upload-artifact's `dist/upload/index.js` at the commit the major tag `workflowgen.UPLOAD_ACTION` names
+#: (v4) pointed to on 2026-12-11, ea165f8d65b6e75b540449e92b4886f43607fa02. v4 moves; a v4 that moves on is NOT
+#: detected - `test_handoff` only turns red when the tag in `UPLOAD_ACTION` changes. Beside it, `${{` is refused
+#: because GitHub evaluates it in `with: name:`. Nothing else about a name is refused: the name reaches no shell
+#: and no glob, because the archive it crosses in is named by `workflowgen.archive_name`, which encodes
+#: everything but letters, digits and `. _ - ~`.
+UPLOAD_ARTIFACT_REFUSES = ('"', ":", "<", ">", "|", "*", "?", "\r", "\n", "\\", "/")
 
 
 def _relocated(path: str) -> bool:
@@ -238,11 +244,21 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                     if declared is None or not declared.path:
                         _refuse_untested_archive(where, path, spec, artifact, source, made, artifacts, specs)
                         continue
-                    if not _SAFE_NAME.fullmatch(artifact):
+                    if "${{" in artifact:
                         raise ValueError(
-                            f"{where}: '{path}' consumes '{artifact}' from job '{source}', and an artifact can be "
-                            f"handed over only under a name of letters, digits, `.`, `_` and `-` - rename "
-                            f"'{artifact}', or run its producer and '{path}' in one job")
+                            f"{where}: '{path}' consumes {artifact!r} from job '{source}', so it would be "
+                            f"uploaded under that name, and the name holds a `${{{{` expression. GitHub would "
+                            f"evaluate it in `with: name:`, so the artifact would be uploaded under a name other "
+                            f"than the one written, and a job rerun alone could look for another - name the "
+                            f"artifact as it is spelt, or run its producer and '{path}' in one job")
+                    refused = [repr(c) for c in UPLOAD_ARTIFACT_REFUSES if c in artifact]
+                    if refused:
+                        raise ValueError(
+                            f"{where}: '{path}' consumes {artifact!r} from job '{source}', so it would be "
+                            f"uploaded under that name, and upload-artifact rejects {', '.join(refused)} in an "
+                            f"artifact name - rename it without "
+                            f"{'that character' if len(refused) == 1 else 'those characters'}, or run its "
+                            f"producer and '{path}' in one job")
                     if _relocated(declared.path):
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and its `path:` "

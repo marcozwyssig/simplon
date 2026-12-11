@@ -932,8 +932,11 @@ def test_a_gate_env_reaches_a_members_env_param():
                      'test system -- "$NETCTL_MGMT_SUBNET"')
 
 
-def test_a_members_env_param_the_gate_does_not_set_is_refused_at_generation():
-    """The other side of the same seam: a name neither the gate nor GitHub sets would expand to nothing on the
-    runner, so generation refuses it with `_parameters`' own message."""
-    with pytest.raises(ValueError, match=r"`params: target` reads \$NOPE, and NOPE is set by no `env:`"):
-        _lab_rendered(_lab_with_env_param("NOPE"))
+def test_a_members_env_param_the_gate_does_not_set_is_guarded_on_the_runner():
+    """The other side of the same seam: a name neither the gate nor GitHub sets may still be set on the runner, so
+    generation does not refuse it (si#1024); the line it writes stops the step where it is unset."""
+    import yaml
+    from simplon.tasks import workflowgen
+    text = yaml.safe_load(_lab_rendered(_lab_with_env_param("NOPE")))
+    runs = [str(step.get("run", "")) for job in text["jobs"].values() for step in job["steps"]]
+    assert any(f'"${{NOPE?{workflowgen.UNSET_NOTE}}}"' in run for run in runs), runs

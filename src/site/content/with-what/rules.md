@@ -71,9 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 569 | nothing - the declaration had no working meaning |
-| expression rule | 73 | something it could otherwise have said |
-| **all load-time refusals** | **642** | |
+| diagnosis | 572 | nothing - the declaration had no working meaning |
+| expression rule | 71 | something it could otherwise have said |
+| **all load-time refusals** | **643** | |
+
+si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
+exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
+archive it crosses in gets an encoded file name, so no shell or glob reads more into the name. A `params:` value
+read from a variable no `env:` of the workflow sets is no longer refused at all: the generator cannot prove a
+variable unset (`HOME`, `PATH`, a self-hosted runner's own environment, `$GITHUB_ENV`), so the line it writes
+lets the shell decide, and the step stops red on the runner where the variable is unset. Two diagnoses came
+with it: a crossing artifact name holding a `${{` expression, which GitHub would evaluate in `with: name:`, and
+an unseen variable on a step whose shell is not bash or sh, where that guarding line cannot be written.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
@@ -133,8 +142,8 @@ between jobs (upload-artifact rejects only `" : < > | * ? \ /`, so `app+checked`
 `params:` value read from a variable no `env:` sets and outside `GITHUB_*`, `RUNNER_*` and `CI` (`HOME` is
 set on every runner). What they cost, measured 2026-12-09 over the same ten manifests: nothing. No artifact
 name falls outside the narrow set, and every `params:` value read from the environment names
-`RELEASE_VERSION`, which an `env:` sets. si#1024 narrows both to their cause, which makes them diagnoses
-again. All four bind the kernel's own release workflow too. The
+`RELEASE_VERSION`, which an `env:` sets. All four bound the kernel's own release workflow too; si#1024 then
+narrowed the last two to their cause (above). The
 refusal to overwrite a file the kernel did not generate sits one call above the rendering and stays outside
 the count: it is decided on disk. The same change counts the other generator the validated manifest feeds,
 the rendering of a product's task modules: a command name that is no Python identifier, a value with no
@@ -490,7 +499,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 65 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 63 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

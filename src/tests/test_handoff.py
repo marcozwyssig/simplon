@@ -449,13 +449,51 @@ def _variant(old, new):
             artifactsection.declared(yaml.safe_load(text)))
 
 
-def test_an_artifact_name_the_shell_or_upload_would_choke_on_is_refused():
-    # arrange: `app:checked` is a legal manifest name, and upload-artifact rejects the colon
-    run, artifacts = _variant("app-checked", "app:checked")
+def test_the_forbidden_characters_are_upload_artifacts_own_as_read_at_v4_on_2026_12_11():
+    """si#1024: a second source. The list is `invalidArtifactNameCharacters` in @actions/artifact's
+    `src/internal/upload/path-and-artifact-name-validation.ts`, as bundled into actions/upload-artifact's
+    `dist/upload/index.js` at the commit the major tag v4 pointed to on 2026-12-11
+    (ea165f8d65b6e75b540449e92b4886f43607fa02, package 4.6.2), fetched with
+    `gh api repos/actions/upload-artifact/contents/dist/upload/index.js?ref=v4`. A change of the tag in
+    `UPLOAD_ACTION` turns this red until the list is read again; v4 moving on to a new commit is NOT detected."""
+    from simplon.tasks import workflowgen
 
+    assert workflowgen.UPLOAD_ACTION == "actions/upload-artifact@v4"
+    assert handoff.UPLOAD_ARTIFACT_REFUSES == ('"', ":", "<", ">", "|", "*", "?", "\r", "\n", "\\", "/")
+
+
+def _crossing(name):
+    """`plan` for the split workflow, with the handed-over artifact named `name` (YAML-quoted, so any name is one)."""
+    import json
+    run, artifacts = _variant("app-checked", json.dumps(name))
+    return handoff.plan("ci", [run("test", "build image", "test image"), run("release", "build image", "release push-image")],
+                        artifacts)
+
+
+@pytest.mark.parametrize("character", ['"', ":", "<", ">", "|", "*", "?", "\r", "\n", "\\", "/"])
+def test_an_artifact_name_upload_artifact_rejects_is_refused_naming_the_character(character):
     # act / assert
-    with pytest.raises(ValueError, match="can be handed over only under a name of letters, digits, `.`, `_` and `-`"):
-        handoff.plan("ci", [run("test", "build image", "test image"), run("release", "build image", "release push-image")], artifacts)
+    with pytest.raises(ValueError, match=r"consumes 'app.*, so it would be uploaded under that name, and upload-artifact rejects '.*' in an artifact name"):
+        _crossing(f"app{character}checked")
+
+
+@pytest.mark.parametrize("name", ["app-${{ github.run_attempt }}", "app${{ secrets.GITHUB_TOKEN }}", "app${{"])
+def test_an_artifact_name_holding_a_github_expression_is_refused(name):
+    """si#1024 review: `with: name:` is evaluated by GitHub, so the name uploaded would not be the one written - a
+    job rerun alone could look for another, and a secret could land in an artifact name."""
+    # act / assert
+    with pytest.raises(ValueError, match=r"holds a `\$\{\{` expression. GitHub would evaluate it in `with: name:`"):
+        _crossing(name)
+
+
+@pytest.mark.parametrize("name", ["app+checked", "app@checked", "app checked", "app$HOME", "app`id`", "app[1]",
+                                  "app'checked", "app%41", "app~1", "ä-checked"])
+def test_an_artifact_name_upload_artifact_takes_is_handed_over(name):
+    # act
+    out = _crossing(name)
+
+    # assert
+    assert out["release"] == handoff.Handoff(needs=("test",), downloads={0: (name,)})
 
 
 @pytest.mark.parametrize("path", ["/tmp/app.json", "../up/app.json", "a/../../app.json", "C:/app.json"])

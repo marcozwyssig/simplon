@@ -2356,16 +2356,17 @@ def test_an_env_ci_param_naming_a_variable_github_sets_renders_as_the_shell_expa
     assert _runs(doc) == ['test pick -- "$GITHUB_SHA"']
 
 
-def test_an_env_ci_param_naming_a_variable_nothing_sets_is_refused_at_generation():
-    """`_parameters`' own diagnosis, asked per job: nothing in the derived job sets `NOPE`, so it would expand to
-    nothing and the command would run as if no value were given."""
-    with pytest.raises(ValueError, match=r"`params: target` reads \$NOPE, and NOPE is set by no `env:`"):
-        _rendered_with_pick("""
-            ci:
-              test:
-                commands:
-                  pick: { task: pick, unattended: true, ci: { params: { target: { env: NOPE } } } }
-            """)
+def test_an_env_ci_param_naming_a_variable_nothing_sets_is_guarded_on_the_runner():
+    """Asked per job: nothing in the derived job sets `NOPE`, and the runner may (si#1024), so the line is written
+    guarded - unset on the runner, the step stops instead of running as if no value were given."""
+    doc, _ = _rendered_with_pick("""
+        ci:
+          test:
+            commands:
+              pick: { task: pick, unattended: true, ci: { params: { target: { env: NOPE } } } }
+        """)
+    runs = [str(step.get("run", "")) for job in doc["jobs"].values() for step in job["steps"]]
+    assert any(f'"${{NOPE?{workflowgen.UNSET_NOTE}}}"' in run for run in runs), runs
 
 
 def test_the_model_step_carries_the_params():
