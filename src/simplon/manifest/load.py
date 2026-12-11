@@ -427,14 +427,16 @@ class _CommandSpecModel(BaseModel):
     @classmethod
     def _issuer(cls, value: object) -> str:
         # si#490: `github` hands a derived workflow's step the run's own GITHUB_TOKEN. si#534: `app` mints a
-        # GitHub App token for the one repository the leaf's `repository` names.
+        # GitHub App token for the one repository the leaf's `repository` names, or (si#1026) for every
+        # repository of the `owner` it names instead.
         if value is None or value == "":
             return ""
         if value not in ("github", "app"):
             raise ValueError(
                 f"'token' is github, app or absent, got '{value}'. `github` says this task's body "
                 f"authenticates to GitHub, so a derived release hands its step the run's GITHUB_TOKEN; `app` "
-                f"mints a GitHub App token for the one repository the leaf's `repository` names; any other "
+                f"mints a GitHub App token for the one repository the leaf's `repository` names, or for every "
+                f"repository of the `owner` it names; any other "
                 f"secret goes in the workflow's own `env:`")
         return str(value)
 

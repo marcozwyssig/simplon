@@ -1255,8 +1255,27 @@ def secret_prefix(repository: str) -> str:
     """The prefix of the two secrets a `token: app` leaf's token is minted with: the repository's NAME,
     every character a secret name cannot carry (outside `[A-Za-z0-9]`) written as `_`, upper-cased.
     `marcozwyssig/homebrew-tap` gives `HOMEBREW_TAP`, so the secrets are `HOMEBREW_TAP_CLIENT_ID` and
-    `HOMEBREW_TAP_APP_KEY`; `owner/owner.github.io` gives `OWNER_GITHUB_IO`."""
+    `HOMEBREW_TAP_APP_KEY`; `owner/owner.github.io` gives `OWNER_GITHUB_IO`. An owner-wide token (si#1026)
+    passes the bare owner, `marcozwyssig`, which gives `MARCOZWYSSIG`."""
     return re.sub(r"[^A-Za-z0-9]", "_", repository.rpartition("/")[2]).upper()
+
+
+def _app_target(leaf: TaskCommand) -> "tuple[str, str] | None":
+    """What a `token: app` leaf's token is minted for, as (owner, repository name).
+
+    si#534: one repository, when the leaf binds `repository: <owner>/<repo>`. si#1026: every repository the
+    App is installed on for an owner, name "", when it binds `owner: <owner>` and no `repository` - the
+    action's own form, `owner:` with no `repositories:`. None when it binds neither in that shape."""
+    repository = leaf.with_.get("repository")
+    if repository is not None:
+        owner, _, name = repository.partition("/") if isinstance(repository, str) else ("", "", "")
+        return (owner, name) if owner and name and "/" not in name else None
+    account = leaf.with_.get("owner")
+    return (account, "") if isinstance(account, str) and account and "/" not in account else None
+
+
+def _app_prefix(owner: str, name: str) -> str:
+    return secret_prefix(f"{owner}/{name}" if name else owner)
 
 
 APP_SECRETS_CHECK_NAME = "Check the secrets every `token: app` step needs"
@@ -1277,19 +1296,20 @@ def _app_secrets_check(jobs: "Sequence[Job]", expanded: "Mapping[str, Sequence[S
 
     Every job's leaves count, not only the derived job's: simplon's own tap is a product job beside it. A
     leaf in a job with an `environment:` is left out and said, never checked against secrets it cannot see.
-    A repository `_app_token` refuses is skipped here; rendering that step raises with the reason."""
+    A leaf `_app_token` refuses (`_app_target` is None) is skipped here; rendering that step raises with the
+    reason. An owner-wide leaf (si#1026) is checked like a per-repository one, under its owner's prefix."""
     prefixes: dict[str, list[str]] = {}
     unchecked: list[str] = []
     for job in jobs:
         for at, step in enumerate(expanded[job.name]):
             for words, leaf in _leaves(manifest, step, f"{where}, job '{job.name}', step {at + 1}"):
-                repository = leaf.with_.get("repository")
-                if leaf.token != "app" or not isinstance(repository, str) or "/" not in repository:
+                target = _app_target(leaf) if leaf.token == "app" else None
+                if target is None:
                     continue
                 if job.extras.get("environment") is not None:
                     unchecked.append(f"'{words}' (job '{job.name}')")
                     continue
-                prefixes.setdefault(secret_prefix(repository), []).append(f"'{words}'")
+                prefixes.setdefault(_app_prefix(*target), []).append(f"'{words}'")
     note = APP_SECRETS_UNCHECKED.format(needs=", ".join(unchecked)) if unchecked else ""
     if not prefixes:
         return None, note
@@ -1314,6 +1334,13 @@ token for {repository} and nothing else, with contents: write, from the secrets 
 and {prefix}_APP_KEY. The leaf below reads it as ${env} from its own `env:`; no `run:` line
 carries the token or a secret."""
 
+#: si#1026: the owner-wide form. Read-only: a token over every repository of the owner that could write is the
+#: widest token the kernel would mint, and its one consumer, the workflow census, only reads.
+APP_OWNER_TOKEN_NOTE ="""{version}: si#1026 - '{words}' declares `token: app` and binds `owner`, so this step mints
+a GitHub App token for every repository of {owner} the App is installed on, with contents: read,
+from the secrets {prefix}_CLIENT_ID and {prefix}_APP_KEY. The leaf below reads it as ${env} from
+its own `env:`; no `run:` line carries the token or a secret."""
+
 #: Said only when the leaf step HAS an `if:` to copy.
 APP_TOKEN_IF_NOTE = """This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
 neither secret."""
@@ -1336,12 +1363,15 @@ def _app_token(step: Step, leaves: "Sequence[tuple[str, TaskCommand]]", index: i
         raise ValueError(
             f"{where}: '{step.command}' runs {len(leaves)} leaves and '{words}' declares `token: app`, so one "
             f"`run:` line would hand its token to all of them - run '{words}' as its own step")
-    repository = leaf.with_.get("repository")
-    owner, _, name = str(repository or "").partition("/")
-    if not isinstance(repository, str) or not owner or not name or "/" in name:
+    target = _app_target(leaf)
+    if target is None:
         raise ValueError(
-            f"{where}: '{words}' declares `token: app` and binds `repository` as {repository!r}, so there is no "
-            f"one repository to mint its token for - bind `with: {{ repository: <owner>/<repo> }}`")
+            f"{where}: '{words}' declares `token: app` and binds `repository` as {leaf.with_.get('repository')!r} "
+            f"and `owner` as {leaf.with_.get('owner')!r}, so there is no one repository and no owner to mint its "
+            f"token for - bind `with: {{ repository: <owner>/<repo> }}` for that one repository, or "
+            f"`with: {{ owner: <owner> }}` and no `repository` for every repository the App is installed on")
+    owner, name = target
+    minted_for = f"{owner}/{name}" if name else owner
     env = step.modifiers.get("env")
     if env is not None and not isinstance(env, Mapping):
         raise ValueError(
@@ -1351,23 +1381,30 @@ def _app_token(step: Step, leaves: "Sequence[tuple[str, TaskCommand]]", index: i
         raise ValueError(
             f"{where}: '{words}' declares `token: app`, and the step sets {APP_TOKEN_ENV} in its own `env:` too, "
             f"so which value wins would be hidden - take {APP_TOKEN_ENV} out of the step's `env:`")
-    prefix = secret_prefix(repository)
+    prefix = _app_prefix(owner, name)
     if prefix[:1].isdigit() or prefix.startswith("GITHUB_"):
         # GitHub refuses a secret name that starts with a digit or with GITHUB_; mapping cannot cure either.
+        bound = "repository" if name else "owner"
         raise ValueError(
-            f"{where}: '{words}' binds `repository: {repository}`, whose secrets would be named {prefix}_CLIENT_ID "
+            f"{where}: '{words}' binds `{bound}: {minted_for}`, whose secrets would be named {prefix}_CLIENT_ID "
             f"and {prefix}_APP_KEY, and GitHub refuses a secret name that starts with a digit or with GITHUB_ - "
-            f"the secret prefix is the repository's name, so mint for a repository whose name does not")
+            f"the secret prefix is the {'repository' if name else 'owner'}'s name, so mint for one whose name "
+            f"does not")
     ident = f"app-token-{index}"
     body: dict[str, object] = {"id": ident}
     if "if" in step.modifiers:
         body["if"] = step.modifiers["if"]
     body["uses"] = APP_TOKEN_ACTION
-    body["with"] = {"client-id": f"${{{{ secrets.{prefix}_CLIENT_ID }}}}",
-                    "private-key": f"${{{{ secrets.{prefix}_APP_KEY }}}}",
-                    "owner": owner, "repositories": name, "permission-contents": "write"}
-    note = APP_TOKEN_NOTE.format(version=APP_TOKEN_VERSION, words=words, repository=repository,
-                                 env=APP_TOKEN_ENV, prefix=prefix)
+    keys = {"client-id": f"${{{{ secrets.{prefix}_CLIENT_ID }}}}",
+            "private-key": f"${{{{ secrets.{prefix}_APP_KEY }}}}", "owner": owner}
+    # si#1026: no `repositories:` is the action's owner-wide form (measured in its lib/main.js at the pin:
+    # "Input 'repositories' is not set. Creating token for all repositories owned by <owner>").
+    body["with"] = ({**keys, "repositories": name, "permission-contents": "write"} if name else
+                    {**keys, "permission-contents": "read"})
+    note = (APP_TOKEN_NOTE.format(version=APP_TOKEN_VERSION, words=words, repository=minted_for,
+                                  env=APP_TOKEN_ENV, prefix=prefix) if name else
+            APP_OWNER_TOKEN_NOTE.format(version=APP_TOKEN_VERSION, words=words, owner=owner,
+                                        env=APP_TOKEN_ENV, prefix=prefix))
     token = Step(verbatim=body, note=f"{note}\n{APP_TOKEN_IF_NOTE}" if "if" in body else note)
     leaf_env = {**(env if isinstance(env, Mapping) else {}),
                 APP_TOKEN_ENV: f"${{{{ steps.{ident}.outputs.token }}}}"}

@@ -162,6 +162,7 @@ def _run(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
     monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
     monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    monkeypatch.delenv("GH_APP_TOKEN", raising=False)
     monkeypatch.setattr(githubpackages, "token", lambda: TOKEN)
     monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
     return workflowscensus.census("site/data/census.json")
@@ -269,3 +270,226 @@ def test_an_answer_other_than_200_is_unanswered_with_githubs_own_message():
         # act / assert
         with pytest.raises(github.Unanswered, match="answered 404: Not Found"):
             get("/repos/me/x/contents/")
+
+
+# --- si#1026: an App installation token lists through `/installation/repositories` ------------------------------
+# The shapes are GitHub's OpenAPI description (`total_count`, `repositories`, `repository_selection`, the last
+# optional) and, for a user's token, measured on 2026-12-11: `GET /installation/repositories` answers 403 "You must
+# authenticate with an installation access token in order to list repositories for an installation." No App token
+# was at hand, so the installation's own answers here are the description's, not a measurement.
+
+_INSTALLED = f"/installation/repositories?per_page={workflowscensus.PER_PAGE}&page="
+_AS_APP = "GET /user answered 403: Resource not accessible by integration"
+
+
+def _as_installation(answers: dict[str, object], selection: object = "all") -> dict[str, object]:
+    """`answers` as an installation token sees them: no `/user`, no `/user/repos`, the same repositories through
+    `/installation/repositories`."""
+    listed = answers.pop(f"/user/repos?affiliation=owner&per_page={workflowscensus.PER_PAGE}&page=1")
+    del answers["/user"]
+    page: dict[str, object] = {"total_count": len(listed), "repositories": listed}
+    if selection is not None:
+        page["repository_selection"] = selection
+    answers[_INSTALLED + "1"] = page
+    return answers
+
+
+def _api_as_app(answers: dict[str, object]) -> workflowscensus.Get:
+    """`_api`, with `/user` refused the way GitHub refuses an installation token there."""
+    inner = _api(answers)
+
+    def get(path: str) -> object:
+        if path == "/user":
+            inner.asked.append(path)  # type: ignore[attr-defined]
+            raise github.Unanswered(_AS_APP)
+        return inner(path)
+    get.asked = inner.asked  # type: ignore[attr-defined]
+    return get
+
+
+def test_an_installation_token_lists_the_same_products_through_the_installation():
+    # arrange
+    get = _api_as_app(_as_installation(_two_products()))
+
+    # act
+    products = workflowscensus.measure(get, "me")
+
+    # assert
+    assert [p.repository for p in products] == ["me/alpha", "me/swi-repo"]
+    assert get.asked[:2] == ["/user", _INSTALLED + "1"]  # type: ignore[attr-defined]
+
+
+def test_a_users_token_never_asks_the_installation_route():
+    """The user route is unchanged: `/user` answered, so the installation is never asked."""
+    # arrange
+    get = _api(_two_products())
+
+    # act
+    workflowscensus.measure(get, "me")
+
+    # assert
+    assert not [path for path in get.asked if path.startswith("/installation")]  # type: ignore[attr-defined]
+
+
+def test_a_token_neither_route_answers_is_red_with_both_answers():
+    # arrange: `/user` refused and no installation either - a failed probe is not a result
+    answers = _two_products()
+    del answers["/user"]
+
+    # act / assert
+    with pytest.raises(github.Unanswered) as exc:
+        workflowscensus.repositories(_api(answers), "me")
+    assert "GET /user answered 404" in str(exc.value)
+    assert "GET /installation/repositories" in str(exc.value)
+
+
+def test_a_selected_installation_is_red_naming_the_public_repositories_it_lacks():
+    # arrange: installed on alpha alone; the owner has one more public repository the App cannot reach
+    answers = _as_installation(_two_products(), selection="selected")
+    answers[_INSTALLED + "1"] = {"total_count": 1, "repository_selection": "selected",
+                                 "repositories": [{"full_name": "me/alpha"}]}
+    answers[f"/users/me/repos?type=owner&per_page={workflowscensus.PER_PAGE}&page=1"] = [
+        {"full_name": "me/alpha"}, {"full_name": "me/notes"}]
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="`repository_selection: selected`, not `all`") as exc:
+        workflowscensus.measure(_api_as_app(answers), "me")
+    assert "me/notes" in str(exc.value)
+    assert "which private ones it lacks this token cannot see" in str(exc.value)
+
+
+def test_an_installation_answer_without_a_selection_is_red_not_all():
+    # arrange
+    answers = _as_installation(_two_products(), selection=None)
+    answers[f"/users/me/repos?type=owner&per_page={workflowscensus.PER_PAGE}&page=1"] = []
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match=r"`repository_selection: \(absent\)`"):
+        workflowscensus.measure(_api_as_app(answers), "me")
+
+
+def test_an_installation_of_another_account_is_red_naming_what_it_reaches():
+    # arrange
+    answers = _as_installation(_two_products())
+    answers[_INSTALLED + "1"] = {"total_count": 1, "repository_selection": "all",
+                                 "repositories": [{"full_name": "them/x"}]}
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="them/x, which me does not own"):
+        workflowscensus.repositories(_api_as_app(answers), "me")
+
+
+def test_the_installation_list_is_paged_until_its_total_count():
+    # arrange
+    full = [{"full_name": f"me/r{n}"} for n in range(workflowscensus.PER_PAGE)]
+    total = workflowscensus.PER_PAGE + 1
+    answers: dict[str, object] = {
+        _INSTALLED + "1": {"total_count": total, "repository_selection": "all", "repositories": full},
+        _INSTALLED + "2": {"total_count": total, "repository_selection": "all",
+                           "repositories": [{"full_name": "me/z"}]}}
+
+    # act
+    names = workflowscensus.repositories(_api_as_app(answers), "me")
+
+    # assert
+    assert len(names) == total and "me/z" in names
+
+
+def test_an_installation_list_that_ends_short_of_its_total_count_is_red():
+    # arrange
+    answers: dict[str, object] = {
+        _INSTALLED + "1": {"total_count": 3, "repository_selection": "all", "repositories": [{"full_name": "me/a"}]},
+        _INSTALLED + "2": {"total_count": 3, "repository_selection": "all", "repositories": []}}
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="ended the list at 1 of the 3"):
+        workflowscensus.repositories(_api_as_app(answers), "me")
+
+
+def test_the_task_reads_the_minted_app_token_before_the_users(monkeypatch, tmp_path):
+    """A `token: app` leaf's step hands the token in GH_APP_TOKEN; `githubpackages.token()` is not asked then."""
+    # arrange
+    minted = "ghs_installation0token"
+    seen: list[str] = []
+    monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
+    monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
+    monkeypatch.setenv("GH_APP_TOKEN", minted)
+    monkeypatch.setattr(githubpackages, "token", lambda: pytest.fail("the user's token was asked for"))
+    monkeypatch.setattr(workflowscensus, "_http",
+                        lambda api, token: seen.append(token) or _api_as_app(_as_installation(_two_products())))
+
+    # act
+    rc = workflowscensus.census("site/data/census.json")
+
+    # assert
+    assert rc == 0 and seen == [minted]
+
+
+def test_a_bound_owner_is_the_population_not_the_origins(monkeypatch, tmp_path):
+    # arrange
+    answers = _two_products()
+    answers["/user"] = {"login": "you"}
+    answers[f"/user/repos?affiliation=owner&per_page={workflowscensus.PER_PAGE}&page=1"] = [{"full_name": "you/x"}]
+    answers["/repos/you/x/contents/"] = [{"name": "x.sh", "type": "file"}, {"name": "x.yaml", "type": "file"}]
+    answers["/repos/you/x/contents/x.yaml"] = _file("product: x\n")
+    monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
+    monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
+    monkeypatch.delenv("GH_APP_TOKEN", raising=False)
+    monkeypatch.setattr(githubpackages, "token", lambda: TOKEN)
+    monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
+
+    # act
+    rc = workflowscensus.census("site/data/census.json", owner="you")
+
+    # assert
+    assert rc == 0
+    data = json.loads((tmp_path / "site/data/census.json").read_text(encoding="utf-8"))
+    assert data["owner"] == "you" and [p["repository"] for p in data["products"]] == ["you/x"]
+
+
+@contextlib.contextmanager
+def _routes(answers: dict[str, tuple[int, object]]):
+    """A real HTTP server on loopback answering each path with its (status, body), and no `X-OAuth-Scopes`
+    header, as an App installation token's answers carry none."""
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the stdlib's name
+            status, body = answers.get(self.path, (404, {"message": "Not Found"}))
+            raw = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_probe_over_real_http_takes_the_installation_route_on_a_403_from_user():
+    # arrange
+    answers = {"/user": (403, {"message": "Resource not accessible by integration"}),
+               _INSTALLED + "1": (200, {"total_count": 1, "repository_selection": "all",
+                                        "repositories": [{"full_name": "me/a"}]})}
+    with _routes(answers) as api:
+        # act
+        names = workflowscensus.repositories(workflowscensus._http(api, TOKEN), "me")
+
+    # assert
+    assert names == ["me/a"]
+
+
+def test_the_probe_over_real_http_is_red_when_both_routes_refuse():
+    # arrange: a user's token GitHub no longer accepts, and the installation route refusing it as it does
+    answers = {"/user": (401, {"message": "Bad credentials"}),
+               _INSTALLED + "1": (401, {"message": "Bad credentials"})}
+    with _routes(answers) as api:
+        # act / assert
+        with pytest.raises(github.Unanswered, match="answered 401: Bad credentials.*answered 401: Bad credentials"):
+            workflowscensus.repositories(workflowscensus._http(api, TOKEN), "me")

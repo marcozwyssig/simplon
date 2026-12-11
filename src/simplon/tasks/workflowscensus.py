@@ -32,7 +32,19 @@ lists another user's private repositories to nobody, so a population read throug
 short by exactly the private products, without a word. The owner's own token without the `repo` scope is short
 the same way, so a classic token's `X-OAuth-Scopes` has to name it. A fine-grained or App token carries no such
 header, and what it may read cannot be told from the answer: such a token limited to some repositories still
-yields a short population. That limit is unguarded here; the owner-wide App token is #1026.
+yields a short population. That limit is unguarded here for a fine-grained token.
+
+AN APP INSTALLATION TOKEN LISTS ITS OWN WAY (si#1026). A `token: app` leaf that binds `owner` is handed an
+installation token in `GH_APP_TOKEN`, which is read before `GITHUB_TOKEN`; which ROUTE lists the population is
+decided by what the token answers, never by which variable held it. `GET /user` answering 200 is a user's token
+and takes the route above unchanged. Anything else is asked `GET /installation/repositories`, which answers 200
+to an installation token alone (a user's token gets 403, "You must authenticate with an installation access
+token", measured 2026-12-11); a token both refuse is red with both answers. The installation's list is the
+population only when its `repository_selection` is `all`: then every repository of the owner is on it, the
+private ones included. `selected` is red, because a private repository outside the selection is invisible to
+the token and the population would be short by it without a word; the public repositories of the owner the
+App is not installed on are named, which is as far as the token can see. An answer without the field is red
+too: an unknown selection is not `all`.
 """
 from __future__ import annotations
 
@@ -48,7 +60,7 @@ import requests
 import yaml
 
 from simplon.adapters import github, githubpackages
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.manifest import context
 from simplon.manifest.layout import validate_relative_dir
 from simplon.tasks import gitops, workflowgen
@@ -166,10 +178,15 @@ def _workflow_files(get: Get, repository: str, root: Sequence[Mapping[str, objec
 def repositories(get: Get, owner: str) -> list[str]:
     """Every repository `owner` owns, private ones included, as `owner/name`, sorted.
 
-    Read through `/user/repos`, which lists the token holder's own repositories, so the token must be the owner's:
-    `/users/<owner>/repos` answers another user's public repositories only, and a population read through it would
-    lose every private product without a word."""
-    login = get("/user")
+    The token's kind decides the route, probed and never guessed: `GET /user` answers a user's token, and an App
+    installation's goes to `installed`. With a user's token the list is read through `/user/repos`, which lists
+    the token holder's own repositories, so the token must be the owner's: `/users/<owner>/repos` answers another
+    user's public repositories only, and a population read through it would lose every private product without a
+    word."""
+    try:
+        login = get("/user")
+    except github.Unanswered as as_user:
+        return installed(get, owner, as_user)
     holder = str(login.get("login", "")) if isinstance(login, Mapping) else ""
     if holder.lower() != owner.lower():
         raise github.Unanswered(
@@ -185,6 +202,71 @@ def repositories(get: Get, owner: str) -> list[str]:
         names += [str(repo["full_name"]) for repo in answer if isinstance(repo, Mapping) and "full_name" in repo]
         if len(answer) < PER_PAGE:
             return sorted(names)
+        page += 1
+
+
+def installed(get: Get, owner: str, as_user: github.Unanswered) -> list[str]:
+    """si#1026: every repository `owner` owns, through an App installation token, as `owner/name`, sorted.
+
+    `as_user` is what `GET /user` answered; it is said with the installation's own answer when this token is not
+    an installation's either. Red, never short: a selection other than `all`, a page that ends before
+    `total_count` is reached, and a repository of another owner each raise with the reason."""
+    names: list[str] = []
+    selections: set[str] = set()
+    page = 1
+    while True:
+        path = f"/installation/repositories?per_page={PER_PAGE}&page={page}"
+        try:
+            answer = get(path)
+        except github.Unanswered as as_app:
+            if page > 1:
+                raise
+            raise github.Unanswered(
+                f"no route lists {owner}'s repositories with this token: as a user's token, {as_user}; as an App "
+                f"installation's, {as_app}") from None
+        if not isinstance(answer, Mapping):
+            raise github.Unanswered(f"{path} did not answer `total_count` and a `repositories` list")
+        listed, total = answer.get("repositories"), answer.get("total_count")
+        if not isinstance(listed, list) or not isinstance(total, int):
+            raise github.Unanswered(f"{path} did not answer `total_count` and a `repositories` list")
+        selections.add(str(answer.get("repository_selection") or "(absent)"))
+        names += [str(repo["full_name"]) for repo in listed if isinstance(repo, Mapping) and "full_name" in repo]
+        if len(names) >= total:
+            break
+        if not listed:
+            raise github.Unanswered(f"{path} ended the list at {len(names)} of the {total} repositories it counts")
+        page += 1
+    others = sorted(name for name in names if name.split("/", 1)[0].lower() != owner.lower())
+    if others:
+        raise github.Unanswered(
+            f"the App installation's token reaches {', '.join(others)}, which {owner} does not own: it was minted "
+            f"for another account's installation, so it cannot list {owner}'s repositories. Mint it with "
+            f"`owner: {owner}`")
+    if selections != {"all"}:
+        said = ", ".join(sorted(selections))
+        public = _public(get, owner)
+        missing = sorted(set(public) - set(names))
+        seen = (f"the public repositories it is not installed on are {', '.join(missing)}" if missing else
+                "it is installed on every public one")
+        raise github.Unanswered(
+            f"the App installation answers `repository_selection: {said}`, not `all`, so a private repository of "
+            f"{owner} outside it is invisible to its token and the population would be short by it without a word; "
+            f"{seen}, and which private ones it lacks this token cannot see. Install the App on all of {owner}'s "
+            f"repositories")
+    return sorted(names)
+
+
+def _public(get: Get, owner: str) -> list[str]:
+    """The public repositories `owner` owns, which any token may list."""
+    names: list[str] = []
+    page = 1
+    while True:
+        answer = get(f"/users/{owner}/repos?type=owner&per_page={PER_PAGE}&page={page}")
+        if not isinstance(answer, list):
+            raise github.Unanswered(f"/users/{owner}/repos page {page} did not answer a list")
+        names += [str(repo["full_name"]) for repo in answer if isinstance(repo, Mapping) and "full_name" in repo]
+        if len(answer) < PER_PAGE:
+            return names
         page += 1
 
 
@@ -245,8 +327,20 @@ def _http(api: str, token: str) -> Get:
     return get
 
 
-def census(output: str) -> int:
-    """Measure every reachable product's workflows and write the dated data file to `output`."""
+def _token() -> str:
+    """`GH_APP_TOKEN`, the token a `token: app` step hands its leaf (si#1026), else `githubpackages.token()`."""
+    minted = secrets.read(workflowgen.APP_TOKEN_ENV).strip()
+    if minted:
+        log.info(f"using the token in {workflowgen.APP_TOKEN_ENV}; what it answers decides how it lists")
+        return minted
+    return githubpackages.token()
+
+
+def census(output: str, owner: str = "") -> int:
+    """Measure every reachable product's workflows and write the dated data file to `output`.
+
+    `owner` is whose repositories the population is, the owner of this product's origin when unbound. A
+    `token: app` leaf binds it so its token is minted owner-wide (si#1026)."""
     ctx = context.current()
     relative = validate_relative_dir(
         output, "the census output path",
@@ -254,8 +348,8 @@ def census(output: str) -> int:
         inside="the product root")
     try:
         name, api = github.where(gitops.origin_url())
-        token = githubpackages.token()
-        owner = name.split("/", 1)[0]
+        token = _token()
+        owner = owner or name.split("/", 1)[0]
         products = measure(_http(api, token), owner)
     except (github.Unanswered, githubpackages.PackageError) as failed:
         log.error(f"workflow census: {failed} - nothing written, {relative} keeps its last measurement")

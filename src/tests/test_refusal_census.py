@@ -1827,9 +1827,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "validate", "has no `runs-on`"): DIAGNOSIS,
     ("workflowgen", "validate", "has no steps"): DIAGNOSIS,
     # si#534: the GitHub App token step before a `token: app` leaf. Three are diagnoses: a `repository` that is no
-    # `<owner>/<repo>` names nothing to mint for, an `env:` that is no mapping cannot carry the token, and a
-    # secret prefix GitHub refuses to store (a leading digit, `GITHUB_`) could never be set.
-    ("workflowgen", "_app_token", "so there is no one repository to mint its token for"): DIAGNOSIS,
+    # `<owner>/<repo>` names nothing to mint for (si#1026: nor does an absent one beside an `owner` that is no one
+    # account), an `env:` that is no mapping cannot carry the token, and a secret prefix GitHub refuses to store (a
+    # leading digit, `GITHUB_`) could never be set.
+    ("workflowgen", "_app_token", "so there is no one repository and no owner to mint its token for"): DIAGNOSIS,
     ("workflowgen", "_app_token", "not a mapping, so the kernel cannot add"): DIAGNOSIS,
     ("workflowgen", "_app_token", "GitHub refuses a secret name that starts with a digit"): DIAGNOSIS,
     # TWO ARE EXPRESSION RULES, and both would have produced a working file. An aggregate step holding the
