@@ -59,6 +59,7 @@ from enum import Enum
 import click
 
 from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import clitaxonomy
 from simplon.manifest import context
 from simplon.model import task
 from simplon.kernel import log
@@ -222,13 +223,21 @@ def _flat_spellings(root: click.Command) -> frozenset[str]:
     to be: it is the raw set, and a name only becomes a second spelling further down, where it matches the
     leaf name of a command documented inside a group.
 
-    That match is by NAME, which is the same rule `assemble` registers an alias by - it gives one to every
-    UNAMBIGUOUS command name, so a matching name belongs to exactly one command and cannot be attached to
-    the wrong one. Callback identity would not work: Typer builds a fresh wrapper per registration, so the
+    That match is by the ALIAS WORD, `clitaxonomy.flat_alias` of the command's path, which is the same word
+    `assemble` registers - it gives one to every UNAMBIGUOUS word, so a matching word belongs to exactly one
+    command and cannot be attached to the wrong one. Callback identity would not work: Typer builds a fresh wrapper per registration, so the
     two spellings of one command share no object.
     """
     return frozenset(name for name, cmd in getattr(root, "commands", {}).items()
                      if cmd.hidden and not isinstance(cmd, click.Group))
+
+
+def _alias(path: tuple[str, ...], aliases: frozenset[str]) -> str:
+    """The hidden root shortcut of the grouped command at `path`, if the app registered one (si#1060)."""
+    if len(path) < 2:
+        return ""
+    word = clitaxonomy.flat_alias(".".join(path[:-1]), path[-1])
+    return word if word in aliases else ""
 
 
 def entries(root: click.Command, *,
@@ -260,7 +269,7 @@ def entries(root: click.Command, *,
         return Entry(path=path, group=group, summary=_summary(text), help=text,
                      env_first=bool(env_first(group)), params=_params(cmd),
                      group_blurb="" if top_level else str(group_blurb(group) or ""),
-                     alias=path[-1] if len(path) > 1 and path[-1] in aliases else "",
+                     alias=_alias(path, aliases),
                      default_action=default_action, top_level=top_level)
 
     def walk(cmd: click.Command, path: tuple[str, ...]) -> None:

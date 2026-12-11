@@ -881,7 +881,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_platforms", "which is no platform cell this kernel knows"): DIAGNOSIS,
     ("load", "_ci_python", "3.10 unquoted reads as 3.1: quote the version"): DIAGNOSIS,
     ("load", "_ci_python", "`ci: python:` is a non-empty list of distinct versions"): DIAGNOSIS,
-    ("load", "_ci_timeout", "`ci: timeout_minutes:` is a positive whole number of minutes"): DIAGNOSIS,
+    # si#1084: the same reader takes a release aggregate's `artifacts_timeout_minutes:`, naming the key as written.
+    ("load", "_ci_timeout", ":` is a positive whole number of minutes"): DIAGNOSIS,
     ("load", "_ci_emulates", "`ci: emulates:` is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
     # si#863: `ci: params:` that is no mapping, or an empty one, hands a derived step nothing it could name. Its
     # values are read by `command.param_value`, counted above with a declared step's `params:`.
@@ -1642,6 +1643,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1064: a publishing command's `ci: { timeout_minutes: }` is the time limit of its promotion job; where none
     # is derived for it (planned, run by a declared job, `unattended: false`, no release.yml) it would shape nothing.
     ("releasepipeline", "refuse_promotion_limits_nobody_reads", "and no such job is derived"): DIAGNOSIS,
+    # si#1084: the release aggregate's `ci: { artifacts_timeout_minutes: }` is the time limit of the `artifacts` job;
+    # where no CI leaf is rebuilt on the tag, no such job is derived and the key would shape nothing.
+    ("releasepipeline", "_artifacts", "no CI leaf builds on the tag what release.yml consumes"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
@@ -1722,6 +1726,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
     ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
     ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
+    # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
+    # a top-level group would put two registrations on one root word; Click keeps one and drops the other
+    # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
+    # The same shape as `_function_names` above. `cli.assemble` asks the same question; reached here first.
+    ("clitaxonomy", "check_no_shadowed_alias", "which is also a top-level group"): DIAGNOSIS,
 
     # --- si#1010: where a workflow is generated (`GENERATION_ENTRIES`) -------------------------------------
     # None of these is a new rule: each was raised by `workflowgen.render` before, and neither seam reached it.

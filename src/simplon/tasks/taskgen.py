@@ -22,6 +22,7 @@ from typing import Callable, NamedTuple
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures
+from simplon.kernel import log
 from simplon.manifest import sources as declared_sources
 from simplon.model import task
 from simplon.tasks import deploy, testrun
@@ -154,6 +155,9 @@ def render(manifest: Manifest, *, source: str, product: str,
     assembly to leave those groups alone rather than restating the list on both sides.
     """
     tax = manifest.taxonomy()
+    clitaxonomy.check_no_shadowed_alias(tax)
+    for line in clitaxonomy.lost_shortcuts(tax):
+        log.warn(line)
     selected = _selected(manifest, groups)
     cd_panel = _cd_panel(product)
     tasks: list[dict[str, object]] = []
@@ -333,10 +337,12 @@ def render(manifest: Manifest, *, source: str, product: str,
                             f"hidden={spec.hidden!r}{kw})({func})")
             else:
                 body.append(f"{apps[group]}.command(name={name!r}, hidden={spec.hidden!r}{kw})({func})")
-                # A name owned by SEVERAL groups gets NO flat alias: a bare ambiguous token must fail as
-                # unknown rather than silently pick one owner (`test all` vs `<env> deploy all`).
-                if not tax.is_ambiguous(name):
-                    body.append(f"app.command(name={name!r}, hidden=True{kw})({func})")
+                # A word owned by SEVERAL groups gets NO flat alias: a bare ambiguous token must fail as
+                # unknown rather than silently pick one owner (`test all` vs `<env> deploy all`). The word
+                # carries its subgroup (si#1060): `support claude md` is `claude-md`.
+                alias = clitaxonomy.flat_alias(group, name)
+                if not tax.is_ambiguous(alias):
+                    body.append(f"app.command(name={alias!r}, hidden=True{kw})({func})")
 
     env = Environment(loader=FileSystemLoader(str(_TEMPLATES)), undefined=StrictUndefined,
                       trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)

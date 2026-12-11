@@ -209,8 +209,8 @@ def test_a_hidden_flat_alias_is_documented_as_a_second_spelling_and_not_as_a_sec
     # act
     commit = next(e for e in _entries(root, mf) if e.path[-1] == "commit")
 
-    # assert
-    assert commit.alias == "commit"
+    # assert: the alias carries the subgroup (si#1060), so the second spelling is `git-commit`
+    assert commit.alias == "git-commit"
     assert [e.path for e in _entries(root, mf)].count(("support", "git", "commit")) == 1
 
 
@@ -565,8 +565,9 @@ def test_the_page_names_the_second_spelling_of_a_command_that_has_one(impls):
     # act
     page = _page(root, mf)
 
-    # assert
-    assert "`sample commit`" in page
+    # assert: `support git commit`'s shortcut carries its subgroup (si#1060)
+    assert "`sample git-commit`" in page
+    assert "`sample commit`" not in page
 
 
 def test_the_unplaced_section_claims_no_more_than_the_catalogue_supports(impls):

@@ -268,15 +268,34 @@ def test_the_env_verdict_gates_a_nested_env_first_group():
     assert tax.env_verdict(None, env_explicit=False) == "ok"
 
 
-# --- a flat alias depends on the NAME, not on the depth ----------------------------------------------
+# --- a flat alias carries the group path below the top level (si#1060) -------------------------------
 
-def test_a_leaf_keeps_its_flat_alias_at_any_depth():
-    # arrange: `commit` sits two levels down and is unique in the whole tree
+def test_a_top_level_members_flat_alias_is_its_bare_name():
+    # arrange / act / assert: `test suite` keeps the shortcut it always had
+    assert clitaxonomy.flat_alias("test", "suite") == "suite"
+
+
+def test_a_subgroup_members_flat_alias_is_prefixed_with_its_subgroup():
+    # arrange / act / assert: the ticket's examples, which are also the pre-si#867 command words
+    assert clitaxonomy.flat_alias("support.claude", "md") == "claude-md"
+    assert clitaxonomy.flat_alias("support.claude", "plugins") == "claude-plugins"
+    assert clitaxonomy.flat_alias("support.github", "workflows") == "github-workflows"
+    assert clitaxonomy.flat_alias("support.firn", "editor") == "firn-editor"
+
+
+def test_a_deeper_members_flat_alias_joins_every_segment_below_the_top_level():
+    # arrange / act / assert
+    assert clitaxonomy.flat_alias("support.a.b", "x") == "a-b-x"
+
+
+def test_a_nested_leaf_resolves_by_its_prefixed_alias_and_not_by_its_bare_name():
+    # arrange: `commit` sits two levels down
     tax = _nested()
 
-    # act / assert
-    assert tax.is_ambiguous("commit") is False
-    assert tax.resolve_group("commit") == "support.git"
+    # act / assert: the bare word is no longer a root token; the prefixed one is
+    assert tax.is_ambiguous("git-commit") is False
+    assert tax.resolve_group("git-commit") == "support.git"
+    assert tax.resolve_group("commit") is None
 
 
 def test_a_name_owned_by_two_subtrees_has_no_flat_form():
@@ -304,8 +323,8 @@ def test_an_unknown_token_resolves_to_no_group():
     assert _nested().resolve_group(None) is None
 
 
-def test_a_nested_leaf_that_collides_with_a_top_level_leaf_is_ambiguous():
-    # arrange: the collision nesting makes newly possible - same name, different depths
+def test_a_nested_leaf_named_like_a_top_level_leaf_no_longer_collides():
+    # arrange: same name, different depths - before si#1060 neither got a flat alias
     tax = CommandTaxonomy.from_tree({
         "build": TaxonomyNode(name="build", commands=("status",)),
         "support": TaxonomyNode(name="support", commands=(), groups={
@@ -313,9 +332,77 @@ def test_a_nested_leaf_that_collides_with_a_top_level_leaf_is_ambiguous():
         }),
     })
 
-    # act / assert: neither gets the flat alias, because `netctl status` would be a coin toss
-    assert tax.is_ambiguous("status") is True
-    assert tax.resolve_group("status") is None
+    # act / assert: the subgroup's prefix tells them apart
+    assert tax.is_ambiguous("status") is False
+    assert tax.resolve_group("status") == "build"
+    assert tax.resolve_group("git-status") == "support.git"
+
+
+def test_a_flat_alias_spelt_like_a_top_level_group_is_refused_naming_both():
+    # arrange: `support git commit`'s shortcut `git-commit` is also a top-level group's token
+    tax = CommandTaxonomy.from_tree({
+        "git-commit": TaxonomyNode(name="git-commit", commands=("run", "check")),
+        "support": TaxonomyNode(name="support", commands=(), groups={
+            "git": TaxonomyNode(name="git", commands=("commit", "push")),
+        }),
+    })
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`support git commit`.*`git-commit`.*top-level group"):
+        clitaxonomy.check_no_shadowed_alias(tax)
+
+
+def test_a_tree_whose_aliases_shadow_nothing_passes_the_shadow_check():
+    # arrange / act / assert: the nested tree, a collapsed group and a group-default namesake included
+    clitaxonomy.check_no_shadowed_alias(_nested())
+    clitaxonomy.check_no_shadowed_alias(CommandTaxonomy.from_tree({
+        "build": TaxonomyNode(name="build", commands=("build", "diff")),
+        "package": TaxonomyNode(name="package", commands=("package",)),
+    }))
+
+
+def test_a_group_default_groups_sibling_spelt_like_a_top_level_group_is_refused():
+    # arrange: only the NAMESAKE `build` is the group's own token; its sibling `test` gets a root shortcut
+    # `test` like any member, which `cli.assemble` registers next to the top-level group `test`
+    tax = CommandTaxonomy.from_tree({
+        "build": TaxonomyNode(name="build", commands=("build", "test")),
+        "test": TaxonomyNode(name="test", commands=("unit", "lint")),
+    })
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`build test`.*`test`.*top-level group"):
+        clitaxonomy.check_no_shadowed_alias(tax)
+
+
+def test_a_shortcut_two_commands_spell_is_named_as_lost_with_both_owners_and_the_way_out():
+    # arrange: firn's and smcctl's case - a product's own `support claude-plugins` beside the kernel's
+    # `support claude plugins`; both spell `claude-plugins`, so neither gets the shortcut
+    tax = CommandTaxonomy.from_tree({
+        "support": TaxonomyNode(name="support", commands=("claude-plugins",), groups={
+            "claude": TaxonomyNode(name="claude", commands=("plugins", "md")),
+        }),
+    })
+
+    # act
+    lost = clitaxonomy.lost_shortcuts(tax)
+
+    # assert: one line, naming the word, both commands and both ways out
+    assert len(lost) == 1
+    assert "`claude-plugins`" in lost[0]
+    assert "`support claude-plugins`" in lost[0] and "`support claude plugins`" in lost[0]
+    assert "drop the duplicate" in lost[0] and "group path" in lost[0]
+
+
+def test_a_shortcut_only_top_level_groups_share_is_not_reported_as_lost():
+    # arrange: #519's `test all` beside `deploy all` has had no shortcut by design since before si#1060;
+    # reporting it on every run would be noise, not news
+    tax = CommandTaxonomy.from_tree({
+        "test": TaxonomyNode(name="test", commands=("all", "unit")),
+        "deploy": TaxonomyNode(name="deploy", commands=("all", "up"), env_first=True),
+    })
+
+    # act / assert
+    assert clitaxonomy.lost_shortcuts(tax) == []
 
 
 # --- merge: the catalogue takes the tree over one group at a time -----------------------------------

@@ -41,7 +41,7 @@ from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiPublish
                                     Deploy, EnvValue, ParamPresentation,
                                     ReleaseCommand, TaskCommand, param_value)
 from simplon.model.artifactschema import Port
-from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, merge_trees
+from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, flat_alias, merge_trees
 from simplon.manifest import treeform
 from simplon.kernel.plan import PlanNode
 
@@ -145,12 +145,18 @@ class Manifest(NamedTuple):
         the CLI's spelling of its group path: `build toolchain`, `support tasks generate`. Two shapes are
         not spelt that way, because the CLI does not register them under their group: a collapsed flat
         group's one member is a top-level command of its own name, and a group-default namesake is its
-        group's bare token (`clitaxonomy.is_flat_command_group` / `is_group_default_command`)."""
-        owner = self._owner_of(word) if " " in word.strip() else None
-        if owner is None:
+        group's bare token (`clitaxonomy.is_flat_command_group` / `is_group_default_command`).
+
+        Since si#1060 a bare word is its flat alias only where the CLI registers that word: a SUBGROUP's
+        command has the alias `git-commit`, not `commit`, and a top-level command whose own name a subgroup's
+        alias also spells (simplon's `test manifest-model` beside `support manifest model`) has none at
+        all. Both run by their group path too."""
+        owner = self._owner_of(word)
+        taxonomy = self.taxonomy()
+        if owner is None or (" " not in word.strip() and flat_alias(*owner) == word
+                             and not taxonomy.is_ambiguous(word)):
             return (word,)
         group, name = owner
-        taxonomy = self.taxonomy()
         if taxonomy.is_flat_command_group(group):
             return (name,)
         if taxonomy.is_group_default_command(group) and name == group.rsplit(".", 1)[-1]:
@@ -1088,7 +1094,8 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
     if release:
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
-        held: tuple[str, ...] = ("emulates", "timeout_minutes", "runner")
+        # si#1084: `artifacts_timeout_minutes:` is the time limit of the `artifacts` job the release derives after it.
+        held: tuple[str, ...] = ("emulates", "timeout_minutes", "artifacts_timeout_minutes", "runner")
         offending = [str(key) for key in raw if key not in held] if isinstance(raw, Mapping) else [written]
         if not isinstance(raw, Mapping):
             said = f"`ci: {json.dumps(raw, default=str)}`"
@@ -1100,7 +1107,8 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             raise ValueError(
                 f"release aggregate '{where}' declares {said}, and a release aggregate's `ci:` holds "
                 f"`emulates:`, `timeout_minutes:` and `runner:`, the machine, emulation and time limit of the "
-                f"one job a derived release runs in - any other key would shape nothing there")
+                f"one job a derived release runs in, and `artifacts_timeout_minutes:`, the time limit of the "
+                f"`artifacts` job it derives after it - any other key would shape nothing there")
         return ""
     if spec.depends_on:
         # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
@@ -1258,8 +1266,9 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
 
 
 def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
-    """si#862: the machine, emulation and time limit of the job a derived release runs in, from the `ci:` keys
-    `_ci_skip` has let stand on a release aggregate. Each value is read by the reader a leaf's or a workflow's
+    """si#862: the machine, emulation and time limit of the job a derived release runs in, and (si#1084) the time
+    limit of the `artifacts` job it derives after it, from the `ci:` keys `_ci_skip` has let stand on a release
+    aggregate. Each value is read by the reader a leaf's or a workflow's
     own uses (`_ci_emulates`, `_ci_timeout`, `runners.resolve`), so a value has one message wherever it is
     written. `runner` is None when the aggregate writes no `runner:`, else the kind and the labels
     `runners.resolve` accepted.
@@ -1271,7 +1280,10 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
         return CiRelease()
     runner = _ci_runner(raw, where)
     return CiRelease(emulates=_ci_emulates(raw.get("emulates"), where),
-                     timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), runner=runner)
+                     timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
+                     artifacts_timeout_minutes=_ci_timeout(raw.get("artifacts_timeout_minutes"), where,
+                                                           "artifacts_timeout_minutes"),
+                     runner=runner)
 
 
 def _ci_runner(raw: Mapping[str, object], where: str) -> CiRunner | None:
@@ -1564,14 +1576,15 @@ def _ci_python(value: object, where: str) -> tuple[str, ...]:
     return tuple(versions)
 
 
-def _ci_timeout(value: object, where: str) -> int | None:
-    """si#860: the leaf's time limit in minutes, None when unwritten."""
+def _ci_timeout(value: object, where: str, key: str = "timeout_minutes") -> int | None:
+    """si#860: the leaf's time limit in minutes, None when unwritten. `key` is the key as written, so a release
+    aggregate's `artifacts_timeout_minutes:` (si#1084) is named as such."""
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(
-            f"'{where}' declares `ci: timeout_minutes: {json.dumps(value, default=str)}`. "
-            f"`ci: timeout_minutes:` is a positive whole number of minutes")
+            f"'{where}' declares `ci: {key}: {json.dumps(value, default=str)}`. "
+            f"`ci: {key}:` is a positive whole number of minutes")
     return value
 
 

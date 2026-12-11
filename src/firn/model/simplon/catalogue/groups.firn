@@ -247,9 +247,9 @@ support typeOf simplon.pipeline.CatalogueGroup {
   //
   // The TASK COORDINATES are untouched: `tasks:catalogue` and `tasks:generate` keep their namespace,
   // so `cat.namespaces()` and every product's `with:` pin are unaffected. What moves is the GROUP
-  // PATH - `<product> tasks generate` becomes `<product> support tasks generate` - and the hidden
-  // flat aliases (`<product> generate`, `<product> catalogue`) survive it exactly as the vcs verbs'
-  // did, because a flat alias is registered per unambiguous NAME, not per path.
+  // PATH - `<product> tasks generate` becomes `<product> support tasks generate`. The hidden flat
+  // aliases carry the subgroup since si#1060 (`<product> tasks-generate`, `<product> tasks-catalogue`,
+  // like the vcs verbs' `git-commit`): a bare `generate` was generic enough to collide with a product's.
   group tasks typeOf simplon.pipeline.CatalogueGroup {
     help = "The task machinery itself: regenerate the CLI module, list the tasks."
     command catalogue typeOf simplon.pipeline.CatalogueCommand {

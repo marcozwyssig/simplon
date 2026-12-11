@@ -31,6 +31,65 @@ class TaxonomyNode:
     help: str = ""
 
 
+def flat_alias(group: str, name: str) -> str:
+    """The hidden root shortcut of command `name` in group PATH `group` (si#1060): every segment of the path
+    below the top-level group, then the name, joined with `-`.
+
+    A member of a top-level group keeps its bare name (`test suite` -> `suite`), as it always has. A member
+    of a subgroup carries the subgroup (`support claude md` -> `claude-md`, `support git commit` ->
+    `git-commit`): the bare leaf (`md`, `plugins`, `editor`, `workflows`) is generic enough to collide with
+    a product's own command, and the prefixed word is what the si#867 commands were called before they were
+    nested. ONE COPY, because `simplon.cli.assemble`, `simplon.tasks.taskgen` and the generated reference
+    have to agree on the word, and this taxonomy's own index has to resolve it for the env gate.
+    """
+    return "-".join((*group.split(".")[1:], name))
+
+
+def check_no_shadowed_alias(taxonomy: "CommandTaxonomy") -> None:
+    """Refuse a tree in which a command's hidden root shortcut is spelt like a top-level group (si#1060).
+
+    Both would be registered on the root under one word, and Click keeps only one of them: the shortcut
+    disappears, or the group does, with nothing said. A diagnosis rather than a rule about names: the tree
+    as declared cannot be put on one command line. An AMBIGUOUS shortcut is no case of this - it is
+    registered for neither owner - and neither is a collapsed group's member or a group-default group's
+    NAMESAKE, which IS the top-level token rather than a second registration beside it. A group-default
+    group's SIBLINGS are ordinary members: `build`'s `test` gets the root shortcut `test` like any other.
+    """
+    for word, owners in taxonomy.alias_owners.items():
+        if len(owners) != 1 or word not in taxonomy.tree:
+            continue
+        group, name = owners[0]
+        if taxonomy.is_flat_command_group(group) or (
+                taxonomy.is_group_default_command(group) and name == group.rsplit(".", 1)[-1]):
+            continue
+        raise ValueError(
+            f"command `{group.replace('.', ' ')} {name}` gets the hidden root shortcut `{word}`, which is also "
+            f"a top-level group, so one would shadow the other on the command line: rename the command, its "
+            f"group or the top-level group `{word}`")
+
+
+def lost_shortcuts(taxonomy: "CommandTaxonomy") -> list[str]:
+    """One warning per root shortcut that several commands spell, so none of them gets it (si#1060).
+
+    Not a refusal: an ambiguous word failing as unknown is the long-standing rule (#519), and the commands
+    stay reachable by their group path. But since si#1060 a subgroup's prefixed word can meet a command of
+    that spelling elsewhere (a product's own `support claude-plugins` beside the kernel's `support claude
+    plugins`), and a shortcut that worked yesterday would then vanish without a word. Only words a
+    SUBGROUP's command takes part in are reported: `test all` beside `deploy all` has had no shortcut by
+    design since #519, and repeating that would be noise rather than news. Said at GENERATE time only
+    (`taskgen.render`): `cli.assemble` runs on every command, and a warning there would be on every run.
+    """
+    out: list[str] = []
+    for word, owners in taxonomy.alias_owners.items():
+        if len(owners) < 2 or all("." not in group for group, _ in owners):
+            continue
+        spelt = " and ".join(f"`{group.replace('.', ' ')} {name}`" for group, name in owners)
+        both = "both" if len(owners) == 2 else "all"
+        out.append(f"no root shortcut `{word}`: {spelt} {both} spell it, so none of them gets it - "
+                   f"drop the duplicate placement, or type the command by its group path")
+    return out
+
+
 def group_paths(groups: Iterable[str], *, exclude: Container[str] = frozenset()) -> list[str]:
     """Every group that needs a sub-app, ANCESTORS FIRST, in declaration order.
 
@@ -160,35 +219,43 @@ class CommandTaxonomy:
         return node
 
     def _index(self) -> None:
-        """Index every leaf name against EVERY group PATH that owns it, walking the whole tree.
+        """Index every leaf's ROOT WORD against EVERY group PATH that owns it, walking the whole tree.
 
-        A flat top-level alias depends on the NAME, not on the depth: `support.git`'s `commit` and a
-        top-level `commit` produce the same leaf name, so nesting a group costs nothing at the surface.
+        The root word is the leaf's `flat_alias`: its bare name in a top-level group, its subgroup path
+        and name below that (si#1060: `support.git`'s `commit` is `git-commit`, so it no longer meets a
+        top-level `commit`). A collapsed single-member group's member is registered on the root under its
+        own name at any depth, so that name is its root word.
 
-        multi-owner index: command name -> EVERY group that owns it, in declaration order. The same
-        name may live in several groups (#519: `test all` next to `deploy all`); such a name is
+        multi-owner index: root word -> EVERY group that owns it, in declaration order. The same word
+        may come from several groups (#519: `test all` next to `deploy all`); such a command is
         addressable only via its group token and has no flat form. The flat reverse index holds the
-        UNAMBIGUOUS names only - an ambiguous one is deliberately absent, so resolve_group() treats its
-        bare token as unknown and a CLI knows not to register a flat alias for it.
+        UNAMBIGUOUS words only - an ambiguous one is deliberately absent, so resolve_group() treats it as
+        unknown and a CLI knows not to register a flat alias for it.
         """
         owners: dict[str, tuple[str, ...]] = {}
+        pairs: dict[str, tuple[tuple[str, str], ...]] = {}
 
         def walk(children: Mapping[str, TaxonomyNode], prefix: str) -> None:
             for name, node in children.items():
                 here = f"{prefix}.{name}" if prefix else name
+                collapsed = len(node.commands) == 1 and node.commands[0] == name
                 for cmd in node.commands:
-                    owners[cmd] = (*owners.get(cmd, ()), here)
+                    word = cmd if collapsed else flat_alias(here, cmd)
+                    owners[word] = (*owners.get(word, ()), here)
+                    pairs[word] = (*pairs.get(word, ()), (here, cmd))
                 walk(node.groups, here)
 
         walk(self.tree, "")
         self.command_groups: dict[str, tuple[str, ...]] = owners
         self.command_group: dict[str, str] = {
-            cmd: paths[0] for cmd, paths in owners.items() if len(paths) == 1
+            word: paths[0] for word, paths in owners.items() if len(paths) == 1
         }
+        #: root word -> every (group path, command name) that spells it, for a message that names them
+        self.alias_owners: dict[str, tuple[tuple[str, str], ...]] = pairs
 
-    def is_ambiguous(self, name: str) -> bool:
-        """True iff the command name is owned by MORE than one group (so it has no flat form)."""
-        return len(self.command_groups.get(name, ())) > 1
+    def is_ambiguous(self, word: str) -> bool:
+        """True iff the root word (`flat_alias`) is owned by MORE than one group (so it has no flat form)."""
+        return len(self.command_groups.get(word, ())) > 1
 
     def group_requires_env(self, group: str) -> bool:
         """True iff the group PATH is inside an env-first subtree.

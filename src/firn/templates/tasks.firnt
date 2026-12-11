@@ -44,9 +44,10 @@ template Tasks {
         |${@port(p, "output")}
       }
       // si#887: the parameters the body cannot run without (`TaskParam.required`), read by the derived CI. A task
-      // with none inherits `Task.REQUIRED`, the empty tuple.
-      if t.params[.required] {
-        |    REQUIRED = (<<for p : t.params[.required]>>"${p.key}", <<end>>)
+      // with none inherits `Task.REQUIRED`, the empty tuple. `== true`: since firn v0.22.0 (firn#1510) a bare
+      // `[.required]` keeps a param saying `required = false`.
+      if t.params[.required == true] {
+        |    REQUIRED = (<<for p : t.params[.required == true]>>"${p.key}", <<end>>)
       }
       |
       protected "${t.name}.run" {

@@ -25,7 +25,7 @@ import subprocess
 
 import yaml
 
-from simplon.manifest import catalogue as catalogue_mod, context
+from simplon.manifest import catalogue as catalogue_mod, clitaxonomy, context
 from simplon.tasks import completiongen
 from simplon.manifest import load as manifest_mod
 
@@ -146,17 +146,17 @@ def test_simplon_completes_no_environment_because_it_has_no_env_first_group():
 
 def test_the_hidden_flat_aliases_are_not_completed():
     """The OTHER decision (si#58 question 3). Every grouped command is additionally registered as a
-    hidden flat alias, so `./simplon.sh generate` works - and it is deliberately absent from `--help`.
+    hidden flat alias, so `./simplon.sh tasks-generate` works (si#1060: the alias carries its subgroup) - and it is deliberately absent from `--help`.
     Completion is the same surface, so it is absent here too, which is why the root offers four groups
     rather than four groups and seventeen aliases."""
     # arrange
     mf = manifest_mod.load(_source(), catalogue=catalogue_mod.load())
-    aliases = {name for names in mf.groups.values() for name in names}
+    aliases = {clitaxonomy.flat_alias(group, name) for group, names in mf.groups.items() for name in names}
 
     # act
     root = set(_tree().nodes[""])
 
     # assert: there really ARE such aliases, and none of them is at the root
-    assert "generate" in aliases and "commit" in aliases
+    assert "tasks-generate" in aliases and "git-commit" in aliases
     assert root == set(mf.groups) - {group for group in mf.groups if "." in group}
     assert not (root & aliases), f"a hidden flat alias reached the first position: {sorted(root & aliases)}"
