@@ -449,12 +449,13 @@ def _variant(old, new):
             artifactsection.declared(yaml.safe_load(text)))
 
 
-def test_the_forbidden_characters_are_upload_artifacts_own_at_the_pinned_version():
-    """si#1024: a second source, pinned. The list is `invalidArtifactNameCharacters` in @actions/artifact's
+def test_the_forbidden_characters_are_upload_artifacts_own_as_read_at_v4_on_2026_12_11():
+    """si#1024: a second source. The list is `invalidArtifactNameCharacters` in @actions/artifact's
     `src/internal/upload/path-and-artifact-name-validation.ts`, as bundled into actions/upload-artifact's
-    `dist/upload/index.js` at tag v4 (commit ea165f8d65b6e75b540449e92b4886f43607fa02, package 4.6.2), fetched
-    2026-12-11 with `gh api repos/actions/upload-artifact/contents/dist/upload/index.js?ref=v4`. A bump of the
-    pinned action turns this red until the list is read again at the new version."""
+    `dist/upload/index.js` at the commit the major tag v4 pointed to on 2026-12-11
+    (ea165f8d65b6e75b540449e92b4886f43607fa02, package 4.6.2), fetched with
+    `gh api repos/actions/upload-artifact/contents/dist/upload/index.js?ref=v4`. A change of the tag in
+    `UPLOAD_ACTION` turns this red until the list is read again; v4 moving on to a new commit is NOT detected."""
     from simplon.tasks import workflowgen
 
     assert workflowgen.UPLOAD_ACTION == "actions/upload-artifact@v4"
@@ -474,6 +475,15 @@ def test_an_artifact_name_upload_artifact_rejects_is_refused_naming_the_characte
     # act / assert
     with pytest.raises(ValueError, match=r"consumes 'app.*, so it would be uploaded under that name, and upload-artifact rejects '.*' in an artifact name"):
         _crossing(f"app{character}checked")
+
+
+@pytest.mark.parametrize("name", ["app-${{ github.run_attempt }}", "app${{ secrets.GITHUB_TOKEN }}", "app${{"])
+def test_an_artifact_name_holding_a_github_expression_is_refused(name):
+    """si#1024 review: `with: name:` is evaluated by GitHub, so the name uploaded would not be the one written - a
+    job rerun alone could look for another, and a secret could land in an artifact name."""
+    # act / assert
+    with pytest.raises(ValueError, match=r"holds a `\$\{\{` expression. GitHub would evaluate it in `with: name:`"):
+        _crossing(name)
 
 
 @pytest.mark.parametrize("name", ["app+checked", "app@checked", "app checked", "app$HOME", "app`id`", "app[1]",

@@ -1778,6 +1778,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # `test_handoff`), which GitHub would refuse at upload; the archive's file name is encoded, so no shell or
     # glob reads more into a name.
     ("handoff", "plan", "and upload-artifact rejects"): DIAGNOSIS,
+    # si#1024 review: a `${{` in a crossing name is evaluated by GitHub in `with: name:`, so the artifact would be
+    # uploaded under a name other than the one written (a rerun alone could look for another; an invalid
+    # expression breaks the file).
+    ("handoff", "plan", "expression. GitHub would"): DIAGNOSIS,
     ("handoff", "plan", "is absolute or leaves the checkout"): DIAGNOSIS,
     ("handoff", "plan", "and a skipped job is not a red one"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "declares no `path:`, so there is no file to hand over"): DIAGNOSIS,
@@ -1796,6 +1800,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1024 struck "is set by no `env:` of this step": the generator cannot prove a variable unset (HOME, PATH, a
     # self-hosted runner's own environment, `$GITHUB_ENV`), so it was an expression rule. The diagnosis moved to
     # where absence is provable - the rendered `"${NAME?...}"` stops the step on the runner (`_rendered`).
+    # Which needs a POSIX shell: in pwsh the guard is braced-variable syntax and would pass an empty value green,
+    # so an unseen name on a step in any other shell is refused, naming the shell (si#1024 review).
+    ("workflowgen", "_parameters", "where the kernel cannot write the line"): DIAGNOSIS,
     # A rollout stage naming no environment of the matrix, or one whose environment says no version: no
     # `deploy up --version` line could be written (the refusal si#928 found and left for its own ticket).
     ("workflowgen", "_rollout", "names no declared environment"): DIAGNOSIS,

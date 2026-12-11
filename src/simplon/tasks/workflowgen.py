@@ -411,7 +411,8 @@ def emulation_step(platforms: Sequence[str], *, step_id: str | None = None) -> S
 
 
 #: The variables a runner sets with no `env:` of the workflow's - GitHub's own defaults. An `{ env: }` value
-#: naming one needs no declaration; any other name must be set by the step, the job or the workflow.
+#: naming one, or one an `env:` of the step, its job or the workflow sets, renders as `"$NAME"`; any other name
+#: is rendered guarded (`_rendered`, si#1024), since the runner may still set it.
 GITHUB_SETS = re.compile(r"(GITHUB_|RUNNER_)[A-Z0-9_]+|CI")
 
 @dataclass(frozen=True)
@@ -1075,6 +1076,11 @@ def _step(item: object, where: str) -> Step:
 UNSET_NOTE = "is unset, and no env of the workflow sets it"
 
 
+def _seen(value: EnvValue, env: "frozenset[str]") -> bool:
+    """Whether the generator saw `value`'s variable set: by an `env:` it was handed, or by GitHub itself."""
+    return value.name in env or GITHUB_SETS.fullmatch(value.name) is not None
+
+
 def _rendered(value: "str | EnvValue", env: "frozenset[str]" = frozenset()) -> str:
     """A value as the shell receives it: a literal shell-quoted, a variable double-quoted (si#488).
 
@@ -1085,7 +1091,7 @@ def _rendered(value: "str | EnvValue", env: "frozenset[str]" = frozenset()) -> s
     an empty value passes, as it always did. A name the generator saw set is written as it always was."""
     if not isinstance(value, EnvValue):
         return shlex.quote(value)
-    if value.name in env or GITHUB_SETS.fullmatch(value.name):
+    if _seen(value, env):
         return f'"${value.name}"'
     return f'"${{{value.name}?{UNSET_NOTE}}}"'
 
@@ -1097,7 +1103,7 @@ def _names(env: object) -> "frozenset[str]":
 
 def _parameters(manifest: Manifest, group: str, name: str,
                 params: "Mapping[str, str | EnvValue]", *, where: str,
-                env: "frozenset[str]" = frozenset()) -> str:
+                env: "frozenset[str]" = frozenset(), shell: object = None) -> str:
     """`{"version": "1.4.0"}` -> ` --version 1.4.0`, with the name checked against the command.
 
     THE JOIN si#40 IS ABOUT, one level in. A workflow may only run a command the manifest declares, and
@@ -1133,6 +1139,15 @@ def _parameters(manifest: Manifest, group: str, name: str,
                 f"would fail on a runner, with the manifest looking correct")
     reads_positionally = {key for key in params
                           if key in signature and signatures.positional(signature[key], declared.get(key))}
+    for key, value in params.items():
+        if isinstance(value, EnvValue) and not _seen(value, env) and not _execs(shell):
+            # si#1024: the guard is POSIX `${NAME?...}`. In pwsh it is braced-variable syntax and would pass an
+            # empty value green, and in any other shell the kernel cannot write it.
+            raise ValueError(
+                f"{where}: `params: {key}` reads ${value.name}, which no `env:` of this step, its job or the "
+                f"workflow sets, and the step runs in `shell: {shell}`, where the kernel cannot write the line "
+                f"that stops it when {value.name} is unset - set {value.name} in one of those `env:`, or run "
+                f"the step in bash or sh")
     # si#789: a `bool` the body takes as an OPTION is a FLAG on the command line (Typer reads it so), so `true` writes
     # the flag and `false` leaves it out; `--dry-run true` would be a usage error on the runner. A bool the CLI reads
     # positionally - one the body takes without a default - is no flag: its value is the argument (si#681).
@@ -1993,12 +2008,13 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             # nothing after it; an `if: always()` follow-up is a step of its own, in a shell of its own.
             # The parameters first: a step that passes one its command does not take is refused on the
             # manifest alone, before `--estate` reaches for the document (si#883).
+            shell = _shell(step.modifiers, job.extras, workflow_extras)
             parameters = _parameters(manifest, group, name, step.params, where=f"{where}, step {index + 1}",
                                      env=workflow_env | _names(job.extras.get("env"))
-                                     | _names(step.modifiers.get("env")))
+                                     | _names(step.modifiers.get("env")), shell=shell)
             option = (estate or _CiEstate(None)).option(manifest, group, step,
                                                          where=f"{where}, step {index + 1}")
-            line = (f"{'exec ' if _execs(_shell(step.modifiers, job.extras, workflow_extras)) else ''}"
+            line = (f"{'exec ' if _execs(shell) else ''}"
                     f"{job.entry or launcher(product)} {group.replace('.', ' ')}{option} {name}")
             body = {**step.modifiers, "run": line + parameters}
             lines += _dumped_step(body, "      ")

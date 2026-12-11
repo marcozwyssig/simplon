@@ -2642,6 +2642,33 @@ def test_an_unset_env_value_stops_the_step_in_a_real_shell_and_says_why(kernel_m
     assert ran.stdout == ""
 
 
+@pytest.mark.parametrize("shell", ["pwsh", "cmd", "python {0}"])
+def test_an_env_value_no_env_sets_is_refused_on_a_step_whose_shell_cannot_carry_the_guard(kernel_manifest, shell):
+    """si#1024 review: the guard is POSIX `${NAME?...}`; in pwsh it is braced-variable syntax and would pass an
+    empty value green. So an unseen name on such a step is refused, naming the shell and the way out."""
+    with pytest.raises(ValueError, match=re.escape(f"`params: tag` reads $NOWHERE_SET, which no `env:` of this step, "
+                                                   f"its job or the workflow sets, and the step runs in `shell: {shell}`")):
+        _render(kernel_manifest, _env_steps(
+            _NOTES + f"              - command: release tag\n                shell: {shell}\n"
+                     "                params: { tag: { env: NOWHERE_SET } }\n"))
+
+
+@pytest.mark.parametrize("shell", ["pwsh", "bash", "sh"])
+def test_an_env_value_an_env_sets_renders_in_any_shell_and_an_unseen_one_in_bash_or_sh(kernel_manifest, shell):
+    # act: a seen name under any shell
+    text = _render(kernel_manifest, _env_steps(
+        _NOTES + f"              - command: release tag\n                shell: {shell}\n"
+                 "                params: { tag: { env: RELEASE_VERSION } }\n", job_env=_JOB_ENV))
+
+    # assert
+    assert '-- "$RELEASE_VERSION"' in text
+    if shell != "pwsh":
+        guarded = _render(kernel_manifest, _env_steps(
+            _NOTES + f"              - command: release tag\n                shell: {shell}\n"
+                     "                params: { tag: { env: NOWHERE_SET } }\n"))
+        assert f'"${{NOWHERE_SET?{workflowgen.UNSET_NOTE}}}"' in guarded.replace("\n          ", " ")
+
+
 @pytest.mark.parametrize("value", ["v1.2.3; rm -rf / $(touch pwned)", ""])
 def test_a_guarded_env_value_the_runner_sets_reaches_the_command_as_one_argument(kernel_manifest, value):
     """Set is all the guard asks: a value the runner set, even an empty one, passes through as it did."""

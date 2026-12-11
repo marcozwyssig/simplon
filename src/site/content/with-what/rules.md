@@ -71,16 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 570 | nothing - the declaration had no working meaning |
+| diagnosis | 572 | nothing - the declaration had no working meaning |
 | expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **641** | |
+| **all load-time refusals** | **643** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
 archive it crosses in gets an encoded file name, so no shell or glob reads more into the name. A `params:` value
 read from a variable no `env:` of the workflow sets is no longer refused at all: the generator cannot prove a
 variable unset (`HOME`, `PATH`, a self-hosted runner's own environment, `$GITHUB_ENV`), so the line it writes
-lets the shell decide, and the step stops red on the runner where the variable is unset.
+lets the shell decide, and the step stops red on the runner where the variable is unset. Two diagnoses came
+with it: a crossing artifact name holding a `${{` expression, which GitHub would evaluate in `with: name:`, and
+an unseen variable on a step whose shell is not bash or sh, where that guarding line cannot be written.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
