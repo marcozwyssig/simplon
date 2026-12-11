@@ -60,6 +60,14 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }
+  // `ci: main_queue:` (si#1075), what the derived ci.yml does with the default-branch push runs waiting behind one
+  // in progress, in GitHub's own words: `each` (unwritten: one run per push, each its own group), `single` (one
+  // pending run per ref, a newer one replaces it) or `max` (every push queued in order, `queue: max`). Structure
+  // too: it stands under `ci:`, and the kernel reads no top-level `main_queue`.
+  property main_queue typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
   // `cd: estates:` (si#883, F9): the estates a deploy may name, beside the matrix. Structure too: it stands under
   // `cd:`, and the kernel reads no top-level `estates` (the coverage test derives that from the walk).
   property estates typeOf firn.core.Composition {
@@ -566,9 +574,8 @@ Releases typeOf firn.core.Class extends simplon.manifest.KernelSection {
   }
 }
 
-// The product's machine, the top-level `runner:` (si#267, si#997, si#1075): a kind, the product's own labels where the
-// kind brings none, the interpreter the derived jobs set up, and what the derived ci.yml does with the push runs
-// waiting behind one in progress (`each` or `newest`, `cipipeline.QUEUES`). A manifest class of its own and not
+// The product's machine, the top-level `runner:` (si#267, si#997): a kind, the product's own labels where the kind
+// brings none, and the interpreter the derived jobs set up. A manifest class of its own and not
 // `simplon.workflow.Runner`: the manifest check stages catalogue, manifest, pipeline and vocabulary only
 // (`manifestcheck.M2_PACKAGES`, Marco 2026-12-09, si#1021 decision 2).
 Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -581,10 +588,6 @@ Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
     subjectCardinality = 0..N
   }
   property python typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
-  property queue typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }

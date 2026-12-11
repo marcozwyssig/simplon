@@ -341,6 +341,24 @@ def test_check_refuses_a_red_main_run_naming_it(lab, no_ref, monkeypatch, capsys
     assert "https://github.com/o/r/actions/runs/7" in out and "failure" in out
 
 
+def test_check_refuses_a_cancelled_main_run_and_points_at_the_head_not_a_rerun(lab, no_ref, monkeypatch, capsys):
+    """si#1075 review: under `ci: main_queue: single` a newer push replaces a waiting run, which ends cancelled; a
+    re-run of it joins the default branch's group and may replace the head's waiting run, so the way out is the
+    head, not a re-run."""
+    # arrange
+    _verdict(monkeypatch, "red", "https://github.com/o/r/actions/runs/8", "cancelled")
+
+    # act
+    rc = release.check("v1.2.3")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "https://github.com/o/r/actions/runs/8" in out
+    assert "main_queue: single" in out and "release the commit main carries now" in out
+    assert "may replace the head's waiting run" in out
+
+
 def test_check_refuses_a_main_run_still_running(lab, no_ref, monkeypatch, capsys):
     # arrange
     _verdict(monkeypatch, "running", "https://github.com/o/r/actions/runs/8")

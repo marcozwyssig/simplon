@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.kernel import log
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
-from simplon.manifest.load import ROUTE_VARIABLE, Manifest, on_tag_alone
+from simplon.manifest.load import MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, Manifest, on_tag_alone
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
@@ -43,39 +43,12 @@ def runner_of(data: Mapping[str, object]) -> tuple[runners.Runner, tuple[str, ..
     The key is the literal `"runner"` and not `runners.KEY`: the refusal census and the firn coverage
     test find a section by its literal key (si#435).
 
-    si#997: the section also takes `python:`, refused here where it cannot be honoured (`python_of`), and since
-    si#1075 `queue:` (`queue_of`).
+    si#997: the section also takes `python:`, refused here where it cannot be honoured (`python_of`).
     """
     declared = data.get("runner")
-    runner, labels = runners.resolve(declared, "runner", also=("python", "queue"))
+    runner, labels = runners.resolve(declared, "runner", also=("python",))
     _python(declared, runner)
-    _queue(declared)
     return runner, labels
-
-
-#: si#1075: what the derived ci.yml does with the push runs waiting behind one in progress, the product runner's
-#: `queue:`. `each` (the default, si#990) runs every push; `newest` keeps only the newest waiting run, GitHub's
-#: one pending run per concurrency group, so a burst of merges on one machine costs one more run, not one per merge.
-QUEUE_EACH = "each"
-QUEUE_NEWEST = "newest"
-QUEUES = (QUEUE_EACH, QUEUE_NEWEST)
-
-
-def queue_of(data: Mapping[str, object]) -> str:
-    """si#1075: the product runner's `queue:`, `QUEUE_EACH` when it says none."""
-    return _queue(data.get("runner"))
-
-
-def _queue(declared: object) -> str:
-    """The `queue:` of the product runner as written, `QUEUE_EACH` when absent, or the refusal naming the two."""
-    value = declared.get("queue") if isinstance(declared, Mapping) else None
-    if value is None:
-        return QUEUE_EACH
-    if value not in QUEUES:
-        raise ValueError(f"runner: declares `queue: {value!r}`, and a queue is `{QUEUE_EACH}` (every push to the "
-                         f"default branch gets its run, the default) or `{QUEUE_NEWEST}` (of the push runs waiting "
-                         f"behind one in progress, only the newest runs)")
-    return value
 
 
 def python_of(data: Mapping[str, object]) -> str:
@@ -1831,13 +1804,18 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # si#861: a gate's file queues its gated job alone, per ref (`_to_job`): the decide job is never queued.
     queued = ({} if key == KEY or derivation.gate is not None else
               {"concurrency": {"group": group, "cancel-in-progress": False}})
-    if key == KEY and queue_of(data) == QUEUE_NEWEST:
-        # si#1075: a push run shares its ref's group too, and only a pull-request run cancels the run in progress:
-        # a default-branch run finishes, and of the push runs waiting behind it GitHub keeps the newest (one pending
-        # run per group). A dispatch stays a group of its own, so nobody's dispatch is displaced.
-        queued = {"concurrency": {
-            "group": f"{key}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}}}",
-            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}}
+    if key == KEY and manifest.main_queue in (MAIN_QUEUE_SINGLE, MAIN_QUEUE_MAX):
+        # si#1075: a push run shares its ref's group too; a dispatch stays a group of its own, so nobody's dispatch
+        # is displaced. `single`: a default-branch run finishes and, of the push runs waiting behind it, GitHub keeps
+        # the newest; only a pull-request run cancels the run in progress. `max`: every push waits its turn in order
+        # (`queue: max`), which GitHub refuses beside `cancel-in-progress: true`, so in-progress runs are never
+        # cancelled there, a pull request's included: the documented form, not an expression GitHub does not
+        # document beside `queue: max`.
+        group = f"{key}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}}}"
+        queued = {"concurrency": (
+            {"group": group, "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+            if manifest.main_queue == MAIN_QUEUE_SINGLE else
+            {"group": group, "cancel-in-progress": False, "queue": "max"})}
     elif key == KEY:
         # si#990: only a pull-request run shares a group (per ref), so a push to the pull request cancels the run
         # it supersedes. Any other run is its own group (its run id): a default-branch run or a dispatch is never
@@ -2102,6 +2080,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     matrices = chains(manifest)
     _refuse_chains_nobody_derives(matrices, own)
     if KEY in own:
+        _refuse_a_main_queue_nobody_derives(manifest)
         _refuse_variants_nobody_derives(manifest, bool(_cadence_groups(manifest, own)),
                                         {member.words for run in runs for member in run.members})
     else:
@@ -2235,6 +2214,17 @@ def _refuse_variants_in_owned_gates(owned: Sequence[GateRun], derived: Sequence[
 #: si#860, si#863, si#1018: the `ci:` keys that shape how a leaf runs in a derived workflow, as `_ci_variant` reads
 #: them; `cadence` is not one, since it says which derived workflow the leaf is in.
 _VARIANT_KEYS = ("python", "platforms", "timeout_minutes", "emulates", "params", "routes", "env")
+
+
+def _refuse_a_main_queue_nobody_derives(manifest: Manifest) -> None:
+    """si#1075 review: `ci: main_queue:` shapes the derived ci.yml's `concurrency:` and nothing else, so with
+    `workflows: ci:` declared it would do nothing: a DIAGNOSIS, as a push leaf's variant key there is."""
+    if manifest.main_queue:
+        raise ValueError(
+            f"`ci: main_queue: {manifest.main_queue}` shapes the derived ci.yml, and the manifest declares "
+            f"`{workflowgen.SECTION}: {KEY}:`: that file is the product's own, the kernel derives none, and the key "
+            f"would do nothing. Take the key off and write the `concurrency:` in your ci.yml, or drop "
+            f"`{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
 
 
 def _refuse_variants_nobody_derives(manifest: Manifest, cadence_files: bool, gated: Set[str] = frozenset()) -> None:

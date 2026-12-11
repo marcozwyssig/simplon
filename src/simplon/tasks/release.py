@@ -121,6 +121,15 @@ def check(tag: str) -> int:
         log.error(f"the ci.yml run on {branch} for {head} is not finished yet: {verdict.url}. "
                   f"Start the release again once it is green")
         return 1
+    if verdict.state == "red" and verdict.conclusion == "cancelled":
+        # si#1075 review: under `ci: main_queue: single` a newer push replaces a waiting run, which ends cancelled.
+        # A re-run of it joins the default branch's group and may replace the head's waiting run in turn.
+        log.error(f"the ci.yml run on {branch} for {head} was cancelled: {verdict.url}. Under `ci: main_queue: "
+                  f"single` a newer push to {branch} replaced it while it waited, so release the commit {branch} "
+                  f"carries now: its run is the one kept. A re-run of this one joins {branch}'s group and may "
+                  f"replace the head's waiting run. A run cancelled by hand with nothing waiting behind it: re-run "
+                  f"it until it is green, then start the release again")
+        return 1
     if verdict.state == "red":
         log.error(f"the ci.yml run on {branch} for {head} ended in {verdict.conclusion}: {verdict.url}. "
                   f"Fix it or re-run it until it is green, then start the release again")

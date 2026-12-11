@@ -583,7 +583,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
 | `output:` | every producing coordinate | the one directory this product's build writes into, as `<output>/<kind>/`. Defaults to `build` |
 | `releases:` | `test:release-notes` | `page:`, `from:` and `complete_from:`, the three values that gate says what it measures against |
-| `runner:` | the derived CI workflow (si#858) | the machine its jobs run on: a kind such as `github-ubuntu` (the default), or `{ kind: self-hosted-debian, labels: <label> }`; `python: "3.14"` pins the interpreter `actions/setup-python` puts there for every derived job on it that runs the launcher (si#997); `queue: newest` lets the derived ci.yml keep only the newest push run waiting behind one in progress (si#1075) |
+| `runner:` | the derived CI workflow (si#858) | the machine its jobs run on: a kind such as `github-ubuntu` (the default), or `{ kind: self-hosted-debian, labels: <label> }`; `python: "3.14"` pins the interpreter `actions/setup-python` puts there for every derived job on it that runs the launcher (si#997) |
 | `sources:` | `support:sources` | optional (si#873): a list of `submodule:` (a path in `.gitmodules`) and, for a private one, `secret:`, the name of the variable that holds its GitHub token. `support sources` checks each out at the commit the superproject pins, handing the token to git through its environment and never its command line. An empty `secret:` variable is refused under GitHub Actions (a fork or Dependabot pull request gets no secrets) and, outside Actions, the submodule is updated with your own git configuration and the run says so. An absent section checks nothing out and says so in one line |
 | `suites:` | `test:*` | the test-level taxonomy: the gates, their order, and which one clears the shared results |
 | `support:` | the loader | the commands that support the five phases rather than being one, and their sub-groups |
@@ -617,8 +617,7 @@ refuses the same way, naming the key it looked for. The ones that say nothing sa
   `github-ubuntu`, which is what a product that never named a machine has always had. The cost, stated:
   `runnre:` is silent too, and the jobs stay on `github-ubuntu`. A kind the table does not carry, and a
   self-hosted kind with no label, are refused inside a correctly spelled section, and so are a `python:`
-  that is no quoted version and a `python:` on a kind `actions/setup-python` cannot serve (si#997), and a
-  `queue:` that is neither `each` nor `newest` (si#1075). A
+  that is no quoted version and a `python:` on a kind `actions/setup-python` cannot serve (si#997). A
   matrix cell keeps its own `ci: python:`; a release on its own `ci: { runner: }` takes no pin from here.
 
 Each is driven in the test module above, so the silence is measured rather than assumed.
@@ -1775,24 +1774,46 @@ written, so a product whose default branch is `master` gets the same rule. There
 product that wants every superseded run kept declares `workflows: ci:`. The gate and cadence files keep
 `cancel-in-progress: false`.
 
-**A burst of merges on one machine can cost one more run instead of one per merge** (si#1075).
-`runner: { queue: newest }` puts a push run in its ref's group as well, and still cancels only a pull
-request's run in progress:
+**`ci: main_queue:` says what happens to the default-branch push runs waiting behind one in progress**
+(si#1075), in GitHub's own concurrency words. It stands beside the phase groups under `ci:`, as `prepare:`
+does:
 
 ```yaml
-runner: { kind: self-hosted-container, labels: ghr-7, queue: newest }
-# writes
-concurrency:
+ci:
+  main_queue: single   # each (the default) | single | max
+```
+
+- **`each`**, or no key: the rule above, one run per push, each in a group of its own.
+- **`single`**: a push run shares its ref's group, so a default-branch run in progress finishes, and of the
+  push runs waiting behind it GitHub keeps the newest (one pending run per group). A burst of merges on one
+  machine costs one more run instead of one per merge. A pull request's run is still cancelled by the next
+  push to it.
+- **`max`**: the same group with GitHub's `queue: max`, so every push runs, in order, up to GitHub's 100
+  pending runs, and no verdict is replaced. GitHub refuses `queue: max` beside `cancel-in-progress: true`, so
+  no run in progress is cancelled under `max`, a pull request's included: every push to a pull request runs
+  too.
+
+```yaml
+concurrency:   # single
   group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
-A default-branch run in progress finishes, and of the push runs waiting behind it GitHub keeps the newest:
-the ones it replaces end `cancelled`, so their commits get no CI verdict of their own. Whatever follows a
-green CI run - a publish workflow, pages.yml, auto-merge - starts only for a run that succeeded, so it
-follows the newest commit and skips the replaced ones, as a publish workflow's own group already does. A
-release of a replaced commit is refused by `release:check` until its run is re-run green. A dispatch keeps
-a group of its own. `queue: each`, the default, is the rule above: one run per push.
+```yaml
+concurrency:   # max
+  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: false
+  queue: max
+```
+
+A dispatch keeps a group of its own under both, so nobody's dispatch is replaced. Under `single` a replaced
+run ends `cancelled`, and its commit gets no CI verdict of its own. Whatever follows a green CI run - a
+publish workflow, pages.yml, auto-merge - starts only for a run that succeeded, so it follows the newest
+commit and skips the replaced ones, as a publish workflow's own group already does. `release:check` refuses
+a replaced commit and names the way out: release the commit the default branch carries now, whose run is
+the one kept. Do not re-run the replaced run to release it: the re-run joins the same group and may replace
+the head's waiting run in turn. The cadence files keep their own groups. With `workflows: ci:` declared the
+kernel derives no ci.yml, and the key is refused there: it would shape nothing.
 
 A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).

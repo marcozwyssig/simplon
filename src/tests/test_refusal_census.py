@@ -367,9 +367,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#997: the product runner's `python:`, a string as `ci: python:` is (3.10 unquoted reads as 3.1). No
     # working meaning: the pin would name another interpreter than the one written.
     ("cipipeline", "_python", "a version is a non-empty string"): DIAGNOSIS,
-    # si#1075: the product runner's `queue:`, `each` or `newest`. No working meaning: a typo would keep one run
-    # per push without a word, which is "nothing asked" and "asked wrongly" on one value.
-    ("cipipeline", "_queue", "a queue is"): DIAGNOSIS,
     ("workflowgen", "_with_runner_env", "is a mapping of name -> value"): DIAGNOSIS,
     # si#488: a `params:` value is a scalar or `{ env: NAME }`. A list or another mapping used to reach the
     # command as its Python text, so neither refusal costs a working product anything
@@ -898,6 +895,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#992: `ci: prepare:` that is no list of words, or an empty one, names no command to run; a word the merged
     # tree does not hold would render a preparation step that fails on every run, and every leaf after it skipped.
     ("load", "_ci_prepare", "`ci: prepare:` is a non-empty list of commands"): DIAGNOSIS,
+    # si#1075: `ci: main_queue:` is `each`, `single` or `max`. No working meaning: a typo would keep one run per
+    # push without a word, which is "nothing asked" and "asked wrongly" on one value.
+    ("load", "_ci_main_queue", "`ci: main_queue:` is"): DIAGNOSIS,
+    # si#1075 review: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
+    ("cipipeline", "_refuse_a_main_queue_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
     ("load", "_ci_prepare", "which is no command of this manifest"): DIAGNOSIS,
     # THE TWO EXPRESSION RULES, both the executor's call posted with Marco's si#860 decisions (he may
     # overrule): each refuses a leaf that could have been rendered, so each costs flexibility.

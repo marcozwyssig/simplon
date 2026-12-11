@@ -71,12 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 570 | nothing - the declaration had no working meaning |
+| diagnosis | 571 | nothing - the declaration had no working meaning |
 | expression rule | 73 | something it could otherwise have said |
-| **all load-time refusals** | **643** | |
+| **all load-time refusals** | **644** | |
 
-si#1075 added a diagnosis: the product runner's `queue:` is `each` or `newest`, since a typo would keep one CI
-run per push without a word.
+si#1075 added two diagnoses: `ci: main_queue:` is `each`, `single` or `max`, since a typo would keep one CI run
+per push without a word; and the key is refused beside a declared `workflows: ci:`, where it shapes nothing the
+kernel derives.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
