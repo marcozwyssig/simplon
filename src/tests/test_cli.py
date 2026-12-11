@@ -1031,8 +1031,10 @@ support:""", 1)
         sys.modules.pop("demo_impls", None)
 
 
-def test_assembly_warns_when_two_commands_spell_one_shortcut_and_neither_gets_it(capsys):
-    # arrange: `code git-push` and `support git push` both spell `git-push`
+def test_assembly_does_not_warn_about_a_lost_shortcut_on_every_invocation(capsys):
+    # arrange: `code git-push` and `support git push` both spell `git-push`. `assemble` runs on every
+    # command, `--help` included, and a warning there would be noise on stdout that a caller may parse;
+    # the warning belongs to generate time (`taskgen.render`, decided 2026-12-11)
     text = _NESTED_MANIFEST.replace("support:", """ci:
   code:
     commands:
@@ -1048,8 +1050,9 @@ support:""", 1)
     finally:
         sys.modules.pop("demo_impls", None)
 
-    # assert
-    assert "`git-push`" in out and "`code git-push`" in out and "`support git push`" in out
+    # assert: no shortcut, and nothing said about it here
+    assert "git-push" not in _flat(app)
+    assert "shortcut" not in out
 
 
 def test_assembly_says_nothing_about_shortcuts_when_none_is_lost(capsys):

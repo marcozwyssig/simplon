@@ -76,7 +76,8 @@ def lost_shortcuts(taxonomy: "CommandTaxonomy") -> list[str]:
     that spelling elsewhere (a product's own `support claude-plugins` beside the kernel's `support claude
     plugins`), and a shortcut that worked yesterday would then vanish without a word. Only words a
     SUBGROUP's command takes part in are reported: `test all` beside `deploy all` has had no shortcut by
-    design since #519, and repeating that on every run would be noise rather than news.
+    design since #519, and repeating that would be noise rather than news. Said at GENERATE time only
+    (`taskgen.render`): `cli.assemble` runs on every command, and a warning there would be on every run.
     """
     out: list[str] = []
     for word, owners in taxonomy.alias_owners.items():

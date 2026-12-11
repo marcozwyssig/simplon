@@ -544,8 +544,8 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     """
     tax = mf.taxonomy()
     clitaxonomy.check_no_shadowed_alias(tax)
-    for line in clitaxonomy.lost_shortcuts(tax):
-        log.warn(line)
+    # No `lost_shortcuts` warning here: this runs on every command, `--help` included, so it would be noise on
+    # stdout a caller may parse. `taskgen.render` warns at generate time instead (si#1060).
     skipped_groups = _skipped_groups(mf, skip)
     cd_panel = _cd_panel(product)
     # impl refs bound to MORE than one command (see the help override in the registration loop below).
