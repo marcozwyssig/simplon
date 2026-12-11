@@ -1199,8 +1199,16 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             f"'{where}' declares `ci: {{}}`. `ci: {{}}` says nothing: write a key ({', '.join(known)}), or drop "
             f"`ci:` so the leaf runs in the derived CI as it is")
     if "skip" not in raw:
+        if raw.get("cadence") == ON_TAG:
+            # si#1098: the leaf runs on the tag alone, so ci.yml never verifies it, and the reason it does not is
+            # what `skip:` says - here as on any opt-out (`ci: false` above, on the same ground).
+            raise ValueError(
+                f"'{where}' declares `ci: cadence: {ON_TAG}` without `skip:`. A leaf that runs on the tag alone is "
+                f"one no ci file runs, so it says why, as an opt-out does: write `ci: {{ skip: \"<reason>\", "
+                f"cadence: {ON_TAG} }}`")
         return ""
-    others = [str(key) for key in raw if key != "skip"]
+    # si#1098: `cadence: tag` beside `skip:` puts the skipped leaf on the tag (`releasepipeline._on_tag`).
+    others = [str(key) for key in raw if key != "skip" and not (key == "cadence" and raw[key] == ON_TAG)]
     if others:
         raise ValueError(
             f"'{where}' declares `ci: skip:` beside {', '.join(others)}, and the leaf does not run in CI, so "
@@ -1211,6 +1219,16 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             f"'{where}' declares `ci: skip: {json.dumps(reason, default=str)}`. `ci: skip:` says why: write "
             f"the reason a hosted runner cannot run this command, as a non-empty string")
     return reason.strip()
+
+
+#: si#1098: the `ci: cadence:` value beside `skip:` that puts a leaf no ci file runs on the tag: the release's
+#: `artifacts` job runs it where it builds what the release consumes (`releasepipeline._on_tag`).
+ON_TAG = "tag"
+
+
+def on_tag_alone(ci: CiVariant) -> bool:
+    """si#1098: the leaf is skipped by every ci file and runs on the tag (`ci: { skip: <reason>, cadence: tag }`)."""
+    return bool(ci.skip) and ci.cadence == ON_TAG
 
 
 def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
@@ -1642,6 +1660,9 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     promoting = not spec.depends_on and spec.publishes and (areas.get(top), top) == ("ci", "release")
     ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing, promoting)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
+    if ci_skip:
+        # si#1098: `_ci_skip` has let `cadence:` stand beside `skip:` only as `tag`.
+        ci = CiVariant(skip=ci_skip, cadence=ON_TAG if isinstance(spec.ci, Mapping) and "cadence" in spec.ci else "")
     if spec.depends_on:
         aggregate: dict[str, Any] = {"depends_on": spec.depends_on, "passes": spec.passes,
                                      "stop_on_failure": spec.stop_on_failure, "parallel": spec.parallel,
@@ -1668,7 +1689,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 publishes=spec.publishes, after_all=spec.after_all, token=spec.token, env_pass=env_pass,
-                ci=CiVariant(skip=ci_skip) if ci_skip else ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
+                ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,
                                                  metavar=p.metavar, short_first=p.short_first)

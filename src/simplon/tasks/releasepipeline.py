@@ -620,7 +620,8 @@ def producers_on_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[ci
     """si#789 (design 4.3): the CI leaves the release runs once more, on the tag, in `cipipeline.order`.
 
     A leaf is a candidate when ci.yml would run it: a `TaskCommand` in a `build` or `test` group of the CI area
-    that declares no `ci: { skip: }` and runs unattended. Selected are the candidates that produce an artifact a
+    that declares no `ci: { skip: }` and runs unattended, and (si#1098) one whose skip has `cadence: tag` beside it,
+    which no ci file runs and the tag does. Selected are the candidates that produce an artifact a
     leaf of release.yml consumes, registry images included,
     and with it the `evidence:` a release step consumes, which a test produces; then the producers of what a
     selected leaf consumes, so the job never consumes what nothing in this run built.
@@ -651,7 +652,8 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
             key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
     """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
     `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
-    aggregate's."""
+    aggregate's. A leaf on the tag alone (si#1098) is a candidate for release.yml's walk only: a publish run, which
+    may start on every green push, never runs it (Marco, 2026-12-11), and names it among what is left out."""
     pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
              for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
@@ -666,7 +668,9 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
             words = cipipeline._words(group, name)
             if not in_ci:
                 why[words] = f"it is in the '{group}' group, not a build or test group of `ci:`"
-            elif spec.ci.skip:
+            elif spec.ci.skip and manifest_load.on_tag_alone(spec.ci) and steps is not None:
+                why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}; {TAG_ALONE}"
+            elif spec.ci.skip and not manifest_load.on_tag_alone(spec.ci):
                 why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}"
             else:
                 candidates.append(cipipeline.Leaf(words, spec))
@@ -748,7 +752,8 @@ def _refuse_unbuilt_on_tag(left: Sequence[LeftOut], selected: Sequence[cipipelin
         raise ValueError(
             f"workflow '{workflowgen.RELEASE_KEY}' consumes what nothing in this run builds and no `registry:` holds "
             f"(si#1093):{said}\nThe step would fail on a missing file. A producer runs on the tag only when ci.yml "
-            f"would run it: a build or test command of `ci:` with no `ci: {{ skip: }}` and `unattended: true`. Let a "
+            f"would run it: a build or test command of `ci:` with no `ci: {{ skip: }}` and `unattended: true`, or "
+            f"one whose skip says `cadence: tag` beside it (si#1098). Let a "
             f"producer of it run on the tag,{declared} or give it a `registry:` it is fetched from")
 
 
@@ -783,7 +788,8 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
                 f"`{ARTIFACTS_JOB}` job (si#1084), and no such job is derived: no CI leaf builds on the tag what "
                 f"release.yml consumes and does not make itself - {said}. A producer runs on the tag only when "
                 f"ci.yml would run it: a build or test command of `ci:` with no `ci: {{ skip: }}` and `unattended: "
-                f"true`. Take the key off, or let such a producer build what the release consumes")
+                f"true`, or one whose skip says `cadence: tag` beside it (si#1098). Take the key off, or let such a "
+                f"producer build what the release consumes")
     _refuse_unbuilt_on_tag(left_out, selected)
     if not selected:
         return ()
@@ -920,6 +926,42 @@ def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, 
             f"'{leaf.words}' declares `ci: timeout_minutes:`, the time limit of the job the release derives for it "
             f"(si#1064), and no such job is derived: {reason}, and no publish aggregate plans it. Take the key off, "
             f"or let the release derive the command's job")
+
+
+#: si#1098: why a publish run (si#994) leaves a leaf on the tag alone out.
+TAG_ALONE = "`cadence: tag`: it runs on the tag alone, in release.yml, never in a publish run"
+
+
+def refuse_tag_leaves_nothing_runs(manifest: Manifest, data: Mapping[str, object], why: str = "") -> None:
+    """si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) runs in release.yml and nowhere
+    else: in the `artifacts` job where the release consumes what it builds (`producers_on_tag`), or as any other step
+    of release.yml (`_release_steps`: the release aggregate's plan, a declared job's step, a promotion, a producer
+    placed in a promotion's job). One release.yml does not run - nothing there consumes what it produces, or it
+    declares `unattended: false` - would run nowhere while the manifest says it runs on the tag: a DIAGNOSIS. Where
+    no release.yml is derived (`why`: no ReleaseCommand, or a `handwritten:` one) the key shapes nothing the kernel
+    derives, as `refuse_promotion_limits_nobody_reads`' key does there. A publish run never runs it (`_on_tag`)."""
+    tagged = [cipipeline.Leaf(cipipeline._words(group, name), member)
+              for group, members in manifest.commands.items() for name, member in members.items()
+              if isinstance(member, TaskCommand) and manifest_load.on_tag_alone(member.ci)]
+    if not tagged:
+        return
+    if why:
+        raise ValueError(
+            f"'{tagged[0].words}' declares `ci: {{ skip: }}` with `cadence: tag`, the leaf the derived release.yml "
+            f"runs on the tag (si#1098), and no release.yml is derived ({why}), so the key shapes nothing the kernel "
+            f"derives. Drop `cadence: tag` and let the skip stand alone")
+    where = f"workflow '{workflowgen.RELEASE_KEY}'"
+    run = {leaf.words for leaf in producers_on_tag(manifest, data)}
+    run |= {line for step in _release_steps(manifest, data) for line, _ in workflowgen._leaves(manifest, step, where)}
+    for leaf in tagged:
+        if leaf.words in run:
+            continue
+        reason = ("it declares `unattended: false`, so a person runs it" if leaf.spec.unattended is False
+                  else "no step of release.yml consumes what it produces")
+        raise ValueError(
+            f"'{leaf.words}' declares `ci: {{ skip: }}` with `cadence: tag`, and nothing on the tag runs it: {reason} "
+            f"- the leaf would run nowhere. Consume what it produces in a step of the release, or drop `cadence: tag` "
+            f"and let the skip stand alone (si#1098)")
 
 
 def _runs_verbatim(script: str, words: str) -> bool:

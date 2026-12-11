@@ -128,10 +128,17 @@ from simplon.kernel import moved
 #: Re-measured on 2026-10-13 for si#399 by parsing every `.py` file of every repository: firn and
 #: secure-windows-images import the kernel too (5 and 11 lines), and neither was in this tuple.
 #:
+#: Re-measured on 2026-12-11 for si#1089, over the default branch of every repository of the account: a
+#: consumer is one whose `requirements.txt` pins `simplon` AND whose `.py` files import it (walked with `ast`).
+#: cleon-firn and smcctl do both and were missing. No other repository pins or imports it. The commit, pin
+#: and import count per repository are in the si#1089 pull request, not here, for the reason
+#: `MOVED_CONSUMERS` gives.
+#:
 #: This is a snapshot and it ages. What it is good for is not proving who consumes the kernel tomorrow,
 #: but keeping the kernel's prose from inventing somebody today; that much a test can hold without a
 #: network (`test_surface.py`).
-CONSUMERS = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "firn", "netctl", "secure-windows-images")
+CONSUMERS = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "cleon-firn", "firn", "netctl",
+             "secure-windows-images", "smcctl")
 
 #: Repositories in the same family that do NOT install this kernel, with the measurement that says so.
 #: They are here because naming one as a consumer is the defect #51 exists for, and this is what lets a
@@ -162,6 +169,9 @@ LIBRARY = frozenset({
     "adapters.estates", "adapters.imagenames", "adapters.interact", "adapters.labegress", "adapters.labhost",
     "adapters.labinstance", "adapters.labnet", "adapters.linux", "adapters.nexusproxy", "adapters.portainer",
     "adapters.ports", "adapters.pyvenv", "adapters.topology", "adapters.tracker", "cli", "cli.surface",
+    # si#1089 (Marco, 2026-12-11): biz-cockpit's cli imports it, measured 2026-12-11, to put `build/tools/bin`
+    # first on PATH before `uv run`. Promised rather than restated there: a second copy of the path would drift.
+    "adapters.tools",
     "manifest.artifactsection", "model.carrierspec", "manifest.context", "manifest.deployment",
     "manifest.environments", "manifest.layout", "manifest.load",
     # si#400 4d: netctl's tests read a loaded manifest's commands, which are these objects.
@@ -208,7 +218,9 @@ PACKAGES = frozenset({"tasks"})
 #: `manifestmodel` (si#346) is the bridge to firn's M1 model; nobody outside the kernel's own tooling
 #: has a reason to import it, so it is not promised.
 #: `yamlkeys` (si#344 B2) is the loader both manifest seams parse with; a product reads its manifest
-#: through `context.manifest_data`, which uses it, and has no reason to import it.
+#: through `context.manifest_data`, which uses it, and has no reason to import it. A netctl unit test
+#: imported it anyway (measured 2026-12-11); si#1089 kept it INTERNAL and told netctl to move off it,
+#: to `yaml.safe_load`.
 #: `yamllines` (si#670) is the line reader `toolchain scaffold` and `manifest migrate` splice a manifest by;
 #: a product edits its manifest through those commands, not by importing it.
 #: `taskkeys` (si#561) is generated from the M2 for `treeform`, which re-exports both lists; a product that
@@ -222,7 +234,7 @@ PACKAGES = frozenset({"tasks"})
 #: `adapters.credentials`, which is promised and reads its password half through it.
 #: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
 INTERNAL = frozenset({
-    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.tools", "adapters.uvtool", "cli.bootstrap",
+    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.uvtool", "cli.bootstrap",
     "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "model.automerge", "model.workflowschema",
     "manifest.signatures", "manifest.taskkeys", "manifest.yamlkeys", "manifest.yamllines", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",

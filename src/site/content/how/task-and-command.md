@@ -93,7 +93,8 @@ derived CI and says why. Since si#860 the same mapping also takes the variant ke
 `python`, `timeout_minutes` and `emulates`, which say how a leaf runs rather than whether
 ([the variant keys](../manifest/#variant-keys-how-a-leaf-runs)). A bare `ci: false`, an empty reason, any
 other key, `skip` beside a variant key and any of them on an aggregate are all refused, the last because a
-derived CI runs leaves.
+derived CI runs leaves. The one variant beside `skip` is `cadence: tag` (si#1098): no ci file runs the leaf, and
+the release's `artifacts` job does.
 
 A `token: app` task (si#534) writes to one repository the run's own token cannot reach. Its leaf binds that
 repository with `with: { repository: <owner>/<repo> }`, and every generated job, the derived release job

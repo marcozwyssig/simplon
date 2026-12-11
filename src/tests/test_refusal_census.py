@@ -846,6 +846,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # CI never selects).
     ("load", "_ci_skip", "`ci: skip:` says why"): EXPRESSION,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): EXPRESSION,
+    # si#1098: `cadence: tag` without `skip:` would have run the leaf on the tag alone, the same as with one, but
+    # says nowhere why no ci file verifies it - the ground of the two above. Measured before it shipped: `tag` is a
+    # value no reachable manifest could write before si#1098, so it refuses none. Reopens when a product asks for a
+    # tag leaf whose reason is not worth writing down.
+    ("load", "_ci_skip", "without `skip:`. A leaf that runs on the tag alone"): EXPRESSION,
     ("load", "_ci_skip", "but `ci:` on a command is a mapping"): DIAGNOSIS,
     ("load", "_ci_skip", "The keys this kernel reads under a command's `ci:` are"): DIAGNOSIS,
     # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis (decision F1), with `cadence:` and `timeout_minutes:`
@@ -1653,6 +1658,20 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1093: what the release consumes, nothing on the tag builds and no registry holds - the consuming step would
     # fail on a missing file; `handoff.plan` refused the same input later, without why each producer is left out.
     ("releasepipeline", "_refuse_unbuilt_on_tag", "and no `registry:` holds"): DIAGNOSIS,
+    # si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) that nothing on the tag runs - the
+    # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while
+    # the manifest says it runs on the tag; the key would shape nothing, as `refuse_promotion_limits_nobody_reads`'s.
+    ("releasepipeline", "refuse_tag_leaves_nothing_runs", "and nothing on the tag runs it"): DIAGNOSIS,
+    # si#1098 review: where no release.yml is derived (no ReleaseCommand, a `handwritten:` one) `cadence: tag` shapes
+    # nothing the kernel derives - `refuse_promotion_limits_nobody_reads`' reading of a key there.
+    ("releasepipeline", "refuse_tag_leaves_nothing_runs", "so the key shapes nothing the kernel"): DIAGNOSIS,
+    # si#1098 review (Marco, 2026-12-11): a publish run never runs a leaf on the tag alone, so what it consumes from
+    # one, with no `registry:`, would be a missing file; `handoff.plan` refused it later without saying why.
+    ("publishpipeline", "_refuse_tag_alone_producers", "runs on the tag alone (`ci: {{ skip: }}`"): DIAGNOSIS,
+    # si#1098 re-review: a publish aggregate that plans a leaf on the tag alone says the leaf runs in a publish run
+    # and that it runs in release.yml only. The two contradict, so the manifest has no one reading to keep; dropping
+    # either silently would decide for the product. DIAGNOSIS: the fix is to say one thing, not a new form.
+    ("publishpipeline", "derive", "the two contradict"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
@@ -1978,6 +1997,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#858: MERGED - the kernel's own catalogue places its commands through the same `_command`.
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,
+    ("load", "_ci_skip", "without `skip:`. A leaf that runs on the tag alone"): REACH_MERGED,
     # si#860: MERGED by the same path - `_ci_variant` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_variant", "`ci: platforms:` and `ci: python:` on one command"): REACH_MERGED,
     ("load", "_ci_variant", "`ci: platforms:` and `ci: emulates:` on one leaf"): REACH_MERGED,

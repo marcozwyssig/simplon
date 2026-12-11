@@ -277,3 +277,17 @@ def test_the_promotions_time_limit_covers_the_producers_placed_in_its_job():
     assert _runs(jobs["tap"], "build formula") and _runs(jobs["tap"], "test formula")
     assert jobs["tap"]["timeout-minutes"] == 50
     assert jobs["pypi"]["timeout-minutes"] == jobs["release"]["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES
+
+
+def test_producers_placed_in_a_promotion_job_may_be_on_the_tag_alone():
+    """si#1098 review: the formula's build and test run in the `tap` promotion job, which is release.yml, so with
+    `cadence: tag` beside their skips they are on the tag and nothing refuses them as running nowhere."""
+    # arrange
+    text = _PRODUCT.replace('ci: { skip: "after PyPI" }', 'ci: { skip: "after PyPI", cadence: tag }')
+    assert text.count("cadence: tag") == 2
+
+    # act
+    jobs = _jobs(text)
+
+    # assert
+    assert _runs(jobs["tap"], "build formula") and _runs(jobs["tap"], "test formula")

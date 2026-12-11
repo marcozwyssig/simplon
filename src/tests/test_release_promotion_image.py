@@ -164,3 +164,194 @@ def test_firns_builder_declared_tests_on_the_tag_every_platform_the_push_publish
     spec = loaded.spec_for("test", "builder")
     assert "platform" not in spec.with_
     assert spec.ci.params == {"platform": "linux/amd64"}
+
+
+# --- si#1098: `test builder-arm64`, a leaf on the tag alone ---------------------------------------------------------
+
+#: firn's linux/arm64 check (firn#1229: its own `one-binary` argv and a 9000 s limit), on the tag alone: not in ci.yml
+#: on every push, but in the release's `artifacts` job, so `push-builder` has both platforms' records.
+_ARM64_TAG = '        ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }\n'
+
+_ARM64 = """      builder-arm64:
+%s        task: "test:image"
+        consumes: { image: firn-builder, source: firn-builder-product }
+        produces: { test-result: firn-builder-check-arm64 }
+        with: { platform: linux/arm64, mount: "build/system/builder-product:/product", argv: "sh first-binary.sh one-binary", timeout: 9000 }
+"""
+
+
+def _with_arm64(text: str, ci: str = _ARM64_TAG) -> str:
+    """`_declared(FIRN)` with firn's arm64 check beside `test builder`, its record a second piece of `push-builder`'s
+    evidence. `test builder` keeps its linux/amd64 pin in `with:`: with the arm64 check on the tag the two records
+    cover both platforms the push publishes, as firn's declared `builder` job has them today (firn#1229's split)."""
+    out = (text
+           .replace("  firn-notes: {", "  firn-builder-check-arm64: { kind: test-result, path: "
+                                       "build/test/firn-builder-check-arm64.json }\n  firn-notes: {", 1)
+           .replace("  release:\n    commands:\n", _ARM64 % ci + "  release:\n    commands:\n", 1)
+           .replace("evidence: [firn-builder-check] }", "evidence: [firn-builder-check, firn-builder-check-arm64] }", 1)
+           .replace("        ci: { params: { platform: linux/amd64 } }\n        with: { mount:",
+                    "        with: { platform: linux/amd64, mount:", 1))
+    assert out.count("firn-builder-check-arm64") == 4 and "with: { platform: linux/amd64, mount:" in out
+    return out
+
+
+def _ci_yml(text: str) -> str:
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml")
+    data = yaml.safe_load(text)
+    ci = {w.key: w for w in cipipeline.workflows(loaded, data, product="firn")}["ci"]
+    return workflowgen.render(ci, manifest=loaded, product="firn", source="firn.yaml",
+                              artifacts=artifactsection.declared(data))
+
+
+def test_firns_arm64_check_on_the_tag_alone_runs_in_the_artifacts_job_and_feeds_the_push():
+    """si#1098: with `cadence: tag` beside its `skip:` the arm64 check is on the tag, so firn's declared `builder`
+    job can go: the `artifacts` job runs it after the product and the build, and `push-builder` fetches both checks'
+    records. Before si#1098 the only manifest forms were `skip:` (off the tag too: si#1093 refuses the release) and
+    `cadence: nightly` (refused: a nightly consumer of a per-push producer)."""
+    # act
+    jobs = yaml.safe_load(_release(_with_arm64(_declared(FIRN))))["jobs"]
+
+    # assert
+    assert list(jobs) == ["release", "artifacts", "push-builder"]
+    assert _runs(jobs["artifacts"]) == ['exec ./firn.sh build builder --tag "$RELEASE_VERSION"',
+                                        "exec ./firn.sh build builder-product",
+                                        'exec ./firn.sh test builder --tag "$RELEASE_VERSION"',
+                                        'exec ./firn.sh test builder-arm64 --tag "$RELEASE_VERSION"']
+    fetched = [step["with"]["name"] for step in jobs["push-builder"]["steps"]
+               if "download-artifact" in str(step.get("uses", ""))]
+    assert fetched == ["firn-builder-oci", "firn-builder-check", "firn-builder-check-arm64"]
+    assert "artifacts" in jobs["push-builder"]["needs"]
+
+
+def test_firns_arm64_check_on_the_tag_alone_stays_out_of_ci_yml_and_says_why():
+    # act
+    text = _ci_yml(_with_arm64(_declared(FIRN)))
+
+    # assert: ci.yml runs the amd64 build and check, not the arm64 one, and names it among what it leaves out
+    runs = [line.strip() for line in text.splitlines() if line.strip().startswith("run: exec ./")]
+    assert runs == ["run: exec ./firn.sh build builder --platform linux/amd64", "run: exec ./firn.sh build builder-product",
+                    "run: exec ./firn.sh test builder"]
+    assert "test builder-arm64" in text
+    assert "native-image under QEMU, 9000 s: too slow for every push" in text
+    assert "on the tag alone" in text
+
+
+def test_firns_arm64_check_with_a_plain_skip_is_still_refused_by_the_release():
+    """The other side, si#1093's refusal unchanged: a plain `skip:` stays off the tag."""
+    # arrange
+    text = _with_arm64(_declared(FIRN), '        ci: { skip: "native-image under QEMU" }\n')
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"'firn-builder-check-arm64' is consumed by 'release push-builder', and "
+                                         r"nothing in this run builds it: 'test builder-arm64' is left off the tag "
+                                         r"\(`ci: \{ skip: \}`: native-image under QEMU\)"):
+        _release(text)
+
+
+def test_a_ci_leaf_consuming_what_only_a_tag_leaf_produces_is_refused_naming_it():
+    """si#1098: ci.yml never runs the tag leaf, so a ci.yml leaf consuming its output would fail on a missing file
+    (`cipipeline._refuse_consumers_of_absent_producers`, a DIAGNOSIS); the refusal says the producer is on the tag
+    alone."""
+    # arrange: a summary of the arm64 record, run in ci.yml
+    text = _with_arm64(_declared(FIRN)).replace(
+        "  release:\n    commands:\n",
+        "      arm64-summary: { task: toolchain:run, consumes: { source: firn-builder-check-arm64 },\n"
+        "                       with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [true] } }\n"
+        "  release:\n    commands:\n", 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"derived CI: 'test arm64-summary' consumes 'firn-builder-check-arm64', "
+                                         r"which 'test builder-arm64' produces, and 'test builder-arm64' is not run "
+                                         r"by the CI \(native-image under QEMU, 9000 s: too slow for every push; "
+                                         r"`cadence: tag`: it runs on the tag alone"):
+        _ci_yml(text)
+
+
+def test_a_ci_leaf_consuming_a_registry_image_only_a_tag_leaf_builds_is_not_refused():
+    """The registry exemption `select` gives every absent producer: the image is fetched, not handed over."""
+    # arrange: the only build of the image is on the tag alone; ci.yml's check takes it from the registry
+    text = _with_arm64(_declared(FIRN)).replace(
+        "      builder:\n        task: \"build:image\"\n",
+        "      builder:\n        ci: { skip: \"every platform under QEMU\", cadence: tag }\n        task: \"build:image\"\n", 1)
+    text = text.replace("        produces: { image: firn-builder, archive: firn-builder-oci }\n"
+                        "        ci: { params: { platform: linux/amd64 } }\n",
+                        "        produces: { image: firn-builder, archive: firn-builder-oci }\n", 1)
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml")
+    data = yaml.safe_load(text)
+
+    # act
+    selection = cipipeline.select(loaded, artifacts=artifactsection.declared(data), data=data)
+
+    # assert
+    assert [leaf.words for leaf in selection.leaves] == ["build builder-product", "test builder"]
+
+
+def test_a_tag_leaf_the_release_does_not_run_is_refused():
+    """si#1098: a leaf on the tag alone runs where the release consumes what it builds (`producers_on_tag`). One the
+    release does not need would run nowhere while the manifest says it runs on the tag - a DIAGNOSIS."""
+    # arrange: a second leaf on the tag alone, whose output nothing on the tag consumes
+    text = _with_arm64(_declared(FIRN)).replace(
+        "  test:\n    commands:\n",
+        "      lsp-arm64:\n"
+        "        ci: { skip: \"the arm64 language server under QEMU\", cadence: tag }\n"
+        "        task: toolchain:run\n"
+        "        with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [gradle, \":firn-lsp:arm64\"] }\n"
+        "  test:\n    commands:\n", 1)
+    loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
+
+    # act / assert: the arm64 check the release consumes passes; the other is named
+    with pytest.raises(ValueError, match=r"'build lsp-arm64' declares `ci: \{ skip: \}` with `cadence: tag`, and "
+                                         r"nothing on the tag runs it: no step of release.yml consumes what it "
+                                         r"produces"):
+        cipipeline.workflows(loaded, data, product="firn")
+
+
+def test_a_tag_leaf_without_a_release_is_refused():
+    # arrange: no ReleaseCommand, so no tag
+    text = _with_arm64(_declared(FIRN)).replace(", produces: { release: firn-release }", "", 1).replace(
+        "  firn-release: { kind: release }\n", "", 1)
+    loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"'test builder-arm64' declares `ci: \{ skip: \}` with `cadence: tag`, the "
+                                         r"leaf the derived release.yml runs on the tag \(si#1098\), and no "
+                                         r"release.yml is derived \(this manifest declares no ReleaseCommand\), so "
+                                         r"the key shapes nothing the kernel derives"):
+        cipipeline.workflows(loaded, data, product="firn")
+
+
+def test_a_tag_leaf_beside_a_handwritten_release_shapes_nothing_the_kernel_derives():
+    """A hand-written release.yml may run the leaf itself; the kernel cannot tell, so it says the key shapes nothing
+    it derives rather than that the leaf runs nowhere (si#1098 review)."""
+    # arrange
+    text = _with_arm64(_declared(FIRN)) + 'workflows:\n  release: { handwritten: "ours", path: .github/workflows/release.yml }\n'
+    loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"no release.yml is derived \(`workflows: release:` is `handwritten:`.*\), so "
+                                         r"the key shapes nothing the kernel derives") as refused:
+        cipipeline.workflows(loaded, data, product="firn")
+    assert "run nowhere" not in str(refused.value)
+
+
+def test_a_tag_leaf_a_declared_release_job_runs_is_not_refused():
+    """si#1098 review: a step of a job declared under `workflows: release:` runs the leaf in release.yml, so it is on
+    the tag even where the `artifacts` job would also select it."""
+    # arrange
+    text = _with_arm64(_declared(FIRN)) + (
+        "workflows:\n  release:\n    jobs:\n      arm64:\n        runs-on: ubuntu-latest\n"
+        "        steps:\n          - command: test builder-arm64\n")
+    lsp = text.replace(
+        "  test:\n    commands:\n",
+        "      lsp-arm64:\n        ci: { skip: \"QEMU\", cadence: tag }\n        task: toolchain:run\n"
+        "        with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [true] }\n"
+        "  test:\n    commands:\n", 1).replace("          - command: test builder-arm64\n",
+                                                 "          - command: test builder-arm64\n          - command: build lsp-arm64\n", 1)
+
+    # act: the arm64 check run by the declared job; and beside it a tag leaf whose output nothing consumes
+    keys = [{w.key for w in cipipeline.workflows(
+        manifest_mod.load(each, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(each),
+        product="firn")} for each in (text, lsp)]
+
+    # assert
+    assert all("release" in each for each in keys)
