@@ -72,7 +72,7 @@ SECTION = "website"
 #: A DEFAULT AND NOT A RULE, and the difference was measured rather than preferred. si#155 gave this key
 #: no default at all, on the reasoning that one product's layout must not be imposed on the next. That
 #: reasoning still holds for a REFUSAL and the census says so. Measured over the same population si#159
-#: and si#172 used - every manifest this kernel can reach: its own, the five in
+#: and si#172 used - every manifest this kernel can reach: its own, the five then in
 #: `simplon.cli.surface.CONSUMERS`, and secure-windows-images - three of those seven declare a `site:` (now `website:`)
 #: section, and the three disagree: cleon at `site`, biz-cockpit at `docs/website`, simplon at
 #: `docs/site` (until si#344 B1; it names `src/site` now, and this was measured at `docs/site`). A `source:` outside `docs/` refused would turn away two products that have done nothing

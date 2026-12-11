@@ -1733,7 +1733,7 @@ def schedule_for(pipeline: Pipeline) -> Schedule:
     DECLARED, NOT DERIVED, and that was a measurement rather than a preference. Deriving would have been
     better if it held - `depends_on` is already a graph, and everything unconnected in a graph is by
     definition free - so the question was measured before it was designed: over the six manifests this
-    kernel can reach (`simplon.cli.surface.CONSUMERS` plus its own), **541 pairs of planned leaves have no
+    kernel could reach then (its own and the five then in `simplon.cli.surface.CONSUMERS`), **541 pairs of planned leaves have no
     edge between them, and 466 of those would break if run together**. The reason is uniform and it is
     visible in every one of the six: an aggregate's dependencies are a LIST, and the order between
     siblings is stated by their position in it and nowhere else. simplon's own `build docs` says so in

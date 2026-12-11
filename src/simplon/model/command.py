@@ -268,8 +268,8 @@ class AggregateCommand(Command):
     for each other: its planned children run at the SAME time instead of in list order, and the command
     itself is the join - whatever follows it in its own parent's list starts only once all of them are
     done. DECLARED rather than derived, and the measurement is why. `depends_on` states ORDER, and across
-    the six manifests this kernel can reach (`simplon.cli.surface.CONSUMERS` plus its own) 541 pairs of planned
-    leaves have no edge between them - and 466 of those would BREAK if run together, because the order
+    the six manifests this kernel could reach then (its own and the five then in `simplon.cli.surface.CONSUMERS`)
+    541 pairs of planned leaves have no edge between them - and 466 of those would BREAK if run together, because the order
     between siblings is stated by their POSITION in the list and nowhere else. `build docs` in this very
     file says so in prose ("Siblings execute in list order, so [reference, site] IS the edge"), asbundle's
     build chain says "in the order listed", and the kernel's own #901 leaf/aggregate idiom - an aggregate
