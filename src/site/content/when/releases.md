@@ -303,9 +303,10 @@ github` or `env: pass:` leaf gets its token and secrets in `ci.yml`, a gate's fi
   `VmSize(running, cpu, mem_gb, disk_gb)`, which can be neither indexed nor unpacked, so `parsed[1]` raises
   `TypeError` - on macOS only, where the function runs, so a Linux CI does not see it (netctl#2240). Read
   the fields by name: `parsed.mem_gb`. It also reads only the `default` profile, the one
-  `colima_start_argv` starts, instead of the first record, and a line that is not JSON, or that profile
-  without `cpus`, `memory` or `disk`, raises `labhost.VmUnreadable` where it used to return `None`. `None`
-  now means only that colima lists no such VM. `labhost.read_vm_size()` runs `colima list --json` and
+  `colima_start_argv` starts, instead of the first record with a non-zero size. A line that is not JSON,
+  or that profile without `cpus`, `memory` or `disk`, raises `labhost.VmUnreadable`; it used to skip the
+  line, or read the missing field as 0, and return `None` when no record had a size. `None` now means
+  only that colima lists no such VM. `labhost.read_vm_size()` runs `colima list --json` and
   parses it, and raises `VmUnreadable` when colima fails too. **`warn_if_vm_underprovisioned` is gone**:
   `ensure_colima_vm` sizes the VM itself (a short idle VM goes to `install`, a short busy one is a
   warning), so a product that called it drops the call; `vm_underprovisioned` still names the short

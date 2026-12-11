@@ -731,6 +731,12 @@ def write(name: str = "", tag: str = "") -> int:
     log.ok(f"wrote the notes for {tag.strip()} to {entry.path}")
     # si#1062: the promised names a caller may break on, printed for the releaser and kept out of the
     # notes file; a list to read, never a refusal (see `surfacediff`).
-    for level, text in surfacediff.lines(surfacediff.diff(ctx.root, *_notes_range(ctx.root, tag.strip()))):
+    # A bug in the diff is said as one, never as a changed exit code: the notes are written either way.
+    try:
+        outcome: surfacediff.Diff | surfacediff.Absent | surfacediff.Unknown = surfacediff.diff(
+            ctx.root, *_notes_range(ctx.root, tag.strip()))
+    except Exception as exc:  # noqa: BLE001 - every failure becomes Unknown, said by name below
+        outcome = surfacediff.Unknown(f"{type(exc).__name__}: {exc}")
+    for level, text in surfacediff.lines(outcome):
         {"ok": log.ok, "info": log.info, "warn": log.warn}[level](text)
     return 0

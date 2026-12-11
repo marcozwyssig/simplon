@@ -146,7 +146,13 @@ class _Value:
     pass
 
 
-_Shape = _Function | _Class | _Value
+@dataclass(frozen=True)
+class _Unresolved:
+    """A re-export whose source could not be read: no shape, and never compared (the reason is in
+    `unread`, so the outcome cannot come out as "nothing changed")."""
+
+
+_Shape = _Function | _Class | _Value | _Unresolved
 
 
 def _text(node: ast.expr | None) -> str:
@@ -195,10 +201,10 @@ def _class(node: ast.ClassDef) -> _Class:
     return _Class(tuple(_text(b) for b in node.bases), tuple(fields), tuple(methods))
 
 
-def _names(ref: _Ref, module: str, depth: int = 0) -> dict[str, tuple[_Shape, str]]:
+def _names(ref: _Ref, module: str, unread: list[str], depth: int = 0) -> dict[str, tuple[_Shape, str]]:
     """The public top-level names of `module` at `ref`, each with the `module.name` that defines it. A name
     imported from another kernel module is the module's name too (it is importable from here), shaped as
-    its definition there."""
+    its definition there; when that module cannot be read the name is `_Unresolved` and `unread` says why."""
     path = ref.module_path(module)
     if path is None:
         raise _Unreadable("no such module")
@@ -223,17 +229,23 @@ def _names(ref: _Ref, module: str, depth: int = 0) -> dict[str, tuple[_Shape, st
                 if ref.module_path(f"{source}.{alias.name}".strip(".")) is not None:
                     continue  # a module, not a name: modules are `LIBRARY`'s business
                 try:
-                    defined = _names(ref, source, depth + 1).get(alias.name)
-                except _Unreadable:
-                    defined = None
-                found[name] = defined if defined is not None else (_Value(), f"{source}.{alias.name}")
+                    defined = _names(ref, source, unread, depth + 1).get(alias.name)
+                except _Unreadable as exc:
+                    unread.append(f"{module} re-exports `{alias.name}` from {source}, which could not be read "
+                                  f"at {ref.ref}: {exc}")
+                    defined = (_Unresolved(), f"{source}.{alias.name}")
+                if defined is None:
+                    unread.append(f"{module} re-exports `{alias.name}` from {source}, which defines it in no "
+                                  f"top-level statement this reads at {ref.ref}")
+                    defined = (_Unresolved(), f"{source}.{alias.name}")
+                found[name] = defined
     return found
 
 
 # --- comparing ---------------------------------------------------------------------------------------
 
 def _kind(shape: _Shape) -> str:
-    return {_Function: "a function", _Class: "a class", _Value: "a value"}[type(shape)]
+    return {_Function: "a function", _Class: "a class", _Value: "a value", _Unresolved: "unread"}[type(shape)]
 
 
 def _params(old: tuple[_Param, ...], new: tuple[_Param, ...], noun: str = "parameter") -> list[str]:
@@ -267,6 +279,8 @@ def _function_changes(old: _Function, new: _Function) -> list[str]:
 
 
 def _changes(old: _Shape, new: _Shape) -> list[str]:
+    if isinstance(old, _Unresolved) or isinstance(new, _Unresolved):
+        return []  # nothing to compare; `unread` carries it
     if type(old) is not type(new):
         return [f"was {_kind(old)}, is {_kind(new)}"]
     if isinstance(old, _Function) and isinstance(new, _Function):
@@ -315,7 +329,8 @@ def diff(root: Path, start: str, end: str) -> Diff | Absent | Unknown:
         return Unknown(str(exc))
     # One entry per DEFINITION: a class re-exported by four promised modules is one thing to check, named
     # where it is defined when that module is promised, else at the first promised module that has it.
-    listed: dict[str, tuple[str, list[str], tuple[str, ...]]] = {}
+    # Keyed by the definition at BOTH refs: a re-export that now points elsewhere is a change of its own.
+    listed: dict[tuple[str, str], tuple[str, list[str], tuple[str, ...]]] = {}
     changes: list[Change] = []
     unread: list[str] = []
     for module in sorted(promised_before):
@@ -327,12 +342,12 @@ def diff(root: Path, start: str, end: str) -> Diff | Absent | Unknown:
             changes.append(Change(dotted, (f"no longer in `LIBRARY` ({surface_path})",)))
             continue
         try:
-            old = _names(before, module)
+            old = _names(before, module, unread)
         except _Unreadable as exc:
             unread.append(f"{module} at {start}: {exc}")
             continue
         try:
-            new = _names(after, module)
+            new = _names(after, module, unread)
         except _Unreadable as exc:
             unread.append(f"{module} at {end}: {exc}")
             continue
@@ -340,20 +355,20 @@ def diff(root: Path, start: str, end: str) -> Diff | Absent | Unknown:
             if name not in new:
                 changes.append(Change(f"{dotted}.{name}", ("removed",)))
             elif said := _changes(shape, new[name][0]):
-                here = f"{dotted}.{name}"
-                if origin not in listed:
-                    listed[origin] = (here, [], tuple(said))
+                here, key = f"{dotted}.{name}", (origin, new[name][1])
+                if key not in listed:
+                    listed[key] = (here, [], tuple(said))
                 elif origin == f"{module}.{name}":
-                    first, also, what = listed[origin]
-                    listed[origin] = (here, [first, *also], what)
+                    first, also, what = listed[key]
+                    listed[key] = (here, [first, *also], what)
                 else:
-                    listed[origin][1].append(here)
+                    listed[key][1].append(here)
     for here, also, what in listed.values():
         name = here + (f" (also importable from {', '.join(n.rsplit('.', 1)[0] for n in sorted(also))})"
                        if also else "")
         changes.append(Change(name, what))
     changes.sort(key=lambda change: change.name)
-    return Diff(start, end, tuple(changes), tuple(unread))
+    return Diff(start, end, tuple(changes), tuple(dict.fromkeys(unread)))
 
 
 def lines(outcome: Diff | Absent | Unknown) -> list[tuple[str, str]]:

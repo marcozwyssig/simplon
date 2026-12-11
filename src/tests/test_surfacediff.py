@@ -10,7 +10,7 @@ repository carries no promised surface) and `Unknown` (it does, and the diff cou
 THE REPOSITORIES ARE REAL, the same way `test_tasks_releasenotes.py` builds them, and one test reads this
 repository's own v0.53.0 and v0.54.0 tags: si#889's change is the case the list exists for. Those tags are
 present wherever the suite runs from a full clone (both CI suite jobs check out with `fetch-depth: 0`); a
-shallow clone fails that test by name rather than skipping it.
+shallow clone skips that test, as `test_version_source.py` does with its own tag test.
 
 AAA throughout, per the house convention.
 """
@@ -213,7 +213,8 @@ def test_the_0_54_release_lists_si889s_labhost_change():
     `warn_if_vm_underprovisioned`, and the 0.54.0 notes said neither (si#1062)."""
     # arrange: this repository's own tags (see the module head)
     tags = _git(ROOT, "tag", "-l", "v0.53.0", "v0.54.0").split()
-    assert tags == ["v0.53.0", "v0.54.0"], "needs v0.53.0 and v0.54.0: run from a full clone with tags"
+    if tags != ["v0.53.0", "v0.54.0"]:
+        pytest.skip("needs v0.53.0 and v0.54.0: a shallow clone has no tags (as test_version_source.py)")
 
     # act
     got = surfacediff.diff(ROOT, "v0.53.0", "v0.54.0")
@@ -323,3 +324,118 @@ def test_the_spelled_surface_path_is_the_real_modules():
 
     # assert
     assert real.as_posix() == surfacediff.SURFACE_FILE
+
+
+def test_a_re_export_whose_source_cannot_be_read_is_unread_not_unchanged(tmp_path):
+    """Review of #1088: the source of a re-export that does not parse at either ref used to read as a
+    value at both, so a changed signature behind it came out as the green "nothing changed"."""
+    # arrange
+    root = _repo(tmp_path)
+    reexport = "from simplon.adapters.b import f\n"
+    _tree(root, {"cli/surface.py": _surface("adapters.a"), "adapters/a.py": reexport,
+                 "adapters/b.py": "def f(x: int) -> int: ...\ndef broken(:\n"}, "before", tag="v0.1.0")
+    _tree(root, {"cli/surface.py": _surface("adapters.a"), "adapters/a.py": reexport,
+                 "adapters/b.py": "def f(x: str) -> str: ...\ndef broken(:\n"}, "after")
+
+    # act
+    got = surfacediff.diff(root, "v0.1.0", "HEAD")
+    said = surfacediff.lines(got)
+
+    # assert
+    assert isinstance(got, surfacediff.Diff)
+    assert got.unread == ("adapters.a re-exports `f` from adapters.b, which could not be read at v0.1.0: "
+                          "does not parse (line 2)",
+                          "adapters.a re-exports `f` from adapters.b, which could not be read at HEAD: "
+                          "does not parse (line 2)")
+    assert all(level != "ok" for level, _ in said)
+
+
+def test_a_re_export_unreadable_at_one_ref_only_is_unread_and_not_a_kind_change(tmp_path):
+    # arrange
+    root = _repo(tmp_path)
+    reexport = "from simplon.adapters.b import f\n"
+    _tree(root, {"cli/surface.py": _surface("adapters.a"), "adapters/a.py": reexport,
+                 "adapters/b.py": "def f(x: int) -> int: ...\n"}, "before", tag="v0.1.0")
+    _tree(root, {"cli/surface.py": _surface("adapters.a"), "adapters/a.py": reexport,
+                 "adapters/b.py": "def f(x: int) -> int: ...\ndef broken(:\n"}, "after")
+
+    # act
+    got = surfacediff.diff(root, "v0.1.0", "HEAD")
+
+    # assert
+    assert isinstance(got, surfacediff.Diff)
+    assert got.changes == ()
+    assert len(got.unread) == 1 and "could not be read at HEAD" in got.unread[0]
+
+
+def test_a_git_call_that_fails_is_unknown(tmp_path):
+    # arrange: a start ref git cannot resolve, so `git ls-tree` fails for real
+    root = _repo(tmp_path)
+    _tree(root, BEFORE, "only")
+
+    # act
+    got = surfacediff.diff(root, "v9.9.9", "HEAD")
+
+    # assert
+    assert isinstance(got, surfacediff.Unknown)
+    assert got.reason.startswith("`git ls-tree v9.9.9` failed (rc=")
+
+
+def test_release_notes_keeps_its_exit_code_when_the_diff_itself_breaks(tmp_path, monkeypatch, capsys):
+    # arrange
+    root = _repo(tmp_path)
+    _tree(root, BEFORE, "before", tag="v0.1.0")
+    (root / "sample.yaml").write_text(
+        "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
+
+    def boom(*_args: object) -> None:
+        raise RuntimeError("a bug in the diff")
+    monkeypatch.setattr(surfacediff, "_surface_path", boom)
+
+    # act
+    rc = releasenotes.write("notes", "v0.2.0")
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert ("could not compute the promised Python surface's changes: RuntimeError: a bug in the diff. "
+            "this is not \"nothing changed\"") in out
+
+
+def test_two_re_exports_that_diverge_are_listed_apart(tmp_path):
+    """Review of #1088: keyed by the old definition alone, a second re-export that now points elsewhere was
+    folded under the first one's wording."""
+    # arrange
+    root = _repo(tmp_path)
+    reexport = "from simplon.model.command import Command\n"
+    _tree(root, {"cli/surface.py": _surface("a", "b"), "a.py": reexport, "b.py": reexport,
+                 "model/command.py": "class Command:\n    gate: int = 0\n"}, "before", tag="v0.1.0")
+    _tree(root, {"cli/surface.py": _surface("a", "b"), "a.py": reexport,
+                 "b.py": "class Command:\n    other: int = 0\n",
+                 "model/command.py": "class Command:\n    ci: int = 0\n"}, "after")
+
+    # act
+    got = surfacediff.diff(root, "v0.1.0", "HEAD")
+
+    # assert
+    assert isinstance(got, surfacediff.Diff)
+    assert {change.name for change in got.changes} == {"simplon.a.Command", "simplon.b.Command"}
+
+
+def test_a_re_export_defined_where_this_does_not_read_is_unread(tmp_path):
+    # arrange: the source defines `f` inside an `if`, which the top-level walk does not read
+    root = _repo(tmp_path)
+    reexport = "from simplon.b import f\n"
+    source = "if True:\n    def f(x: int) -> int: ...\n"
+    _tree(root, {"cli/surface.py": _surface("a"), "a.py": reexport, "b.py": source}, "before", tag="v0.1.0")
+    _tree(root, {"cli/surface.py": _surface("a"), "a.py": reexport, "b.py": source}, "after")
+
+    # act
+    got = surfacediff.diff(root, "v0.1.0", "HEAD")
+
+    # assert
+    assert isinstance(got, surfacediff.Diff)
+    assert got.unread == ("a re-exports `f` from b, which defines it in no top-level statement this reads at "
+                          "v0.1.0",
+                          "a re-exports `f` from b, which defines it in no top-level statement this reads at HEAD")
