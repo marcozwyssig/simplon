@@ -128,9 +128,13 @@ class Declared(NamedTuple):
     platforms: tuple[str, ...] = ()
 
 
-def _platforms(value: object) -> tuple[str, ...]:
-    """`platforms:` as declared: a list of names, () for none (the kind's model refuses another shape at load)."""
-    return tuple(str(each) for each in value) if isinstance(value, (list, tuple)) else ()
+def _platforms(kind: str, body: Mapping[str, object]) -> tuple[str, ...]:
+    """`platforms:` as the kind's model reads it - stripped and deduplicated by the schema (`artifactschema`'s
+    `texts` shape), the one rule `image.Image` reads too - () for none. si#1094: a raw list would tell
+    `[linux/amd64, linux/amd64]` from the one platform it is. `check` validated the entry before this is asked."""
+    if "platforms" not in body:
+        return ()
+    return tuple(getattr(artifactschema.validate(kind, body), "platforms", None) or ())
 
 
 def declared(document: Mapping[str, object]) -> dict[str, Declared]:
@@ -140,7 +144,7 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     if not isinstance(section, Mapping):
         return {}
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
-                                _platforms(body.get("platforms")))
+                                _platforms(str(body["kind"]), body))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 

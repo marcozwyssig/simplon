@@ -526,3 +526,16 @@ def test_an_archive_on_a_build_pinned_to_the_one_platform_the_image_declares_loa
 
     # assert
     assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
+
+
+@pytest.mark.parametrize("declared", ["[linux/amd64, linux/amd64]", "[' linux/amd64']"],
+                         ids=["listed-twice", "padded"])
+def test_an_archive_on_a_build_pinned_to_the_one_platform_spelt_loosely_loads(declared):
+    # act: the image model strips and dedupes `platforms:`, so either is the one platform it builds (si#1094)
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local, archive: local-oci },'
+              " with: { platform: linux/amd64 } }\n",
+              artifacts=ARCHIVE.replace("  local: { kind: image,", f"  local: {{ kind: image, platforms: {declared},", 1))
+
+    # assert
+    assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
