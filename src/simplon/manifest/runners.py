@@ -120,8 +120,8 @@ def resolve(declared: object, where: str, *, also: tuple[str, ...] = ()) -> tupl
     one label is what most products have and a list of one reads like a mistake.
 
     `also` names the keys the caller reads itself beside these two: the product's top-level section also
-    takes `python:` (si#997), which `cipipeline.runner_of` reads. A job's `runner:` takes none, its pin is
-    the job's own `python:`.
+    takes `python:` (si#997) and `queue:` (si#1075), which `cipipeline.runner_of` reads. A job's `runner:` takes
+    none, its pin is the job's own `python:`.
     """
     if declared is None:
         declared = DEFAULT

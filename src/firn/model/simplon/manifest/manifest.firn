@@ -566,8 +566,9 @@ Releases typeOf firn.core.Class extends simplon.manifest.KernelSection {
   }
 }
 
-// The product's machine, the top-level `runner:` (si#267, si#997): a kind, the product's own labels where the kind
-// brings none, and the interpreter the derived jobs set up. A manifest class of its own and not
+// The product's machine, the top-level `runner:` (si#267, si#997, si#1075): a kind, the product's own labels where the
+// kind brings none, the interpreter the derived jobs set up, and what the derived ci.yml does with the push runs
+// waiting behind one in progress (`each` or `newest`, `cipipeline.QUEUES`). A manifest class of its own and not
 // `simplon.workflow.Runner`: the manifest check stages catalogue, manifest, pipeline and vocabulary only
 // (`manifestcheck.M2_PACKAGES`, Marco 2026-12-09, si#1021 decision 2).
 Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -580,6 +581,10 @@ Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
     subjectCardinality = 0..N
   }
   property python typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property queue typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }

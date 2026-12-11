@@ -968,7 +968,7 @@ def test_an_unknown_key_in_the_product_runner_names_python_among_what_it_takes()
     data = {"runner": {"kind": "github-ubuntu", "pyhton": "3.14"}}
 
     # act / assert
-    with pytest.raises(ValueError, match=r"takes `kind:`, `labels:` and `python:`, not 'pyhton'"):
+    with pytest.raises(ValueError, match=r"takes `kind:`, `labels:`, `python:` and `queue:`, not 'pyhton'"):
         cipipeline.runner_of(data)
 
 
@@ -1613,6 +1613,48 @@ def test_push_ci_cancels_a_superseded_pull_request_run_only(tmp_path, monkeypatc
         "group": "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
         "cancel-in-progress": True}
     assert "main" not in push["concurrency"]["group"]
+
+
+def test_a_runner_queue_newest_collapses_waiting_push_runs_and_cancels_only_a_pull_request_run(tmp_path,
+                                                                                                    monkeypatch):
+    """si#1075: `runner: { queue: newest }` puts a push run in its ref's group, so of the push runs waiting behind
+    one in progress GitHub keeps the newest; only a pull-request run cancels the run in progress, and a dispatch
+    keeps a group of its own. The cadence file is not touched. Still no branch name."""
+    # arrange
+    body = "runner: { kind: self-hosted-container, labels: ghr-7, queue: newest }\n" + textwrap.dedent(_NIGHTLY)
+
+    # act
+    files = _generated(tmp_path, monkeypatch, body)
+
+    # assert
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {
+        "group": "ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+    assert "main" not in push["concurrency"]["group"]
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert nightly["concurrency"] == {"group": "ci-nightly", "cancel-in-progress": False}
+
+
+def test_a_runner_queue_each_is_the_default_one_run_per_push(tmp_path, monkeypatch):
+    """si#1075: `queue: each` says what an absent `queue:` says (si#990), so the default did not move."""
+    body = "runner: { kind: self-hosted-container, labels: ghr-8, queue: each }\n" + textwrap.dedent(_NIGHTLY)
+
+    files = _generated(tmp_path, monkeypatch, body)
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"]["group"] == "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    assert cipipeline.queue_of({}) == cipipeline.QUEUE_EACH
+
+
+@pytest.mark.parametrize("value", ["latest", True, ["newest"]], ids=["word", "bool", "list"])
+def test_a_runner_queue_that_names_no_queue_is_refused(value):
+    # arrange: a typo or a boolean would otherwise keep one run per push without a word
+    data = {"runner": {"kind": "github-ubuntu", "queue": value}}
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"a queue is `each` .* or `newest`"):
+        cipipeline.runner_of(data)
 
 
 def test_consumer_of_a_nightly_producer_is_refused():

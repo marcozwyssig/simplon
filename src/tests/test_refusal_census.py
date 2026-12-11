@@ -367,6 +367,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#997: the product runner's `python:`, a string as `ci: python:` is (3.10 unquoted reads as 3.1). No
     # working meaning: the pin would name another interpreter than the one written.
     ("cipipeline", "_python", "a version is a non-empty string"): DIAGNOSIS,
+    # si#1075: the product runner's `queue:`, `each` or `newest`. No working meaning: a typo would keep one run
+    # per push without a word, which is "nothing asked" and "asked wrongly" on one value.
+    ("cipipeline", "_queue", "a queue is"): DIAGNOSIS,
     ("workflowgen", "_with_runner_env", "is a mapping of name -> value"): DIAGNOSIS,
     # si#488: a `params:` value is a scalar or `{ env: NAME }`. A list or another mapping used to reach the
     # command as its Python text, so neither refusal costs a working product anything

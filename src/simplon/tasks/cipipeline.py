@@ -43,12 +43,39 @@ def runner_of(data: Mapping[str, object]) -> tuple[runners.Runner, tuple[str, ..
     The key is the literal `"runner"` and not `runners.KEY`: the refusal census and the firn coverage
     test find a section by its literal key (si#435).
 
-    si#997: the section also takes `python:`, refused here where it cannot be honoured (`python_of`).
+    si#997: the section also takes `python:`, refused here where it cannot be honoured (`python_of`), and since
+    si#1075 `queue:` (`queue_of`).
     """
     declared = data.get("runner")
-    runner, labels = runners.resolve(declared, "runner", also=("python",))
+    runner, labels = runners.resolve(declared, "runner", also=("python", "queue"))
     _python(declared, runner)
+    _queue(declared)
     return runner, labels
+
+
+#: si#1075: what the derived ci.yml does with the push runs waiting behind one in progress, the product runner's
+#: `queue:`. `each` (the default, si#990) runs every push; `newest` keeps only the newest waiting run, GitHub's
+#: one pending run per concurrency group, so a burst of merges on one machine costs one more run, not one per merge.
+QUEUE_EACH = "each"
+QUEUE_NEWEST = "newest"
+QUEUES = (QUEUE_EACH, QUEUE_NEWEST)
+
+
+def queue_of(data: Mapping[str, object]) -> str:
+    """si#1075: the product runner's `queue:`, `QUEUE_EACH` when it says none."""
+    return _queue(data.get("runner"))
+
+
+def _queue(declared: object) -> str:
+    """The `queue:` of the product runner as written, `QUEUE_EACH` when absent, or the refusal naming the two."""
+    value = declared.get("queue") if isinstance(declared, Mapping) else None
+    if value is None:
+        return QUEUE_EACH
+    if value not in QUEUES:
+        raise ValueError(f"runner: declares `queue: {value!r}`, and a queue is `{QUEUE_EACH}` (every push to the "
+                         f"default branch gets its run, the default) or `{QUEUE_NEWEST}` (of the push runs waiting "
+                         f"behind one in progress, only the newest runs)")
+    return value
 
 
 def python_of(data: Mapping[str, object]) -> str:
@@ -1804,7 +1831,14 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # si#861: a gate's file queues its gated job alone, per ref (`_to_job`): the decide job is never queued.
     queued = ({} if key == KEY or derivation.gate is not None else
               {"concurrency": {"group": group, "cancel-in-progress": False}})
-    if key == KEY:
+    if key == KEY and queue_of(data) == QUEUE_NEWEST:
+        # si#1075: a push run shares its ref's group too, and only a pull-request run cancels the run in progress:
+        # a default-branch run finishes, and of the push runs waiting behind it GitHub keeps the newest (one pending
+        # run per group). A dispatch stays a group of its own, so nobody's dispatch is displaced.
+        queued = {"concurrency": {
+            "group": f"{key}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}}}",
+            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}}
+    elif key == KEY:
         # si#990: only a pull-request run shares a group (per ref), so a push to the pull request cancels the run
         # it supersedes. Any other run is its own group (its run id): a default-branch run or a dispatch is never
         # cancelled, and never displaced either, as one pending run per group would be. No branch is named.
