@@ -413,6 +413,7 @@ def test_the_task_reads_the_minted_app_token_before_the_users(monkeypatch, tmp_p
     seen: list[str] = []
     monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
     monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)  # set on a CI runner, it would name the owner
     monkeypatch.setenv("GH_APP_TOKEN", minted)
     monkeypatch.setattr(githubpackages, "token", lambda: pytest.fail("the user's token was asked for"))
     monkeypatch.setattr(workflowscensus, "_http",
