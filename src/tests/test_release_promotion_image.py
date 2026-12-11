@@ -69,7 +69,8 @@ ci:
 
 def _declared(text: str) -> str:
     """FIRN with what si#1094 asks of firn: one build of both platforms narrowed in ci.yml alone, writing the archive
-    the push reads, and the mounted product an artifact the test consumes."""
+    the push reads; its test narrowed in ci.yml alone too, so the tag tests every platform the push publishes; and
+    the mounted product an artifact the test consumes."""
     out = (text
            .replace("  firn-builder-check: {",
                     "  firn-builder-oci: { kind: directory, path: build/oci/firn-builder }\n"
@@ -82,12 +83,15 @@ def _declared(text: str) -> str:
                     "        produces: { image: firn-builder }\n", "", 1)
            .replace("        task: toolchain:run\n",
                     "        task: toolchain:run\n        produces: { out: firn-builder-product }\n", 1)
+           .replace('        with: { platform: linux/amd64, mount:',
+                    "        ci: { params: { platform: linux/amd64 } }\n        with: { mount:", 1)
            .replace("        consumes: { image: firn-builder }\n        produces: { test-result",
                     "        consumes: { image: firn-builder, source: firn-builder-product }\n"
                     "        produces: { test-result", 1)
            .replace("consumes: { image: firn-builder, evidence:",
                     "consumes: { image: firn-builder, archive: firn-builder-oci, evidence:", 1))
     assert out.count("firn-builder-oci") == 3 and out.count("firn-builder-product") == 3
+    assert "with: { mount:" in out
     return out
 
 
@@ -148,3 +152,15 @@ def test_firns_builder_with_its_product_unbound_leaves_the_product_off_the_tag()
 
     # assert: what ticket si#1094 measured - the test would mount a directory nothing in the job wrote
     assert not any("builder-product" in run for run in _runs(jobs["artifacts"]))
+
+
+def test_firns_builder_declared_tests_on_the_tag_every_platform_the_push_publishes():
+    # act: a `with:` pin rides along into the `artifacts` job, where `ci: { params: }` does not (`_leaf_step`)
+    text = _declared(FIRN)
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml")
+
+    # assert: the test is narrowed in ci.yml alone, so on the tag it runs linux/amd64 and linux/arm64 - the
+    # platforms `release push-builder` publishes, which `release:image` holds against the evidence per platform
+    spec = loaded.spec_for("test", "builder")
+    assert "platform" not in spec.with_
+    assert spec.ci.params == {"platform": "linux/amd64"}

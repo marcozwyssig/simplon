@@ -3,8 +3,9 @@
 The release's `artifacts` job runs `build image` (both platforms, writing the archive) and `test image`; the
 promotion job is another machine, which has the checkout, the two hand-offs and nothing else - no image in its
 daemon. Every command here goes through the CLI the launcher assembles (`cli.assemble`), so the evidence guard
-and the produced-result check wrap the bodies as on a runner; the hand-off is the generated workflow's own two tar
-lines (`workflowgen`, si#344 C.4) run for real; the registry is a `registry:2` on a free loopback port, reached as
+and the produced-result check wrap the bodies as on a runner; the hand-off is the `tar` lines `workflowgen.render`
+writes for a workflow with the build and the push in two jobs (si#344 C.4), taken from the rendered file and run
+for real with `${{ runner.temp }}` pointed at a directory; the registry is a `registry:2` on a free loopback port, reached as
 `localhost:<port>` (plain HTTP without being told, measured in test_imagefile_e2e.py).
 
 firn's builder (si#893) is the shape: an image of two platforms, linux/arm64 under QEMU, as ghr-8 has it.
@@ -31,14 +32,15 @@ from pathlib import Path
 
 import pytest
 import typer
+import yaml
 from typer.testing import CliRunner
 
 from conftest import docker_is_usable
 from simplon import cli
 from simplon.kernel.run import run
-from simplon.manifest import context
+from simplon.manifest import artifactsection, catalogue as catalogue_mod, context, load as manifest_mod
 from simplon.manifest.context import ProductContext
-from simplon.tasks import image
+from simplon.tasks import image, workflowgen
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to build an image in")
 
@@ -114,12 +116,38 @@ def _invoke(ctx: ProductContext, *argv: str) -> None:
     assert result.exit_code == 0, f"{' '.join(argv)} exited {result.exit_code}:\n{result.output}"
 
 
-def _hand_over(source: Path, target: Path, artifact: str, path: str, temp: Path) -> None:
-    """The generated workflow's two lines for one artifact (workflowgen): tar in the producer's checkout, untar in
-    the consumer's."""
-    tar = temp / f"simplon-handoff-{artifact}.tar"
-    subprocess.run(["tar", "-cf", str(tar), path], cwd=source, check=True)
-    subprocess.run(["tar", "-xf", str(tar)], cwd=target, check=True)
+#: Two jobs on two machines: what the release's `artifacts` job and the `push-image` promotion job run.
+_SPLIT = """
+workflows:
+  ci:
+    on: [push]
+    jobs:
+      artifacts:
+        runs-on: ubuntu-latest
+        steps:
+          - command: build image
+          - command: test image
+      push-image:
+        runs-on: ubuntu-latest
+        steps:
+          - command: release push-image
+"""
+
+
+def _handoff_lines(ctx: ProductContext) -> dict[str, list[str]]:
+    """The hand-off's `tar` lines per job, as `workflowgen.render` writes them for `_SPLIT` over `ctx`'s manifest."""
+    data = yaml.safe_load(ctx.manifest_path.read_text(encoding="utf-8") + _SPLIT)
+    loaded = manifest_mod.load(yaml.safe_dump(data), catalogue=catalogue_mod.load(), manifest_path=ctx.manifest_path.name)
+    workflow = next(w for w in workflowgen.parse(data) if w.key == "ci")
+    text = workflowgen.render(workflow, manifest=loaded, product=ctx.name, source=ctx.manifest_path.name,
+                              artifacts=artifactsection.declared(data))
+    return {job: [str(step["run"]) for step in body["steps"] if str(step.get("run", "")).startswith("tar ")]
+            for job, body in yaml.safe_load(text)["jobs"].items()}
+
+
+def _run_lines(lines: list[str], cwd: Path, temp: Path) -> None:
+    for line in lines:
+        subprocess.run(["bash", "-ec", line.replace("${{ runner.temp }}", str(temp))], cwd=cwd, check=True)
 
 
 @pytest.fixture
@@ -157,8 +185,10 @@ def test_an_image_built_in_one_job_is_pushed_from_its_archive_in_another(registr
 
         # arrange: the promotion job - a fresh checkout, the two hand-offs, and no image left in any daemon
         promoted = _checkout(tmp_path / "push-image", name, namespace)
-        _hand_over(built.root, promoted.root, "hello-oci", "build/oci/hello", tmp_path)
-        _hand_over(built.root, promoted.root, "hello-checked", "build/test/hello.json", tmp_path)
+        lines = _handoff_lines(built)
+        assert len(lines["artifacts"]) == 2 and len(lines["push-image"]) == 2, lines
+        _run_lines(lines["artifacts"], built.root, tmp_path)
+        _run_lines(lines["push-image"], promoted.root, tmp_path)
         for platform in PLATFORMS:
             run(["docker", "image", "rm", "-f", image.platform_reference(ref, platform)])
         run(["docker", "image", "rm", "-f", ref])

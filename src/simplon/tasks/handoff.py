@@ -122,11 +122,14 @@ def _evidence(spec: "TaskCommand") -> list[str]:
     return [artifact for port, names in spec.consumes.items() if port in ports for artifact in names]
 
 
-def _pinned(spec: "TaskCommand | None") -> str:
-    """The platform a `build:image` command's `with:` pins, "" for none (si#1094): such a build writes no archive."""
+def _pinned(spec: "TaskCommand | None", artifacts: Mapping[str, "Declared"]) -> str:
+    """The platform a `build:image` command's `with:` pins, "" for none (si#1094): such a build writes no archive -
+    unless it is the one platform the image declares, which narrows nothing ("" too)."""
     if spec is None or spec.task != "build:image":
         return ""
-    return str(spec.with_.get("platform") or "")
+    pinned = str(spec.with_.get("platform") or "")
+    images = [artifacts[name] for name in spec.produces.get("image", ()) if name in artifacts]
+    return "" if pinned and images and images[0].platforms == (pinned,) else pinned
 
 
 def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifact: str, source: str,
@@ -155,7 +158,7 @@ def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifac
         raise ValueError(
             f"{where}: '{path}' consumes '{artifact}' from job '{source}', and '{artifact}' declares "
             f"no `path:`, so there is no file to hand over - "
-            f"{_carrier(spec, artifact, path, source, tested[2], test, _pinned(specs.get(tested[2])))}run its "
+            f"{_carrier(spec, artifact, path, source, tested[2], test, _pinned(specs.get(tested[2]), artifacts))}run its "
             f"producer and '{path}' in one job")
     for anchor, tested in checks:
         if any(holder == tested for _, holder in holders):

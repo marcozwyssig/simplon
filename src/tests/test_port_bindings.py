@@ -515,3 +515,14 @@ def test_a_test_of_an_image_consumes_the_directory_it_mounts():
     spec = m.spec_for("test", "image")
     assert spec.consumes == {"image": ("local",), "source": ("local-oci",)}
     assert spec.with_ == {"name": "local", "mount": "build/oci:/product"}
+
+
+def test_an_archive_on_a_build_pinned_to_the_one_platform_the_image_declares_loads():
+    # act: the pin narrows nothing - the build covers every declared platform and writes the archive (si#1094)
+    m = _load("  build:\n    commands:\n"
+              '      image: { task: "build:image", produces: { image: local, archive: local-oci },'
+              " with: { platform: linux/amd64 } }\n",
+              artifacts=ARCHIVE.replace("  local: { kind: image,", "  local: { kind: image, platforms: [linux/amd64],", 1))
+
+    # assert
+    assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}

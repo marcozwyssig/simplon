@@ -238,13 +238,16 @@ def _check_index_archive(where: str, spec: TaskCommand, declared: Mapping[str, "
                     f"`platforms:` - a single-platform build makes no index to archive, so `{spec.task}` refuses it "
                     f"at run time. Declare the platforms it is built for on `{artifactsection.SECTION}.{image}` "
                     f"(`platforms: [linux/amd64]`), or drop the `archive:` binding")
-    # si#1094: a build `with:` pinned to one platform writes no archive - `image._build_platforms` says so and exits
-    # 0 - so the binding means nothing and the push that reads it fails, a job later. `ci: { params: }` narrows
-    # ci.yml's run alone (simplon's own `build image`), and stays allowed.
+    # si#1094: a build `with:` pinned to one platform of several writes no archive - `image._build_platforms` says
+    # so and exits 0 - so the binding means nothing and the push that reads it fails, a job later. A pin to the one
+    # platform the image declares narrows nothing and archives. `ci: { params: }` narrows ci.yml's run alone
+    # (simplon's own `build image`), and stays allowed.
     pinned = spec.with_.get("platform")
     if spec.task == "build:image" and pinned:
         for archive in spec.produces.get("archive", ()):
             image = next(iter(spec.produces.get("image", ())), "its image")
+            if image in declared and declared[image].platforms == (str(pinned),):
+                continue
             raise ValueError(
                 f"command '{where}' binds '{archive}' to port 'archive', and its `with:` pins `platform: {pinned}` - "
                 f"a build of one platform writes no archive (it says so and exits 0), so the push that reads "

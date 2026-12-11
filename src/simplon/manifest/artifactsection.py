@@ -123,18 +123,24 @@ class Declared(NamedTuple):
     kind: str
     registry: bool
     path: str
-    #: si#1016: whether the entry declares `platforms:` - an image without them has no index to archive.
-    platforms: bool = False
+    #: si#1016: the `platforms:` the entry declares, () for none - an image without them has no index to archive.
+    #: si#1094: the list itself, so a build pinned to one platform can be told from one that covers them all.
+    platforms: tuple[str, ...] = ()
+
+
+def _platforms(value: object) -> tuple[str, ...]:
+    """`platforms:` as declared: a list of names, () for none (the kind's model refuses another shape at load)."""
+    return tuple(str(each) for each in value) if isinstance(value, (list, tuple)) else ()
 
 
 def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     """Each `artifacts:` entry -> its kind, whether it names a `registry:`, its `path:` ("" for none) and whether
-    it declares `platforms:`. `check` has refused an entry without a kind before this is asked."""
+    the `platforms:` it declares. `check` has refused an entry without a kind before this is asked."""
     section = document.get(SECTION)
     if not isinstance(section, Mapping):
         return {}
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
-                                bool(body.get("platforms")))
+                                _platforms(body.get("platforms")))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
