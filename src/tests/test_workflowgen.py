@@ -2642,10 +2642,11 @@ def test_an_unset_env_value_stops_the_step_in_a_real_shell_and_says_why(kernel_m
     assert ran.stdout == ""
 
 
-@pytest.mark.parametrize("shell", ["pwsh", "cmd", "python {0}"])
+@pytest.mark.parametrize("shell", ["pwsh", "cmd", "python {0}", "zsh {0}"])
 def test_an_env_value_no_env_sets_is_refused_on_a_step_whose_shell_cannot_carry_the_guard(kernel_manifest, shell):
     """si#1024 review: the guard is POSIX `${NAME?...}`; in pwsh it is braced-variable syntax and would pass an
-    empty value green. So an unseen name on such a step is refused, naming the shell and the way out."""
+    empty value green. So an unseen name on such a step is refused, naming the shell and the way out. zsh stays
+    refused: it would likely read `${NAME?...}` as POSIX shells do, but that was not measured (no zsh here)."""
     with pytest.raises(ValueError, match=re.escape(f"`params: tag` reads $NOWHERE_SET, which no `env:` of this step, "
                                                    f"its job or the workflow sets, and the step runs in `shell: {shell}`")):
         _render(kernel_manifest, _env_steps(
@@ -2653,8 +2654,11 @@ def test_an_env_value_no_env_sets_is_refused_on_a_step_whose_shell_cannot_carry_
                      "                params: { tag: { env: NOWHERE_SET } }\n"))
 
 
-@pytest.mark.parametrize("shell", ["pwsh", "bash", "sh"])
+@pytest.mark.parametrize("shell", ["pwsh", "bash", "sh", "/bin/bash -e {0}", "/usr/bin/sh"])
 def test_an_env_value_an_env_sets_renders_in_any_shell_and_an_unseen_one_in_bash_or_sh(kernel_manifest, shell):
+    """PINS TODAY'S OUTPUT, not its correctness, for a seen name: under pwsh `"$NAME"` reads a pwsh variable, not
+    `$env:NAME` (pre-existing, a follow-up of si#1024). An unseen name is guarded under bash and sh, by the
+    basename of the shell's program, so `/bin/bash -e {0}` counts as bash."""
     # act: a seen name under any shell
     text = _render(kernel_manifest, _env_steps(
         _NOTES + f"              - command: release tag\n                shell: {shell}\n"
