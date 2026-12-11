@@ -43,6 +43,7 @@ import re
 
 from simplon.adapters import github
 from simplon.manifest import context
+from simplon.manifest.load import MAIN_QUEUE_SINGLE
 from simplon.kernel import log
 from simplon.tasks import gitops
 
@@ -121,14 +122,17 @@ def check(tag: str) -> int:
         log.error(f"the ci.yml run on {branch} for {head} is not finished yet: {verdict.url}. "
                   f"Start the release again once it is green")
         return 1
-    if verdict.state == "red" and verdict.conclusion == "cancelled":
-        # si#1075 review: under `ci: main_queue: single` a newer push replaces a waiting run, which ends cancelled.
-        # A re-run of it joins the default branch's group and may replace the head's waiting run in turn.
+    if (verdict.state == "red" and verdict.conclusion == "cancelled"
+            and context.current().manifest().main_queue == MAIN_QUEUE_SINGLE
+            and gitops.ref_commit(f"origin/{branch}") != head):
+        # si#1075 review: only under `ci: main_queue: single` does a newer push replace a waiting run, which then
+        # ends cancelled, and only a commit behind the tip can have been replaced. A re-run of it joins the default
+        # branch's group and may replace the head's waiting run in turn, so the way out is the tip. Under `each` or
+        # `max`, or at the tip, a cancel is somebody's or GitHub's, and the red-run advice below holds.
         log.error(f"the ci.yml run on {branch} for {head} was cancelled: {verdict.url}. Under `ci: main_queue: "
                   f"single` a newer push to {branch} replaced it while it waited, so release the commit {branch} "
                   f"carries now: its run is the one kept. A re-run of this one joins {branch}'s group and may "
-                  f"replace the head's waiting run. A run cancelled by hand with nothing waiting behind it: re-run "
-                  f"it until it is green, then start the release again")
+                  f"replace the head's waiting run")
         return 1
     if verdict.state == "red":
         log.error(f"the ci.yml run on {branch} for {head} ended in {verdict.conclusion}: {verdict.url}. "
