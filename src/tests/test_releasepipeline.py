@@ -1053,12 +1053,12 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
 
 @pytest.mark.parametrize("old, new, said", [
     # the build leaf may not run unattended, so `producers_on_tag` leaves it out and its file is made nowhere.
-    # The derived CI refuses first, naming the CI leaf that consumes the file (`test bin`), not the release
-    # step (`support ship`) that consumes the evidence `test bin` would write.
+    # The release (si#1093) refuses first, naming the leaf on the tag that consumes the file (`test bin`), not the
+    # release step (`support ship`) that consumes the evidence `test bin` would write, and why the producer is out.
     ('make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true,',
      'make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: false,',
-     "derived CI: 'test bin' consumes 'app-bin', which 'build bin' produces, and 'build bin' is not run by the "
-     "CI (it needs a person at the terminal (`unattended: false`))"),
+     "- 'app-bin' is consumed by 'test bin', and nothing in this run builds it: 'build bin' is left off the tag "
+     "(`unattended: false`)\n"),
     # no leaf produces what the release step consumes at all: the load's own rule 2, naming the release step
     ("ship: { task: ship, consumes: { evidence: app-checked } }",
      "ship: { task: ship, consumes: { evidence: app-orphan } }",
@@ -1067,8 +1067,8 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
 def test_a_release_consumed_artifact_nothing_on_the_tag_produces_is_refused_naming_it(old, new, said):
     """si#789 (4a's silent drop): an artifact a release step consumes that no CI candidate and no release step
     produces is not dropped quietly - generation refuses, naming the artifact and the step that consumes it. The
-    refusals are the existing ones (the derived CI's, and `handoff.plan`'s "no job in this workflow produces
-    it"); no second rule."""
+    refusals are the load's and, since si#1093, `releasepipeline._refuse_unbuilt_on_tag`'s, which says why each
+    producer is left off the tag before the derived CI's or `handoff.plan`'s refusal of the same input would."""
     # arrange
     from simplon.manifest import artifactsection
     product = CLOSURE.replace(old, new, 1).replace(
@@ -1084,6 +1084,8 @@ def test_a_release_consumed_artifact_nothing_on_the_tag_produces_is_refused_nami
 
     # assert
     assert said in str(refused.value), str(refused.value)
+    # si#1093 review (F2): `test bin` runs in ci.yml too, so a declared release job running `build bin` fixes nothing
+    assert "workflows: release:" not in str(refused.value), str(refused.value)
 
 
 #: si#920: CLOSURE with the evidence fetched from a registry. `handoff.plan` exempts a `registry:` artifact that no
@@ -1159,6 +1161,69 @@ def test_a_release_whose_every_consumed_artifact_is_built_says_nothing_left_out(
     # assert
     assert "left off the tag" not in notes[workflowgen.RELEASE_JOB]
     assert "left off the tag" not in notes[releasepipeline.ARTIFACTS_JOB]
+
+
+
+#: si#1093 review: the evidence is made by `test bin`, which skips CI, in a declared release job through a `derive:`
+#: step. `derive:` drops an `unattended: false` leaf, not a `ci: { skip: }` one, so the job runs `test bin`.
+_DERIVED_IN_A_DECLARED_JOB = """product: app
+artifacts:
+  app-bin: { kind: file, path: build/app.bin }
+  app-checked: { kind: test-result, path: build/test/app.json }
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+  app-tag: { kind: tag }
+  app-release: { kind: release }
+ci:
+  build:
+    commands:
+      bin: { task: make, produces: { file: app-bin } }
+  test:
+    commands:
+      bin: { task: check, ci: { skip: "needs the release machine" }, produces: { result: app-checked } }
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      all:
+        depends_on: [check, notes, tag]
+        passes: [tag]
+        produces: { release: app-release }
+        stop_on_failure: true
+        help: "The release."
+tasks:
+  make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true, output: { file: { accepts: file } } }
+  check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: true,
+           output: { result: { accepts: test-result } } }
+  ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true,
+          input: { evidence: { accepts: test-result } } }
+support:
+  commands:
+    ship: { task: ship, consumes: { evidence: app-checked } }
+workflows:
+  release:
+    jobs:
+      ship: { needs: release, runs-on: ubuntu-latest, steps: [{ derive: [test] }, { command: support ship }] }
+"""
+
+
+def test_what_a_derive_step_of_a_declared_release_job_makes_is_not_left_off_the_tag():
+    """si#1093 review (F1): render expands a declared job's `derive:` step before `handoff.plan`, so `test bin`
+    runs in job `ship` and `support ship` consumes what it made. The walk that finds what release.yml makes itself
+    expands it the same way, or the release refuses a workflow that renders."""
+    # arrange
+    from simplon.manifest import artifactsection
+    loaded = manifest_mod.load(_DERIVED_IN_A_DECLARED_JOB, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    data = yaml.safe_load(_DERIVED_IN_A_DECLARED_JOB)
+
+    # act
+    left = releasepipeline.left_off_the_tag(loaded, data)
+    text = workflowgen.render(_workflows(_DERIVED_IN_A_DECLARED_JOB)["release"], manifest=loaded, product="app",
+                              source="app.yaml", artifacts=artifactsection.declared(data))
+
+    # assert
+    assert left == ()
+    assert "./app.sh test bin" in text, text
 
 
 # --- si#786: a rollout starts after a kernel-derived release -------------------------------------------------

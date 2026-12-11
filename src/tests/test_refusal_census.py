@@ -1081,6 +1081,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # it at run time ("a single-platform build makes no index to archive"), so the manifest had no working meaning:
     # diagnosis, moved from run time to load.
     ("ports", "_check_index_archive", "a single-platform build makes no index to archive"): DIAGNOSIS,
+    # si#1094: `archive:` on a `build:image` whose `with:` pins one platform. The body writes no archive and exits 0,
+    # so the binding has no working meaning and the push reading it fails a job later: diagnosis. firn's `build
+    # builder` was where handoff.plan's way out pointed; `ci: { params: { platform: } }` narrows ci.yml alone.
+    ("ports", "_check_index_archive", "a build of one platform writes no archive"): DIAGNOSIS,
     # si#344 C.3. A test result with no `path:` has nowhere to be written: diagnosis. One produced outside
     # `ci: test:` would have worked - it is an expression rule, and it rules on the merged tree.
     ("ports", "_check_results", "a test result is what the test writes"): DIAGNOSIS,
@@ -1646,6 +1650,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1084: the release aggregate's `ci: { artifacts_timeout_minutes: }` is the time limit of the `artifacts` job;
     # where no CI leaf is rebuilt on the tag, no such job is derived and the key would shape nothing.
     ("releasepipeline", "_artifacts", "no CI leaf builds on the tag what release.yml consumes"): DIAGNOSIS,
+    # si#1093: what the release consumes, nothing on the tag builds and no registry holds - the consuming step would
+    # fail on a missing file; `handoff.plan` refused the same input later, without why each producer is left out.
+    ("releasepipeline", "_refuse_unbuilt_on_tag", "and no `registry:` holds"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,

@@ -2203,7 +2203,11 @@ def _push_archive(cfg: Image, root: Path, ref: str, tar: Path, index: str) -> in
 def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str = "",
                      archive: Path | None = None) -> int:
     """`build` for an image with `platforms:` - see the block above for the shape and why. `platform`
-    narrows it to one declared platform; `archive` is where an un-narrowed build writes the OCI archive."""
+    narrows it to one declared platform; `archive` is where an un-narrowed build writes the OCI archive.
+    si#1094: a `platform` that IS every declared platform narrows nothing, so it builds - and archives - as
+    the un-narrowed build it is."""
+    if platform and tuple(cfg.platforms) == (platform,):
+        platform = ""
     chosen = (platform,) if platform else cfg.platforms
     derived = derived_arguments(cfg, root)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
