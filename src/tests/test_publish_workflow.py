@@ -310,3 +310,67 @@ def test_a_publishing_commands_time_limit_is_its_publish_job_s():
     # assert
     assert jobs["push-image"]["timeout-minutes"] == 25
     assert jobs["artifacts"]["timeout-minutes"] == workflowgen.RELEASE_TIMEOUT_MINUTES
+
+
+# --- si#1098: a leaf on the tag alone runs in release.yml, never in a publish run -----------------------------------
+
+#: `_HEAD` with an arm64 check on the tag alone, whose record `push-image` publishes on.
+_ARM64 = _HEAD.replace(
+    "  app-checked: {", "  app-checked-arm64: { kind: test-result, path: build/test/app-checked-arm64.json }\n"
+                        "  app-checked: {", 1).replace(
+    "  release:\n    commands:\n",
+    "      image-arm64: { task: \"test:image\", ci: { skip: \"QEMU, slow\", cadence: tag }, consumes: { image: app },\n"
+    "                     produces: { test-result: app-checked-arm64 },\n"
+    "                     with: { platform: linux/arm64, argv: \"app --help\", expect: \"usage\" } }\n"
+    "  release:\n    commands:\n", 1).replace("evidence: [app-checked] }", "evidence: [app-checked, app-checked-arm64] }", 1)
+
+#: and a release that runs it: `push-image` is its promotion (si#916), so its `artifacts` job runs the arm64 check.
+_RELEASED = _ARM64.replace("  app-oci: {", "  app-notes: { kind: release-notes, path: build/release/notes.md }\n"
+                                           "  app-release: { kind: release }\n  app-oci: {", 1) + (
+    "      check: { task: \"release:check\" }\n"
+    "      notes: { task: \"release:notes\", produces: { release-notes: app-notes } }\n"
+    "      all: { depends_on: [check, notes], passes: [tag], produces: { release: app-release },\n"
+    "             stop_on_failure: true, help: r }\n")
+
+
+def test_a_publish_consuming_what_only_a_tag_leaf_produces_is_refused_naming_it():
+    """Marco, 2026-12-11: a publish run may start on every green push, so it never runs a leaf on the tag alone, and
+    what it would consume from one is refused by name (`publishpipeline._refuse_tag_alone_producers`, a DIAGNOSIS)
+    rather than by `handoff.plan`'s "no job in this workflow produces it"."""
+    # act / assert
+    with pytest.raises(ValueError, match=r"publish aggregate 'release publish' consumes 'app-checked-arm64' "
+                                         r"\('release push-image'\), and nothing in the publish run builds it: "
+                                         r"'test image-arm64' produces it and runs on the tag alone"):
+        _workflows(_product().replace(_HEAD, _RELEASED, 1))
+
+
+def test_the_release_runs_the_tag_leaf_the_publish_may_not():
+    """The other side: without the publish aggregate the same product renders, and the release's `artifacts` job runs
+    the arm64 check."""
+    # act
+    doc = _rendered(_RELEASED, "release")
+
+    # assert
+    assert any("test image-arm64" in run for run in _runs(doc["jobs"]["artifacts"]))
+
+
+def test_a_tag_leaf_in_a_product_with_a_publish_and_no_release_is_refused():
+    """Without a ReleaseCommand nothing runs the tag leaf, the publish included: refused before the publish is
+    derived, naming the leaf."""
+    # act / assert
+    with pytest.raises(ValueError, match=r"'test image-arm64' declares `ci: \{ skip: \}` with `cadence: tag`.*no "
+                                         r"release.yml is derived \(this manifest declares no ReleaseCommand\)"):
+        _workflows(_product().replace(_HEAD, _ARM64, 1))
+
+
+def test_a_publish_aggregate_planning_a_tag_leaf_is_refused_naming_both():
+    """si#1098 review: a tag leaf the publish aggregate plans itself would run in the publish workflow on every green
+    push, which `cadence: tag` says it does not; the two contradict, so generation refuses rather than drop either."""
+    # arrange
+    text = _product(aggregate="{ depends_on: [image-arm64, push-image], passes: [tag], "
+                              "ci: { publish: [push, dispatch] }, help: p }").replace(_HEAD, _RELEASED, 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"publish aggregate 'release publish' plans 'test image-arm64', which "
+                                         r"declares `ci: \{ skip: \}` with `cadence: tag`: it runs on the tag alone"):
+        _workflows(text)

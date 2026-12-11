@@ -125,11 +125,29 @@ def test_the_manifest_chapter_s_skip_example_loads_as_written():
     """how/manifest.md shows `ci: { skip: }` on a placed catalogue leaf; the snippet is read from the page itself
     and loaded, so the example a reader copies is one the kernel accepts and reads the reason from."""
     page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
-    (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S) if "ci: { skip:" in block]
+    (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S)
+                  if "ci: { skip:" in block and "cadence: tag" not in block]
 
     loaded = manifest.load(snippet, catalogue=catalogue.load())
 
     assert loaded.commands["test"]["lab"].ci.skip == "needs a running lab; run by hand before a release"
+
+
+def test_the_manifest_chapter_s_tag_example_loads_as_written():
+    """si#1098: the page's leaf on the tag alone, read from the page and loaded beside the artifacts it names."""
+    page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
+    (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S) if "cadence: tag }" in block]
+    artifacts = textwrap.dedent("""
+        artifacts:
+          firn-builder: { kind: image, registry: ghcr.io, repository: acme/firn-builder, dockerfile: Dockerfile,
+                          context: ., platforms: [linux/amd64, linux/arm64] }
+          firn-builder-check-arm64: { kind: test-result, path: build/test/firn-builder-check-arm64.json }
+        """)
+
+    loaded = manifest.load(artifacts + snippet, catalogue=catalogue.load())
+
+    assert loaded.commands["test"]["builder-arm64"].ci == CiVariant(
+        skip="native-image under QEMU, 9000 s: too slow for every push", cadence="tag")
 
 
 # --- si#860: the variant keys -------------------------------------------------------------------------
@@ -186,6 +204,41 @@ def test_a_skip_has_no_variant():
 def test_a_skip_beside_another_key_is_refused():
     with pytest.raises(ValueError, match=r"`ci: skip:` beside cadence.*the leaf does not run in CI, so"):
         _ci('{ skip: "needs the lab", cadence: nightly }')
+
+
+def test_a_skip_on_the_tag_alone_is_read_with_its_reason():
+    """si#1098: `cadence: tag` beside `skip:` keeps the leaf out of every ci file, as the skip does, and on the tag:
+    the release's `artifacts` job runs it where it builds what the release consumes (`releasepipeline._on_tag`)."""
+    assert _ci('{ skip: "native-image under QEMU, 9000 s", cadence: tag }') == \
+        CiVariant(skip="native-image under QEMU, 9000 s", cadence="tag")
+
+
+def test_a_tag_cadence_without_a_skip_is_refused_naming_the_form():
+    """si#1098: the reason is what `skip:` says, so a leaf ci.yml never runs carries it where the next reader finds
+    it, as `ci: false` must (an EXPRESSION rule on the same ground)."""
+    with pytest.raises(ValueError, match=r"'test lab' declares `ci: cadence: tag` without `skip:`.*"
+                                         r'`ci: \{ skip: "<reason>", cadence: tag \}`'):
+        _ci("{ cadence: tag }")
+
+
+def test_a_skip_on_the_tag_beside_a_variant_key_is_refused():
+    """The `artifacts` job runs the leaf with its `with:` alone (`releasepipeline._leaf_step`), so a variant key
+    shapes nothing there, as beside a plain skip."""
+    with pytest.raises(ValueError, match=r"`ci: skip:` beside params.*the leaf does not run in CI, so"):
+        _ci('{ skip: "slow", cadence: tag, params: { platform: linux/amd64 } }')
+
+
+def test_a_tag_cadence_on_an_aggregate_is_no_cadence():
+    with pytest.raises(ValueError, match=r"`ci: cadence: \"tag\"`. `ci: cadence:` is `nightly`, `manual`"):
+        manifest.load(textwrap.dedent("""
+            tasks:
+              ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
+            ci:
+              test:
+                commands:
+                  lab: { task: ship }
+                  all: { depends_on: [lab], help: "All.", ci: { platforms: [linux-x64], cadence: tag } }
+            """), catalogue=catalogue.load())
 
 
 def test_a_variant_key_on_an_aggregate_names_that_key():

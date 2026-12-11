@@ -1619,6 +1619,30 @@ ci:
       lab: { task: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
 ```
 
+**`cadence: tag` beside the skip runs the leaf on the tag alone** (si#1098). No ci file runs it, as for any
+skip, and the release's `artifacts` job (below) does, where the release
+consumes what it builds: firn's linux/arm64 check of its builder image, native-image under QEMU for up to
+9000 s, which no push should wait for and `release push-builder` cannot publish without. The skip's reason
+says why ci.yml leaves it out, and the file names it with that reason and `cadence: tag`. `cadence: tag`
+without `skip:` is refused for the reason a bare `ci: false` is; beside `skip:` no other value of
+`cadence:` and no other key stands. A leaf of a ci file that consumes what only such a leaf produces is refused
+by name (unless the artifact has a `registry:` it is fetched from), and so is a tag leaf release.yml does
+not run (no step of it consumes what the leaf produces, or the leaf says `unattended: false`) and one in a
+product with no derived release.yml. A publish run (`ci: { publish: }`, below), which may start on every
+green push, never runs it: a publish aggregate consuming what only such a leaf produces is refused by name,
+unless the artifact has a `registry:`, and so is a publish aggregate that plans such a leaf itself.
+
+```yaml
+ci:
+  test:
+    commands:
+      builder-arm64:
+        task: "test:image"
+        ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }
+        consumes: { image: firn-builder }
+        produces: { test-result: firn-builder-check-arm64 }
+```
+
 **A `generated:` producer is left out where `test:generated` runs** (si#886). The staleness gate
 regenerates every [`generated:`](#generated---the-files-that-must-be-what-their-command-produces) entry
 and compares it with the committed tree, so the entry's `by:` command run before it in the same job
@@ -1715,7 +1739,7 @@ consumer.
 **ci.yml keeps nothing for the release** (si#789). A release does not promote what an earlier run of ci.yml
 built: it builds again, on the tag, in its own run. The derived release.yml gets an `artifacts` job after
 `release`, which selects the CI leaves (a build or test command ci.yml would run, unattended, with no
-`ci: { skip: }`) that produce an artifact a leaf of release.yml consumes, and the tests whose `evidence:` a
+`ci: { skip: }`, and one whose skip says `cadence: tag`, si#1098) that produce an artifact a leaf of release.yml consumes, and the tests whose `evidence:` a
 release step consumes, then the producers of what those consume. What release.yml makes itself is not rebuilt.
 The job runs on the release job's machine, with its emulation and time limit (its own where the release
 aggregate writes `ci: { artifacts_timeout_minutes: <n> }`, si#1084), and with the release's parameters,
@@ -1806,7 +1830,8 @@ outside the cell would not.
   the full hour on purpose) and on dispatch; `manual` goes to `ci-manual.yml`, run only on dispatch; a
   five-field cron string goes to `ci-scheduled.yml`, one job per distinct cron, each job run on its own
   schedule and every job on a dispatch. Each cron field holds digits, `*`, `,`, `-` and `/`, the month
-  and weekday fields also their names (`JAN`, `MON-FRI`); anything else is refused, naming the field. A file exists only while a leaf carries its cadence. Each is built
+  and weekday fields also their names (`JAN`, `MON-FRI`); anything else is refused, naming the field. `tag`
+  stands beside `skip:` alone, and puts no file anywhere: the leaf runs on the tag (si#1098, above). A file exists only while a leaf carries its cadence. Each is built
   like ci.yml (preparation, its leaves, the `after_all` leaves without a cadence of their own, so the
   report and its upload, cleanup), and a run in progress is never cancelled by the next
   (`concurrency: { group: <file stem>, cancel-in-progress: false }`). GitHub keeps one pending run per
@@ -1868,7 +1893,8 @@ outside the cell would not.
   which would put every cell on one route. It is the one env form: an aggregate's `ci: env:` is the same
   reader, and the env of the one job the aggregate runs in (si#1018).
 
-`skip:` beside any of them is refused, since the leaf does not run. Three pairs are refused on one leaf:
+`skip:` beside any of them is refused, since the leaf does not run, save `cadence: tag`, which puts a skipped
+leaf on the tag (si#1098, [above](#a-product-with-no-workflows-ci)). Three pairs are refused on one leaf:
 `platforms:` with `python:` (a cross product of cells and versions nobody has asked for; put the versions
 on a leaf of their own), `routes:` with `platforms:` or `python:` (the same cross product, the product's
 machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
