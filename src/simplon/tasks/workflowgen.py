@@ -63,7 +63,7 @@ import textwrap
 import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
 
 import yaml
@@ -2145,7 +2145,8 @@ def _execs(shell: object) -> bool:
     if shell is None:
         return True
     words = str(shell).split()
-    return bool(words) and words[0] in ("bash", "sh")
+    # The program's basename, so `/bin/bash -e {0}` and `/usr/bin/sh` count as the shells they are (si#1024).
+    return bool(words) and PurePosixPath(words[0]).name in ("bash", "sh")
 
 
 def _key_and_value(key: str, value: object, indent: str) -> list[str]:
