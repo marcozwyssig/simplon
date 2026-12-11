@@ -1277,7 +1277,7 @@ ci:
 
 - **`runner:`** the release job's machine, a kind with its labels as the top-level `runner:` takes it.
   Without it the job runs on the product's top-level `runner:`.
-- **`emulates:`** and **`timeout_minutes:`**, below.
+- **`emulates:`**, **`timeout_minutes:`** and **`artifacts_timeout_minutes:`**, below.
 
 **`workflows: release:` adds jobs** to the derived release.yml, beside the `release` job (they can `needs:
 release` and read `inputs.version` and `inputs.dry_run`), with the workflow's `permissions:`, `env:`, `name:`
@@ -1332,6 +1332,10 @@ What the kernel writes:
   at load. The key on a command no job is derived for (the aggregate plans it, a declared job runs it, it
   declares `unattended: false`, or no release.yml is derived, and no publish aggregate plans it) is refused
   when the workflows are generated, because it would shape nothing.
+  The `artifacts` job (si#789) takes the release job's limit too, unless the release aggregate writes
+  `ci: { artifacts_timeout_minutes: <n> }` (si#1084), that job's limit over every step of it. Where no
+  `artifacts` job is derived, because no CI leaf is rebuilt on the tag, the key is refused when the workflows
+  are generated, because it would shape nothing.
 
 The version reaches each leaf that takes `tag` unpinned as `"$RELEASE_VERSION"`, exactly as
 `release all --tag v1.4.0` would hand it on the command line. Two task fields decide the rest. They are
@@ -1711,9 +1715,10 @@ built: it builds again, on the tag, in its own run. The derived release.yml gets
 `release`, which selects the CI leaves (a build or test command ci.yml would run, unattended, with no
 `ci: { skip: }`) that produce an artifact a leaf of release.yml consumes, and the tests whose `evidence:` a
 release step consumes, then the producers of what those consume. What release.yml makes itself is not rebuilt.
-The job runs on the release job's machine, with its emulation and time limit, and with the release's
-parameters, not a leaf's `ci: params:`, so what is built and tested is what the release publishes. It hands
-each artifact over to the jobs that consume it in the same run. On a real run it requires the tag the
+The job runs on the release job's machine, with its emulation and time limit (its own where the release
+aggregate writes `ci: { artifacts_timeout_minutes: <n> }`, si#1084), and with the release's parameters,
+not a leaf's `ci: params:`, so what is built and tested is what the release publishes. It hands each
+artifact over to the jobs that consume it in the same run. On a real run it requires the tag the
 `release` job pushed to be on origin at this commit; on a dry run, which pushes no tag, it cuts the tag in
 its own checkout, so the build is stamped with the version a real run would release. A product whose CI
 builds nothing the release consumes gets no `artifacts` job. Which commands those are for your manifest is
