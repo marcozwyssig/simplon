@@ -1053,12 +1053,12 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
 
 @pytest.mark.parametrize("old, new, said", [
     # the build leaf may not run unattended, so `producers_on_tag` leaves it out and its file is made nowhere.
-    # The derived CI refuses first, naming the CI leaf that consumes the file (`test bin`), not the release
-    # step (`support ship`) that consumes the evidence `test bin` would write.
+    # The release (si#1093) refuses first, naming the leaf on the tag that consumes the file (`test bin`), not the
+    # release step (`support ship`) that consumes the evidence `test bin` would write, and why the producer is out.
     ('make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true,',
      'make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: false,',
-     "derived CI: 'test bin' consumes 'app-bin', which 'build bin' produces, and 'build bin' is not run by the "
-     "CI (it needs a person at the terminal (`unattended: false`))"),
+     "workflow 'release': 'app-bin' is consumed by 'test bin', and nothing in this run builds it: 'build bin' is "
+     "left off the tag (`unattended: false`)"),
     # no leaf produces what the release step consumes at all: the load's own rule 2, naming the release step
     ("ship: { task: ship, consumes: { evidence: app-checked } }",
      "ship: { task: ship, consumes: { evidence: app-orphan } }",
@@ -1067,8 +1067,8 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
 def test_a_release_consumed_artifact_nothing_on_the_tag_produces_is_refused_naming_it(old, new, said):
     """si#789 (4a's silent drop): an artifact a release step consumes that no CI candidate and no release step
     produces is not dropped quietly - generation refuses, naming the artifact and the step that consumes it. The
-    refusals are the existing ones (the derived CI's, and `handoff.plan`'s "no job in this workflow produces
-    it"); no second rule."""
+    refusals are the load's and, since si#1093, `releasepipeline._refuse_unbuilt_on_tag`'s, which says why each
+    producer is left off the tag before the derived CI's or `handoff.plan`'s refusal of the same input would."""
     # arrange
     from simplon.manifest import artifactsection
     product = CLOSURE.replace(old, new, 1).replace(

@@ -597,13 +597,15 @@ def _release_steps(manifest: Manifest, data: Mapping[str, object]) -> tuple[work
 
 
 class LeftOut(NamedTuple):
-    """si#920: an artifact with a `registry:` that release.yml consumes and nothing in the run builds. `consumers`
-    are the command words of the steps that consume it; `producers` each command that produces it, with why it
-    is not run on the tag."""
+    """si#920: an artifact that release.yml consumes and nothing in the run builds. `consumers` are the command
+    words of the steps that consume it; `producers` each command that produces it, with why it is not run on the
+    tag; `registry` whether it declares a `registry:` it is fetched from (si#1093: a note where it does, a refusal
+    where it does not)."""
 
     artifact: str
     consumers: tuple[str, ...]
     producers: tuple[tuple[str, str], ...]
+    registry: bool
 
 
 def producers_on_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[cipipeline.Leaf, ...]:
@@ -628,21 +630,20 @@ def producers_on_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[ci
 
 
 def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[LeftOut, ...]:
-    """si#920: what release.yml consumes from a registry and nothing in the run builds, because every producer
-    of it is left off the tag: `unattended: false`, `ci: { skip: }`, or outside the build and test groups of
-    `ci:`. `handoff.plan` exempts such an artifact (it is fetched, not handed over), so the step takes whatever
-    the registry holds and generation is otherwise silent. An artifact without a `registry:` is not listed:
-    `handoff.plan` refuses it, naming the artifact and the step. () where nothing is left out."""
+    """si#920, si#1093: what release.yml consumes and nothing in the run builds, registry or not, because every
+    producer of it is left off the tag: `unattended: false`, `ci: { skip: }`, or outside the build and test groups
+    of `ci:`. With a `registry:`, `handoff.plan` exempts the artifact (it is fetched, not handed over), so the step
+    takes whatever the registry holds and the workflow says so in a note (`LEFT_OUT_NOTE`). Without one the step
+    would fail on a missing file, and `_artifacts` refuses it (`_refuse_unbuilt_on_tag`), naming each producer
+    and why it is left off. () where nothing is left out."""
     return _on_tag(manifest, data)[1]
 
 
 def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[workflowgen.Step] | None = None,
-            key: str = workflowgen.RELEASE_KEY, *, every: bool = False
-            ) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+            key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
     """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
     `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
-    aggregate's. `every` (si#1084) leaves out what nothing builds whether or not it has a `registry:`, so a
-    refusal can name every producer left off the tag and why."""
+    aggregate's."""
     pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
              for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
     if not pairs:
@@ -692,8 +693,9 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
                 tuple((words, why[words]) for group, members in manifest.commands.items()
                       for name, spec in members.items() if isinstance(spec, TaskCommand)
                       for words in (cipipeline._words(group, name),)
-                      if any(artifact in names for names in spec.produces.values())))
-        for artifact in sorted(wanted - built) if artifact in declared and (every or declared[artifact].registry))
+                      if any(artifact in names for names in spec.produces.values())),
+                declared[artifact].registry)
+        for artifact in sorted(wanted - built) if artifact in declared)
     return cipipeline.order([leaf for leaf in candidates if leaf in chosen]), left
 
 
@@ -704,13 +706,39 @@ for the version being released."""
 
 
 def _left_out_note(left: Sequence[LeftOut]) -> str:
-    """The note `to_workflow` adds for `left_off_the_tag`, wrapped as `_docs_note` is; "" for nothing left out."""
-    paragraphs = (LEFT_OUT_NOTE.format(
-        artifact=item.artifact, consumers=", ".join(f"'{words}'" for words in item.consumers),
-        producers="; ".join(f"'{words}' is left off the tag ({reason})" for words, reason in item.producers))
-        for item in left)
+    """The note `to_workflow` adds for what `left_off_the_tag` names with a `registry:`, wrapped as `_docs_note` is;
+    "" for nothing left out. One without a `registry:` is `_refuse_unbuilt_on_tag`'s."""
+    paragraphs = (LEFT_OUT_NOTE.format(artifact=item.artifact, consumers=_consumers(item), producers=_producers(item))
+                  for item in left if item.registry)
     return "\n\n".join("\n".join(textwrap.wrap(text.replace("\n", " "), 104, break_on_hyphens=False))
                        for text in paragraphs)
+
+
+def _consumers(item: LeftOut) -> str:
+    return ", ".join(f"'{words}'" for words in item.consumers)
+
+
+def _producers(item: LeftOut) -> str:
+    return ("; ".join(f"'{words}' is left off the tag ({reason})" for words, reason in item.producers)
+            or "no command produces it")
+
+
+def _refuse_unbuilt_on_tag(left: Sequence[LeftOut]) -> None:
+    """si#1093: what release.yml consumes, nothing in the run builds and no registry holds is refused, naming each
+    such artifact, its consumers and each producer with why it is left off the tag. A DIAGNOSIS: the consuming step
+    would fail on a missing file, and `handoff.plan` already refused this workflow, later and without the why
+    ("no job in this workflow produces it") - firn's `test builder-arm64` (`ci: { skip: }`) under a derived
+    `release push-builder`."""
+    unbuilt = [item for item in left if not item.registry]
+    if unbuilt:
+        said = "; ".join(f"'{item.artifact}' is consumed by {_consumers(item)}, and nothing in this run builds it: "
+                         f"{_producers(item)}" for item in unbuilt)
+        raise ValueError(
+            f"workflow '{workflowgen.RELEASE_KEY}': {said} - with no `registry:` to fetch it from, the step would "
+            f"fail on a missing file (si#1093). A producer runs on the tag only when ci.yml would run it: a build or "
+            f"test command of `ci:` with no `ci: {{ skip: }}` and `unattended: true`. Let a producer of it run on "
+            f"the tag, run one in a job declared under `workflows: {workflowgen.RELEASE_KEY}:`, or give it a "
+            f"`registry:` it is fetched from")
 
 
 def _manual_note(left: Sequence[cipipeline.Leaf]) -> str:
@@ -729,13 +757,13 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
     is this job's time limit where written, over every step of it, as `timeout_minutes:` is the `release` job's.
 
     That key where no `artifacts` job is derived would shape nothing and say nothing, so it is refused here: a
-    DIAGNOSIS, as `refuse_promotion_limits_nobody_reads` is for a promotion's limit (si#1064)."""
+    DIAGNOSIS, as `refuse_promotion_limits_nobody_reads` is for a promotion's limit (si#1064). So is, derived or not,
+    what the release consumes and nothing on the tag builds or a registry holds (si#1093, `_refuse_unbuilt_on_tag`)."""
     words, spec = aggregate
-    selected = producers_on_tag(manifest, data)
+    selected, left_out = _on_tag(manifest, data)
     if not selected:
         if spec.ci.artifacts_timeout_minutes is not None:
-            left = [(item.artifact, words_, reason) for item in _on_tag(manifest, data, every=True)[1]
-                    for words_, reason in item.producers]
+            left = [(item.artifact, words_, reason) for item in left_out for words_, reason in item.producers]
             said = ("; ".join(f"'{producer}' builds '{artifact}' and is left off the tag ({reason})"
                               for artifact, producer, reason in left) if left
                     else "release.yml makes everything it consumes itself")
@@ -745,6 +773,8 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
                 f"release.yml consumes and does not make itself - {said}. A producer runs on the tag only when "
                 f"ci.yml would run it: a build or test command of `ci:` with no `ci: {{ skip: }}` and `unattended: "
                 f"true`. Take the key off, or let such a producer build what the release consumes")
+    _refuse_unbuilt_on_tag(left_out)
+    if not selected:
         return ()
     where = f"release job '{ARTIFACTS_JOB}'"
     leaves = [_leaf_step(leaf.spec, leaf.words, where) for leaf in selected]

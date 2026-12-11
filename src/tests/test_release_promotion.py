@@ -585,7 +585,7 @@ def _skipped(text: str, *commands: str) -> str:
 def test_an_artifacts_limit_whose_every_producer_skips_ci_names_them_in_its_refusal():
     """firn's `build release-builder` and `test builder-arm64` say `ci: { skip: }`, and the tag runs only what
     ci.yml would run, so the key does not reach them. In this shape skipping one producer alone is refused by
-    ci.yml or the promotion first (its consumer would lack the file); with both skipped no `artifacts` job is
+    ci.yml or si#1093 first (its consumer would lack the file); with both skipped no `artifacts` job is
     derived, and the refusal names each producer left off the tag and why."""
     # arrange: both producers of what `open-vsx` consumes skip CI
     text = _skipped(_artifacts_timed(240), "extension", "vsix")
@@ -608,3 +608,107 @@ def test_an_artifacts_limit_beside_a_handwritten_release_is_refused():
     with pytest.raises(ValueError, match=r"the release aggregate 'release all' declares `ci: "
                                          r"artifacts_timeout_minutes:`, and `workflows: release:` is `handwritten:`"):
         cipipeline.workflows(loaded, data, product="app")
+
+
+# --- si#1093: what a release consumes and nothing on the tag builds, registry or not ------------------------------
+
+#: firn's builder image (firn.yaml on main, 2026-12-10), without its declared `builder` job: `release push-builder`
+#: publishes the image for both platforms on both checks' records, outside `release all`, so it is a promotion.
+#: `build release-builder` and `test builder-arm64` say `ci: { skip: }`; `build builder` and `test builder` are the
+#: amd64 builds and checks ci.yml runs.
+_BUILDER = """
+product: app
+artifacts:
+  app-builder:
+    kind: image
+    registry: ghcr.io
+    repository: acme/app-builder
+    dockerfile: src/pkg/builder/Dockerfile
+    context: .
+    platforms: [linux/amd64, linux/arm64]
+  app-builder-oci: { kind: directory, path: build/oci/app-builder }
+  app-builder-check: { kind: test-result, path: build/test/app-builder-check.json }
+  app-builder-check-arm64: { kind: test-result, path: build/test/app-builder-check-arm64.json }
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+  app-tag: { kind: tag }
+  app-gh: { kind: github-release }
+  app-release: { kind: release }
+ci:
+  build:
+    commands:
+      builder: { task: "build:image", produces: { image: app-builder, archive: app-builder-oci } }
+      release-builder:
+        ci: { skip: "linux/arm64 under QEMU like `build release-image`" }
+        task: "build:image"
+        produces: { image: app-builder }
+  test:
+    commands:
+      builder:
+        task: "test:image"
+        consumes: { image: app-builder }
+        produces: { test-result: app-builder-check }
+        with: { platform: linux/amd64, expect: "Hello, Ada" }
+      builder-arm64:
+        ci: { skip: "native-image under QEMU in the linux/arm64 builder image" }
+        task: "test:image"
+        consumes: { image: app-builder }
+        produces: { test-result: app-builder-check-arm64 }
+        with: { platform: linux/arm64, expect: "Hello, Ada" }
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+      push-builder:
+        task: "release:image"
+        consumes: { image: app-builder, archive: app-builder-oci,
+                    evidence: [app-builder-check, app-builder-check-arm64] }
+      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      gh-publish: { task: "release:github-publish", produces: { github-release: app-gh } }
+      all: { depends_on: [check, notes, tag, gh-publish], passes: [tag], produces: { release: app-release },
+             stop_on_failure: true, help: 'The release.' }
+"""
+
+_ARM64_SKIP = '        ci: { skip: "native-image under QEMU in the linux/arm64 builder image" }\n'
+
+
+@pytest.mark.parametrize("old, new, why", [
+    (_ARM64_SKIP, _ARM64_SKIP, "`ci: { skip: }`: native-image under QEMU in the linux/arm64 builder image"),
+    (_ARM64_SKIP, "        unattended: false\n", "`unattended: false`"),
+], ids=["producer-ci-skipped", "producer-not-unattended"])
+def test_an_unregistered_artifact_nothing_on_the_tag_builds_is_named_with_why(old, new, why):
+    """si#1093: `test builder-arm64` is left off the tag, and what it writes has no `registry:`, so `release
+    push-builder` would publish on a record nothing in the run wrote. `left_off_the_tag` names it, the step that
+    consumes it, the producer and why, registry or not, and generation refuses it saying so - before si#1093 only
+    `handoff.plan`'s "no job in this workflow produces it" said anything, and not why."""
+    # arrange
+    text = _BUILDER.replace(old, new, 1)
+    assert _ARM64_SKIP in _BUILDER
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act
+    left = releasepipeline.left_off_the_tag(loaded, data)
+
+    # assert
+    assert [item.artifact for item in left] == ["app-builder-check-arm64"]
+    assert left[0].consumers == ("release push-builder",)
+    assert left[0].producers == (("test builder-arm64", why),)
+    with pytest.raises(ValueError, match=r"workflow 'release': 'app-builder-check-arm64' is consumed by 'release "
+                                         r"push-builder', and nothing in this run builds it: 'test builder-arm64' is "
+                                         r"left off the tag \(" + re.escape(why) + r"\) - with no `registry:`"):
+        cipipeline.workflows(loaded, data, product="app")
+
+
+def test_a_release_whose_unregistered_artifacts_are_all_built_on_the_tag_leaves_nothing_out():
+    """The other side: with `test builder-arm64` back on the tag, nothing is left out and the release renders.
+    `build release-builder` is still skipped and names nothing: `build builder` builds the image on the tag."""
+    # arrange
+    text = _BUILDER.replace(_ARM64_SKIP, "", 1)
+    loaded, data = _load(text), yaml.safe_load(text)
+
+    # act
+    left = releasepipeline.left_off_the_tag(loaded, data)
+    jobs = _jobs(text)
+
+    # assert
+    assert left == ()
+    assert [step for step in _named(jobs["artifacts"]) if "builder" in str(step)]

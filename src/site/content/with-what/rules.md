@@ -71,9 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 563 | nothing - the declaration had no working meaning |
+| diagnosis | 564 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **635** | |
+| **all load-time refusals** | **636** | |
+
+si#1093 added one diagnosis for what a release consumes, nothing on the tag builds and no registry holds, such as
+the record of a check whose command says `ci: { skip: }`: the consuming step would fail on a missing file, and
+the refusal names each producer left off the tag and why, where `handoff.plan` refused the same workflow later
+without saying why.
 
 si#1084 added one diagnosis with the `artifacts` job's own time limit, `ci: { artifacts_timeout_minutes: }` on
 the release aggregate: where no CI leaf is rebuilt on the tag, the release derives no `artifacts` job and the key

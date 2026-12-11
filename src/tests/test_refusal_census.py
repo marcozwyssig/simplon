@@ -1646,6 +1646,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1084: the release aggregate's `ci: { artifacts_timeout_minutes: }` is the time limit of the `artifacts` job;
     # where no CI leaf is rebuilt on the tag, no such job is derived and the key would shape nothing.
     ("releasepipeline", "_artifacts", "no CI leaf builds on the tag what release.yml consumes"): DIAGNOSIS,
+    # si#1093: what the release consumes, nothing on the tag builds and no registry holds - the consuming step would
+    # fail on a missing file; `handoff.plan` refused the same input later, without why each producer is left out.
+    ("releasepipeline", "_refuse_unbuilt_on_tag", "with no `registry:` to fetch it from"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
