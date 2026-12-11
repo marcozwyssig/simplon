@@ -692,10 +692,13 @@ def test_an_unregistered_artifact_nothing_on_the_tag_builds_is_named_with_why(ol
     assert [item.artifact for item in left] == ["app-builder-check-arm64"]
     assert left[0].consumers == ("release push-builder",)
     assert left[0].producers == (("test builder-arm64", why),)
-    with pytest.raises(ValueError, match=r"workflow 'release': 'app-builder-check-arm64' is consumed by 'release "
-                                         r"push-builder', and nothing in this run builds it: 'test builder-arm64' is "
-                                         r"left off the tag \(" + re.escape(why) + r"\) - with no `registry:`"):
+    with pytest.raises(ValueError, match=r"workflow 'release' consumes what nothing in this run builds and no "
+                                         r"`registry:` holds \(si#1093\):\n- 'app-builder-check-arm64' is consumed "
+                                         r"by 'release push-builder', and nothing in this run builds it: 'test "
+                                         r"builder-arm64' is left off the tag \(" + re.escape(why) + r"\)\n") as refused:
         cipipeline.workflows(loaded, data, product="app")
+    # a promotion is no CI leaf, so a declared release job that runs the producer is a way out
+    assert "run one in a job declared under `workflows: release:`" in str(refused.value)
 
 
 def test_a_release_whose_unregistered_artifacts_are_all_built_on_the_tag_leaves_nothing_out():
