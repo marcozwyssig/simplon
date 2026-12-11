@@ -21,10 +21,10 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.kernel import log
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
-from simplon.manifest.load import ROUTE_VARIABLE, Manifest
+from simplon.manifest.load import ROUTE_VARIABLE, Manifest, on_tag_alone
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
-from simplon.model.command import AggregateCommand, CiMatrix, Deploy, EnvValue, TaskCommand
+from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
 from simplon.tasks import handoff, workflowgen
@@ -77,6 +77,15 @@ CI_PHASES = ("build", "test")
 
 #: Why a leaf with `unattended: false` is not in the workflow.
 ATTENDED = "it needs a person at the terminal (`unattended: false`)"
+
+#: si#1098: added to the `skip:` reason of a leaf on the tag alone (`load.on_tag_alone`), wherever a ci file says why
+#: it leaves the leaf out, so a reader learns it does run: in release.yml, where the release consumes what it builds.
+ON_TAG_ALONE = "`cadence: tag`: it runs on the tag alone, in release.yml"
+
+
+def skipped_because(ci: CiVariant) -> str:
+    """Why every ci file leaves a `ci: { skip: }` leaf out: the reason as written, and where it runs instead."""
+    return f"{ci.skip}; {ON_TAG_ALONE}" if on_tag_alone(ci) else ci.skip
 
 #: The catalogue task that regenerates every `generated:` entry and compares it with the committed tree (si#746).
 STALENESS_TASK = "test:generated"
@@ -181,7 +190,7 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
             if spec.ci.skip:
                 # Opted out by the product: skipped even where `unattended:` is undeclared, which only
                 # matters to a leaf that would run.
-                skipped.append(Skipped(words, spec.ci.skip))
+                skipped.append(Skipped(words, skipped_because(spec.ci)))
                 continue
             workflowgen.require_unattended(spec, words, "derived CI")
             if not spec.unattended:
@@ -422,7 +431,7 @@ def _runs_where(manifest: Manifest, group: str, spec: TaskCommand, words: str, g
     if group not in _ci_groups(manifest):
         return f"is not run by any derived CI (it is in the '{group}' group)"
     if spec.ci.skip:
-        return f"is not run by any derived CI ({spec.ci.skip})"
+        return f"is not run by any derived CI ({skipped_because(spec.ci)})"
     if not spec.unattended:
         return f"is not run by any derived CI ({ATTENDED})"
     return f"runs in {_key_of(_path_of(spec.ci.cadence))}.yml"
@@ -2129,6 +2138,7 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         if entry is not None:
             releasepipeline.refuse_an_empty_entry(entry)
         releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, "this manifest declares no ReleaseCommand")
+        releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
@@ -2136,10 +2146,12 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         releasepipeline.refuse_ci_where_handwritten(manifest, entry)
         why = f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml"
         releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, why)
+        releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, why)
         releasepipeline.refuse_pages_nobody_derives(data, why)
         releasepipeline.refuse_untriggered_rollouts(rollouts, why)
         return tuple(declared)
     releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data)
+    releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data)
     release = releasepipeline.to_workflow(
         releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts)), manifest, data,
         entry, product=product)

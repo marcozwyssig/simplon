@@ -71,9 +71,16 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 565 | nothing - the declaration had no working meaning |
-| expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **637** | |
+| diagnosis | 566 | nothing - the declaration had no working meaning |
+| expression rule | 73 | something it could otherwise have said |
+| **all load-time refusals** | **639** | |
+
+si#1098 added one of each with `cadence: tag` beside `skip:`, a leaf that no ci file runs and the tag does. The
+expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false` is refused: the leaf would run
+on the tag all the same, and say nowhere why no ci file verifies it. It binds the kernel's catalogue too, as the
+skip's own rules do. The diagnosis refuses such a leaf that nothing on the tag runs (the release consumes nothing
+it produces, it is attended, or no release.yml is derived): it would run nowhere while the manifest says it runs
+on the tag.
 
 si#1093 added one diagnosis for what a release consumes, nothing on the tag builds and no registry holds, such as
 the record of a check whose command says `ci: { skip: }`: the consuming step would fail on a missing file, and
@@ -481,7 +488,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 64 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 65 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
