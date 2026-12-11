@@ -35,7 +35,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from simplon.manifest import runners, sources
-from simplon.manifest.load import Manifest
+from simplon.manifest.load import Manifest, on_tag_alone
 from simplon.model import artifactschema, workflowschema
 from simplon.model.command import AggregateCommand, CiPublish, Command, EnvValue, ReleaseCommand, TaskCommand
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
@@ -161,6 +161,13 @@ def derive(manifest: Manifest, data: Mapping[str, object], words: str, spec: Agg
             f"add `passes: [tag]` to the aggregate")
     leaves = workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
     for line, leaf in leaves:
+        if isinstance(leaf, TaskCommand) and on_tag_alone(leaf.ci):
+            # si#1098 review: planned here, the leaf would run in this workflow on every green push, which its
+            # `cadence: tag` says it does not. The two say opposite things, so neither is chosen silently.
+            raise ValueError(
+                f"{where} plans '{line}', which declares `ci: {{ skip: }}` with `cadence: tag`: it runs on the tag "
+                f"alone, in release.yml, and a publish run may start on every green push - the two contradict. Take "
+                f"'{line}' out of '{words}', or drop `cadence: tag` from it")
         workflowgen.require_unattended(leaf, line, where)
         if leaf.unattended is not True:
             raise ValueError(

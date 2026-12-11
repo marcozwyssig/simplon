@@ -1630,7 +1630,7 @@ by name (unless the artifact has a `registry:` it is fetched from), and so is a 
 not run (no step of it consumes what the leaf produces, or the leaf says `unattended: false`) and one in a
 product with no derived release.yml. A publish run (`ci: { publish: }`, below), which may start on every
 green push, never runs it: a publish aggregate consuming what only such a leaf produces is refused by name,
-unless the artifact has a `registry:`.
+unless the artifact has a `registry:`, and so is a publish aggregate that plans such a leaf itself.
 
 ```yaml
 ci:

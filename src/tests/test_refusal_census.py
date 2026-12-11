@@ -1668,6 +1668,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1098 review (Marco, 2026-12-11): a publish run never runs a leaf on the tag alone, so what it consumes from
     # one, with no `registry:`, would be a missing file; `handoff.plan` refused it later without saying why.
     ("publishpipeline", "_refuse_tag_alone_producers", "runs on the tag alone (`ci: {{ skip: }}`"): DIAGNOSIS,
+    # si#1098 re-review: a publish aggregate that plans a leaf on the tag alone says the leaf runs in a publish run
+    # and that it runs in release.yml only. The two contradict, so the manifest has no one reading to keep; dropping
+    # either silently would decide for the product. DIAGNOSIS: the fix is to say one thing, not a new form.
+    ("publishpipeline", "derive", "the two contradict"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,

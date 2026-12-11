@@ -361,3 +361,16 @@ def test_a_tag_leaf_in_a_product_with_a_publish_and_no_release_is_refused():
     with pytest.raises(ValueError, match=r"'test image-arm64' declares `ci: \{ skip: \}` with `cadence: tag`.*no "
                                          r"release.yml is derived \(this manifest declares no ReleaseCommand\)"):
         _workflows(_product().replace(_HEAD, _ARM64, 1))
+
+
+def test_a_publish_aggregate_planning_a_tag_leaf_is_refused_naming_both():
+    """si#1098 review: a tag leaf the publish aggregate plans itself would run in the publish workflow on every green
+    push, which `cadence: tag` says it does not; the two contradict, so generation refuses rather than drop either."""
+    # arrange
+    text = _product(aggregate="{ depends_on: [image-arm64, push-image], passes: [tag], "
+                              "ci: { publish: [push, dispatch] }, help: p }").replace(_HEAD, _RELEASED, 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"publish aggregate 'release publish' plans 'test image-arm64', which "
+                                         r"declares `ci: \{ skip: \}` with `cadence: tag`: it runs on the tag alone"):
+        _workflows(text)
