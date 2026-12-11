@@ -1081,6 +1081,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # it at run time ("a single-platform build makes no index to archive"), so the manifest had no working meaning:
     # diagnosis, moved from run time to load.
     ("ports", "_check_index_archive", "a single-platform build makes no index to archive"): DIAGNOSIS,
+    # si#1094: `archive:` on a `build:image` whose `with:` pins one platform. The body writes no archive and exits 0,
+    # so the binding has no working meaning and the push reading it fails a job later: diagnosis. firn's `build
+    # builder` was where handoff.plan's way out pointed; `ci: { params: { platform: } }` narrows ci.yml alone.
+    ("ports", "_check_index_archive", "a build of one platform writes no archive"): DIAGNOSIS,
     # si#344 C.3. A test result with no `path:` has nowhere to be written: diagnosis. One produced outside
     # `ci: test:` would have worked - it is an expression rule, and it rules on the merged tree.
     ("ports", "_check_results", "a test result is what the test writes"): DIAGNOSIS,

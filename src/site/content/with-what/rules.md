@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 563 | nothing - the declaration had no working meaning |
+| diagnosis | 564 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **635** | |
+| **all load-time refusals** | **636** | |
+
+si#1094 added one diagnosis: an `archive:` on a `build:image` whose `with:` pins one platform. Such a build
+writes no archive and exits 0, so the push that reads it fails a job later; `ci: { params: { platform: } }`
+narrows ci.yml's build alone and stays allowed.
 
 si#1084 added one diagnosis with the `artifacts` job's own time limit, `ci: { artifacts_timeout_minutes: }` on
 the release aggregate: where no CI leaf is rebuilt on the tag, the release derives no `artifacts` job and the key
