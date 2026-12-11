@@ -1359,7 +1359,7 @@ support:
 
     # assert
     assert m.taxonomy().resolve_path("support.git") is not None
-    assert m.taxonomy().resolve_group("commit") == "support.git"
+    assert m.taxonomy().resolve_group("git-commit") == "support.git"  # si#1060: the shortcut carries its subgroup
 
 
 def test_a_group_named_in_the_taxonomy_block_keeps_its_own_members_from_groups():

@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 561 | nothing - the declaration had no working meaning |
+| diagnosis | 562 | nothing - the declaration had no working meaning |
 | expression rule | 72 | something it could otherwise have said |
-| **all load-time refusals** | **633** | |
+| **all load-time refusals** | **634** | |
+
+si#1060 added one diagnosis with the hidden root shortcut a subgroup's command now gets, its subgroup and name
+(`support git commit` is `git-commit`): a shortcut spelt like a top-level group would put two commands on one
+word of the command line, and Click would keep the group and drop the shortcut without saying so.
 
 si#1064 added two diagnoses with a promotion job's own time limit, `ci: { timeout_minutes: }` on a publishing
 command of `ci release`: another key there shapes nothing, since the job runs on the release job's machine and a

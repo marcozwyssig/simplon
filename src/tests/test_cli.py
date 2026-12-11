@@ -965,6 +965,91 @@ def test_a_nested_group_hangs_from_its_parent_not_from_the_root():
         sys.modules.pop("demo_impls", None)
 
 
+def test_a_nested_commands_flat_alias_carries_its_subgroup_and_runs_the_same_callback():
+    # arrange: si#1060 - a bare `push` is generic enough to collide with a product's own command, so the
+    # shortcut of `support git push` is `git-push`, the spelling a subgroup member had before si#867
+    sys.modules["demo_impls"] = _impls_module()
+    try:
+        app = typer.Typer(add_completion=False, no_args_is_help=True)
+        cli.assemble(app, manifest.load(_NESTED_MANIFEST), product="demo")
+        flat = _flat(app)
+
+        # act / assert
+        assert flat["git-push"].hidden is True
+        assert flat["git-push"].callback.__wrapped__ is sys.modules["demo_impls"].up
+        assert "push" not in flat
+        # a top-level group's member keeps its bare shortcut
+        assert flat["doctor"].hidden is True
+    finally:
+        sys.modules.pop("demo_impls", None)
+
+
+def test_a_bare_plan_word_naming_a_subgroup_command_runs_it_on_the_assembled_cli():
+    # arrange: before si#1060 a bare word WAS its flat alias, so `push` ran as `demo push`. The alias is
+    # `git-push` now, and the words a step runs must still reach the command.
+    mf = manifest.load(_NESTED_MANIFEST)
+    sys.modules["demo_impls"] = _impls_module()
+    try:
+        app = typer.Typer(add_completion=False, no_args_is_help=True)
+        cli.assemble(app, mf, product="demo")
+
+        # act
+        argv = list(mf.argv_for("push"))
+        result = CliRunner().invoke(app, argv)
+
+        # assert
+        assert result.exit_code == 0, (argv, result.output)
+        assert argv == ["support", "git", "push"]
+    finally:
+        sys.modules.pop("demo_impls", None)
+
+
+def test_a_bare_plan_word_whose_alias_a_subgroup_also_spells_runs_by_its_group_path():
+    # arrange: measured on simplon's own manifest - `test manifest-model` is the only owner of its NAME,
+    # but `support manifest model`'s shortcut is `manifest-model` too, so neither gets one. The plan word
+    # `manifest-model` in `test all` must still run the command, by its group path.
+    text = _NESTED_MANIFEST.replace("support:", """ci:
+  code:
+    commands:
+      git-push: { task: "doctor" }
+support:""", 1)
+    mf = manifest.load(text)
+    sys.modules["demo_impls"] = _impls_module()
+    try:
+        app = typer.Typer(add_completion=False, no_args_is_help=True)
+        cli.assemble(app, mf, product="demo")
+
+        # act
+        argv = list(mf.argv_for("git-push"))
+        result = CliRunner().invoke(app, argv)
+
+        # assert
+        assert "git-push" not in _flat(app)
+        assert argv == ["code", "git-push"]
+        assert result.exit_code == 0, (argv, result.output)
+    finally:
+        sys.modules.pop("demo_impls", None)
+
+
+def test_a_flat_alias_that_would_shadow_a_top_level_group_is_refused_at_assembly():
+    # arrange: the top-level group `git-push` and `support git push`'s shortcut are one root word
+    text = _NESTED_MANIFEST.replace("support:", """ci:
+  git-push:
+    commands:
+      doctor: { task: "doctor" }
+      push: { task: "push" }
+support:""", 1)
+    sys.modules["demo_impls"] = _impls_module()
+    try:
+        app = typer.Typer(add_completion=False, no_args_is_help=True)
+
+        # act / assert
+        with pytest.raises(ValueError, match=r"`support git push`.*`git-push`.*top-level group"):
+            cli.assemble(app, manifest.load(text), product="demo")
+    finally:
+        sys.modules.pop("demo_impls", None)
+
+
 # --- a group's declared `help:` reaches the screen (si#75) ---------------------------------------------
 #
 # `catalogue.yaml` has described each of its groups since the tree moved onto the platform, and until

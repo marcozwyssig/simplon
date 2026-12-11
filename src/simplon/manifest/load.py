@@ -41,7 +41,7 @@ from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiPublish
                                     Deploy, EnvValue, ParamPresentation,
                                     ReleaseCommand, TaskCommand, param_value)
 from simplon.model.artifactschema import Port
-from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, merge_trees
+from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, flat_alias, merge_trees
 from simplon.manifest import treeform
 from simplon.kernel.plan import PlanNode
 
@@ -145,12 +145,18 @@ class Manifest(NamedTuple):
         the CLI's spelling of its group path: `build toolchain`, `support tasks generate`. Two shapes are
         not spelt that way, because the CLI does not register them under their group: a collapsed flat
         group's one member is a top-level command of its own name, and a group-default namesake is its
-        group's bare token (`clitaxonomy.is_flat_command_group` / `is_group_default_command`)."""
-        owner = self._owner_of(word) if " " in word.strip() else None
-        if owner is None:
+        group's bare token (`clitaxonomy.is_flat_command_group` / `is_group_default_command`).
+
+        Since si#1060 a bare word is its flat alias only where the CLI registers that word: a SUBGROUP's
+        command has the alias `git-commit`, not `commit`, and a top-level command whose own name a subgroup's
+        alias also spells (simplon's `test manifest-model` beside `support manifest model`) has none at
+        all. Both run by their group path too."""
+        owner = self._owner_of(word)
+        taxonomy = self.taxonomy()
+        if owner is None or (" " not in word.strip() and flat_alias(*owner) == word
+                             and not taxonomy.is_ambiguous(word)):
             return (word,)
         group, name = owner
-        taxonomy = self.taxonomy()
         if taxonomy.is_flat_command_group(group):
             return (name,)
         if taxonomy.is_group_default_command(group) and name == group.rsplit(".", 1)[-1]:

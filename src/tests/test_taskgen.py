@@ -878,9 +878,35 @@ support:
     # act
     root = _assembled(m, tmp_path)
 
-    # assert: reachable at depth 2, and the flat alias survives at that depth
+    # assert: reachable at depth 2, and the flat alias carries its subgroup (si#1060): `git-commit`, while
+    # the bare `commit` is no root token at all
     assert _sub(_sub(_sub(root, "support"), "git"), "commit") is not None
-    assert _sub(root, "commit").hidden is True
+    assert _sub(root, "git-commit").hidden is True
+    assert _sub(root, "commit") is None
+
+
+def test_a_flat_alias_that_would_shadow_a_top_level_group_is_refused_at_render():
+    # arrange: `support git commit`'s shortcut is `git-commit`, which a top-level group already is - the
+    # generated module would register one root word twice and Click would keep only one of them
+    m = _load("""
+tasks:
+  commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
+
+ci:
+  git-commit:
+    commands:
+      run: { task: "commit" }
+      again: { task: "commit" }
+support:
+  groups:
+    git:
+      commands:
+        commit: { task: "commit" }
+""")
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`support git commit`.*`git-commit`.*top-level group"):
+        taskgen.render(m, source="demo.yaml", product="sample")
 
 
 # --- where a command's help summary comes from: command help, then task help, then the docstring
