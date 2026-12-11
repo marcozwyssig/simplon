@@ -128,10 +128,17 @@ from simplon.kernel import moved
 #: Re-measured on 2026-10-13 for si#399 by parsing every `.py` file of every repository: firn and
 #: secure-windows-images import the kernel too (5 and 11 lines), and neither was in this tuple.
 #:
+#: Re-measured on 2026-12-11 for si#1089, over the default branch of every repository of the account: a
+#: consumer is one whose `requirements.txt` pins `simplon` AND whose `.py` files import it (walked with `ast`).
+#: cleon-firn and smcctl do both and were missing. No other repository pins or imports it. The commit, pin
+#: and import count per repository are in the si#1089 pull request, not here, for the reason
+#: `MOVED_CONSUMERS` gives.
+#:
 #: This is a snapshot and it ages. What it is good for is not proving who consumes the kernel tomorrow,
 #: but keeping the kernel's prose from inventing somebody today; that much a test can hold without a
 #: network (`test_surface.py`).
-CONSUMERS = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "firn", "netctl", "secure-windows-images")
+CONSUMERS = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "cleon-firn", "firn", "netctl",
+             "secure-windows-images", "smcctl")
 
 #: Repositories in the same family that do NOT install this kernel, with the measurement that says so.
 #: They are here because naming one as a consumer is the defect #51 exists for, and this is what lets a
@@ -208,7 +215,9 @@ PACKAGES = frozenset({"tasks"})
 #: `manifestmodel` (si#346) is the bridge to firn's M1 model; nobody outside the kernel's own tooling
 #: has a reason to import it, so it is not promised.
 #: `yamlkeys` (si#344 B2) is the loader both manifest seams parse with; a product reads its manifest
-#: through `context.manifest_data`, which uses it, and has no reason to import it.
+#: through `context.manifest_data`, which uses it, and has no reason to import it. A netctl unit test
+#: imports it anyway, and biz-cockpit's cli imports `tools` (both measured 2026-12-11): whether either is
+#: promised or the consumer moves off is si#1089's open decision.
 #: `yamllines` (si#670) is the line reader `toolchain scaffold` and `manifest migrate` splice a manifest by;
 #: a product edits its manifest through those commands, not by importing it.
 #: `taskkeys` (si#561) is generated from the M2 for `treeform`, which re-exports both lists; a product that
