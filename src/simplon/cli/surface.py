@@ -169,6 +169,9 @@ LIBRARY = frozenset({
     "adapters.estates", "adapters.imagenames", "adapters.interact", "adapters.labegress", "adapters.labhost",
     "adapters.labinstance", "adapters.labnet", "adapters.linux", "adapters.nexusproxy", "adapters.portainer",
     "adapters.ports", "adapters.pyvenv", "adapters.topology", "adapters.tracker", "cli", "cli.surface",
+    # si#1089 (Marco, 2026-12-11): biz-cockpit's cli imports it, measured 2026-12-11, to put `build/tools/bin`
+    # first on PATH before `uv run`. Promised rather than restated there: a second copy of the path would drift.
+    "adapters.tools",
     "manifest.artifactsection", "model.carrierspec", "manifest.context", "manifest.deployment",
     "manifest.environments", "manifest.layout", "manifest.load",
     # si#400 4d: netctl's tests read a loaded manifest's commands, which are these objects.
@@ -216,8 +219,8 @@ PACKAGES = frozenset({"tasks"})
 #: has a reason to import it, so it is not promised.
 #: `yamlkeys` (si#344 B2) is the loader both manifest seams parse with; a product reads its manifest
 #: through `context.manifest_data`, which uses it, and has no reason to import it. A netctl unit test
-#: imports it anyway, and biz-cockpit's cli imports `tools` (both measured 2026-12-11): whether either is
-#: promised or the consumer moves off is si#1089's open decision.
+#: imported it anyway (measured 2026-12-11); si#1089 kept it INTERNAL and told netctl to move off it,
+#: to `yaml.safe_load`.
 #: `yamllines` (si#670) is the line reader `toolchain scaffold` and `manifest migrate` splice a manifest by;
 #: a product edits its manifest through those commands, not by importing it.
 #: `taskkeys` (si#561) is generated from the M2 for `treeform`, which re-exports both lists; a product that
@@ -231,7 +234,7 @@ PACKAGES = frozenset({"tasks"})
 #: `adapters.credentials`, which is promised and reads its password half through it.
 #: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
 INTERNAL = frozenset({
-    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.tools", "adapters.uvtool", "cli.bootstrap",
+    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.uvtool", "cli.bootstrap",
     "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "model.automerge", "model.workflowschema",
     "manifest.signatures", "manifest.taskkeys", "manifest.yamlkeys", "manifest.yamllines", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",
