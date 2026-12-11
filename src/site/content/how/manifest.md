@@ -1384,9 +1384,13 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   `repository` gets a token for every repository of that owner the App is installed on: the same step,
   with `owner:` and no `repositories:`, which is the action's own owner-wide form. It is minted with
   `contents: read` only, because a token over every repository that could write is the widest the
-  kernel would mint. Its secrets are named after the owner, so `owner: marcozwyssig` reads
-  `MARCOZWYSSIG_CLIENT_ID` and `MARCOZWYSSIG_APP_KEY`, and the release job's check covers them as it
-  covers a repository's. A bound `repository` decides over `owner`. The task must take an `owner`
+  kernel would mint. Its secrets are named after the owner with suffixes of their own, so
+  `owner: marcozwyssig` reads `MARCOZWYSSIG_OWNER_CLIENT` and `MARCOZWYSSIG_OWNER_PEM`: a repository's
+  names end in `_CLIENT_ID` and `_APP_KEY` and these end in neither, so no repository name can make one
+  pair serve both a read-only owner App and a writing repository App. The release job's check covers
+  them as it covers a repository's. Refused at render: an `owner` that is no GitHub login
+  (alphanumerics or single hyphens, not at either end, at most 39 characters), and a written but empty
+  `repository` beside it, which is never read as "owner-wide". A bound `repository` decides over `owner`. The task must take an `owner`
   parameter for the binding to be accepted; `docs:workflows-census` does, and with such a token it lists
   its population through `GET /installation/repositories` and is red unless the App is installed on
   all of the owner's repositories. `token:` may be written on the leaf itself, so a catalogue task that

@@ -244,10 +244,13 @@ def installed(get: Get, owner: str, as_user: github.Unanswered) -> list[str]:
             f"`owner: {owner}`")
     if selections != {"all"}:
         said = ", ".join(sorted(selections))
-        public = _public(get, owner)
-        missing = sorted(set(public) - set(names))
-        seen = (f"the public repositories it is not installed on are {', '.join(missing)}" if missing else
-                "it is installed on every public one")
+        try:
+            missing = sorted(set(_public(get, owner)) - set(names))
+            seen = (f"the public repositories it is not installed on are {', '.join(missing)}" if missing else
+                    "it is installed on every public one")
+        except github.Unanswered as public_said:
+            # The selection is the verdict; the list that would name what it lacks failing must not drop it.
+            seen = f"which public ones it lacks could not be asked either ({public_said})"
         raise github.Unanswered(
             f"the App installation answers `repository_selection: {said}`, not `all`, so a private repository of "
             f"{owner} outside it is invisible to its token and the population would be short by it without a word; "

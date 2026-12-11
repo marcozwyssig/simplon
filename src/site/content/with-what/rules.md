@@ -71,9 +71,11 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 569 | nothing - the declaration had no working meaning |
+| diagnosis | 570 | nothing - the declaration had no working meaning |
 | expression rule | 73 | something it could otherwise have said |
-| **all load-time refusals** | **642** | |
+| **all load-time refusals** | **643** | |
+
+si#1026 added a diagnosis: an owner-wide `token: app` leaf whose `owner` is no GitHub login.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`

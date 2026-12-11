@@ -324,8 +324,8 @@ def test_an_owner_wide_leaf_mints_for_the_owner_with_no_repository_list_and_read
 
     # assert
     assert token["uses"] == _PINNED
-    assert token["with"] == {"client-id": "${{ secrets.MARCOZWYSSIG_CLIENT_ID }}",
-                             "private-key": "${{ secrets.MARCOZWYSSIG_APP_KEY }}",
+    assert token["with"] == {"client-id": "${{ secrets.MARCOZWYSSIG_OWNER_CLIENT }}",
+                             "private-key": "${{ secrets.MARCOZWYSSIG_OWNER_PEM }}",
                              "owner": "marcozwyssig", "permission-contents": "read"}
     assert leaf["env"] == {"GH_APP_TOKEN": f"${{{{ steps.{token['id']}.outputs.token }}}}"}
 
@@ -377,8 +377,8 @@ def test_the_release_job_checks_an_owner_wide_leafs_secrets_too():
 
     # assert
     assert found is not None
-    assert found[1]["env"] == {"SET_MARCOZWYSSIG_CLIENT_ID": "${{ secrets.MARCOZWYSSIG_CLIENT_ID != '' }}",
-                               "SET_MARCOZWYSSIG_APP_KEY": "${{ secrets.MARCOZWYSSIG_APP_KEY != '' }}"}
+    assert found[1]["env"] == {"SET_MARCOZWYSSIG_OWNER_CLIENT": "${{ secrets.MARCOZWYSSIG_OWNER_CLIENT != '' }}",
+                               "SET_MARCOZWYSSIG_OWNER_PEM": "${{ secrets.MARCOZWYSSIG_OWNER_PEM != '' }}"}
 
 
 def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_cadence_file(tmp_path, monkeypatch):
@@ -415,3 +415,44 @@ def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_c
     token, leaf = _token_and_leaf(steps, "./demo.sh test census")
     assert token["with"]["owner"] == "marcozwyssig" and "repositories" not in token["with"]
     assert leaf["env"]["GH_APP_TOKEN"] == f"${{{{ steps.{token['id']}.outputs.token }}}}"
+
+
+@pytest.mark.parametrize("written", ["repository:", "repository: ~", "repository: ''"])
+def test_a_written_but_empty_repository_beside_an_owner_is_refused_not_owner_wide(written):
+    """Review F1: the per-repository form is chosen by the key being written, so an empty value is refused
+    rather than read as "no repository" and widened to every repository of the owner."""
+    product = _OWNER_PRODUCT.replace("with: { owner: marcozwyssig }", f"with: {{ owner: marcozwyssig, {written} }}")
+    with pytest.raises(ValueError, match="no one repository and no owner"):
+        _render("- command: release census\n", product)
+
+
+@pytest.mark.parametrize("owner, repository", [("marcozwyssig", "x/marcozwyssig"), ("a-b", "x/a_b"),
+                                               ("owner-x", "y/owner-x"), ("x-app", "y/x"), ("x", "y/x-owner")])
+def test_an_owner_wide_secret_name_no_repository_name_can_produce(owner, repository):
+    """Review F2: same prefix, different suffixes. Every per-repository name ends in `_CLIENT_ID` or `_APP_KEY`
+    and no owner-wide name does, so the two sets cannot meet whatever the names; the pairs here share a prefix
+    or would have under a prefix-only scheme."""
+    org, _, name = repository.partition("/")
+    owner_wide = set(workflowgen._app_secrets(owner, ""))
+    per_repository = set(workflowgen._app_secrets(org, name))
+    assert not owner_wide & per_repository
+    assert all(not s.endswith(tuple(f"_{x}" for x in workflowgen.REPOSITORY_SECRET_SUFFIXES)) for s in owner_wide)
+    assert all(s.endswith(tuple(f"_{x}" for x in workflowgen.REPOSITORY_SECRET_SUFFIXES)) for s in per_repository)
+
+
+#: Review F3: GitHub's sign-up rule for a username, as its form states it ("Username may only contain alphanumeric
+#: characters or single hyphens, and cannot begin or end with a hyphen") with a 39-character limit. Quoted from
+#: GitHub's sign-up page, not fetched by this test.
+@pytest.mark.parametrize("owner", ["' '", "'a b'", "'marcozwyssig '", "marco.zwyssig", "-marco", "marco-", "a--b",
+                                   "a" * 40, "marco_zwyssig"])
+def test_an_owner_that_is_no_github_login_is_refused(owner):
+    with pytest.raises(ValueError, match="which is no GitHub login"):
+        _render("- command: release census\n", _OWNER_PRODUCT.replace("owner: marcozwyssig", f"owner: {owner}"))
+
+
+@pytest.mark.parametrize("owner", ["a", "a-b", "A1-b2-c3", "a" * 39])
+def test_an_owner_that_is_a_github_login_renders(owner):
+    token, _ = _token_and_leaf(_steps(_render("- command: release census\n",
+                                              _OWNER_PRODUCT.replace("owner: marcozwyssig", f"owner: {owner}"))),
+                               "./app.sh release census")
+    assert token["with"]["owner"] == owner

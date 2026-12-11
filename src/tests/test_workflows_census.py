@@ -493,3 +493,16 @@ def test_the_probe_over_real_http_is_red_when_both_routes_refuse():
         # act / assert
         with pytest.raises(github.Unanswered, match="answered 401: Bad credentials.*answered 401: Bad credentials"):
             workflowscensus.repositories(workflowscensus._http(api, TOKEN), "me")
+
+
+def test_a_selected_installation_stays_red_for_its_selection_when_the_public_list_fails_too():
+    """Review F4: the public list only names what the selection lacks; its own failure must not replace the
+    verdict."""
+    # arrange: no `/users/me/repos` answer at all
+    answers = _as_installation(_two_products(), selection="selected")
+
+    # act / assert
+    with pytest.raises(github.Unanswered) as exc:
+        workflowscensus.measure(_api_as_app(answers), "me")
+    assert "`repository_selection: selected`, not `all`" in str(exc.value)
+    assert "GET /users/me/repos" in str(exc.value) and "404" in str(exc.value)
