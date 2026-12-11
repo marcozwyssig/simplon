@@ -206,7 +206,7 @@ class TaskCommand(Command):
     #: si#490: inherited from the task like `unattended` - `publishes` puts a derived release's dry run
     #: past this leaf, `token: github` puts the run's GITHUB_TOKEN in its step's `env:` and no other step's
     #: (and the release job's checkout persists none, si#507). si#534: `token: app` mints a GitHub App token for
-    #: the one repository this leaf's `repository` names instead.
+    #: the one repository this leaf's `repository` names instead, or (si#1026) for every repository of its `owner`.
     publishes: bool = False
     token: str = ""
     #: si#858: inherited from the task like `publishes` - a derived CI job places this leaf after every other

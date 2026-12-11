@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 574 | nothing - the declaration had no working meaning |
+| diagnosis | 575 | nothing - the declaration had no working meaning |
 | expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **645** | |
+| **all load-time refusals** | **646** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -87,6 +87,8 @@ an unseen variable on a step whose shell is not bash or sh, where that guarding 
 si#1075 added two diagnoses: `ci: main_queue:` is `each`, `single` or `max`, since a typo would keep one CI run
 per push without a word; and the key is refused beside a declared `workflows: ci:`, where it shapes nothing the
 kernel derives.
+
+si#1026 added a diagnosis: an owner-wide `token: app` leaf whose `owner` is no GitHub login.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`

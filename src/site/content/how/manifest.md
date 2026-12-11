@@ -1385,6 +1385,32 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   that every such secret of the workflow's `token: app` leaves is set, reading `secrets.X != ''` and never
   the value (si#574). A leaf in a job that names an `environment:` is not checked, because the release job
   cannot see that environment's secrets; the generated file says so above the `release` job.
+- **`token: app` with `owner:`** (si#1026): a leaf that binds `with: { owner: <owner> }` and no
+  `repository` gets a token for every repository of that owner the App is installed on: the same step,
+  with `owner:` and no `repositories:`, which is the action's own owner-wide form. It is minted with
+  `contents: read` only, because a token over every repository that could write is the widest the
+  kernel would mint. Its secrets are named after the owner with suffixes of their own, so
+  `owner: marcozwyssig` reads `MARCOZWYSSIG_OWNER_CLIENT` and `MARCOZWYSSIG_OWNER_PEM`: a repository's
+  names end in `_CLIENT_ID` and `_APP_KEY` and these end in neither, so no repository name can make one
+  pair serve both a read-only owner App and a writing repository App. The release job's check covers
+  them as it covers a repository's. Refused at render: an `owner` that is no GitHub login
+  (alphanumerics or single hyphens, not at either end, at most 39 characters), and a written but empty
+  `repository` beside it, which is never read as "owner-wide". A bound `repository` decides over `owner`. The task must take an `owner`
+  parameter for the binding to be accepted; `docs:workflows-census` does, and with such a token it lists
+  its population through `GET /installation/repositories` and is red unless the App is installed on
+  all of the owner's repositories. `token:` may be written on the leaf itself, so a catalogue task that
+  does not declare it is given an App token only where a product asks:
+
+  ```yaml
+  ci:
+    test:
+      commands:
+        workflows-census:
+          task: "docs:workflows-census"
+          token: app
+          with: { owner: marcozwyssig, output: src/site/data/workflow-census.json }
+          ci: { cadence: nightly }
+  ```
 
 Refused in `workflows: release:` beside the derived release:
 

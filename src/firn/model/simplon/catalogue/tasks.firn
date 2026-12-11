@@ -746,6 +746,11 @@ docs_workflows_census typeOf simplon.pipeline.CatalogueTask {
     required = true
     help = "where the JSON data file goes, relative to the product root"
   }
+  // si#1026: a `token: app` leaf that binds `owner` and no `repository` is minted an owner-wide App token.
+  params p_owner typeOf simplon.pipeline.TaskParam {
+    key = "owner"
+    help = "whose repositories are measured (default: the owner of this product's origin)"
+  }
 }
 
 // --- build: what a product produces ------------------------------------------------------------------

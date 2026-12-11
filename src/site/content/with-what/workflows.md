@@ -11,6 +11,9 @@ measured.
 **The population is computed.** A product is every repository of the owner that carries a root
 `<stem>.sh` beside a root `<stem>.yaml`, the launcher and the manifest `init` writes. A run that cannot
 read every one of them writes nothing, so this page shows the last complete measurement, never a short one.
+It reads with the owner's own token, or with a GitHub App token minted for the owner (`token: app` with
+`owner:`, si#1026); which of the two it holds is asked of GitHub, and an App installed on selected
+repositories only is red, because the private ones outside it cannot be seen.
 
 Each workflow file, and each entry of the product's `workflows:` section, is one of:
 
