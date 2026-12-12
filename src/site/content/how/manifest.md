@@ -1797,6 +1797,19 @@ its own checkout, so the build is stamped with the version a real run would rele
 builds nothing the release consumes gets no `artifacts` job. Which commands those are for your manifest is
 shown by `support github workflows`, which writes the job into release.yml.
 
+**A derived release beside a ci.yml you keep** (si#899). `workflows: ci: { exception: "<why>" }` switches off
+the derived ci.yml and nothing else: a ReleaseCommand still derives release.yml. Its gate is `release check`,
+which asks for a green push run of the file `.github/workflows/ci.yml` on the default branch for the commit,
+by that file name, whoever writes the file. So a ci.yml of your own has to keep that name and run on a push to
+the default branch; a dispatch run does not count. A gate's file (a lab on pull requests, derived or your own)
+is never asked: a gate decides pull requests, not releases. An image with no `path:` cannot be handed from the
+`artifacts` job to a promotion job, so a product whose build writes no archive of its image builds and pushes
+it inside the release aggregate (`depends_on: [release check, release tag, <build>, <package>, <publish>]`):
+the members run after the tag, in the `release` job, a `publishes: true` member is skipped on a dry run, and a
+member that takes `tag` gets the version. Its registry scope is the workflow's: write
+`workflows: release: { permissions: { contents: read, packages: write } }`, because only the catalogue's
+publishing tasks carry their scopes.
+
 **The machine is the product's top-level `runner:`**, the same kinds a job's `runner:` takes. Absent,
 it is `github-ubuntu`:
 

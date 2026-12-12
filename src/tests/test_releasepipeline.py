@@ -1438,3 +1438,109 @@ def test_a_workflow_scope_never_lowers_a_scope_a_task_needs():
 
     # assert
     assert doc["jobs"]["release"]["permissions"] == {"actions": "write", "contents": "write"}
+
+
+# --- si#899: a derived release beside a ci.yml and a gate file the product keeps --------------------------------
+
+#: netctl's shape (si#899, measured on netctl main 6db62ed2): ci.yml and lab.yml stay hand-written as counted
+#: exceptions, and the release builds and publishes its images in the `release` job itself, with the run's token.
+#: `pinned_rc` takes `tag`, as netctl's package and publish would, so the kernel hands them the version.
+OWN_CI_AND_LAB = """
+product: app
+tasks:
+  web-layout: { impl: "simplon.test_impls:nullary", unattended: true }
+  package: { impl: "simplon.test_impls:pinned_rc", unattended: true }
+  publish: { impl: "simplon.test_impls:pinned_rc", unattended: true, publishes: true, token: github }
+artifacts:
+  app-tag: { kind: tag }
+  app-release: { kind: release }
+workflows:
+  ci: { exception: "the product's own push gate; the release reads it by its file name" }
+  lab: { exception: "the product's own lab gate on pull requests; not part of the release" }
+ci:
+  build:
+    commands:
+      web-layout: { task: web-layout, help: "The layout the web image copies." }
+  release:
+    commands:
+      check: { task: "release:check" }
+      tag: { task: "release:tag", produces: { tag: app-tag } }
+      package: { task: package, help: "Build the registry-tagged images." }
+      publish: { task: publish, help: "Push them." }
+      all:
+        depends_on: [release check, release tag, web-layout, package, publish]
+        passes: [tag]
+        produces: { release: app-release }
+        stop_on_failure: true
+        help: "The release."
+"""
+
+
+def test_a_release_is_derived_beside_a_ci_yml_and_a_gate_file_the_product_keeps():
+    """si#899: `workflows: ci:` and `workflows: lab:` as `exception:` switch off those two files and nothing else;
+    the ReleaseCommand still derives release.yml."""
+    # act
+    files = _workflows(OWN_CI_AND_LAB)
+
+    # assert
+    assert not files["ci"].generated and not files["lab"].generated
+    assert files["release"].derived and files["release"].release == "release all"
+
+
+def test_the_derived_release_waits_on_no_gate_file():
+    """si#899 (Marco, 2026-12-12): the lab proves the product without hardware on pull requests; the release does
+    not depend on it. Dispatch is its only trigger, one job builds and publishes, nothing waits on another
+    workflow and nothing names the gate's file."""
+    # arrange
+    text = OWN_CI_AND_LAB
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act
+    rendered = workflowgen.render(_workflows(text)["release"], manifest=loaded, product="app", source="app.yaml",
+                                  artifacts={})
+    doc = yaml.safe_load(rendered)
+
+    # assert
+    assert list(doc[True]) == ["workflow_dispatch"]
+    assert list(doc["jobs"]) == ["release"]
+    assert "needs" not in doc["jobs"]["release"]
+    assert "lab.yml" not in rendered and "workflow_run" not in rendered
+
+
+def test_the_derived_release_checks_first_then_builds_and_publishes_with_the_version():
+    """si#899: `release check` runs before the cut; the build, the package and the publish run in the `release` job
+    after the tag, so nothing crosses a job boundary; the publish is skipped on a dry run and gets the run's token;
+    each leaf that takes `tag` is handed the version."""
+    # act
+    steps = _rendered(OWN_CI_AND_LAB)["jobs"]["release"]["steps"]
+
+    # assert
+    runs = [step["run"] for step in steps if str(step.get("run", "")).startswith("exec ./app.sh")]
+    assert runs == ['exec ./app.sh release check -- "$RELEASE_VERSION"',
+                    'exec ./app.sh release tag -- "$RELEASE_VERSION"',
+                    "exec ./app.sh build web-layout",
+                    'exec ./app.sh release package --tag "$RELEASE_VERSION"',
+                    'exec ./app.sh release publish --tag "$RELEASE_VERSION"']
+    cut = next(i for i, step in enumerate(steps) if step.get("name") == "Cut the tag in this checkout")
+    assert steps.index(next(s for s in steps if s.get("run") == runs[0])) < cut
+    publish = next(step for step in steps if step.get("run") == runs[-1])
+    assert publish["if"] == "${{ !inputs.dry_run }}"
+    assert publish["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+
+def test_release_check_reads_the_ci_yml_push_runs_by_file_name_whoever_writes_the_file():
+    """si#899: the release's gate is the push run of the file `ci.yml` on the default branch, derived or the
+    product's own; `release check` asks for it without naming another workflow, so a gate file never decides."""
+    # arrange
+    import inspect
+
+    from simplon.adapters import github
+    from simplon.tasks import release
+
+    # act
+    default = inspect.signature(github.main_ci_verdict).parameters["workflow"].default
+    source = inspect.getsource(release.check)
+
+    # assert
+    assert default == "ci.yml"
+    assert "_ci_verdict(head, branch, origin=gitops.origin_url())" in source
