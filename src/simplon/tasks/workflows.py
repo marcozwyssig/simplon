@@ -37,7 +37,7 @@ def assemble(manifest, data: Mapping, *, product: str, root: Path) -> tuple[work
     The reader is handed on as a `partial`, not called inside a lambda: its refusals are decided by a file on
     disk, and the refusal census follows calls, so a call here would count them (it did, five of them)."""
     return cipipeline.workflows(manifest, data, product=product,
-                                read=functools.partial(automerge.read_handwritten, root=root))
+                                read=functools.partial(automerge.read_declined, root=root))
 
 
 def generate(check: bool = False) -> int:
@@ -47,9 +47,10 @@ def generate(check: bool = False) -> int:
     directory holds a file no manifest entry names. The second case is the one si#40 was raised for: a
     workflow nobody generates and nobody declares is indistinguishable, from the directory, from one
     somebody maintains - and the way it goes wrong is that it keeps running long after it stopped meaning
-    anything. Declaring it costs one line, either as a generated workflow or as `handwritten: "<why>"`.
+    anything. Declaring it costs one line, `exception: "<why>"` (si#864).
 
-    A workflow declared hand-written is REPORTED on every run rather than passed over in silence. It is a
+    Every Exception is REPORTED on every run rather than passed over in silence, a declined one and one whose
+    jobs are rendered alike. It is a
     legitimate answer - some files really are hand-work, and simplon's own release workflow is two-thirds
     prose - but it is an answer somebody chose, so it is said out loud each time rather than becoming a
     thing nobody remembers is true.
@@ -60,7 +61,7 @@ def generate(check: bool = False) -> int:
     a machine nothing to run gets no ci.yml when it declares other workflows (the run says why) and a refusal
     when it declares none. A file already at a derived path that this kernel did not generate (it lacks the
     `# GENERATED from ` header) is refused on both a write and a `--check`, untouched: it is somebody's own,
-    and the way out is to declare it `handwritten:` under the file's key (`workflows: ci:` for ci.yml) or
+    and the way out is to declare it an `exception:` under the file's key (`workflows: ci:` for ci.yml) or
     to delete it.
 
     si#860: BESIDE ci.yml, A LEAF'S `ci: cadence:` DERIVES A CADENCE WORKFLOW, written and checked the same
@@ -69,7 +70,7 @@ def generate(check: bool = False) -> int:
     where a product that declares other workflows gets no ci.yml. ONE SWITCH RULE covers all four: a declared
     `workflows:` key switches off the derived workflow of that key and no other, so `workflows: ci:` keeps the
     cadence files, and a hand-written `ci-nightly.yml` is kept by declaring `workflows: ci-nightly:` as
-    `handwritten: "<why>"` (the way out the foreign-file refusal names, with the file's own key).
+    `exception: "<why>"` (the way out the foreign-file refusal names, with the file's own key).
     """
     ctx = context.current()
     source = ctx.manifest_path.name
@@ -88,7 +89,7 @@ def generate(check: bool = False) -> int:
         _report_lost(lost, ctx.name)
         absent = tuple(w.path for w in workflows
                        if not w.generated and not (ctx.root / w.path).exists())
-        _report_handwritten(workflows, absent)
+        _report_exceptions(workflows, absent)
         if changed:
             log.ok(f"regenerated {len(changed)} workflow(s) from {source} - commit them: "
                    f"{', '.join(changed)}")
@@ -106,7 +107,7 @@ def generate(check: bool = False) -> int:
                                           source=source, artifacts=artifacts), ctx.name)
     for path in report.agreed:
         log.ok(f"{path} agrees with {source}")
-    _report_handwritten(workflows, report.absent)
+    _report_exceptions(workflows, report.absent)
     for drift in report.drifted:
         log.warn(f"{drift.path} disagrees with {source} - regenerate with "
                  f"`{ctx.name} support github workflows`")
@@ -125,26 +126,30 @@ def _report_lost(lost: tuple[workflowgen.Lost, ...], product: str) -> None:
         log.warn(workflowgen.lost_sentence(each, product))
 
 
-def _report_handwritten(workflows: tuple[workflowgen.Workflow, ...],
-                        absent: tuple[str, ...] = ()) -> None:
-    """Name every declared hand-written workflow, and why, on every run.
+def _report_exceptions(workflows: tuple[workflowgen.Workflow, ...],
+                       absent: tuple[str, ...] = ()) -> None:
+    """Name every Exception, and why, on every run, and how many there are (si#864).
 
-    Said out loud rather than counted, because the reason is the part that decays: "this one is
-    hand-written" is easy to keep believing after it has stopped being true, and a line that repeats the
+    Said out loud rather than only counted, because the reason is the part that decays: "this one is the
+    product's own" is easy to keep believing after it has stopped being true, and a line that repeats the
     stated reason is what gives somebody the chance to notice it no longer holds.
 
-    A declaration whose FILE is gone is reported as the error it is, not as a hand-written workflow. It
-    is the mirror image of an unmanaged file - a name with nothing behind it rather than a file with
-    nobody in front of it - and it fails the same way, by looking accounted for.
+    A declined Exception whose FILE is gone is reported as the error it is, not as an Exception. It is the
+    mirror image of an unmanaged file - a name with nothing behind it rather than a file with nobody in front
+    of it - and it fails the same way, by looking accounted for.
     """
+    counted = workflowgen.exceptions(workflows)
     for workflow in workflows:
-        if workflow.generated:
+        if not workflow.exception:
             continue
         if workflow.path in absent:
-            log.error(f"{workflow.path} is declared hand-written and does not exist - the declaration "
+            log.error(f"{workflow.path} is declared the product's own and does not exist - the declaration "
                       f"names a file nothing has: restore it, or drop the entry")
         else:
-            log.info(f"{workflow.path} is declared hand-written: {workflow.handwritten}")
+            how = "rendered as written" if workflow.generated else "not generated"
+            log.info(f"{workflow.path} is an Exception, {how}: {workflow.exception}")
+    if counted:
+        log.info(f"{len(counted)} Exception(s) under `{workflowgen.SECTION}:` - every other workflow is derived")
 
 
 def _report_unmanaged(paths: tuple[str, ...], source: str) -> int:
@@ -159,6 +164,6 @@ def _report_unmanaged(paths: tuple[str, ...], source: str) -> int:
         return 0
     log.warn(f"{len(paths)} workflow file(s) in {workflowgen.DIRECTORY}/ that {source} does not name: "
              f"{', '.join(paths)}")
-    log.warn("a workflow nothing declares is one nothing keeps honest - declare it under "
-             "`workflows:`, or say `handwritten: \"<why>\"` if it is deliberately somebody's own")
+    log.warn("a workflow nothing declares is one nothing keeps honest - delete it so the kernel derives what it "
+             "can, or declare it under `workflows:` with `exception: \"<why>\"` if it is deliberately somebody's own")
     return 1

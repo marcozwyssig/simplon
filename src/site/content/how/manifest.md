@@ -1133,6 +1133,7 @@ The manifest has always been meant to have **two outputs**. It assembles the com
 ```yaml
 workflows:
   ci:
+    exception: "a push CI of our own until the lab gate is a datum (myctl#42)"
     note: |
       Every push and every pull request, and it is the SAME command a developer types.
     on: [push, pull_request]
@@ -1144,6 +1145,18 @@ workflows:
           - command: test all
           - command: build wheel
 ```
+
+**Every entry that writes `jobs:` or `on:` is an Exception, and says so** (si#864). The kernel derives the
+workflows from the command tree ([below](#a-product-with-no-workflows-ci)); a workflow it does not derive is
+written here only with `exception: "<why no datum expresses this yet, with the ticket that will>"`. Without
+it the entry is refused where the workflows are generated (`support github workflows`, and every
+derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
+kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
+`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable product,
+with the sum on [the rules page](../../with-what/rules/). An entry with `exception:` and no `jobs:` declines
+the file altogether: it is the product's own and is never written (the [file nobody owns](#--check-and-the-file-nobody-owns)).
+`handwritten:`, the word that declined a file before si#864, is refused by name: write `exception:` in its
+place.
 
 The line that matters is `command: test all`. It is not a string that happens to look like a command -
 it is **resolved against the command tree above** before anything is written, and what lands in the file
@@ -1290,7 +1303,9 @@ and `note:`; an entry with only those and no `jobs:` is fine, so `permissions: {
 reaches the `release` job. It is the one key the [switch rule](#a-product-with-no-workflows-ci) reads differently: declaring
 it does not switch the derived file off, because PyPI's Trusted Publishing is bound to the file name
 release.yml. A publish job no longer has to live in it: a publishing command in the release group, outside the
-aggregate, gets a derived job of its own (si#916), and simplon's entry carries only `name:` and `note:`. **`handwritten:`** under `release` does switch it off, and
+aggregate, gets a derived job of its own (si#916), and simplon's entry carries only `name:` and `note:`. Jobs
+added here make the entry an Exception, so it carries `exception:` (si#864). **`exception:` without `jobs:`**
+under `release` does switch it off, and
 a `ci:` key on the release aggregate is then refused, because nothing would read it. Without a release
 aggregate, `workflows: release:` is an ordinary declared workflow. Two release aggregates are refused (an
 expression rule): each would derive release.yml.
@@ -1623,7 +1638,7 @@ under `workflows:` is keyed `ci` (si#858). Declaring `workflows: ci:` is the swi
 product that declares its CI keeps exactly the file it renders today, and every other product gets the
 derived one beside whatever else it declares. A product with no `workflows:` section at all gets it too.
 `workflows: release:` is the one key read differently (si#862): beside a release aggregate it adds jobs to
-the derived release.yml, and only its `handwritten:` switches that file off.
+the derived release.yml, and only an `exception:` without `jobs:` switches that file off.
 The same rule holds for [the cadence files](#variant-keys-how-a-leaf-runs) (si#860): a declared key
 switches off the derived workflow of that key and no other, so `workflows: ci:` keeps `ci-nightly.yml`,
 and `workflows: ci-nightly:` keeps ci.yml. With `workflows: ci:` declared, a variant key on a leaf that
@@ -1883,13 +1898,13 @@ leaf without `cadence:`, or declare `workflows: ci:` with a push CI of your own.
 
 **A ci.yml the kernel did not write is refused, not overwritten.** If `.github/workflows/ci.yml` exists
 without the generated header and nothing declares `workflows: ci:`, the run stops and names the file:
-keep it by declaring it as `handwritten: "<why>"`, or delete it and let the kernel derive it. Without the
+keep it by declaring it as `exception: "<why>"`, or delete it and let the kernel derive it. Without the
 refusal a kernel upgrade would replace a product's own CI silently, and `--check` would call the loss
 drift. This refusal is not counted in [the refusal census](../../with-what/rules/): it is decided by a
 file on disk, not by the manifest. A misspelt `workflows:` key cannot be told from a missing one, so a
 product whose ci.yml is already generated gets the derived file over it; that shows as a diff to review,
 and as drift under `--check`. The same refusal guards every cadence workflow below, and its way out is
-that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: { handwritten: "<why>" }`.
+that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: { exception: "<why>" }`.
 
 #### Variant keys: how a leaf runs
 
@@ -2219,12 +2234,13 @@ second case is the reason the section exists: a workflow nothing generates and n
 from the directory, exactly like one somebody maintains - and it keeps running long after it stopped
 meaning anything.
 
-There are two ways to answer it, and the second is a real answer rather than an escape hatch:
+There are two ways to answer it: delete the file and let the kernel derive what it can, or declare it the
+product's own, which is a real answer rather than an escape hatch:
 
 ```yaml
 workflows:
   release:
-    handwritten: >-
+    exception: >-
       two-thirds prose and two multi-line shell scripts; declaring it would move that work
       rather than remove it
 ```
@@ -2257,7 +2273,7 @@ load time, naming `auto`.
 `ci-<words>.yml`, or declared), by their `name:`; the job runs for a completed run that succeeded and that no
 schedule started. Cadence workflows (nightly, manual, scheduled) are no triggers: their
 run says nothing about a pull request's commit. A hand-written CI or gate workflow, one declared under
-`workflows:` with `handwritten:`, is read from its file for its `name:` and `on:`, so a rename shows as drift
+`workflows:` with `exception:` and no `jobs:`, is read from its file for its `name:` and `on:`, so a rename shows as drift
 under `--check`.
 
 **There is no label trigger.** GitHub blocks `pull_request_target` by default in public repositories from
@@ -2295,7 +2311,7 @@ request that introduces `merge: auto` cannot merge itself.
 ```yaml
 workflows:
   auto-merge:
-    handwritten: "<why>"
+    exception: "<why>"
 ```
 
 A hand-written `.github/workflows/auto-merge.yml` that is not declared is refused, since the kernel would derive

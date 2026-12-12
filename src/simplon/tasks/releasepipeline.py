@@ -17,7 +17,7 @@ WHAT THE PRODUCT STILL SAYS, AND WHERE (si#862). The release is the ReleaseComma
 timeout_minutes: }` say the job's machine, emulation and time limit, as the same keys do on a CI leaf. The
 `workflows: release:` entry no longer names the aggregate (`workflowgen._refuse_retired_keys`): it adds jobs that
 land beside the derived `release` job, with the workflow's `permissions:`, `env:` and `note:`, and its
-`handwritten:` switches the derivation off. PyPI's Trusted Publishing is bound to the file name release.yml, which is
+`exception:` without jobs switches the derivation off (si#864). PyPI's Trusted Publishing is bound to the file name release.yml, which is
 why the added jobs land in this file and not in one of their own.
 
 THE PROMOTIONS (si#916, Marco 2026-12-08, option 1). A command of the release group whose task publishes, that the
@@ -399,8 +399,8 @@ def refuse_an_empty_entry(entry: workflowgen.Workflow) -> None:
         f"`produces: {{ release: <artifact> }}`), and this manifest declares none")
 
 
-def refuse_ci_where_handwritten(manifest: Manifest, entry: workflowgen.Workflow) -> None:
-    """si#862: with `workflows: release: { handwritten: }` the kernel derives no release.yml, so a ReleaseCommand's
+def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) -> None:
+    """si#862: with `workflows: release: { exception: }` and no jobs (si#864) the kernel derives no release.yml, so a ReleaseCommand's
     `ci:` key would shape nothing. A DIAGNOSIS, as `cipipeline._refuse_variants_nobody_derives` is for a CI leaf."""
     for words, spec in release_commands(manifest):
         written = [key for key, value in (("runner", spec.ci.runner), ("emulates", spec.ci.emulates),
@@ -410,9 +410,9 @@ def refuse_ci_where_handwritten(manifest: Manifest, entry: workflowgen.Workflow)
         if written:
             raise ValueError(
                 f"the release aggregate '{words}' declares `ci: {written[0]}:`, and `{workflowgen.SECTION}: "
-                f"{entry.key}:` is `handwritten:`, so the kernel derives no release.yml and the key would shape "
-                f"nothing. Take the key off, or drop the `handwritten:` entry so the kernel derives release.yml and "
-                f"reads it")
+                f"{entry.key}:` is an `exception:` without jobs, so the kernel derives no release.yml and the key would "
+                f"shape nothing. Take the key off, or drop the `exception:` entry so the kernel derives release.yml "
+                f"and reads it")
 
 
 def derive(manifest: Manifest, data: Mapping[str, object],
@@ -585,7 +585,7 @@ def _release_steps(manifest: Manifest, data: Mapping[str, object]) -> tuple[work
     """The command steps release.yml runs, as `workflowgen.Step`s: the ReleaseCommand, every command step of the
     jobs declared under `workflows: release:`, each promotion (si#916), and the `website: by:` of the derived `docs`
     job; () where no
-    release.yml is derived (no ReleaseCommand, or a `handwritten:` release)."""
+    release.yml is derived (no ReleaseCommand, or a release declined by `exception:`)."""
     found = release_commands(manifest)
     if not found:
         return ()
@@ -892,7 +892,7 @@ def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, 
     and a publish aggregate's job for it (`publishpipeline._promotion_jobs`). Where neither is derived - the
     release aggregate plans the command, a declared job runs it, it declares `unattended: false`, or no release.yml
     is derived at all (`why`), and no publish aggregate plans it - it would shape nothing and say nothing. A
-    DIAGNOSIS, as `refuse_ci_where_handwritten` is for the release aggregate's own `ci:`."""
+    DIAGNOSIS, as `refuse_ci_where_declined` is for the release aggregate's own `ci:`."""
     from simplon.tasks import publishpipeline  # it builds on this module
     timed = [cipipeline.Leaf(cipipeline._words(group, name), member)
              for group, members in manifest.commands.items()
@@ -938,7 +938,7 @@ def refuse_tag_leaves_nothing_runs(manifest: Manifest, data: Mapping[str, object
     of release.yml (`_release_steps`: the release aggregate's plan, a declared job's step, a promotion, a producer
     placed in a promotion's job). One release.yml does not run - nothing there consumes what it produces, or it
     declares `unattended: false` - would run nowhere while the manifest says it runs on the tag: a DIAGNOSIS. Where
-    no release.yml is derived (`why`: no ReleaseCommand, or a `handwritten:` one) the key shapes nothing the kernel
+    no release.yml is derived (`why`: no ReleaseCommand, or one declined by `exception:`) the key shapes nothing the kernel
     derives, as `refuse_promotion_limits_nobody_reads`' key does there. A publish run never runs it (`_on_tag`)."""
     tagged = [cipipeline.Leaf(cipipeline._words(group, name), member)
               for group, members in manifest.commands.items() for name, member in members.items()
@@ -1215,9 +1215,9 @@ def _promotion_note(job: workflowschema.Job, release: str) -> str:
 
 
 def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
-    """si#862: `website: { pages: release }` where no release.yml is derived - no ReleaseCommand, or a
-    `handwritten:` release. The switch would deploy nothing. A DIAGNOSIS, as `refuse_ci_where_handwritten` is for
-    the ReleaseCommand's `ci:`; `why` names which of the two. `pages: push` deploys from pages.yml (si#995), which
+    """si#862: `website: { pages: release }` where no release.yml is derived - no ReleaseCommand, or a release
+    declined by `exception:`. The switch would deploy nothing. A DIAGNOSIS, as `refuse_ci_where_declined` is
+    for the ReleaseCommand's `ci:`; `why` names which of the two. `pages: push` deploys from pages.yml (si#995), which
     needs no release."""
     pages = site.pages(data)
     if pages is None or pages.on != site.PAGES_RELEASE:

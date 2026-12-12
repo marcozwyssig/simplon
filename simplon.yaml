@@ -936,13 +936,17 @@ workflows:
 
   # THE HAND-OFF CANARY'S OWN WORKFLOW (si#863, spec 5.3a). ci.yml is derived from the command tree since
   # si#863, and the derived job runs every leaf in one job, so the canary would hand nothing over there; both
-  # its leaves say `ci: { skip: }` and run here instead, one per job. #864 turns this entry into a counted
-  # `exception:`.
+  # its leaves say `ci: { skip: }` and run here instead, one per job. Since si#864 an entry that writes jobs
+  # is a counted Exception, and this one says why.
   handoff-canary:
+    exception: >-
+      The canary proves an artifact crosses a job boundary on a real runner, and the derived ci.yml runs
+      every leaf of one runner in one job (spec 5.3a), so no datum splits its two leaves. It retires once a
+      derived workflow of simplon crosses a job boundary on every push (si#1119).
     note: |
       The job hand-off canary (si#639) on every push, in a workflow of its own because the derived ci.yml
-      runs its leaves in one job, where nothing would cross a job boundary (spec 5.3a). Until #864 adds
-      `exception:`, this is a plain declared workflow; that ticket turns it into one.
+      runs its leaves in one job, where nothing would cross a job boundary (spec 5.3a). A counted Exception
+      (si#864).
     # The token reads the repository and nothing else, as in the derived ci.yml.
     permissions: { contents: read }
     jobs:

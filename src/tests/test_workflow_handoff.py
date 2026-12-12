@@ -39,6 +39,7 @@ ARTIFACTS = artifactsection.declared(yaml.safe_load(TEXT))
 SPLIT = """
 workflows:
   ci:
+    exception: "a test fixture"
     on: [push]
     jobs:
       test:
@@ -155,6 +156,7 @@ def test_a_workflow_with_no_edge_across_jobs_renders_as_it_did():
     body = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           all:
@@ -195,6 +197,7 @@ def test_a_refusal_stops_generation_and_names_the_workflow():
     body = """
     workflows:
       release:
+        exception: "a test fixture"
         on: [push]
         jobs:
           image:

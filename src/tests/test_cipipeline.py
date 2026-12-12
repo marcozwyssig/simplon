@@ -1102,6 +1102,7 @@ _CI_PATH = ".github/workflows/ci.yml"
 _DECLARED_CI = """
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs:
               build:
@@ -1157,7 +1158,7 @@ def test_a_hand_written_ci_file_is_not_overwritten(tmp_path, monkeypatch, check)
 
     said = str(refused.value)
     assert _CI_PATH in said
-    assert "handwritten:" in said and "workflows: ci:" in said
+    assert "exception:" in said and "workflows: ci:" in said
     assert "delete" in said
     assert target.read_bytes() == own
 
@@ -1167,6 +1168,7 @@ def test_another_entry_writing_ci_yml_is_refused(tmp_path, monkeypatch):
     _product(tmp_path, monkeypatch, _THREE + """
         workflows:
           checks:
+            exception: "a test fixture"
             path: .github/workflows/ci.yml
             on: [push]
             jobs:
@@ -1204,7 +1206,7 @@ _NO_LEAF = """
 _OTHER_WORKFLOW = """
         workflows:
           release:
-            handwritten: two shell scripts and a great deal of reasoning
+            exception: two shell scripts and a great deal of reasoning
         """
 
 
@@ -2264,7 +2266,7 @@ def test_no_emulation_on_a_kind_that_cannot(tmp_path, monkeypatch):
 
 _HANDWRITTEN_NIGHTLY = """
         workflows:
-          ci-nightly: { handwritten: "ours" }
+          ci-nightly: { exception: "ours" }
         """
 
 

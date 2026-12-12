@@ -2075,7 +2075,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     ONE SWITCH RULE (si#860 final review): A DECLARED `workflows:` KEY SWITCHES OFF THE DERIVED WORKFLOW WITH THAT
     KEY, AND ONLY THAT ONE. The release is the one reading of it that differs (si#862, `_with_release`): a declared
-    `workflows: release:` adds its jobs to the derived release.yml, and only its `handwritten:` switches it off.
+    `workflows: release:` adds its jobs to the derived release.yml, and only an `exception:` without jobs switches it off.
     `workflows: ci:` is the product's own push CI, so ci.yml is not derived and nothing else changes; `workflows: ci-nightly:` (and `ci-manual`, `ci-scheduled`) is the product's own cadence file,
     which is the way out `workflowgen._refuse_foreign_files` names for a hand-written one. A switch that took
     the cadence files with it would drop their leaves without a word. Every other product gets the derived
@@ -2095,7 +2095,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     si#874: `merge: auto` adds the auto-merge workflow (`automerge.derive`), listening to the CI workflow and every
     gate's workflow as written here, derived or declared, a hand-written one read by `read`
-    (`automerge.read_handwritten` with the product root, handed in by the task body); `workflows: auto-merge:`
+    (`automerge.read_declined` with the product root, handed in by the task body); `workflows: auto-merge:`
     switches it off.
     """
     from simplon.tasks import automerge  # it builds on this module's Derivation and gates
@@ -2170,7 +2170,7 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     """si#862: the declared workflows with the derived release.yml among them, where the manifest has a ReleaseCommand.
 
     `workflows: release:` is the one key the switch rule reads differently: its jobs are ADDED to the derived
-    release.yml, beside the `release` job, and only its `handwritten:` switches the derivation off (a ReleaseCommand
+    release.yml, beside the `release` job, and only an `exception:` without jobs switches the derivation off (a ReleaseCommand
     `ci:` key is then refused as shaping nothing). Jobs rather than a file of their own because PyPI's Trusted
     Publishing is bound to the file name release.yml. Without a ReleaseCommand the entry is an ordinary declared
     workflow. The derived file stands where the entry stood, or after the declared ones."""
@@ -2187,8 +2187,9 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
     if entry is not None and not entry.generated:
-        releasepipeline.refuse_ci_where_handwritten(manifest, entry)
-        why = f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml"
+        releasepipeline.refuse_ci_where_declined(manifest, entry)
+        why = (f"`{workflowgen.SECTION}: {entry.key}:` is an `{workflowgen.EXCEPTION_KEY}:` without jobs, so the kernel "
+               f"derives no release.yml")
         releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, why)
         releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, why)
         releasepipeline.refuse_pages_nobody_derives(data, why)

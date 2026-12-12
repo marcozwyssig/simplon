@@ -161,6 +161,7 @@ def _section(body: str) -> dict:
 _WITH_KIND = """
 workflows:
   ci:
+    exception: "a test fixture"
     on: [push]
     jobs:
       build:

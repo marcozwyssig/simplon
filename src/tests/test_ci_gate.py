@@ -893,10 +893,10 @@ def test_gate_env_clashing_with_the_runner_kind_is_refused():
 
 
 def test_declared_key_switches_off_the_gate_file():
-    _, files = _lab_workflows(_lab_text(tail="workflows:\n  ci-test-lab:\n    handwritten: the lab, by hand\n"))
+    _, files = _lab_workflows(_lab_text(tail="workflows:\n  ci-test-lab:\n    exception: the lab, by hand\n"))
     assert _LAB_PATH in files and not files[_LAB_PATH].derived
     assert files[".github/workflows/ci.yml"].derived
-    ci = _lab_rendered(_lab_text(tail="workflows:\n  ci-test-lab:\n    handwritten: the lab, by hand\n"),
+    ci = _lab_rendered(_lab_text(tail="workflows:\n  ci-test-lab:\n    exception: the lab, by hand\n"),
                        ".github/workflows/ci.yml")
     # the members are still out of ci.yml: the product's own gate file runs them
     assert "exec ./netctl.sh test unit" in ci and "exec ./netctl.sh test system" not in ci
@@ -904,7 +904,7 @@ def test_declared_key_switches_off_the_gate_file():
 
 def test_a_declared_ci_still_rules_on_the_members():
     """Carried from Task 3: with ci.yml the product's own, `gates` still runs, so a member's refusal is reached."""
-    text = _lab_text(tail="workflows:\n  ci:\n    handwritten: our own\n").replace(
+    text = _lab_text(tail="workflows:\n  ci:\n    exception: our own\n").replace(
         "system: { task: ship, unattended: true }", "system: { task: ship, unattended: false }")
     with pytest.raises(ValueError, match=r"'test system' is a member of the gate of `test lab`.*unattended: false"):
         _lab_workflows(text)
@@ -914,7 +914,7 @@ def test_a_declared_ci_does_not_refuse_a_members_timeout():
     """A member's `timeout_minutes:` is read by the gate's file, so ci.yml being the product's own does not make it
     a key that shapes nothing."""
     _, files = _lab_workflows(_lab_text(system=", ci: { timeout_minutes: 30 }",
-                                        tail="workflows:\n  ci:\n    handwritten: our own\n"))
+                                        tail="workflows:\n  ci:\n    exception: our own\n"))
     assert files[_LAB_PATH].derived
 
 
@@ -938,7 +938,7 @@ def test_gate_without_timeout_has_no_job_limit():
 
 
 def test_the_empty_push_line_names_the_gate_file(capsys):
-    text = _lab_text(tail="workflows:\n  release:\n    handwritten: by hand\n").replace(
+    text = _lab_text(tail="workflows:\n  release:\n    exception: by hand\n").replace(
         "      unit: { task: ship, unattended: true }\n", "").replace('command: "test unit"', 'command: "test system"')
     _, files = _lab_workflows(text)
     assert ".github/workflows/ci.yml" not in files and _LAB_PATH in files
@@ -961,9 +961,9 @@ def test_a_gate_whose_members_all_run_after_all_is_refused():
         cipipeline.gates(loaded)
 
 
-@pytest.mark.parametrize("ci", ["workflows:\n  ci:\n    handwritten: our own\n", ""])
+@pytest.mark.parametrize("ci", ["workflows:\n  ci:\n    exception: our own\n", ""])
 def test_a_member_variant_key_in_a_product_owned_gate_file_is_refused_naming_that_file(ci):
-    tail = ci + ("" if ci else "workflows:\n") + "  ci-test-lab:\n    handwritten: the lab, by hand\n"
+    tail = ci + ("" if ci else "workflows:\n") + "  ci-test-lab:\n    exception: the lab, by hand\n"
     with pytest.raises(ValueError) as refused:
         _lab_workflows(_lab_text(system=", ci: { timeout_minutes: 30 }", tail=tail))
     said = str(refused.value)
@@ -975,7 +975,7 @@ def test_a_member_also_in_a_derived_gate_keeps_its_variant_key():
     """A member of a product-owned gate file that is also a member of a derived one: the derived file reads its
     `timeout_minutes:`, so the key shapes something and is not refused."""
     text = _lab_text(system=", ci: { timeout_minutes: 30 }",
-                     tail="workflows:\n  ci-test-lab:\n    handwritten: the lab, by hand\n").replace(
+                     tail="workflows:\n  ci-test-lab:\n    exception: the lab, by hand\n").replace(
         '      report: { task: "test:report" }\n',
         '      report: { task: "test:report" }\n'
         '      smoke: { depends_on: [system], help: "Smoke.", ci: { gate: { label: needs-smoke } } }\n')

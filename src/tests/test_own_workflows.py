@@ -121,7 +121,7 @@ def test_the_gate_is_ruling_on_something():
     report = _report()
 
     # Assert
-    assert set(report.agreed) | set(report.handwritten) == set(WORKFLOW_PATHS)
+    assert set(report.agreed) | set(report.declined) == set(WORKFLOW_PATHS)
 
 
 # --- the two decisions this repository made, stated as assertions ------------------------------------------

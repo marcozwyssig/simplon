@@ -7,7 +7,7 @@ THIS MODULE DECIDES what `.github/workflows/auto-merge.yml` listens to and what 
 The trigger workflows are the CI workflow and every gate's workflow, derived or declared. `workflow_run` names
 them by their `name:`, the script asks for their runs by file, so both are read off the workflows
 `support github workflows` writes (`ci`, `gate_workflows`); a hand-written one is read from its file under the
-product root (Marco, 2026-11-24) by `read_handwritten`, which the task body hands in. Cadence workflows are no triggers: a nightly run says nothing about a pull
+product root (Marco, 2026-11-24) by `read_declined`, which the task body hands in. Cadence workflows are no triggers: a nightly run says nothing about a pull
 request's commit. The policy's data (the job's condition, the token's scopes) is the firn instance's.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ class Trigger(NamedTuple):
     on: object
 
 
-#: Reads a hand-written trigger workflow's `name:` and `on:` (`read_handwritten` with the product root), handed in by
+#: Reads a hand-written trigger workflow's `name:` and `on:` (`read_declined` with the product root), handed in by
 #: the task body that holds the root.
 Reader = Callable[[workflowgen.Workflow, str], Trigger]
 
@@ -51,13 +51,13 @@ Reader = Callable[[workflowgen.Workflow, str], Trigger]
 def _trigger(workflow: workflowgen.Workflow, role: str, read: Reader | None) -> Trigger:
     """A trigger workflow's `name:` and `on:`: the kernel's own for a generated one, its file's for a hand-written
     one, read now so `--check` sees a renamed workflow as drift."""
-    if not workflow.handwritten:
+    if workflow.generated:
         return Trigger(workflow.name, workflow.on)
     assert read is not None, "a hand-written trigger workflow is read from its file, and no reader was given"
     return read(workflow, role)
 
 
-def read_handwritten(workflow: workflowgen.Workflow, role: str, *, root: Path) -> Trigger:
+def read_declined(workflow: workflowgen.Workflow, role: str, *, root: Path) -> Trigger:
     """A hand-written trigger workflow's `name:` and `on:`, read from its file under the product root.
 
     Each refusal is a DIAGNOSIS decided by a file on disk, not by the manifest, so the refusal census does not
@@ -112,7 +112,7 @@ def derive(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workf
 
     `ci` is the product's CI workflow, derived or declared under `workflows: ci:`, None when there is neither;
     `gate_workflows` is each gate's workflow by its key (`ci-test-lab`), derived or declared; a hand-written one
-    is read by `read` (`read_handwritten`). Both are refused
+    is read by `read` (`read_declined`). Both are refused
     where the merge could not be what the policy says: no CI workflow leaves nothing to gate the merge, and one
     without `workflow_dispatch` could not be dispatched on the base after it (rule `dispatch-ci-on-base`). Both
     are DIAGNOSES naming the way out.
