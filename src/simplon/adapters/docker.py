@@ -35,7 +35,7 @@ from pathlib import Path
 from simplon.manifest import context
 from simplon.adapters import fetch
 from simplon.adapters import host as host_mod
-from simplon.kernel import log
+from simplon.kernel import limits, log
 from simplon.adapters import tools
 from simplon.kernel.run import Result, run
 
@@ -710,9 +710,51 @@ def run_container(argv: list[str], name: str, *, capture: bool = False, timeout:
         if result.err:
             print(result.err, file=sys.stderr, end="")
         log.die(unreachable())
-    if result.rc != 0 and (refused := refused_pull(result.err or "")):
+    if result.rc != 0 and (refused := refused_pull(result.err or "") if capture else _streamed_refusal(argv, result)):
         log.error(refused)
     return result
+
+
+#: How long `docker image inspect` may take in `_streamed_refusal`: it asks the local daemon and nothing else.
+_LOCAL_LIMIT = 30.0
+
+#: The `docker run` options that take no value, which is what `_run_image` needs to find the image among the rest.
+_BARE_RUN_FLAGS = frozenset({"--rm", "--init", "-i", "-t", "-it", "-ti", "-d", "--interactive", "--tty", "--detach",
+                             "--privileged", "--read-only", "--no-healthcheck", "--oom-kill-disable", "-P",
+                             "--publish-all", "--sig-proxy", "--disable-content-trust"})
+
+
+def _run_image(argv: list[str]) -> str:
+    """The image a `docker run` line names, or "" when the line is not one this can read: the first word after
+    `run` that is neither an option nor an option's value. An option is bare (`_BARE_RUN_FLAGS`), carries its value
+    after `=`, or takes the next word."""
+    if argv[:2] != ["docker", "run"]:
+        return ""
+    words = iter(argv[2:])
+    for word in words:
+        if word == "--":
+            return next(words, "")
+        if not word.startswith("-"):
+            return word
+        if word not in _BARE_RUN_FLAGS and "=" not in word:
+            next(words, None)
+    return ""
+
+
+def _streamed_refusal(argv: list[str], result: Result) -> str:
+    """`refused_pull` for a run that streamed its stderr, so `result.err` is empty (si#1130, review F1).
+
+    docker says 125 when the daemon answered with an error, a refused pull among them, so only a 125 is looked at.
+    An image this machine already holds was not pulled, so nothing was refused; otherwise the pull is asked again,
+    captured, and its words are read. Measured 2026-12-12 with docker 29.10.2 and an empty DOCKER_CONFIG against
+    the private `ghcr.io/marcozwyssig/firn:v0.20.0`: `docker pull` exits 1 with `Error response from daemon:
+    error from registry: unauthorized`, the run's words without the `Unable to find image` line."""
+    if result.rc != 125 or result.timed_out or not (image := _run_image(argv)):
+        return ""
+    if run(["docker", "image", "inspect", image], capture=True, timeout=_LOCAL_LIMIT).ok:
+        return ""
+    pulled = run(["docker", "pull", "-q", image], capture=True, timeout=limits.DOCKER_PULL, terminal=False)
+    return "" if pulled.ok else refused_pull(pulled.err, image)
 
 
 #: What `docker run` says when the registry refuses the pull of an image it does not hold (si#1130), measured
@@ -723,16 +765,19 @@ _NOT_LOCAL = re.compile(r"Unable to find image '([^']+)' locally")
 _REFUSED = re.compile(r"error from registry: (unauthorized|denied)")
 
 
-def refused_pull(err: str) -> str:
+def refused_pull(err: str, image: str = "") -> str:
     """What to do about a `docker run` whose pull the registry refused, or "" when `err` says no such thing.
+
+    `image` is for words that do not name it, a `docker pull`'s (`_streamed_refusal`); without it the image is the
+    one `docker run` said it could not find locally.
 
     docker names neither the image nor a way out after `unauthorized`, and a bare `unauthorized` was all CI run
     48960642782 said, 22 times. For an image on a GitHub package host the way out is the package's Actions access
     and the run's token, or a login on this machine; for any other host, a login to that host."""
-    image, refused = _NOT_LOCAL.search(err), _REFUSED.search(err)
-    if image is None or refused is None:
+    found, refused = _NOT_LOCAL.search(err), _REFUSED.search(err)
+    name = image or (found.group(1) if found else "")
+    if not name or refused is None:
         return ""
-    name = image.group(1)
     host = _hostname(name)
     said = f"{host} refused the pull of {name} ({refused.group(1)})"
     if host != "ghcr.io":
@@ -740,8 +785,9 @@ def refused_pull(err: str) -> str:
     return (f"{said}. A stored ghcr.io login whose token expired is refused the same way: `docker logout ghcr.io`. "
             f"In GitHub Actions: the package must let this repository read it (the package's Package settings, "
             f"Manage Actions access, the repository with role Read), and the job needs `packages: read` and a login "
-            f"to ghcr.io with the run's token before the pull - a workflow simplon derives does both where the "
-            f"manifest pins an image on ghcr.io (si#1130), a workflow the product writes itself has to. On this "
+            f"to ghcr.io with the run's token before the pull - the ci.yml, gate and cadence workflows simplon derives "
+            f"do both where the manifest pins an image on ghcr.io and the job runs on the venv route (si#1130); any "
+            f"other workflow has to do it itself. On this "
             f"machine: `gh auth refresh -h github.com -s read:packages`, then "
             f"`gh auth token | docker login ghcr.io -u <you> --password-stdin`")
 

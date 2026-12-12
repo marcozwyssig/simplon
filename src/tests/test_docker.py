@@ -889,3 +889,87 @@ def test_run_container_says_the_way_out_of_a_refused_pull_and_keeps_the_rc(monke
 
     assert (result.rc, result.err) == (125, _ANONYMOUS)
     assert "ghcr.io refused the pull of ghcr.io/marcozwyssig/firn:v0.20.0" in capsys.readouterr().err
+
+
+from simplon.kernel.run import Result  # noqa: E402
+
+#: `docker pull`'s own words for the same refusal, measured 2026-12-12 with docker 29.10.2, rc 1 (review F1).
+_PULL_REFUSED = "Error response from daemon: error from registry: unauthorized\nunauthorized\n"
+_FIRN = "ghcr.io/marcozwyssig/firn:v0.20.0"
+
+
+def _streamed(monkeypatch, *, local: bool = False, pull: Result | None = None, rc: int = 125) -> list[list[str]]:
+    """A `docker` whose run streamed (err empty) and ended `rc`; inspect says whether the image is here, pull answers."""
+    asked: list[list[str]] = []
+
+    def answer(argv, **kw):
+        asked.append(argv)
+        if argv[1] == "run":
+            return Result(rc=rc, out="", err="")
+        if argv[1:3] == ["image", "inspect"]:
+            return Result(rc=0 if local else 1, out="", err="")
+        return pull or Result(rc=1, out="", err=_PULL_REFUSED)
+
+    monkeypatch.setattr(docker, "run", answer)
+    monkeypatch.setattr(docker, "_daemon_reachable", lambda: True)
+    return asked
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_a_refused_pull_is_said_in_both_capture_modes(monkeypatch, capsys, capture):
+    """F1: with `capture=False` docker's words went to the terminal and `err` was empty, so the hint never fired on the
+    five streamed callers. The streamed run now asks the pull again, captured, and reads that."""
+    if capture:
+        monkeypatch.setattr(docker, "run", lambda argv, **kw: Result(rc=125, out="", err=_ANONYMOUS))
+        monkeypatch.setattr(docker, "_daemon_reachable", lambda: True)
+    else:
+        _streamed(monkeypatch)
+
+    result = docker.run_container(["docker", "run", "--rm", "--name", "c1", "-e", "A=1", _FIRN, "validate"], "c1",
+                                  capture=capture)
+
+    assert result.rc == 125
+    assert f"ghcr.io refused the pull of {_FIRN} (unauthorized)" in capsys.readouterr().err
+
+
+def test_a_streamed_run_whose_image_is_here_asks_no_pull(monkeypatch, capsys):
+    asked = _streamed(monkeypatch, local=True)
+
+    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
+
+    assert [a[1:3] for a in asked] == [["run", "--rm"], ["image", "inspect"]]
+    assert "refused the pull" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("rc", [1, 2, 126])
+def test_a_streamed_run_that_is_not_125_asks_nothing_more(monkeypatch, rc):
+    asked = _streamed(monkeypatch, rc=rc)
+
+    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
+
+    assert len(asked) == 1
+
+
+def test_a_streamed_run_whose_second_pull_works_says_no_refusal(monkeypatch, capsys):
+    _streamed(monkeypatch, pull=Result(rc=0, out="", err=""))
+
+    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
+
+    assert "refused the pull" not in capsys.readouterr().err
+
+
+def test_the_image_is_read_from_the_line_toolchain_writes(tmp_path):
+    from simplon.tasks import toolchain
+    cfg = toolchain.declared({"image": _FIRN, "argv": ["validate"], "workdir": "/w"}, "here")
+    line = toolchain.docker_argv(cfg, tmp_path, "prod", "i1", ["-x"], network="none", name="c1", passes=("TOKEN",),
+                                 entrypoint="/firn", home="/h")
+
+    assert docker._run_image(line) == _FIRN
+
+
+@pytest.mark.parametrize("line, image", [(["docker", "run", "--rm", "-it", "--network=none", "img:1", "-v", "x"], "img:1"),
+                                         (["docker", "run", "--", "img:2"], "img:2"),
+                                         (["docker", "pull", "img:3"], ""),
+                                         (["docker", "run", "--rm"], "")])
+def test_the_image_of_a_run_line(line, image):
+    assert docker._run_image(line) == image
