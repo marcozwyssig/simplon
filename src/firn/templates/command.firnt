@@ -6,7 +6,8 @@ template Command {
   // two protected regions, the pattern the task classes use (tasks.firnt).
   //
   // A field's type follows its range and cardinality, as workflowschema.firnt's do: a literal is `str`/`bool`/`int`,
-  // 1..1 has no default, 0..1 defaults to empty or None, 0..N and 1..N are tuples defaulting to (). A Composition of
+  // 1..1 has no default, 0..1 defaults to empty or None (a boolean too: None is unwritten, the kernel's default,
+  // which need not be False - si#1058's `synchronize`), 0..N and 1..N are tuples defaulting to (). A Composition of
   // another Ci class is that class or None. A Composition of CiParam or CiEnv entries is a mapping by the entry's
   // name, the form the loader and the derivations read; those two classes are entries and get no dataclass.
   function pyField(p) {
@@ -34,7 +35,7 @@ template Command {
         |    ${p.name}: bool
       }
       if p.subjectCardinality == "Cardinality0_1" {
-        |    ${p.name}: bool = False
+        |    ${p.name}: bool | None = None
       }
     }
     if p.range.fullName() == "simplon.pipeline.CiParam" {

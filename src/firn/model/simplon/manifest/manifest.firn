@@ -68,6 +68,14 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // `ci: trigger:` (si#1058), the events that start the derived ci.yml, in GitHub's own words: `pull_request`
+  // (unwritten: a pull request's events and a push to the default branch) or `push` (a push to any branch and no
+  // pull request event, netctl#935's one run per push). Structure too: it stands under `ci:`, and the kernel reads no
+  // top-level `trigger`.
+  property trigger typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
   // `cd: estates:` (si#883, F9): the estates a deploy may name, beside the matrix. Structure too: it stands under
   // `cd:`, and the kernel reads no top-level `estates` (the coverage test derives that from the walk).
   property estates typeOf firn.core.Composition {

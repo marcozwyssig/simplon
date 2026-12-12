@@ -97,7 +97,7 @@ def test_the_retired_gate_env_is_refused_naming_ci_env():
 
 
 def test_an_unknown_gate_key_is_refused_naming_the_keys():
-    with pytest.raises(ValueError, match="key path.*paths, label -"):
+    with pytest.raises(ValueError, match="key path.*paths, label, synchronize -"):
         _loaded("ci: { gate: { path: [x], label: y } }")
 
 
@@ -664,12 +664,13 @@ _NO_MATCH = ["README.md", "docs/a.md"]
 
 
 def _decide(tmp_path, *, event: str, action: str = "", added: str = "", labels=(), files=(), gh_rc: int = 0,
-            pattern: str | None = None, total: object = None, label: str | None = None):
-    """`total` is the pull request's `changed_files` as GitHub counts it, the number of `files` unless given."""
+            pattern: str | None = None, total: object = None, label: str | None = None, gate: str = _LAB_GATE):
+    """`total` is the pull request's `changed_files` as GitHub counts it, the number of `files` unless given;
+    `gate` is the lab's `ci: gate:` body, whose rendered decide step is run."""
     import json
     import os
     import subprocess
-    doc = _lab_doc()
+    doc = _lab_doc(_lab_text(gate=gate))
     step = next(step for step in doc["jobs"]["decide"]["steps"] if step.get("id") == "decide")
     script = tmp_path / "decide.sh"
     script.write_text(step["run"], encoding="utf-8")
@@ -688,7 +689,7 @@ def _decide(tmp_path, *, event: str, action: str = "", added: str = "", labels=(
            # GitHub's toJSON is indented; a missing pull request is `null`
            "LABELS": json.dumps(list(labels), indent=2) if pr else "null", "PR": "7" if pr else "",
            "PATTERN": step["env"]["PATTERN"] if pattern is None else pattern,
-           "LABEL": step["env"]["LABEL"] if label is None else label}
+           "LABEL": step["env"]["LABEL"] if label is None else label, "SYNCHRONIZE": step["env"]["SYNCHRONIZE"]}
     done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=30)
     said = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines() if "=" in line)
     return done, said, calls_made(gh_calls)
@@ -718,6 +719,92 @@ def test_decide_script_table(tmp_path, event, action, added, labels, files, runs
         assert count_call == ([] if files == _MATCH else ["api repos/o/netctl/pulls/7 --jq .changed_files"])
     if action in ("opened", "reopened", "synchronize") and runs == "true" and files == _MATCH:
         assert "src/sidecar/api/grpc/lab.proto" in done.stdout  # the changed files are in the log
+
+
+# si#1058: `synchronize: false`, netctl's lab.yml (`types: [opened, reopened, labeled]`).
+_NO_SYNC_GATE = _LAB_GATE + ", synchronize: false"
+
+
+def test_gate_reads_synchronize_false_and_leaves_it_unset_when_unwritten():
+    assert _gate("ci: { gate: { label: needs-lab, synchronize: false } }").gate == CiGate(label="needs-lab",
+                                                                                          synchronize=False)
+    assert _gate("ci: { gate: { label: needs-lab } }").gate.synchronize is None
+
+
+@pytest.mark.parametrize("value", ['"false"', "0", "[false]"], ids=["string", "number", "list"])
+def test_a_synchronize_that_is_no_boolean_is_refused(value):
+    """si#1058: a DIAGNOSIS. The string "false" is true to Python, so the gate would run on the very pushes it was
+    written to stop."""
+    with pytest.raises(ValueError, match=r"`synchronize:` is `true` .* or `false`"):
+        _gate(f"ci: {{ gate: {{ label: needs-lab, synchronize: {value} }} }}")
+
+
+def test_a_gate_without_synchronize_listens_to_no_push():
+    """si#1058: the file's pull request types lose `synchronize` and nothing else; the decide step is told, and its
+    note says what a new head needs."""
+    doc = _lab_doc(_lab_text(gate=_NO_SYNC_GATE))
+    assert doc[True]["pull_request"] == {"types": ["opened", "reopened", "labeled"]}
+    decide = next(step for step in doc["jobs"]["decide"]["steps"] if step.get("id") == "decide")
+    assert decide["env"]["SYNCHRONIZE"] == "false"
+    assert "declares `synchronize: false`" in _lab_rendered(_lab_text(gate=_NO_SYNC_GATE))
+    assert "declares `synchronize: false`" not in _lab_rendered()
+
+
+def test_synchronize_true_says_what_an_unwritten_key_says():
+    assert _lab_rendered(_lab_text(gate=_LAB_GATE + ", synchronize: true")) == _lab_rendered()
+
+
+_ON = "every event with its label on runs it"
+
+
+@pytest.mark.parametrize(("action", "added", "labels", "files", "runs", "why"), [
+    # the label opens it whatever the paths say: no push ran it for the head
+    ("labeled", "needs-lab", ("needs-lab",), _MATCH, "true", _ON),
+    ("labeled", "needs-lab", ("needs-lab",), _NO_MATCH, "true", _ON),
+    # review F1: another label added while the gate's is on runs it too, or its skipped green run would stand in
+    # for the label's run on a head nothing verified
+    ("labeled", "auto-merge", ("needs-lab", "auto-merge"), _NO_MATCH, "true", _ON),
+    ("labeled", "other", ("other",), _MATCH, "false", "not the gate's label"),
+    ("opened", "", (), _MATCH, "true", "src/sidecar/api/grpc/lab.proto"),
+    ("opened", "", ("needs-lab",), _NO_MATCH, "true", _ON),
+    ("reopened", "", ("needs-lab",), _NO_MATCH, "true", _ON),
+])
+def test_decide_script_without_synchronize(tmp_path, action, added, labels, files, runs, why):
+    done, said, calls = _decide(tmp_path, event="pull_request", action=action, added=added, labels=labels,
+                                files=files, gate=_NO_SYNC_GATE)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert said["run"] == runs and why in said["why"], said
+    if runs == "true" and "needs-lab" in labels:
+        assert calls == ""  # the label decides alone: no file list is asked for
+
+
+def test_without_synchronize_a_pushed_labelled_head_is_run_when_any_label_is_added(tmp_path):
+    """si#1058 review F1, the sequence: a pull request carries `needs-lab` and its lab ran green for SHA1; a push makes
+    SHA2, and the file hears no `synchronize`, so no run of the gate exists for SHA2; CI is green and a maintainer
+    adds `auto-merge`. That `labeled` event must run the lab for SHA2: a run the decide job skipped is a green run of
+    the gate for SHA2, and `gate-label-needs-run` would take it as the label's run and merge SHA2 unverified."""
+    doc = _lab_doc(_lab_text(gate=_NO_SYNC_GATE))
+    assert "synchronize" not in doc[True]["pull_request"]["types"]  # the push to SHA2 starts no run
+    done, said, _ = _decide(tmp_path, event="pull_request", action="labeled", added="auto-merge",
+                            labels=("needs-lab", "auto-merge"), files=_NO_MATCH, gate=_NO_SYNC_GATE)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert said["run"] == "true", said
+
+
+def test_synchronize_false_without_a_label_is_refused():
+    """si#1058 review F2, an expression rule (Marco, 2026-12-12): the gate would run on opening and reopening, but a
+    later head never could, and a push that brings the gate's paths would merge on CI alone."""
+    with pytest.raises(ValueError, match=r"`ci: gate: synchronize: false` with no `label:`.*Name the `label:`"):
+        _gate('ci: { gate: { paths: ["src/**"], synchronize: false } }')
+
+
+@pytest.mark.parametrize("value", ["false", "true"])
+def test_synchronize_on_a_product_owned_gate_file_is_refused(value):
+    """si#1058 review F3: only a derived gate file reads `synchronize:`; the product's own file has its own `on:`."""
+    with pytest.raises(ValueError, match=r"declares `synchronize: " + value + r"`, and its file is the product's own "
+                                         r"ci-test-lab.yml"):
+        _lab_workflows(_lab_text(gate=_LAB_GATE + f", synchronize: {value}",
+                                 tail="workflows:\n  ci-test-lab:\n    handwritten: the lab, by hand\n"))
 
 
 @pytest.mark.parametrize(("action", "labels", "runs", "why"), [

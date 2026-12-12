@@ -1685,6 +1685,83 @@ def test_a_main_queue_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeyp
         workflows_task.generate()
 
 
+def _with_trigger(trigger: str, queue: str = "") -> str:
+    """`_NIGHTLY` with `ci: trigger:` (and `ci: main_queue:` where given) beside its groups."""
+    said = f"ci:\n  trigger: {trigger}\n" + (f"  main_queue: {queue}\n" if queue else "")
+    return textwrap.dedent(_NIGHTLY).replace("ci:\n", said, 1)
+
+
+_SUPERSEDED_PUSH = "github.event_name == 'push' && github.ref != 'refs/heads/main'"
+
+
+def test_trigger_push_runs_ci_on_every_push_and_on_no_pull_request(tmp_path, monkeypatch):
+    """si#1058 (netctl#935): `ci: trigger: push` starts ci.yml on a push to any branch and on a dispatch, never on a
+    pull request event, so a pull request's head is verified once per push and not twice."""
+    files = _generated(tmp_path, monkeypatch, _with_trigger("push"))
+
+    push, _ = files[_CI_PATH]
+    assert push[True] == {"push": None, "workflow_dispatch": None}  # YAML 1.1 reads the bare key `on` as a bool
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert "push" not in nightly[True] and "pull_request" not in nightly[True]
+
+
+def test_trigger_push_cancels_a_superseded_branch_run_and_never_a_default_branch_run(tmp_path, monkeypatch):
+    """si#1058: under `ci: trigger: push` a branch's head is what a pull request's is under the default trigger, so a
+    push to a branch other than the default one shares its ref's group and cancels the run it supersedes (netctl#936);
+    a default-branch push or a dispatch takes its run id and is never cancelled (netctl#976, si#990)."""
+    files = _generated(tmp_path, monkeypatch, _with_trigger("push"))
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {"group": f"ci-${{{{ {_SUPERSEDED_PUSH} && github.ref || github.run_id }}}}",
+                                   "cancel-in-progress": True}
+
+
+def test_trigger_push_with_main_queue_single_cancels_only_a_branch_run(tmp_path, monkeypatch):
+    """si#1058 beside si#1075: the queue keeps its group; what cancels a run in progress is a branch push, as a pull
+    request run does under the default trigger."""
+    files = _generated(tmp_path, monkeypatch, _with_trigger("push", queue="single"))
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {"group": _MAIN_GROUP, "cancel-in-progress": f"${{{{ {_SUPERSEDED_PUSH} }}}}"}
+
+
+def test_trigger_pull_request_is_the_default(tmp_path, monkeypatch):
+    """si#1058: `ci: trigger: pull_request` says what an unwritten key says, so the default did not move."""
+    (tmp_path / "said").mkdir()
+    (tmp_path / "none").mkdir()
+    written = _generated(tmp_path / "said", monkeypatch, _with_trigger("pull_request"))[_CI_PATH][0]
+    unwritten = _generated(tmp_path / "none", monkeypatch, _NIGHTLY)[_CI_PATH][0]
+
+    assert written[True] == unwritten[True] == {"pull_request": None, "push": {"branches": ["main"]},
+                                                "workflow_dispatch": None}
+    assert written["concurrency"] == unwritten["concurrency"]
+
+
+@pytest.mark.parametrize("value", ["pull-request", "true", "[push]"], ids=["word", "bool", "list"])
+def test_a_trigger_that_names_no_trigger_is_refused(value):
+    # arrange: a typo would otherwise keep the pull request trigger without a word
+    text = textwrap.dedent(_NIGHTLY).replace("ci:\n", f"ci:\n  trigger: {value}\n", 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`ci: trigger:` is `pull_request` .* or `push`"):
+        _load(text)
+
+
+def test_a_trigger_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeypatch):
+    """si#1058: with `workflows: ci:` declared the kernel derives no ci.yml, so the key would do nothing."""
+    _product(tmp_path, monkeypatch, """
+        ci:
+          trigger: push
+          build:
+            commands:
+              one: { task: ship, unattended: true }
+        """ + _DECLARED_CI)
+
+    with pytest.raises(ValueError, match=r"`ci: trigger: push` shapes the derived ci.yml, and the manifest "
+                                         r"declares `workflows: ci:`"):
+        workflows_task.generate()
+
+
 def test_consumer_of_a_nightly_producer_is_refused():
     """Review Focus 4: the push run has no producer, so the consumer would fail on a missing file."""
     loaded = _load("""

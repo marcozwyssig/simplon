@@ -901,6 +901,23 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_main_queue", "`ci: main_queue:` is"): DIAGNOSIS,
     # si#1075 review: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
     ("cipipeline", "_refuse_a_main_queue_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    # si#1058: `ci: trigger:` is `pull_request` or `push`. No working meaning: a typo would keep the pull request
+    # trigger without a word, "nothing asked" and "asked wrongly" on one value.
+    ("load", "_ci_trigger", "`ci: trigger:` is"): DIAGNOSIS,
+    # si#1058: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
+    ("cipipeline", "_refuse_a_trigger_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    # si#1058: `ci: gate: synchronize:` that is no boolean. The string "false" is true to Python, so the gate would
+    # run on the pushes it was written to stop.
+    ("load", "_ci_gate", "`synchronize:` is `true`"): DIAGNOSIS,
+    # si#1058 review F2, an EXPRESSION RULE (Marco, 2026-12-12): `synchronize: false` with no `label:` works - the
+    # gate runs on opened and reopened - with a gap: a later push that brings the gate's paths gives the new head no
+    # run, and under `merge: auto` it merges on CI alone (measured in the #1116 review). netctl accepts a gap of that
+    # shape for its lab ("a PR that GROWS into the path set after it was opened does not auto-trigger", lab.yml
+    # 64-68), but keeps the label as the way to close it. Over the reachable manifests it refuses nothing: no
+    # product writes `synchronize:` before si#1058. Reopens when a product asks for a paths-only gate that runs once.
+    ("load", "_ci_skip", "with no `label:`: only opening and"): EXPRESSION,
+    # si#1058 review F3: `synchronize:` on a gate whose file the product writes itself would shape nothing.
+    ("cipipeline", "_refuse_variants_in_owned_gates", "and its file is the product's own"): DIAGNOSIS,
     ("load", "_ci_prepare", "which is no command of this manifest"): DIAGNOSIS,
     # THE TWO EXPRESSION RULES, both the executor's call posted with Marco's si#860 decisions (he may
     # overrule): each refuses a leaf that could have been rendered, so each costs flexibility.
@@ -2003,6 +2020,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
 REACH: dict[tuple[str, str, str], str] = {
+    # si#1058: MERGED - `_ci_skip` is handed every placed command's spec, the catalogue's too, which is why the rule
+    # sits there and not in `_ci_gate` (handed only the product's aggregates).
+    ("load", "_ci_skip", "with no `label:`: only opening and"): REACH_MERGED,
     # si#858: MERGED - the kernel's own catalogue places its commands through the same `_command`.
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,

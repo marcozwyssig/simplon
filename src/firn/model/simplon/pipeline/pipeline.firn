@@ -409,7 +409,9 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
 }
 
 // `ci: gate:` on an aggregate (si#861): the changed paths (the `*`/`**` subset of GitHub's filter syntax) and the
-// pull request label that start the gated members' workflow, at least one of the two.
+// pull request label that start the gated members' workflow, at least one of the two. `synchronize` (si#1058):
+// `false` takes GitHub's `synchronize` off the gate's pull request events, so a push to the pull request starts no
+// run of the gate; unwritten (None) the gate runs on it, as si#861 made it.
 CiGate typeOf firn.core.Class extends firn.core.NamedResource {
   property paths typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -417,6 +419,10 @@ CiGate typeOf firn.core.Class extends firn.core.NamedResource {
   }
   property label typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property synchronize typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
 }

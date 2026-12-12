@@ -17,7 +17,7 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("labeller-can-merge", "The label is only an opt-in from someone who may merge: a triage-role user can add a label and may not merge, so whoever added the label most recently must have write, maintain or admin permission. That is the last labeled event of the issue timeline, and a timeline whose last event for the label is unlabeled is red. Anyone else is a green no-op that names them; a failed read, or a labeller with no login, is red.", "si#874 security review"),
     ("trigger-runs-green", "Every run of every trigger workflow for the commit, schedule runs aside, must have completed successfully; a running or red one holds the merge, and its completion reconsiders it. A failed read is red: a missing verdict is not a green one.", "netctl#1788"),
     ("ci-run-exists", "The rules cover CI as well as the gates: a run of the CI workflow for the commit must exist, because a green gate's run, which triggers this one as well, says nothing about what CI runs.", "si#874"),
-    ("derived-gate-ran", "A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, so it keeps only the label rule below.", "si#874"),
+    ("derived-gate-ran", "A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, and a derived gate with `synchronize: false` (si#1058) runs on no push, so each keeps only the label rule below.", "si#874"),
     ("gate-label-needs-run", "A gate's label takes the role of netctl's needs-lab: a pull request carrying it with no run of that gate's workflow for the commit does not merge, and the dispatch command is named.", "netctl#1788"),
     ("squash-merge", "Merge with the policy's method and delete the branch, bound to the verified commit: GitHub refuses the merge if the head moved between the checks and the merge. The base is read before the merge, while the pull request is still open.", "si#874"),
     ("dispatch-ci-on-base", "A merge pushed under the workflow token starts no run, so the CI workflow is dispatched on the base branch afterwards; a failed dispatch is red, because the base then carries an unverified commit.", "netctl#964"),
@@ -45,7 +45,7 @@ INPUTS: tuple[tuple[str, str, str, str, bool], ...] = (
     ("CI_WORKFLOW", "", "ci_workflow", "the CI workflow's file, the one dispatched on the base after a merge", True),
     ("TRIGGERS", "", "triggers", "every trigger workflow's file, CI first, space-separated", True),
     ("GATES", "", "labels", "one line of a gate's workflow file and its label per gate with a label, empty when none", False),
-    ("DERIVED_GATES", "", "derived_gates", "the file of every gate workflow the kernel derives, space-separated, empty when none", False),
+    ("DERIVED_GATES", "", "derived_gates", "the file of every gate workflow the kernel derives that runs on every push, space-separated, empty when none", False),
 )
 
 #: The merge step's `name:`.
@@ -69,7 +69,7 @@ MERGE_SCRIPT = r"""set -euo pipefail
 #   CI_WORKFLOW (required): the CI workflow's file, the one dispatched on the base after a merge
 #   TRIGGERS (required): every trigger workflow's file, CI first, space-separated
 #   GATES: one line of a gate's workflow file and its label per gate with a label, empty when none
-#   DERIVED_GATES: the file of every gate workflow the kernel derives, space-separated, empty when none
+#   DERIVED_GATES: the file of every gate workflow the kernel derives that runs on every push, space-separated, empty when none
 required=""
 required="$required GH_REPO"
 required="$required BRANCH"
@@ -197,7 +197,7 @@ if [ ! -s "$runs_dir/$CI_WORKFLOW" ]; then
   exit 0
 fi
 
-# derived-gate-ran (si#874): A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, so it keeps only the label rule below.
+# derived-gate-ran (si#874): A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, and a derived gate with `synchronize: false` (si#1058) runs on no push, so each keeps only the label rule below.
 for wf in $derived_gates; do
   if [ ! -s "$runs_dir/$wf" ]; then
     echo "No run of the gate workflow $wf for $SHA (schedule runs aside); not merging PR #$pr."
@@ -232,4 +232,4 @@ if ! gh workflow run "$CI_WORKFLOW" --ref "$base"; then
   exit 1
 fi
 """
-# Generated by firn, do not edit outside protected regions. id=[AutoMerge:,371863795b8159f1]
+# Generated by firn, do not edit outside protected regions. id=[AutoMerge:,ad949a3df3685672]

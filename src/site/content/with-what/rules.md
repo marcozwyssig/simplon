@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 575 | nothing - the declaration had no working meaning |
-| expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **646** | |
+| diagnosis | 579 | nothing - the declaration had no working meaning |
+| expression rule | 72 | something it could otherwise have said |
+| **all load-time refusals** | **651** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -89,6 +89,17 @@ per push without a word; and the key is refused beside a declared `workflows: ci
 kernel derives.
 
 si#1026 added a diagnosis: an owner-wide `token: app` leaf whose `owner` is no GitHub login.
+
+si#1058 added four diagnoses and an expression rule. The diagnoses: `ci: trigger:` is `pull_request` or `push`,
+since a typo would keep the pull request trigger without a word; the key is refused beside a declared
+`workflows: ci:`, where it shapes nothing the kernel derives; a gate's `synchronize:` is a boolean, since the
+string `"false"` would read as true and run the gate on the pushes it was written to stop; and `synchronize:` is
+refused on a gate whose file the product writes itself, where it shapes nothing. The expression rule refuses
+`synchronize: false` on a gate with no `label:` (Marco, 2026-12-12): the gate would run on opening and reopening,
+but nothing could give a later head a run, and a push bringing the gate's paths would merge on CI alone (measured
+in the review of #1116). netctl accepts a gap of that shape for its lab and keeps the label to close it. It binds
+the kernel with the product, refuses no reachable manifest (none wrote `synchronize:` before), and reopens when a
+product asks for a paths-only gate that runs once per pull request.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
@@ -505,7 +516,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 63 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 64 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

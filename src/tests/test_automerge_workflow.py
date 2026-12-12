@@ -134,6 +134,17 @@ def test_no_checkout_and_env():
         "DERIVED_GATES": "ci-test-lab.yml"}
 
 
+def test_a_gate_without_synchronize_keeps_only_the_label_rule():
+    """si#1058: a gate with `synchronize: false` runs on no push, so a head after one has no run of it by design and
+    rule `derived-gate-ran` would hold every such pull request forever. It leaves DERIVED_GATES and stays a trigger
+    and in GATES, so its label still holds a head no run of it looked at."""
+    text = _text().replace("label: needs-lab }", "label: needs-lab, synchronize: false }")
+    assert text != _text()
+    env = _merge_step(_doc(text))["env"]
+    assert (env["TRIGGERS"], env["GATES"], env["DERIVED_GATES"]) == (
+        "ci.yml ci-test-lab.yml", "ci-test-lab.yml needs-lab", "")
+
+
 def test_rule_comments_come_from_the_policy():
     from simplon.model import automerge as policy
     flat = " ".join(line.lstrip("# ").strip() for line in _rendered().splitlines() if line.lstrip().startswith("#"))

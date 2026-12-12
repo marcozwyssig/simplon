@@ -1847,6 +1847,31 @@ the one kept. Do not re-run the replaced run to release it: the re-run joins the
 the head's waiting run in turn. The cadence files keep their own groups. With `workflows: ci:` declared the
 kernel derives no ci.yml, and the key is refused there: it would shape nothing.
 
+**`ci: trigger:` says which events start ci.yml** (si#1058), in GitHub's event words, beside `main_queue:`:
+
+```yaml
+ci:
+  trigger: push   # pull_request (the default) | push
+```
+
+- **`pull_request`**, or no key: a pull request's events, a push to the default branch and a dispatch, as above.
+- **`push`**: a push to any branch and a dispatch, and no pull request event (netctl#935). A pull request's
+  head is verified once per push instead of twice, by the push run, whose checks GitHub shows on the pull
+  request when the branch is in this repository. What the push run does not do is build the merge result
+  (`refs/pull/<n>/merge`) or run for a pull request from a fork, whose pushes land in the fork. The runs a newer
+  one supersedes are then a branch's own, so a push to a branch other than the default one shares its ref's
+  group and cancels the run in progress, and a default-branch push or a dispatch takes its run id:
+
+  ```yaml
+  concurrency:
+    group: ci-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+    cancel-in-progress: true
+  ```
+
+  Beside `main_queue: single` the group is that key's, and `cancel-in-progress:` reads the same branch-push
+  condition instead of `github.event_name == 'pull_request'`. The default branch is `main` here as in every
+  derived file. With `workflows: ci:` declared the key is refused, as `main_queue:` is.
+
 A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
@@ -1983,6 +2008,7 @@ request touches the paths or carries the label** (si#861). It is for the long ve
 pay for: netctl's containerlab lab, tens of minutes long, run when the lab's own files change or somebody
 asks. `gate:` sits on an aggregate only (a leaf is gated by wrapping it in one, `depends_on: [<leaf>]`), and
 the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:`, `env:` and `runner:` beside it, nothing else.
+The gate itself holds `paths:`, `label:` and `synchronize:`.
 
 ```yaml
 ci:
@@ -2001,6 +2027,29 @@ ci:
           runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }
 ```
 
+- **`synchronize: false`** (si#1058) takes `synchronize` off the file's pull request events: a push to the
+  pull request starts no run of the gate, for a gate so long (netctl's lab, ~100 minutes on a host that
+  holds two) that every fix push would queue another. Opening, reopening, a label and a dispatch still run
+  it. The new head has no verdict of the gate then, which is the point and is stated. **Every pull request
+  event while the gate's label is on the pull request runs the gate**, whatever the paths say and whichever
+  label was just added, as netctl's lab.yml does: no push ran it for that head, and a skipped run would be a
+  green run of the gate for a head nothing verified. So a pushed head gets its run when any label is added,
+  the gate's label is added again, the pull request is reopened, or the workflow is dispatched. Under
+  `merge: auto` the gate keeps the label rule and loses `derived-gate-ran`: a pull request carrying the label
+  waits for a run of the gate for its head, one without the label merges on CI alone, as with a hand-written
+  gate. Unwritten, or `true`, the gate runs on every push.
+
+  What it costs, and netctl pays the same: a pull request opened with the gate's label runs the gate twice,
+  on `opened` and on its `labeled` event, whatever its paths; and every further label added while the gate's
+  label is on starts another full run of the gate.
+
+  The gap it leaves: on a pull request *without* the label, the paths are read on `opened` and `reopened`
+  only. A push that brings the gate's paths starts nothing, and a label added afterwards that is not the
+  gate's decides false without reading the paths again, so that head merges on CI alone. netctl's lab.yml
+  reads the paths on every event it hears; here, add the gate's label, or reopen the pull request, to have
+  the paths read. A gate with `synchronize: false` and no `label:` is refused (an expression rule on
+  [the rules page](../../with-what/rules/)): with no label, nothing could give a later head a run. On a gate
+  whose file the product writes itself (`workflows: <stem>:`) the key is refused: it would shape nothing.
 - **`paths:`** are the `*`/`**` subset of GitHub's filter syntax (`on.pull_request.paths`): `**` crosses
   `/`, `*` does not, and every other character is itself. A glob that starts with `!` or holds `?`, `+`,
   `[` or `]` is refused at load: GitHub's syntax gives those a meaning the decide step does not implement,
@@ -2024,7 +2073,8 @@ ci:
   its workflow name is the same stem. The one switch of [`workflows:`](#a-product-with-no-workflows-ci)
   holds: a declared `workflows:` key equal to the stem switches off that gate's file and no other, and the
   members stay out of ci.yml, because the file you keep runs them. A pull request opens it on `opened`,
-  `reopened`, `synchronize` and `labeled`, and a dispatch runs it; a push to `main` never does.
+  `reopened`, `synchronize` (unless `synchronize: false`) and `labeled`, and a dispatch runs it; a push to
+  `main` never does.
 - **The decide job** runs first, on the product's `runner:`, with no checkout and no launcher, and gives
   one verdict per event from the event and the pull request's changed files, never from earlier runs:
 
@@ -2033,7 +2083,7 @@ ci:
   | `workflow_dispatch`, `schedule` | always |
   | `opened` | when a changed path matches |
   | `synchronize`, `reopened` | when a changed path matches, or the pull request carries the label |
-  | `labeled` | when the label just added is the gate's and no changed path matches (a match already ran on `opened` or `synchronize`) |
+  | `labeled` | when the label just added is the gate's and no changed path matches (a match already ran on `opened` or `synchronize`); under `synchronize: false` every event with the gate's label on the pull request runs it |
 
   Every verdict writes a `why` to the log and the job summary. Removing the label and adding it again runs
   the gate again, on purpose, when no changed path matches; on a pull request whose paths match, re-run the
