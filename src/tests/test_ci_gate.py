@@ -804,7 +804,7 @@ def test_synchronize_on_a_product_owned_gate_file_is_refused(value):
     with pytest.raises(ValueError, match=r"declares `synchronize: " + value + r"`, and its file is the product's own "
                                          r"ci-test-lab.yml"):
         _lab_workflows(_lab_text(gate=_LAB_GATE + f", synchronize: {value}",
-                                 tail="workflows:\n  ci-test-lab:\n    handwritten: the lab, by hand\n"))
+                                 tail="workflows:\n  ci-test-lab:\n    exception: the lab, by hand\n"))
 
 
 @pytest.mark.parametrize(("action", "labels", "runs", "why"), [
