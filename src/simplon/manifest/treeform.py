@@ -145,8 +145,9 @@ AREAS = ("ci", "cd", "support")
 CD_DATA_KEYS = ("default", "environments", "estates", "site")
 
 #: Keys under `ci:` that are product DATA rather than groups (si#992): `prepare`, the commands every derived job
-#: runs before its leaves, read by `simplon.manifest.load`.
-CI_DATA_KEYS = ("prepare",)
+#: runs before its leaves, and `main_queue` (si#1075), what the derived ci.yml does with waiting default-branch
+#: push runs, both read by `simplon.manifest.load`.
+CI_DATA_KEYS = ("prepare", "main_queue")
 
 #: The data keys of each area, by area.
 DATA_KEYS = {"ci": CI_DATA_KEYS, "cd": CD_DATA_KEYS}

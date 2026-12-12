@@ -341,6 +341,58 @@ def test_check_refuses_a_red_main_run_naming_it(lab, no_ref, monkeypatch, capsys
     assert "https://github.com/o/r/actions/runs/7" in out and "failure" in out
 
 
+_REPLACED = "release the commit main carries now"
+
+
+def _cancelled_behind_the_tip(lab, monkeypatch, queue: str | None, *, behind: bool = True) -> str:
+    """A cancelled CI run for HEAD, the product's `ci: main_queue:` as given (None: unwritten), and HEAD one commit
+    behind origin/main's tip (or at it). Returns what the check printed."""
+    _commit(lab.work, "two")
+    _git(lab.work, "push", "-q", "origin", "main")
+    if behind:
+        _git(lab.work, "checkout", "-q", "HEAD~1")
+    (lab.work / "sample.yaml").write_text("product: sample\n" + ("" if queue is None else f"ci:\n  main_queue: {queue}\n"),
+                                          encoding="utf-8")
+    _verdict(monkeypatch, "red", "https://github.com/o/r/actions/runs/8", "cancelled")
+    return "rc=%d" % release.check("v1.2.3")
+
+
+def test_check_points_a_run_replaced_under_main_queue_single_at_the_tip_not_a_rerun(lab, no_ref, monkeypatch, capsys):
+    """si#1075 review: under `ci: main_queue: single` a newer push replaces a waiting run, which ends cancelled; a
+    re-run of it joins the default branch's group and may replace the tip's waiting run, so the way out is the
+    tip, not a re-run."""
+    # act
+    rc = _cancelled_behind_the_tip(lab, monkeypatch, "single")
+
+    # assert
+    out = _out(capsys)
+    assert rc == "rc=1"
+    assert "https://github.com/o/r/actions/runs/8" in out
+    assert "main_queue: single" in out and _REPLACED in out and "may replace the head's waiting run" in out
+
+
+@pytest.mark.parametrize("queue", [None, "each", "max"], ids=["unwritten", "each", "max"])
+def test_check_calls_a_cancelled_run_red_where_nothing_replaces_one(lab, no_ref, monkeypatch, capsys, queue):
+    """si#1075 review: under `each` or `max` no push replaces a waiting run, so a cancel is somebody's (or GitHub's
+    overflow past 100 pending runs): the red-run advice, and no word of `main_queue: single`."""
+    rc = _cancelled_behind_the_tip(lab, monkeypatch, queue)
+
+    out = _out(capsys)
+    assert rc == "rc=1"
+    assert "ended in cancelled" in out and "re-run it until it is green" in out
+    assert "main_queue" not in out and _REPLACED not in out
+
+
+def test_check_calls_a_cancelled_run_at_the_tip_red_under_main_queue_single(lab, no_ref, monkeypatch, capsys):
+    """si#1075 review: the tip's run is the one `single` keeps, so a cancelled one was not replaced: the red-run
+    advice, not a steer to the commit being refused."""
+    rc = _cancelled_behind_the_tip(lab, monkeypatch, "single", behind=False)
+
+    out = _out(capsys)
+    assert rc == "rc=1"
+    assert "ended in cancelled" in out and _REPLACED not in out
+
+
 def test_check_refuses_a_main_run_still_running(lab, no_ref, monkeypatch, capsys):
     # arrange
     _verdict(monkeypatch, "running", "https://github.com/o/r/actions/runs/8")

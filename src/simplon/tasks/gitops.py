@@ -614,6 +614,12 @@ def ref_exists(ref: str) -> bool:
     return git(ROOT, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").ok
 
 
+def ref_commit(ref: str) -> str:
+    """The commit `ref` names here (`origin/main`, say), or "" when it does not resolve (si#1075)."""
+    result = git(ROOT, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return (result.out or "").strip() if result.ok else ""
+
+
 def valid_tag_name(name: str) -> bool:
     """Whether git itself would accept `name` as a tag - `git check-ref-format`, not a convention.
 

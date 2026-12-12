@@ -86,6 +86,8 @@ class Manifest(NamedTuple):
     # `ci: prepare:` (si#992): the command words every derived job runs before its leaves, in the order written,
     # each one a command of the merged tree. Empty when unwritten, and then no derived job prepares (si#1003).
     prepare: tuple[str, ...] = ()
+    # `ci: main_queue:` (si#1075): one of `MAIN_QUEUES`, "" when unwritten, which is `each` (si#990).
+    main_queue: str = ""
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -427,14 +429,16 @@ class _CommandSpecModel(BaseModel):
     @classmethod
     def _issuer(cls, value: object) -> str:
         # si#490: `github` hands a derived workflow's step the run's own GITHUB_TOKEN. si#534: `app` mints a
-        # GitHub App token for the one repository the leaf's `repository` names.
+        # GitHub App token for the one repository the leaf's `repository` names, or (si#1026) for every
+        # repository of the `owner` it names instead.
         if value is None or value == "":
             return ""
         if value not in ("github", "app"):
             raise ValueError(
                 f"'token' is github, app or absent, got '{value}'. `github` says this task's body "
                 f"authenticates to GitHub, so a derived release hands its step the run's GITHUB_TOKEN; `app` "
-                f"mints a GitHub App token for the one repository the leaf's `repository` names; any other "
+                f"mints a GitHub App token for the one repository the leaf's `repository` names, or for every "
+                f"repository of the `owner` it names; any other "
                 f"secret goes in the workflow's own `env:`")
         return str(value)
 
@@ -1031,7 +1035,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
         _validate_param_bindings(commands)
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
                       generate=generate, areas=areas, sources=declared_sources,
-                      prepare=_ci_prepare(data.get("ci"), commands))
+                      prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")))
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
@@ -1484,6 +1488,30 @@ def _ci_env(value: object, where: str, key: str) -> dict[str, str]:
 _CRON_FIELDS = ("minute", "hour", "day of month", "month", "day of week")
 _CRON_NAMES = {3: ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"),
                4: ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")}
+
+
+#: si#1075 (Marco, 2026-12-11): `ci: main_queue:`, in GitHub's concurrency words. `each` gives every push to the
+#: default branch a run of its own (si#990, and what an unwritten key means); `single` keeps one pending run per
+#: ref, a newer push replacing it; `max` queues every push in order (GitHub's `queue: max`).
+MAIN_QUEUE_EACH = "each"
+MAIN_QUEUE_SINGLE = "single"
+MAIN_QUEUE_MAX = "max"
+MAIN_QUEUES = (MAIN_QUEUE_EACH, MAIN_QUEUE_SINGLE, MAIN_QUEUE_MAX)
+
+
+def _ci_main_queue(section: object) -> str:
+    """si#1075: `ci: main_queue:` as written, "" when unwritten. A DIAGNOSIS: any other value would leave one run
+    per push without a word, so "nothing asked" and "asked wrongly" would be one outcome."""
+    value = section.get("main_queue") if isinstance(section, Mapping) else None
+    if value is None:
+        return ""
+    if not isinstance(value, str) or value not in MAIN_QUEUES:
+        raise ValueError(
+            f"`ci: main_queue: {json.dumps(value, default=str)}` - `ci: main_queue:` is `{MAIN_QUEUE_EACH}` (every "
+            f"push to the default branch gets its own run, the default), `{MAIN_QUEUE_SINGLE}` (of the push runs "
+            f"waiting behind one in progress only the newest runs) or `{MAIN_QUEUE_MAX}` (every push runs, queued "
+            f"in order)")
+    return value
 
 
 def _ci_prepare(section: object, commands: Mapping[str, Mapping[str, Command]]) -> tuple[str, ...]:

@@ -347,6 +347,7 @@ simplon typeOf simplon.manifest.Product {
     key = "doctor"
     body = "orchestrator.cli:doctor"
   }
+  main_queue = "single"
   artifacts a_kernel typeOf simplon.pipeline.Artifact {
     key = "kernel"
     kind = simplon.vocabulary.image

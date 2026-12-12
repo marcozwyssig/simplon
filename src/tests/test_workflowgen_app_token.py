@@ -295,3 +295,164 @@ def test_the_check_is_red_naming_each_secret_that_is_not_set(client, key, rc):
         assert "::error::" in done.stdout
         assert ("HOMEBREW_TAP_CLIENT_ID" in done.stdout) == (client == "false")
         assert ("HOMEBREW_TAP_APP_KEY" in done.stdout) == (key == "false")
+
+
+# --- si#1026: `owner:` and no `repository:` mints one token for every repository the App is installed on ------
+
+def owner_wide(owner: str = "") -> int:
+    """The fixture body of an owner-wide leaf: it takes the owner a `with:` binds."""
+    return 0
+
+
+_OWNER_PRODUCT = """
+product: app
+tasks:
+  census: { impl: "test_workflowgen_app_token:owner_wide", help: "Census.", token: app, unattended: true }
+ci:
+  release:
+    commands:
+      census: { task: census, with: { owner: marcozwyssig } }
+"""
+
+
+def test_an_owner_wide_leaf_mints_for_the_owner_with_no_repository_list_and_reads_only():
+    """The action's own form: `owner:` with no `repositories:` ("Creating token for all repositories owned by
+    <owner>", its lib/main.js at the pin). Read-only: the widest token the kernel mints does not write."""
+    # act
+    token, leaf = _token_and_leaf(_steps(_render("- command: release census\n", _OWNER_PRODUCT)),
+                                  "./app.sh release census")
+
+    # assert
+    assert token["uses"] == _PINNED
+    assert token["with"] == {"client-id": "${{ secrets.MARCOZWYSSIG_OWNER_CLIENT }}",
+                             "private-key": "${{ secrets.MARCOZWYSSIG_OWNER_PEM }}",
+                             "owner": "marcozwyssig", "permission-contents": "read"}
+    assert leaf["env"] == {"GH_APP_TOKEN": f"${{{{ steps.{token['id']}.outputs.token }}}}"}
+
+
+def test_the_owner_wide_note_says_every_repository_of_the_owner_and_read():
+    text = _render("- command: release census\n", _OWNER_PRODUCT)
+    assert "every repository of marcozwyssig the App is installed on, with contents: read" in " ".join(
+        line.strip().lstrip("# ") for line in text.splitlines())
+
+
+def test_a_bound_repository_still_mints_for_that_one_repository_beside_an_owner():
+    """`repository:` decides when it is bound: the per-repository form is unchanged by the owner-wide one."""
+    product = (_OWNER_PRODUCT
+               + "      tap: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
+        "tasks:\n", 'tasks:\n  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, '
+                    "unattended: true }\n", 1)
+    token, _ = _token_and_leaf(_steps(_render("- command: release tap\n", product)), "./app.sh release tap")
+    assert token["with"]["repositories"] == "homebrew-tap"
+    assert token["with"]["permission-contents"] == "write"
+
+
+@pytest.mark.parametrize("owner", ["marcozwyssig/simplon", "''"])
+def test_an_owner_that_names_no_one_account_is_refused_naming_both_forms(owner):
+    with pytest.raises(ValueError, match="no one repository and no owner") as exc:
+        _render("- command: release census\n", _OWNER_PRODUCT.replace("owner: marcozwyssig", f"owner: {owner}"))
+    assert "`with: { owner: <owner> }`" in str(exc.value)
+    assert "`with: { repository: <owner>/<repo> }`" in str(exc.value)
+
+
+@pytest.mark.parametrize("owner, prefix", [("1owner", "1OWNER"), ("github-owner", "GITHUB_OWNER")])
+def test_an_owner_whose_prefix_github_forbids_is_refused(owner, prefix):
+    with pytest.raises(ValueError, match=re.escape(f"`owner: {owner}`")) as exc:
+        _render("- command: release census\n", _OWNER_PRODUCT.replace("owner: marcozwyssig", f"owner: {owner}"))
+    assert prefix in str(exc.value)
+
+
+def test_the_release_job_checks_an_owner_wide_leafs_secrets_too():
+    """si#574 covers the owner-wide form: its secrets are named after the owner."""
+    # arrange
+    product = (_RELEASE_PRODUCT
+               .replace("ci:\n", 'tasks:\n  census: { impl: "test_workflowgen_app_token:owner_wide", help: "C.", '
+                                 "token: app, unattended: true, publishes: true }\nci:\n", 1)
+               .replace("      all:\n", "      census: { task: census, with: { owner: marcozwyssig } }\n"
+                                       "      all:\n", 1)
+               .replace("tag, gh-publish]", "tag, gh-publish, census]"))
+
+    # act
+    found = _check(_render_release(product))
+
+    # assert
+    assert found is not None
+    assert found[1]["env"] == {"SET_MARCOZWYSSIG_OWNER_CLIENT": "${{ secrets.MARCOZWYSSIG_OWNER_CLIENT != '' }}",
+                               "SET_MARCOZWYSSIG_OWNER_PEM": "${{ secrets.MARCOZWYSSIG_OWNER_PEM != '' }}"}
+
+
+def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_cadence_file(tmp_path, monkeypatch):
+    """The shape #1026's done-when asks for: the catalogue's `docs:workflows-census`, placed under `ci test` with
+    `cadence: nightly`, declares `token: app` on the leaf and binds `owner`; the derived ci-nightly.yml mints the
+    token right before it. The real path, `support github workflows`, not a model."""
+    from simplon.manifest import context
+    from simplon.tasks import workflows as workflows_task
+    # arrange
+    manifest = tmp_path / "demo.yaml"
+    manifest.write_text(textwrap.dedent("""
+        product: demo
+        tasks:
+          ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              census:
+                task: "docs:workflows-census"
+                token: app
+                with: { owner: marcozwyssig, output: site/data/census.json }
+                ci: { cadence: nightly }
+        """), encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext(name="demo", root=tmp_path,
+                                                                    manifest_path=manifest))
+
+    # act
+    assert workflows_task.generate() == 0
+
+    # assert
+    nightly = yaml.safe_load((tmp_path / ".github/workflows/ci-nightly.yml").read_text(encoding="utf-8"))
+    steps = [step for job in nightly["jobs"].values() for step in job["steps"]]
+    token, leaf = _token_and_leaf(steps, "./demo.sh test census")
+    assert token["with"]["owner"] == "marcozwyssig" and "repositories" not in token["with"]
+    assert leaf["env"]["GH_APP_TOKEN"] == f"${{{{ steps.{token['id']}.outputs.token }}}}"
+
+
+@pytest.mark.parametrize("written", ["repository:", "repository: ~", "repository: ''"])
+def test_a_written_but_empty_repository_beside_an_owner_is_refused_not_owner_wide(written):
+    """Review F1: the per-repository form is chosen by the key being written, so an empty value is refused
+    rather than read as "no repository" and widened to every repository of the owner."""
+    product = _OWNER_PRODUCT.replace("with: { owner: marcozwyssig }", f"with: {{ owner: marcozwyssig, {written} }}")
+    with pytest.raises(ValueError, match="no one repository and no owner"):
+        _render("- command: release census\n", product)
+
+
+@pytest.mark.parametrize("owner, repository", [("marcozwyssig", "x/marcozwyssig"), ("a-b", "x/a_b"),
+                                               ("owner-x", "y/owner-x"), ("x-app", "y/x"), ("x", "y/x-owner")])
+def test_an_owner_wide_secret_name_no_repository_name_can_produce(owner, repository):
+    """Review F2: same prefix, different suffixes. Every per-repository name ends in `_CLIENT_ID` or `_APP_KEY`
+    and no owner-wide name does, so the two sets cannot meet whatever the names; the pairs here share a prefix
+    or would have under a prefix-only scheme."""
+    org, _, name = repository.partition("/")
+    owner_wide = set(workflowgen._app_secrets(owner, ""))
+    per_repository = set(workflowgen._app_secrets(org, name))
+    assert not owner_wide & per_repository
+    assert all(not s.endswith(tuple(f"_{x}" for x in workflowgen.REPOSITORY_SECRET_SUFFIXES)) for s in owner_wide)
+    assert all(s.endswith(tuple(f"_{x}" for x in workflowgen.REPOSITORY_SECRET_SUFFIXES)) for s in per_repository)
+
+
+#: Review F3: GitHub's sign-up rule for a username, as its form states it ("Username may only contain alphanumeric
+#: characters or single hyphens, and cannot begin or end with a hyphen") with a 39-character limit. Quoted from
+#: GitHub's sign-up page, not fetched by this test.
+@pytest.mark.parametrize("owner", ["' '", "'a b'", "'marcozwyssig '", "marco.zwyssig", "-marco", "marco-", "a--b",
+                                   "a" * 40, "marco_zwyssig"])
+def test_an_owner_that_is_no_github_login_is_refused(owner):
+    with pytest.raises(ValueError, match="which is no GitHub login"):
+        _render("- command: release census\n", _OWNER_PRODUCT.replace("owner: marcozwyssig", f"owner: {owner}"))
+
+
+@pytest.mark.parametrize("owner", ["a", "a-b", "A1-b2-c3", "a" * 39])
+def test_an_owner_that_is_a_github_login_renders(owner):
+    token, _ = _token_and_leaf(_steps(_render("- command: release census\n",
+                                              _OWNER_PRODUCT.replace("owner: marcozwyssig", f"owner: {owner}"))),
+                               "./app.sh release census")
+    assert token["with"]["owner"] == owner
