@@ -191,12 +191,57 @@ import os, sys, urllib.parse
 url = next(a for a in sys.argv[1:] if "actions/workflows" in a)
 query = dict(urllib.parse.parse_qsl(url.split("?", 1)[1]))
 open(os.environ["FAKE_LOG"], "a").write(url + "\\n")
+# a broken answer per event, `event=answer` per line; `fail` exits 1 as a refused `gh api` does
+broken = dict(line.split("=", 1) for line in os.environ.get("FAKE_BROKEN", "").splitlines() if line.strip())
+if query.get("event") in broken:
+    if broken[query["event"]] == "fail":
+        sys.exit("gh: HTTP 502")
+    print(broken[query["event"]])
+    sys.exit(0)
 runs = [line.split() for line in os.environ["FAKE_RUNS"].splitlines() if line.strip()]
 # a filter the query leaves out filters nothing, as on GitHub
 print(sum(1 for sha, event, branch in runs if query.get("status", "success") == "success"
           and query.get("head_sha", sha) == sha and query.get("event", event) == event
           and query.get("branch", branch) == branch))
 """
+
+
+def _dispatch_check(tmp_path, runs: str, broken: str = ""):
+    """Run the dispatch's rendered CI check in bash against `_FAKE_GH`; (the finished process, the queries)."""
+    import subprocess
+    script = _rendered(_product())["jobs"]["artifacts"]["steps"]
+    script = script[_ci_check(script)]["run"]
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(_FAKE_GH)
+    gh.chmod(0o755)
+    log = tmp_path / "queries"
+    log.write_text("")
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PUBLISH_SHA": "abc1234", "GITHUB_REPOSITORY": "o/r",
+           "FAKE_RUNS": runs, "FAKE_LOG": str(log), "FAKE_BROKEN": broken}
+    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    return done, log.read_text().split()
+
+
+@pytest.mark.parametrize(("broken", "said"), [
+    ("push=null", "which is no count"),             # bash would read `null` as 0 and sum on
+    ("push=", "which is no count"),                 # an empty answer, the same
+    ("push=fail", "could not ask GitHub"),          # the question itself refused
+    ("workflow_dispatch=null", "which is no count"),
+    ("workflow_dispatch=fail", "could not ask GitHub"),
+])
+def test_a_dispatch_check_that_gets_no_count_is_red_even_beside_a_green_run(tmp_path, broken, said):
+    """si#899 review: with two answers summed, one broken answer must not hide behind the other's green run - a
+    `null`, an empty answer or a refused question is no verdict, and says so."""
+    # arrange: a green run of this commit under both events, so only the broken answer can turn it red
+    runs = "abc1234 push main\nabc1234 workflow_dispatch main"
+
+    # act
+    done, _ = _dispatch_check(tmp_path, runs, broken)
+
+    # assert
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert said in done.stdout + done.stderr
 
 
 @pytest.mark.parametrize(("runs", "published"), [
@@ -211,24 +256,11 @@ def test_a_dispatch_publishes_only_a_commit_release_check_would_count_green(tmp_
     """si#899 (Marco, 2026-12-12): the dispatch's check asks what `release check` asks - a green ci.yml run of THIS
     commit on the default branch, started by a push or a dispatch - and is run here against a stand-in `gh` that
     filters as GitHub does."""
-    # arrange
-    import subprocess
-    script = _rendered(_product())["jobs"]["artifacts"]["steps"]
-    script = script[_ci_check(script)]["run"]
-    gh = tmp_path / "bin" / "gh"
-    gh.parent.mkdir()
-    gh.write_text(_FAKE_GH)
-    gh.chmod(0o755)
-    log = tmp_path / "queries"
-    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PUBLISH_SHA": "abc1234", "GITHUB_REPOSITORY": "o/r",
-           "FAKE_RUNS": runs, "FAKE_LOG": str(log)}
-
     # act
-    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    done, asked = _dispatch_check(tmp_path, runs)
 
     # assert: the verdict first, then the questions that gave it
     assert (done.returncode == 0) is published, done.stdout + done.stderr
-    asked = log.read_text().split()
     assert len(asked) == 2 and all("head_sha=abc1234" in url and "branch=main" in url for url in asked)
     assert sorted(url.split("event=")[1].split("&")[0] for url in asked) == ["push", "workflow_dispatch"]
 

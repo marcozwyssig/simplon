@@ -2232,7 +2232,7 @@ ci:
 The kernel derives `publish.yml`, named after the aggregate, so several such aggregates get one file each:
 
 - **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run on `main` started by a
-  push or a dispatch, the runs `release check` counts ([below](#a-derived-release-beside-a-ciyml-you-keep)), and
+  push or a dispatch, the runs `release check` counts ([above](#a-derived-release-beside-a-ciyml-you-keep)), and
   check out the commit that run verified, not the head of `main`, which may have moved since.
 - **`dispatch`** is `workflow_dispatch` with an optional `tag` input, which reaches the steps through
   `env:` only. The `artifacts` job first asks GitHub for a green CI run of the commit on `main` started by a
