@@ -846,3 +846,46 @@ def test_a_tampered_engine_install_script_is_refused_and_never_run(monkeypatch):
     assert asked == [docker.ENGINE_INSTALL_URL]
     assert docker.ENGINE_INSTALL_SHA256 in str(refused.value)
     assert calls == []
+
+
+# --- a refused pull says what to do (si#1130) ---------------------------------------------------------------
+
+#: docker 29's own words, measured 2026-12-12 against the private ghcr.io/marcozwyssig/firn:v0.20.0, rc 125.
+_ANONYMOUS = ("Unable to find image 'ghcr.io/marcozwyssig/firn:v0.20.0' locally\n"
+              "docker: Error response from daemon: error from registry: unauthorized\nunauthorized\n\n"
+              "Run 'docker run --help' for more information\n")
+_STALE = ("Unable to find image 'ghcr.io/marcozwyssig/firn:v0.20.0' locally\n"
+          "docker: Error response from daemon: error from registry: denied\n\n"
+          "Run 'docker run --help' for more information\n")
+
+
+@pytest.mark.parametrize("err, word", [(_ANONYMOUS, "unauthorized"), (_STALE, "denied")])
+def test_a_refused_ghcr_pull_names_the_image_and_every_way_out(err, word):
+    said = docker.refused_pull(err)
+
+    assert said.startswith(f"ghcr.io refused the pull of ghcr.io/marcozwyssig/firn:v0.20.0 ({word})")
+    assert "Manage Actions access" in said and "`packages: read`" in said
+    assert "`docker logout ghcr.io`" in said and "read:packages" in said
+
+
+def test_a_refused_pull_elsewhere_names_that_hosts_login():
+    err = _ANONYMOUS.replace("ghcr.io/marcozwyssig/firn", "registry.example.com/o/app")
+    assert docker.refused_pull(err) == ("registry.example.com refused the pull of registry.example.com/o/app:v0.20.0 "
+                                        "(unauthorized): log in to it first, `docker login registry.example.com`")
+
+
+@pytest.mark.parametrize("err", ["", "docker: Error response from daemon: error from registry: unauthorized\n",
+                                 "Unable to find image 'alpine:3.20' locally\nmanifest unknown\n"])
+def test_anything_else_is_no_refused_pull(err):
+    assert docker.refused_pull(err) == ""
+
+
+def test_run_container_says_the_way_out_of_a_refused_pull_and_keeps_the_rc(monkeypatch, capsys):
+    from simplon.kernel.run import Result
+    monkeypatch.setattr(docker, "run", lambda argv, **kw: Result(rc=125, out="", err=_ANONYMOUS))
+    monkeypatch.setattr(docker, "_daemon_reachable", lambda: True)
+
+    result = docker.run_container(["docker", "run", "img"], "c1", capture=True)
+
+    assert (result.rc, result.err) == (125, _ANONYMOUS)
+    assert "ghcr.io refused the pull of ghcr.io/marcozwyssig/firn:v0.20.0" in capsys.readouterr().err

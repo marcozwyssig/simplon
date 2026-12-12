@@ -727,14 +727,16 @@ REPORT_UPLOAD = "report-upload"
 DISK_CLEANUP = "disk-cleanup"
 #: si#860: the registration of every platform the job's leaves name in `ci: emulates:`, the last preparation step.
 EMULATION = "emulation"
+#: si#1130: the step a derived job runs first when the manifest pins an image on `REGISTRY_HOST` (`registry_pins`).
+REGISTRY_LOGIN = "registry-login"
 
 #: The step ids of the preparation steps. An `_`, never a `-`: a leaf's condition reads them in an expression,
 #: where `steps.prepare-docker` would be a subtraction.
 PREPARE = {"sources": "prepare_sources", "docker": "prepare_docker", "disk": "prepare_disk",
            "install": "prepare_install", "emulation": "prepare_emulation", "arch": "prepare_arch",
-           "pull": "prepare_pull"}
+           "pull": "prepare_pull", "registry": "prepare_registry"}
 _PREPARES = {SOURCES: PREPARE["sources"], DOCKER_PREFLIGHT: PREPARE["docker"], DISK_PREFLIGHT: PREPARE["disk"],
-             INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"]}
+             INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"], REGISTRY_LOGIN: PREPARE["registry"]}
 
 
 def _installs(count: int) -> list[str]:
@@ -1486,6 +1488,106 @@ GitHub re-pointed, an emulated interpreter) is green and has verified the wrong 
 checks what `uname -m` prints against the cell's expected value before anything else runs."""
 
 
+#: si#1130: the registry a derived job logs in to, and only for the images the manifest pins there. GitHub's own,
+#: because the token handed over is the run's GITHUB_TOKEN (`githubpackages.is_github_packages`'s reason).
+REGISTRY_HOST = "ghcr.io"
+REGISTRY_LOGIN_NAME = "Log in to ghcr.io with the run's token for the images the manifest pins there"
+#: No docker client: on a self-hosted runner the kernel provisions docker (DELIVERY_DOCKER_BOOTSTRAP) and none may
+#: be on PATH yet. So the step writes the entry `docker login` would write (`auths`, base64 of `user:token`), and
+#: asks ghcr.io for each pinned image's manifest with that credential - the smallest real read - so a refusal is
+#: red here, naming the image and the way out, rather than a bare `unauthorized` in whichever step pulls first.
+#: The token reaches curl over stdin (`--config -`), never argv. A curl that fails is red with curl's own words.
+REGISTRY_LOGIN_SCRIPT = r"""set -euo pipefail
+config="$RUNNER_TEMP/docker-config-ghcr"
+own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+mkdir -p "$config"
+plugins=""
+if [ -d "$own/cli-plugins" ]; then
+  plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+fi
+auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+(umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
+if ! command -v curl >/dev/null 2>&1; then
+  echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+  exit 0
+fi
+refused=0
+for image in $IMAGES; do
+  name="${image#ghcr.io/}"
+  case "$name" in
+    *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+    *:*) ref="${name##*:}"; name="${name%:*}" ;;
+    *) ref=latest ;;
+  esac
+  token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+    | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+    | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+  code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+    | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+      "https://ghcr.io/v2/$name/manifests/$ref")"
+  if [ "$code" = 200 ]; then
+    echo "$image: this run may read it"
+    continue
+  fi
+  echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+  refused=1
+done
+exit "$refused"
+"""
+REGISTRY_LOGIN_NOTE = """si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
+which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
+a login left in the runner's own config outlives its token and breaks every later public pull (si#443)."""
+#: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
+PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
+                 "(si#1130)")
+
+
+def registry_pins(manifest: Manifest) -> tuple[str, ...]:
+    """The images the manifest's commands pin on `REGISTRY_HOST` in `with: image:`, sorted, each once (si#1130).
+
+    THE MANIFEST'S PINS AND NOT A JOB'S LEAVES. A job pulls more than its leaves name: simplon's test suite pulls
+    the firn images its e2e tests name (v0.2.0, v0.21.0, v0.23.0 in run 48960642782) and no leaf of it names one.
+    The pins say which registry the product's toolchains live on; a product that pins none there gets no login
+    and no `packages:` scope."""
+    found = {image for members in manifest.commands.values() for spec in members.values()
+             if isinstance(spec, TaskCommand) and isinstance(image := spec.with_.get("image"), str)
+             and image.split("/")[0].lower() == REGISTRY_HOST}
+    return tuple(sorted(found))
+
+
+def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
+    """The login step (`REGISTRY_LOGIN_SCRIPT`) for `pins`, a preparation step every later leaf waits for."""
+    return workflowgen.Step(note=REGISTRY_LOGIN_NOTE, verbatim={
+        "name": REGISTRY_LOGIN_NAME, "id": PREPARE["registry"], "timeout-minutes": 5, "shell": "bash",
+        "env": {_GITHUB_TOKEN: _SECRET.format(name=_GITHUB_TOKEN), "IMAGES": " ".join(pins)},
+        "run": REGISTRY_LOGIN_SCRIPT})
+
+
+def _logged_in(derivation: Derivation, manifest: Manifest) -> Derivation:
+    """`derivation` with the registry login first in every job that runs the product (si#1130), and the workflow's
+    token given `packages: read` beside the kernel's default `contents: read`, where the manifest pins an image on
+    `REGISTRY_HOST`; unchanged where it pins none. A gate's decide job and the merge job run no product command and
+    are left as they are. A route job's container cell then points DOCKER_CONFIG at its empty directory (si#1018),
+    since its host docker pulls only the public kernel image."""
+    if not registry_pins(manifest):
+        return derivation
+    login = workflowschema.Step(kernel_step=REGISTRY_LOGIN)
+    jobs = tuple(job if job.gate is not None or job.merge is not None else
+                 dataclasses.replace(job, step=(login, *job.step)) for job in derivation.model.job)
+    scopes = derivation.model.permission or tuple(
+        workflowschema.Permission(scope=scope, access=access)
+        for scope, access in workflowgen._WORKFLOW_DEFAULT_PERMISSIONS.items())
+    permission = (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
+    model = dataclasses.replace(derivation.model, job=jobs, permission=permission)
+    return derivation._replace(model=model)
+
+
 def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, condition: str) -> workflowschema.Job:
     """One leaf's matrix job (si#860): a cell per `ci: python:` version on `github-ubuntu` whatever the product's
     `runner:` is (decision 5), or a cell per `ci: platforms:` name on that cell's hosted machine. Every cell is a
@@ -1949,6 +2051,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             # si#860: the release's emulation step (si#570), with the id the later leaves' gate reads.
             steps.append(workflowgen.emulation_step(emulates, step_id=PREPARE["emulation"])._replace(
                 note=EMULATION_NOTE))
+        elif step.kernel_step == REGISTRY_LOGIN:
+            steps.append(_registry_login_step(registry_pins(manifest)))
         elif _prepare_id(step.kernel_step):
             prepared = kernel[step.kernel_step]
             steps.append(prepared._replace(modifiers={"id": _prepare_id(step.kernel_step), **prepared.modifiers}))
@@ -2127,6 +2231,8 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
             derivations.append(derive(manifest, data))
     derivations += _cadence_derivations(manifest, data, own)
     derivations += [derive_gate(manifest, data, run) for run in derived_gates]
+    # si#1130: every one of them runs the product, so each logs in where the manifest pins an image on ghcr.io.
+    derivations = [_logged_in(derivation, manifest) for derivation in derivations]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
     # si#995: `website: pages: push` derives pages.yml, unless the product declares `workflows: pages:` itself.
     from simplon.tasks import releasepipeline  # it builds on this module's runner and trigger readers
