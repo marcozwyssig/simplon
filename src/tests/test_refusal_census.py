@@ -285,7 +285,8 @@ BORROWS_A_READER = {
                      "report and on files, never on the manifest",
     "tasks.junitsummary": "`summary` asks `testrun.config()` for the validated `suites:` section, which "
                           "testrun reads and refuses on itself; this module rules on the junit files on disk, "
-                          "never on the manifest, and raises nothing (si#679)",
+                          "never on the manifest (si#679); its one refusal, an empty `not_started` mark, is "
+                          "decided on a `with:` value and is class B (si#1052)",
     "tasks.nexus": "`nexus` is a thin task over `nexusproxy.dispatch`, which reads the `nexus:` section "
                    "itself and is the module the census accounts for; this module raises nothing",
     "tasks.releasepipeline": "`_to_job` hands `workflowgen._release_archive` the `suites: reports:` directory it "
