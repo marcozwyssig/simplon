@@ -83,7 +83,39 @@ def test_a_publish_aggregate_derives_its_own_workflow_after_green_ci_and_by_disp
     assert doc["concurrency"] == {"group": "publish-publish", "cancel-in-progress": False}
     assert doc["jobs"]["artifacts"]["if"] == (
         "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && "
-        "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')")
+        "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && "
+        "github.event.workflow_run.head_branch == 'main')")
+
+
+def _holds(condition: str, event_name: str, run: dict) -> bool:
+    """Evaluate a job's `if:` as GitHub would, for the few contexts it reads: `github.event_name` and
+    `github.event.workflow_run.<key>`. Strings and `==`, `&&`, `||` and parentheses only, which is all it writes."""
+    import re as _re
+    python = _re.sub(r"github\.event\.workflow_run\.(\w+)", lambda m: repr(run.get(m.group(1), "")), condition)
+    python = python.replace("github.event_name", repr(event_name)).replace("&&", " and ").replace("||", " or ")
+    assert _re.fullmatch(r"[\s()'\w.=-]*(?:\s(?:and|or)\s[\s()'\w.=-]*)*", python), python
+    return eval(python)  # noqa: S307 - built above from the rendered condition and literals only
+
+
+@pytest.mark.parametrize(("event", "branch", "conclusion", "runs"), [
+    ("push", "main", "success", True),
+    ("workflow_dispatch", "main", "success", True),       # si#899: the auto-merge path
+    ("schedule", "main", "success", False),
+    ("pull_request", "main", "success", False),
+    ("workflow_dispatch", "feature", "success", False),
+    ("push", "feature", "success", False),
+    ("workflow_dispatch", "main", "failure", False),
+])
+def test_a_green_ci_run_starts_the_publish_only_when_release_check_would_count_it(event, branch, conclusion, runs):
+    """si#899 (Marco, 2026-12-12): one answer to "is this commit green" - the `workflow_run` trigger accepts what
+    `release check` accepts (`github.CI_EVENTS`): a green ci.yml run on the default branch started by a push or a
+    dispatch, and nothing else."""
+    # act
+    condition = _rendered(_product("[push]"))["jobs"]["artifacts"]["if"]
+
+    # assert
+    assert _holds(condition, "workflow_run",
+                  {"event": event, "head_branch": branch, "conclusion": conclusion}) is runs
 
 
 def test_the_publish_cuts_no_release():
@@ -136,16 +168,69 @@ def test_every_job_checks_out_the_commit_ci_verified():
         assert checkout["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
 
 
-def test_a_dispatch_first_asks_for_a_green_ci_push_run():
+def _ci_check(steps: list) -> int:
+    return next(i for i, step in enumerate(steps) if "actions/workflows/ci.yml/runs" in str(step.get("run", "")))
+
+
+def test_a_dispatch_first_asks_for_a_green_ci_run():
     # act
     steps = _rendered(_product())["jobs"]["artifacts"]["steps"]
-    checked = next(i for i, step in enumerate(steps) if "actions/workflows/ci.yml/runs" in str(step.get("run", "")))
+    checked = _ci_check(steps)
     provisioned = next(i for i, step in enumerate(steps) if str(step.get("run", "")).endswith("app.sh help"))
 
     # assert
     assert steps[checked]["if"] == "github.event_name == 'workflow_dispatch'"
-    assert "event=push&status=success&branch=main" in steps[checked]["run"]
     assert checked < provisioned
+
+
+#: A stand-in `gh` for the dispatch's check: it answers `.total_count` of the green runs in `$FAKE_RUNS`
+#: (`sha event branch` per line) that match the query's head_sha, event and branch, as GitHub's runs API does, and
+#: logs every query it got.
+_FAKE_GH = """#!/usr/bin/env python3
+import os, sys, urllib.parse
+url = next(a for a in sys.argv[1:] if "actions/workflows" in a)
+query = dict(urllib.parse.parse_qsl(url.split("?", 1)[1]))
+open(os.environ["FAKE_LOG"], "a").write(url + "\\n")
+runs = [line.split() for line in os.environ["FAKE_RUNS"].splitlines() if line.strip()]
+# a filter the query leaves out filters nothing, as on GitHub
+print(sum(1 for sha, event, branch in runs if query.get("status", "success") == "success"
+          and query.get("head_sha", sha) == sha and query.get("event", event) == event
+          and query.get("branch", branch) == branch))
+"""
+
+
+@pytest.mark.parametrize(("runs", "published"), [
+    ("abc1234 push main", True),
+    ("abc1234 workflow_dispatch main", True),             # si#899: an auto-merged commit carries only this run
+    ("other99 push main\nother99 workflow_dispatch main", False),   # another commit's green runs
+    ("abc1234 workflow_dispatch feature\nabc1234 push feature", False),  # this commit, but not on main
+    ("abc1234 schedule main", False),
+    ("", False),
+])
+def test_a_dispatch_publishes_only_a_commit_release_check_would_count_green(tmp_path, runs, published):
+    """si#899 (Marco, 2026-12-12): the dispatch's check asks what `release check` asks - a green ci.yml run of THIS
+    commit on the default branch, started by a push or a dispatch - and is run here against a stand-in `gh` that
+    filters as GitHub does."""
+    # arrange
+    import subprocess
+    script = _rendered(_product())["jobs"]["artifacts"]["steps"]
+    script = script[_ci_check(script)]["run"]
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(_FAKE_GH)
+    gh.chmod(0o755)
+    log = tmp_path / "queries"
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PUBLISH_SHA": "abc1234", "GITHUB_REPOSITORY": "o/r",
+           "FAKE_RUNS": runs, "FAKE_LOG": str(log)}
+
+    # act
+    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+
+    # assert: the verdict first, then the questions that gave it
+    assert (done.returncode == 0) is published, done.stdout + done.stderr
+    asked = log.read_text().split()
+    assert len(asked) == 2 and all("head_sha=abc1234" in url and "branch=main" in url for url in asked)
+    assert sorted(url.split("event=")[1].split("&")[0] for url in asked) == ["push", "workflow_dispatch"]
 
 
 # --- the jobs -----------------------------------------------------------------------------------------------

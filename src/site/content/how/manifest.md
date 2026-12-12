@@ -1797,26 +1797,6 @@ its own checkout, so the build is stamped with the version a real run would rele
 builds nothing the release consumes gets no `artifacts` job. Which commands those are for your manifest is
 shown by `support github workflows`, which writes the job into release.yml.
 
-**A derived release beside a ci.yml you keep** (si#899). `workflows: ci: { exception: "<why>" }` switches off
-the derived ci.yml and nothing else: a ReleaseCommand still derives release.yml. Its gate is `release check`,
-which asks for a green run of the file `.github/workflows/ci.yml` on the default branch whose head is the
-commit, started by a push or by a dispatch, by that file name, whoever writes the file. A dispatch counts
-because an auto-merge workflow merges with the run's token, which starts no push run, and then dispatches
-ci.yml on the default branch (the derived one does, see [`merge:`](#merge---the-workflow-that-merges-a-green-pull-request)),
-so an auto-merged commit carries a dispatch run and no push run. A run of another commit never counts. So a
-ci.yml of your own has to keep that name and run for every commit on the default branch. A gate's file (a lab on
-pull requests, derived or your own) is never asked: a gate decides pull requests, not releases. An image with no
-`path:` cannot be handed from the `artifacts` job to a promotion job, so a product whose build writes no archive
-of its image builds and pushes it inside the release aggregate
-(`depends_on: [release check, release tag, <build>, <package>, <publish>]`): `release check` runs before the
-tag is cut, every member after it runs after the tag, in the `release` job, a `publishes: true` member is skipped
-on a dry run, and a member that takes `tag` gets the version. The job has one token, with the scopes of every
-step in it (`contents: write` for `release tag`, `actions: read` for `release check`, and what the workflow adds);
-it reaches the `token: github` commands only (`release check`, `release tag` and your publishing command), never
-a build, a package or a `ci: prepare:` step. Its registry scope is the workflow's: write
-`workflows: release: { permissions: { contents: read, packages: write } }`, because only the catalogue's
-publishing tasks carry their scopes.
-
 **The machine is the product's top-level `runner:`**, the same kinds a job's `runner:` takes. Absent,
 it is `github-ubuntu`:
 
@@ -1925,6 +1905,30 @@ file on disk, not by the manifest. A misspelt `workflows:` key cannot be told fr
 product whose ci.yml is already generated gets the derived file over it; that shows as a diff to review,
 and as drift under `--check`. The same refusal guards every cadence workflow below, and its way out is
 that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: { exception: "<why>" }`.
+
+#### A derived release beside a ci.yml you keep
+
+(si#899) `workflows: ci: { exception: "<why>" }` switches off the derived ci.yml and nothing else: a
+ReleaseCommand still derives release.yml. Its gate is `release check`, which asks for a green run of the file
+`.github/workflows/ci.yml` on the default branch whose head is the commit, started by a push or by a dispatch,
+by that file name, whoever writes the file. A dispatch counts because an auto-merge workflow merges with the
+run's token, which starts no push run, and then dispatches ci.yml on the default branch (the derived one does,
+see [`merge:`](#merge---the-workflow-that-merges-a-green-pull-request)), so an auto-merged commit carries a
+dispatch run and no push run. A run of another commit never counts. So a ci.yml of your own has to keep that
+name and run for every commit on the default branch. A green dispatch run counts whatever its inputs were: if
+your own ci.yml takes `workflow_dispatch` inputs that narrow the run (skip the tests, say), drop them, or know
+that such a run makes the commit green for the release and for a publish workflow alike. The derived publish
+workflow asks the same question (`ci: { publish: }`, below). A gate's file (a lab on pull requests, derived or
+your own) is never asked: a gate decides pull requests, not releases. An image with no `path:` cannot be
+handed from the `artifacts` job to a promotion job, so a product whose build writes no archive of its image
+builds and pushes it inside the release aggregate (`depends_on: [release check, release tag, <build>,
+<package>, <publish>]`): `release check` runs before the tag is cut, every member after it runs after the tag,
+in the `release` job, a `publishes: true` member is skipped on a dry run, and a member that takes `tag` gets
+the version. The job has one token, with the scopes of every step in it (`contents: write` for `release tag`,
+`actions: read` for `release check`, and what the workflow adds); it reaches the `token: github` commands only
+(`release check`, `release tag` and your publishing command), never a build, a package or a `ci: prepare:`
+step. Its registry scope is the workflow's: write `workflows: release: { permissions: { contents: read,
+packages: write } }`, because only the catalogue's publishing tasks carry their scopes.
 
 #### Variant keys: how a leaf runs
 
@@ -2227,11 +2231,12 @@ ci:
 
 The kernel derives `publish.yml`, named after the aggregate, so several such aggregates get one file each:
 
-- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run of a push to `main`,
-  and check out the commit that run verified, not the head of `main`, which may have moved since.
+- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run on `main` started by a
+  push or a dispatch, the runs `release check` counts ([below](#a-derived-release-beside-a-ciyml-you-keep)), and
+  check out the commit that run verified, not the head of `main`, which may have moved since.
 - **`dispatch`** is `workflow_dispatch` with an optional `tag` input, which reaches the steps through
-  `env:` only. The `artifacts` job first asks GitHub for a green CI push run of the commit, and a failed
-  question is red.
+  `env:` only. The `artifacts` job first asks GitHub for a green CI run of the commit on `main` started by a
+  push or a dispatch, as `release check` does, and a failed question is red.
 - **The tag** is `sha-<7>` of the commit, or the dispatch's `tag`. A step checks it against what a registry
   takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
 - **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
@@ -2329,7 +2334,7 @@ request that introduces `merge: auto` cannot merge itself.
 **What the merge leaves on the default branch.** The merge is pushed with the run's token, which starts no
 workflow, and ci.yml is then dispatched on the default branch, so a merged commit's CI verdict is a dispatch run.
 `release check` counts it as it counts a push run (si#899, see
-[a derived release beside a ci.yml you keep](#a-product-with-no-workflows-ci)).
+[a derived release beside a ci.yml you keep](#a-derived-release-beside-a-ciyml-you-keep)).
 
 **Keeping your own file.** The derived file is switched off by declaring the key:
 
