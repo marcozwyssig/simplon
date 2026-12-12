@@ -792,7 +792,8 @@ def test_without_synchronize_a_pushed_labelled_head_is_run_when_any_label_is_add
 
 
 def test_synchronize_false_without_a_label_is_refused():
-    """si#1058 review F2: a DIAGNOSIS. Only opening and reopening would run the gate, so a later head never could."""
+    """si#1058 review F2, an expression rule (Marco, 2026-12-12): the gate would run on opening and reopening, but a
+    later head never could, and a push that brings the gate's paths would merge on CI alone."""
     with pytest.raises(ValueError, match=r"`ci: gate: synchronize: false` with no `label:`.*Name the `label:`"):
         _gate('ci: { gate: { paths: ["src/**"], synchronize: false } }')
 

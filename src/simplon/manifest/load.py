@@ -1179,6 +1179,15 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"members in one job on the gate's machine (the product's unless `runner:` sits beside the gate): "
                 f"no derived workflow runs a gated matrix, so one of "
                 f"the two would shape nothing - drop one of them")
+        gate = raw.get("gate")
+        if isinstance(gate, Mapping) and gate.get("synchronize") is False and "label" not in gate:
+            # si#1058 review F2, an EXPRESSION RULE (Marco, 2026-12-12): the gate would work, run on `opened` and
+            # `reopened` only, but nothing could give a later head a run of it, and a push that brings the gate's
+            # paths would merge on CI alone. Here and not in `_ci_gate`, so it rules on every placed aggregate.
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: gate: synchronize: false` with no `label:`: only opening and "
+                f"reopening the pull request would run the gate, so nothing could give a later head a run of it. Name "
+                f"the `label:` that runs it on a later head, or drop `synchronize: false`")
         return ""
     if isinstance(raw, bool):
         raise ValueError(
@@ -1427,13 +1436,6 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
             f"'{where}' declares `ci: gate: synchronize: {json.dumps(synchronize, default=str)}`. `synchronize:` is "
             f"`true` (a push to the pull request runs the gate, the default) or `false` (it does not; opening, "
             f"reopening and the gate's label do)")
-    if synchronize is False and not label:
-        # si#1058 review F2: a DIAGNOSIS. Only `opened` and `reopened` would run the gate, so nothing could give a
-        # later head a run, and a push that brings the gate's paths would merge unverified.
-        raise ValueError(
-            f"'{where}' declares `ci: gate: synchronize: false` with no `label:`: only opening and reopening the pull "
-            f"request would run the gate, so nothing could give a later head a run of it. Name the `label:` that "
-            f"runs it on a later head, or drop `synchronize: false`")
     return CiGate(paths=tuple(path.strip() for path in paths or ()), label=(label or "").strip(),
                   synchronize=synchronize)
 
