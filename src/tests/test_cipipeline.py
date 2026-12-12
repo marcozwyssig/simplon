@@ -2968,3 +2968,152 @@ def test_a_route_aggregate_in_a_gate_is_refused():
     with pytest.raises(ValueError, match=r"'build chain' is a member of the gate of `test lab`, and declares "
                                          r"`ci: routes:`"):
         cipipeline.gates(loaded)
+
+# --- the registry login (si#1130) --------------------------------------------------------------------------
+
+#: A product whose `test model` pins an image on ghcr.io, with a python cell and a route cell beside the main run.
+_GHCR_PINNED = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              model: { task: "test:model", unattended: true, with: { image: "%s" } }
+              suite: { task: ship, unattended: true, ci: { python: ["3.13"] } }
+              routed: { task: ship, unattended: true, ci: { routes: [venv, container] } }
+        """
+
+
+def _login_steps(doc: dict, job: str) -> list[dict]:
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") == cipipeline.REGISTRY_LOGIN_NAME]
+
+
+def test_a_pinned_ghcr_image_logs_every_derived_job_in_before_its_first_pull(tmp_path, monkeypatch):
+    """si#1130: firn's images went private and simplon's suite was red with a bare `unauthorized` in the python cell,
+    a job whose leaf names no image. So every job that runs the product logs in, first after the checkout."""
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % "ghcr.io/o/firn:v1")
+
+    push, text = files[_CI_PATH]
+    assert push["permissions"] == {"contents": "read", "packages": "read"}
+    assert "packages: read - the registry login step" in _comments(text)
+    for job in ("ci", "test-suite-python", "test-routed-routes"):
+        steps = _cell_steps(push, job)
+        (login,) = _login_steps(push, job)
+        launched = [step for step in steps if "./demo.sh" in step.get("run", "")]
+        assert launched and all(steps.index(login) < steps.index(step) for step in launched), job
+        assert login["id"] == "prepare_registry"
+        assert login["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "IMAGES": "ghcr.io/o/firn:v1"}
+        assert login["timeout-minutes"] == 5
+    # a leaf after the first waits for the login: one cause, one red step
+    gated = [step for step in _cell_steps(push, "ci") if "./demo.sh test model" in step.get("run", "")]
+    assert gated and "steps.prepare_registry.outcome == 'success'" in gated[0]["if"]
+
+
+def test_a_route_cells_anonymous_pull_comes_after_the_login(tmp_path, monkeypatch):
+    """si#1018 still holds on the container cell: its host docker pulls only the public kernel image, so its
+    DOCKER_CONFIG ends up the empty one, which the anonymous pull sets after the login."""
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % "ghcr.io/o/firn:v1")
+
+    push, _ = files[_CI_PATH]
+    steps = _cell_steps(push, "test-routed-routes")
+    (login,) = _login_steps(push, "test-routed-routes")
+    (anonymous,) = [step for step in steps if step.get("name") == cipipeline.ANONYMOUS_PULL_NAME]
+    assert steps.index(login) < steps.index(anonymous)
+
+
+@pytest.mark.parametrize("image", ["docker.io/library/alpine:3.20", "ghcr.io.evil.example/o/firn:v1"])
+def test_no_ghcr_pin_no_login_and_no_packages_scope(tmp_path, monkeypatch, image):
+    """A product that pins nothing on ghcr.io gets neither the step nor the scope; a host that merely starts with
+    `ghcr.io` is somebody else's and is never handed the run's token."""
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % image)
+
+    push, text = files[_CI_PATH]
+    assert push["permissions"] == {"contents": "read"}
+    assert cipipeline.REGISTRY_LOGIN_NAME not in text and "packages" not in text
+
+
+def test_the_pins_are_each_image_once_and_sorted():
+    loaded = _load("""
+        ci:
+          test:
+            commands:
+              b: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
+              a: { task: "test:model", unattended: true, with: { image: "GHCR.io/o/firn:v1" } }
+              c: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
+              d: { task: "test:model", unattended: true, with: { image: "quay.io/o/firn:v2" } }
+        """)
+    assert cipipeline.registry_pins(loaded) == ("GHCR.io/o/firn:v1", "ghcr.io/o/firn:v2")
+
+
+# The step's script, run in bash with a curl on PATH that answers as ghcr.io would. A stub: it proves what the
+# script does with an answer, not that ghcr.io gives it; CI on ghr-8 is the real run.
+_FAKE_CURL = """#!/bin/sh
+printf '%s\\n' "$*" >> "$CURL_ARGV"
+cat >> "$CURL_STDIN"
+case "$*" in
+  *ghcr.io/token*) printf '{"token":"bearer-xyz"}' ;;
+  *) printf '%s' "$CURL_CODE" ;;
+esac
+"""
+
+
+def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io/o/firn:v1"):
+    import base64
+    import os
+    import subprocess
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "base64", "tr", "mkdir", "sed", "cat"):
+        found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+        (bin_dir / tool).symlink_to(found)
+    if curl:
+        (bin_dir / "curl").write_text(_FAKE_CURL, encoding="utf-8")
+        (bin_dir / "curl").chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".docker" / "cli-plugins").mkdir(parents=True)
+    (tmp_path / "temp").mkdir()
+    env = {"PATH": str(bin_dir), "RUNNER_TEMP": str(tmp_path / "temp"), "GITHUB_ENV": str(tmp_path / "env"),
+           "HOME": str(home), "GITHUB_ACTOR": "someone", "GITHUB_TOKEN": "tok-secret", "IMAGES": images,
+           "GITHUB_REPOSITORY": "o/product", "CURL_ARGV": str(tmp_path / "argv"),
+           "CURL_STDIN": str(tmp_path / "stdin"), "CURL_CODE": code}
+    done = subprocess.run([str(bin_dir / "bash"), "-c", cipipeline.REGISTRY_LOGIN_SCRIPT], env=env,
+                          capture_output=True, text=True, timeout=30)
+    config = tmp_path / "temp" / "docker-config-ghcr" / "config.json"
+    return done, config, base64, os
+
+
+def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
+    done, config, base64, os = _run_login(tmp_path, "200")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "env").read_text() == f"DOCKER_CONFIG={config.parent}\n"
+    import json
+    written = json.loads(config.read_text())
+    assert base64.b64decode(written["auths"]["ghcr.io"]["auth"]).decode() == "someone:tok-secret"
+    assert written["cliPluginsExtraDirs"] == [str(tmp_path / "home" / ".docker" / "cli-plugins")]
+    assert oct(os.stat(config).st_mode & 0o777) == "0o600"
+    assert "ghcr.io/o/firn:v1: this run may read it" in done.stdout
+    # the token reaches curl over stdin, never argv
+    argv = (tmp_path / "argv").read_text()
+    assert "tok-secret" not in argv and "bearer-xyz" not in argv
+    assert "repository:o/firn:pull" in argv and "/v2/o/firn/manifests/v1" in argv
+    assert "someone:tok-secret" in (tmp_path / "stdin").read_text()
+
+
+def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):
+    """See it red: the package does not grant the repository Read, and ghcr.io answers 403 for its manifest."""
+    done, _, _, _ = _run_login(tmp_path, "403", images="ghcr.io/o/firn:v1 ghcr.io/o/other@sha256:abc")
+
+    assert done.returncode == 1
+    assert "::error::ghcr.io answered 403 to this run's read of ghcr.io/o/firn:v1" in done.stdout
+    assert "Manage Actions access, and add o/product with role Read" in done.stdout
+    assert "packages: read" in done.stdout
+    # every pin is asked, a digest by its digest
+    assert "/v2/o/other/manifests/sha256:abc" in (tmp_path / "argv").read_text()
+
+
+def test_without_curl_the_login_stands_and_says_it_asked_nothing(tmp_path):
+    done, config, _, _ = _run_login(tmp_path, "", curl=False)
+
+    assert done.returncode == 0
+    assert config.is_file()
+    assert "::warning::no curl on this machine, so whether this run may read ghcr.io/o/firn:v1 was NOT asked" in done.stdout

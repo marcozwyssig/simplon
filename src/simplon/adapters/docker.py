@@ -710,7 +710,40 @@ def run_container(argv: list[str], name: str, *, capture: bool = False, timeout:
         if result.err:
             print(result.err, file=sys.stderr, end="")
         log.die(unreachable())
+    if result.rc != 0 and (refused := refused_pull(result.err or "")):
+        log.error(refused)
     return result
+
+
+#: What `docker run` says when the registry refuses the pull of an image it does not hold (si#1130), measured
+#: 2026-12-12 with docker 29 against the private `ghcr.io/marcozwyssig/firn:v0.20.0`, rc 125 both times:
+#: anonymously `Unable to find image '<image>' locally` then `docker: Error response from daemon: error from
+#: registry: unauthorized`; with a stored ghcr.io login whose token is invalid the same with `denied` (si#443).
+_NOT_LOCAL = re.compile(r"Unable to find image '([^']+)' locally")
+_REFUSED = re.compile(r"error from registry: (unauthorized|denied)")
+
+
+def refused_pull(err: str) -> str:
+    """What to do about a `docker run` whose pull the registry refused, or "" when `err` says no such thing.
+
+    docker names neither the image nor a way out after `unauthorized`, and a bare `unauthorized` was all CI run
+    48960642782 said, 22 times. For an image on a GitHub package host the way out is the package's Actions access
+    and the run's token, or a login on this machine; for any other host, a login to that host."""
+    image, refused = _NOT_LOCAL.search(err), _REFUSED.search(err)
+    if image is None or refused is None:
+        return ""
+    name = image.group(1)
+    host = _hostname(name)
+    said = f"{host} refused the pull of {name} ({refused.group(1)})"
+    if host != "ghcr.io":
+        return f"{said}: log in to it first, `docker login {host}`"
+    return (f"{said}. A stored ghcr.io login whose token expired is refused the same way: `docker logout ghcr.io`. "
+            f"In GitHub Actions: the package must let this repository read it (the package's Package settings, "
+            f"Manage Actions access, the repository with role Read), and the job needs `packages: read` and a login "
+            f"to ghcr.io with the run's token before the pull - a workflow simplon derives does both where the "
+            f"manifest pins an image on ghcr.io (si#1130), a workflow the product writes itself has to. On this "
+            f"machine: `gh auth refresh -h github.com -s read:packages`, then "
+            f"`gh auth token | docker login ghcr.io -u <you> --password-stdin`")
 
 
 @contextmanager

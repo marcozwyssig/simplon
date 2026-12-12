@@ -4,6 +4,9 @@
 # a command that is renamed or removed breaks generation instead of leaving a workflow calling
 # something that is gone. `--check` reports drift and returns 1.
 
+# si#874: the token's scopes below, and why each one:
+# packages: read - the registry login step reads the images the manifest pins on ghcr.io with the
+#   run's token (si#1130)
 name: ci
 on:
   pull_request: null
@@ -13,6 +16,7 @@ on:
   workflow_dispatch: null
 permissions:
   contents: read
+  packages: read
 concurrency:
   group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -182,6 +186,59 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+      # ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+      # anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+      # Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
+      # which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
+      # a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      - name: Log in to ghcr.io with the run's token for the images the manifest pins there
+        id: prepare_registry
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.23.0
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/docker-config-ghcr"
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          mkdir -p "$config"
+          plugins=""
+          if [ -d "$own/cli-plugins" ]; then
+            plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
+          if ! command -v curl >/dev/null 2>&1; then
+            echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+            exit 0
+          fi
+          refused=0
+          for image in $IMAGES; do
+            name="${image#ghcr.io/}"
+            case "$name" in
+              *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+              *:*) ref="${name##*:}"; name="${name%:*}" ;;
+              *) ref=latest ;;
+            esac
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+              | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+              | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+              | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$name/manifests/$ref")"
+            if [ "$code" = 200 ]; then
+              echo "$image: this run may read it"
+              continue
+            fi
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          exit "$refused"
       # si#623: can the kernel start a container from where it uses docker - inside the kernel
       # container through the mounted socket, or on the host? Measured on ghr-8 on 2026-11-11: after a runner
       # update every docker call the kernel made was refused with `permission denied ... /var/run/docker.sock`
@@ -205,42 +262,44 @@ jobs:
         run: exec ./simplon.sh support ci-disk-preflight
       - id: leaf_build_wheel
         run: exec ./simplon.sh build wheel
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build reference
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build acceptance
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build site
       - id: leaf_build_image
-        if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+        if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build image --platform linux/amd64
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test suite
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test typecheck-python
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test release-notes
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test generated
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.leaf_build_image.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_image.outcome == 'success'
+          }}
         run: exec ./simplon.sh test image --platform linux/amd64
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          && steps.leaf_build_wheel.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_wheel.outcome == 'success'
+          }}
         run: exec ./simplon.sh test wheel
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test model
-      - if: ${{ !cancelled() && steps.prepare_docker.outcome == 'success' && steps.prepare_disk.outcome == 'success'
-          }}
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test manifest-model
       - if: always()
         run: exec ./simplon.sh test report
@@ -397,6 +456,59 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
+      # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+      # ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+      # anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+      # Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
+      # which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
+      # a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      - name: Log in to ghcr.io with the run's token for the images the manifest pins there
+        id: prepare_registry
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.23.0
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/docker-config-ghcr"
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          mkdir -p "$config"
+          plugins=""
+          if [ -d "$own/cli-plugins" ]; then
+            plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
+          if ! command -v curl >/dev/null 2>&1; then
+            echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+            exit 0
+          fi
+          refused=0
+          for image in $IMAGES; do
+            name="${image#ghcr.io/}"
+            case "$name" in
+              *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+              *:*) ref="${name##*:}"; name="${name%:*}" ;;
+              *) ref=latest ;;
+            esac
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+              | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+              | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+              | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$name/manifests/$ref")"
+            if [ "$code" = 200 ]; then
+              echo "$image: this run may read it"
+              continue
+            fi
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          exit "$refused"
       # si#860: the leaves' `ci: emulates:`, registered once for the job before any leaf runs; every later leaf waits for its success. The image is the kernel's binfmt pin, as the release uses.
       - name: Register emulation for linux/arm64
         id: prepare_emulation
@@ -549,4 +661,57 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
+      # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+      # ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+      # anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+      # Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
+      # which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
+      # a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      - name: Log in to ghcr.io with the run's token for the images the manifest pins there
+        id: prepare_registry
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.23.0
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/docker-config-ghcr"
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          mkdir -p "$config"
+          plugins=""
+          if [ -d "$own/cli-plugins" ]; then
+            plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+          (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
+          if ! command -v curl >/dev/null 2>&1; then
+            echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+            exit 0
+          fi
+          refused=0
+          for image in $IMAGES; do
+            name="${image#ghcr.io/}"
+            case "$name" in
+              *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+              *:*) ref="${name##*:}"; name="${name%:*}" ;;
+              *) ref=latest ;;
+            esac
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+              | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+              | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+              | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$name/manifests/$ref")"
+            if [ "$code" = 200 ]; then
+              echo "$image: this run may read it"
+              continue
+            fi
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          exit "$refused"
       - run: exec ./simplon.sh test typecheck-python
