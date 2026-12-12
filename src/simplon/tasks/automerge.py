@@ -99,6 +99,13 @@ def _dispatchable(on: object) -> bool:
     return isinstance(on, Mapping) and "workflow_dispatch" in on
 
 
+def _hears_every_push(run: cipipeline.GateRun) -> bool:
+    """si#1058: whether a gate's decide job runs on every push to a pull request, the premise of rule
+    `derived-gate-ran`. A gate with `synchronize: false` does not, so a head after a push has no run of it by design,
+    and the gate keeps only the label rule, as a hand-written gate does."""
+    return run.ci.gate is None or run.ci.gate.synchronize is not False
+
+
 def derive(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workflow | None,
            gate_workflows: Mapping[str, workflowgen.Workflow], read: Reader | None = None) -> cipipeline.Derivation:
     """The auto-merge workflow as the generated model.
@@ -124,7 +131,8 @@ def derive(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workf
     gated = []
     names = [own.name]
     labels = []
-    for run in cipipeline.gates(manifest):
+    runs = cipipeline.gates(manifest)
+    for run in runs:
         workflow = gate_workflows[cipipeline._key_of(run.path)]
         names.append(_trigger(workflow, f"the workflow of the gate of `{run.words}`", read).name)
         gated.append(workflow)
@@ -138,7 +146,8 @@ def derive(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workf
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=runs_on),
         merge=workflowschema.Merge(ci_workflow=_file(ci), triggers=tuple(_file(w) for w in (ci, *gated)),
                                    labels=tuple(labels),
-                                   derived_gates=tuple(_file(w) for w in gated if w.derived)))
+                                   derived_gates=tuple(_file(w) for w, run in zip(gated, runs)
+                                                       if w.derived and _hears_every_push(run))))
     # No label trigger (si#874, Marco 2026-11-25): GitHub blocks `pull_request_target` by default in public
     # repositories from 2026-12-02. A pull request labelled after its runs are green merges on a CI re-run.
     triggers = (workflowschema.Trigger(event="workflow_run", workflows=tuple(names), types=("completed",)),)

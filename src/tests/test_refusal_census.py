@@ -900,6 +900,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_main_queue", "`ci: main_queue:` is"): DIAGNOSIS,
     # si#1075 review: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
     ("cipipeline", "_refuse_a_main_queue_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    # si#1058: `ci: trigger:` is `pull_request` or `push`. No working meaning: a typo would keep the pull request
+    # trigger without a word, "nothing asked" and "asked wrongly" on one value.
+    ("load", "_ci_trigger", "`ci: trigger:` is"): DIAGNOSIS,
+    # si#1058: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
+    ("cipipeline", "_refuse_a_trigger_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    # si#1058: `ci: gate: synchronize:` that is no boolean. The string "false" is true to Python, so the gate would
+    # run on the pushes it was written to stop.
+    ("load", "_ci_gate", "`synchronize:` is `true`"): DIAGNOSIS,
     ("load", "_ci_prepare", "which is no command of this manifest"): DIAGNOSIS,
     # THE TWO EXPRESSION RULES, both the executor's call posted with Marco's si#860 decisions (he may
     # overrule): each refuses a leaf that could have been rendered, so each costs flexibility.

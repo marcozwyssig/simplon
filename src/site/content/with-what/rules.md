@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 575 | nothing - the declaration had no working meaning |
+| diagnosis | 578 | nothing - the declaration had no working meaning |
 | expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **646** | |
+| **all load-time refusals** | **649** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -89,6 +89,11 @@ per push without a word; and the key is refused beside a declared `workflows: ci
 kernel derives.
 
 si#1026 added a diagnosis: an owner-wide `token: app` leaf whose `owner` is no GitHub login.
+
+si#1058 added three diagnoses: `ci: trigger:` is `pull_request` or `push`, since a typo would keep the pull
+request trigger without a word; the key is refused beside a declared `workflows: ci:`, where it shapes nothing the
+kernel derives; and a gate's `synchronize:` is a boolean, since the string `"false"` would read as true and run the
+gate on the pushes it was written to stop.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`

@@ -98,7 +98,8 @@ Runner typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// What starts a workflow. `event` is one of `pull_request`, `push_main`, `dispatch`, `schedule` or `workflow_run`;
+// What starts a workflow. `event` is one of `pull_request`, `push_main`, `push` (any branch, si#1058), `dispatch`,
+// `schedule` or `workflow_run`;
 // a string, not an enum, so the template needs no enum case. `cron` belongs to `schedule`,
 // `dispatch_input` to `dispatch`, `workflows` to `workflow_run`.
 Trigger typeOf firn.core.Class extends firn.core.NamedResource {
@@ -291,13 +292,20 @@ Gate typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // si#1058: the gate's `synchronize: false`, so its file listens to no `synchronize` and a `labeled` event with the
+  // gate's label opens it whatever the paths say: re-applying the label is how a new head gets its run.
+  property without_synchronize typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // What the kernel step `auto-merge` is given (si#874): the workflows whose runs for a commit decide the merge, by
 // FILE, since the runs are asked for by file while `workflow_run` names them by `name:`. `ci_workflow` is the CI
 // workflow's file, the one dispatched on the base after a merge; `triggers` is every trigger workflow's file, CI
-// first; `labels` is each gate with a `label:`; `derived_gates` is the file of each gate workflow the kernel derives,
-// whose decide job runs on every pull request event, so the merge asks for one of its runs (rule `derived-gate-ran`).
+// first; `labels` is each gate with a `label:`; `derived_gates` is the file of each gate workflow the kernel derives
+// whose decide job runs on every pull request event, so the merge asks for one of its runs (rule `derived-gate-ran`);
+// a gate with `synchronize: false` (si#1058) is not among them, since a push starts no run of it.
 // The field names are the `source` of the merge policy's inputs (`simplon.automerge.MergeInput`).
 Merge typeOf firn.core.Class extends firn.core.NamedResource {
   property ci_workflow typeOf firn.core.Attribute {

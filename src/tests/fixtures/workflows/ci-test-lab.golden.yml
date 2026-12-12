@@ -175,6 +175,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           PATTERN: ^src/sidecar/api/grpc/.*$|^src/sidecar/src/python/.*$|^src/netctl/src/java/infrastructure/src/main/java/(.*/)?rendering/.*$|^deploy/env/[^/]*/lab\.yml$|^deploy/provision/labgen/.*$|^(.*/)?Dockerfile$|^test/system/python/.*$|^test/acceptance/python/.*$
           LABEL: needs-lab
+          SYNCHRONIZE: 'true'
         run: |
           set -euo pipefail
           decide() {
@@ -240,6 +241,9 @@ jobs:
             labeled)
               if [ -z "$LABEL" ] || [ "$ADDED_LABEL" != "$LABEL" ]; then
                 decide false "labeled $ADDED_LABEL, which is not the gate's label ${LABEL:-(the gate has none)}"
+              fi
+              if [ "$SYNCHRONIZE" = false ]; then
+                decide true "labeled $LABEL; the gate does not run on synchronize, so its label is how a new head gets a run"
               fi
               changed
               if [ -n "$matched" ]; then decide false "labeled $LABEL, and $matched, so opened or synchronize already ran it for this head"; fi

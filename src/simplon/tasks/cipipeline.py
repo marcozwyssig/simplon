@@ -21,7 +21,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.kernel import log
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
-from simplon.manifest.load import MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, Manifest, on_tag_alone
+from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
+                                   on_tag_alone)
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
@@ -754,15 +755,20 @@ def _install_steps(kernel: Mapping[str, object]) -> list[str]:
     """The install steps among `kernel`'s names, in job order."""
     return [name for name in kernel if name == INSTALL or name.startswith(f"{INSTALL}-")]
 
+#: The pull request activity types a gate's file listens to (si#861 decision 2); `synchronize: false` drops that one.
+_GATE_TYPES = ("opened", "reopened", "synchronize", "labeled")
+
 #: The model's trigger events, as the `on:` keys and bodies GitHub reads. `derive` names the events and
 #: `to_workflow` writes them from here, so the rendered `on:` is the model's and not a second copy; the default
 #: set renders exactly `workflowgen._CI_TRIGGER`.
 _TRIGGERS: Mapping[str, tuple[str, object]] = {
     "pull_request": ("pull_request", None),
     "push_main": ("push", {"branches": [workflowgen.DEFAULT_BRANCH]}),
+    # si#1058: `ci: trigger: push`, a push to any branch (netctl#935).
+    "push": ("push", None),
     "dispatch": ("workflow_dispatch", None),
     # si#861 decision 2: a gate's file, on the pull request events its decide table reads, never on a push.
-    "pull_request_gate": ("pull_request", {"types": ["opened", "reopened", "synchronize", "labeled"]}),
+    "pull_request_gate": ("pull_request", {"types": list(_GATE_TYPES)}),
     # si#874: the auto-merge workflow's one event; the workflows and the types are the model's (`_on`).
     "workflow_run": ("workflow_run", None),
     # si#995, F3: pages.yml, after a run of the CI workflow on the default branch.
@@ -1011,7 +1017,9 @@ GATE_OPEN = f"needs.{DECIDE_JOB}.outputs.run == 'true'"
 #: GitHub's files endpoint lists at most 3000 files: where no listed file matches, the pull request's own
 #: `changed_files` count is asked for, and a list shorter than that count is taken as a match, since a truncated
 #: list cannot say "nothing matches". A file name is the author's, so the listing is logged between
-#: `::stop-commands::` and its token, where a name that reads as a workflow command is only text.
+#: `::stop-commands::` and its token, where a name that reads as a workflow command is only text. `SYNCHRONIZE` is
+#: `false` for a gate with `synchronize: false` (si#1058), whose file hears no `synchronize`: its label then opens it
+#: on `labeled` whatever the paths say, since no push ran it for the head the label is added to.
 GATE_DECIDE_SCRIPT = r"""set -euo pipefail
 decide() {
   why="$(printf '%s' "$2" | tr '\r\n' '  ')"
@@ -1077,6 +1085,9 @@ case "$ACTION" in
     if [ -z "$LABEL" ] || [ "$ADDED_LABEL" != "$LABEL" ]; then
       decide false "labeled $ADDED_LABEL, which is not the gate's label ${LABEL:-(the gate has none)}"
     fi
+    if [ "$SYNCHRONIZE" = false ]; then
+      decide true "labeled $LABEL; the gate does not run on synchronize, so its label is how a new head gets a run"
+    fi
     changed
     if [ -n "$matched" ]; then decide false "labeled $LABEL, and $matched, so opened or synchronize already ran it for this head"; fi
     decide true "labeled $LABEL, and no changed path matches the gate's paths" ;;
@@ -1109,6 +1120,12 @@ DECIDE_NOTE = (
     "GitHub's files endpoint lists at most 3000 files: where the pull request changes more files than are "
     "listed, the gate takes that as a match rather than trust a truncated list. The changed files are logged "
     "with workflow commands stopped, since a file name is the pull request author's.")
+#: si#1058: what the decide note says of a gate with `synchronize: false`, after DECIDE_NOTE.
+DECIDE_NOTE_WITHOUT_SYNCHRONIZE = (
+    "si#1058: the gate of `{words}` declares `synchronize: false`, so this file listens to no `synchronize`: a push to "
+    "the pull request starts no run of it, and the new head has no verdict of the gate until somebody adds its label "
+    "again or dispatches the workflow. A `labeled` event with the gate's label runs it whatever the paths say, since "
+    "no push ran it for the head the label is added to.")
 
 GATED_NOTE = (
     "si#861: the members of `{words}`, behind its gate: this job runs only when the decide job says so. It runs "
@@ -1168,13 +1185,16 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
         gate=workflowschema.Gate(paths=gate.paths, label=gate.label,
-                                 pattern=glob_pattern(gate.paths) if gate.paths else ""))
+                                 pattern=glob_pattern(gate.paths) if gate.paths else "",
+                                 without_synchronize=gate.synchronize is False))
     gated = dataclasses.replace(
         _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
              own_machine=own is not None),
         needs=(decide,), condition=GATE_OPEN, timeout_minutes=ci.timeout_minutes,
         env=tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in ci.env.items()))
-    events = (workflowschema.Trigger(event="pull_request_gate"),
+    # si#1058: `synchronize: false` takes that event off the gate's pull request types, so a push starts no run.
+    types = (tuple(kind for kind in _GATE_TYPES if kind != "synchronize") if gate.synchronize is False else ())
+    events = (workflowschema.Trigger(event="pull_request_gate", types=types),
               *(workflowschema.Trigger(event="schedule", cron=cron) for cron in _gate_cron(ci.cadence)),
               workflowschema.Trigger(event="dispatch"))
     model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(decide, gated), trigger=events)
@@ -1190,7 +1210,7 @@ def _decide_job(job: workflowschema.Job, run: GateRun) -> workflowgen.Job:
     decide = workflowgen.Step(verbatim={
         "name": DECIDE_NAME, "id": DECIDE_STEP, "shell": "bash",
         "env": {"GH_TOKEN": "${{ github.token }}", **DECIDE_EVENT_ENV, "PATTERN": job.gate.pattern,
-                "LABEL": job.gate.label},
+                "LABEL": job.gate.label, "SYNCHRONIZE": "false" if job.gate.without_synchronize else "true"},
         "run": GATE_DECIDE_SCRIPT})
     verdict = workflowgen.Step(verbatim={
         "name": VERDICT_NAME, "shell": "bash",
@@ -1201,7 +1221,8 @@ def _decide_job(job: workflowschema.Job, run: GateRun) -> workflowgen.Job:
         "timeout-minutes": job.timeout_minutes, "permissions": {"contents": "read", "pull-requests": "read"},
         "outputs": {"run": f"${{{{ steps.{DECIDE_STEP}.outputs.run }}}}",
                     "why": f"${{{{ steps.{DECIDE_STEP}.outputs.why }}}}"}}
-    note = "\n\n".join(textwrap.fill(part.format(words=run.words), width=95) for part in DECIDE_NOTE)
+    parts = (*DECIDE_NOTE, *((DECIDE_NOTE_WITHOUT_SYNCHRONIZE,) if job.gate.without_synchronize else ()))
+    note = "\n\n".join(textwrap.fill(part.format(words=run.words), width=95) for part in parts)
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=(decide, verdict),
                            checkout=False, note=note, runner=runners.TABLE[kind], prepared=True, extras=extras)
 
@@ -1280,7 +1301,9 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         jobs += [_chain_job(manifest, data, run, condition=condition) for run in mine]
         held += mine
     if path == PATH:
-        events = [workflowschema.Trigger(event=event) for event in ("pull_request", "push_main", "dispatch")]
+        # si#1058: `ci: trigger: push` runs ci.yml once per push to any branch and on no pull request event.
+        starts = ("push", "dispatch") if manifest.trigger == TRIGGER_PUSH else ("pull_request", "push_main", "dispatch")
+        events = [workflowschema.Trigger(event=event) for event in starts]
     else:
         crons = [NIGHTLY_CRON] if cadences == ("nightly",) else [] if cadences == ("manual",) else list(cadences)
         events = [*(workflowschema.Trigger(event="schedule", cron=cron) for cron in crons),
@@ -1804,6 +1827,10 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # si#861: a gate's file queues its gated job alone, per ref (`_to_job`): the decide job is never queued.
     queued = ({} if key == KEY or derivation.gate is not None else
               {"concurrency": {"group": group, "cancel-in-progress": False}})
+    # The runs a newer one supersedes: a pull request's (si#990), or under `ci: trigger: push` (si#1058) a push to
+    # a branch other than the default one, which is what a pull request's head is there (netctl#936, netctl#976).
+    superseded = (f"github.event_name == 'push' && github.ref != 'refs/heads/{workflowgen.DEFAULT_BRANCH}'"
+                  if manifest.trigger == TRIGGER_PUSH else "github.event_name == 'pull_request'")
     if key == KEY and manifest.main_queue in (MAIN_QUEUE_SINGLE, MAIN_QUEUE_MAX):
         # si#1075: a push run shares its ref's group too; a dispatch stays a group of its own, so nobody's dispatch
         # is displaced. `single`: a default-branch run finishes and, of the push runs waiting behind it, GitHub keeps
@@ -1813,7 +1840,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         # document beside `queue: max`.
         group = f"{key}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}}}"
         queued = {"concurrency": (
-            {"group": group, "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+            {"group": group, "cancel-in-progress": f"${{{{ {superseded} }}}}"}
             if manifest.main_queue == MAIN_QUEUE_SINGLE else
             {"group": group, "cancel-in-progress": False, "queue": "max"})}
     elif key == KEY:
@@ -1821,7 +1848,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         # it supersedes. Any other run is its own group (its run id): a default-branch run or a dispatch is never
         # cancelled, and never displaced either, as one pending run per group would be. No branch is named.
         queued = {"concurrency": {
-            "group": f"{key}-${{{{ github.event_name == 'pull_request' && github.ref || github.run_id }}}}",
+            "group": f"{key}-${{{{ {superseded} && github.ref || github.run_id }}}}",
             "cancel-in-progress": True}}
     if any(job.merge is not None for job in derivation.model.job):
         # si#874: none at workflow level. That group is taken before the job's `if:`, so every labeled event and
@@ -2081,6 +2108,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     _refuse_chains_nobody_derives(matrices, own)
     if KEY in own:
         _refuse_a_main_queue_nobody_derives(manifest)
+        _refuse_a_trigger_nobody_derives(manifest)
         _refuse_variants_nobody_derives(manifest, bool(_cadence_groups(manifest, own)),
                                         {member.words for run in runs for member in run.members})
     else:
@@ -2224,6 +2252,17 @@ def _refuse_a_main_queue_nobody_derives(manifest: Manifest) -> None:
             f"`ci: main_queue: {manifest.main_queue}` shapes the derived ci.yml, and the manifest declares "
             f"`{workflowgen.SECTION}: {KEY}:`: that file is the product's own, the kernel derives none, and the key "
             f"would do nothing. Take the key off and write the `concurrency:` in your ci.yml, or drop "
+            f"`{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
+
+
+def _refuse_a_trigger_nobody_derives(manifest: Manifest) -> None:
+    """si#1058: `ci: trigger:` shapes the derived ci.yml's `on:` and `concurrency:` and nothing else, so with
+    `workflows: ci:` declared it would do nothing: a DIAGNOSIS, as `ci: main_queue:` there is."""
+    if manifest.trigger:
+        raise ValueError(
+            f"`ci: trigger: {manifest.trigger}` shapes the derived ci.yml, and the manifest declares "
+            f"`{workflowgen.SECTION}: {KEY}:`: that file is the product's own, the kernel derives none, and the key "
+            f"would do nothing. Take the key off and write the `on:` in your ci.yml, or drop "
             f"`{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
 
 
