@@ -884,3 +884,20 @@ def test_a_manifest_path_cannot_drop_the_provisioned_tools(tmp_path: Path,
                     passed=(), prepare=())
     run_group([server], tmp_path, prefix, grace_s=0.5)
     assert f"[t] from-prefix {prefix}:{own}:/usr/bin:/bin\n" in capfd.readouterr().out
+
+
+def test_the_module_imports_where_there_is_no_sighup(monkeypatch):
+    # Windows has no SIGHUP. Read at import, it ended every command of every product there before one
+    # line of it ran (asbundle's windows-2025 cell, run 48966120500): the CLI imports this module.
+    import importlib
+
+    import simplon.tasks.devservers as devservers
+
+    monkeypatch.delattr(signal, "SIGHUP")
+    try:
+        reloaded = importlib.reload(devservers)
+
+        assert set(reloaded._SIGNAL_WHY) == {signal.SIGINT, signal.SIGTERM}
+    finally:
+        monkeypatch.undo()
+        importlib.reload(devservers)

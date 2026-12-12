@@ -252,8 +252,10 @@ _CHUNK = 65536
 
 #: The signals that end the run, and how the last line names them. SIGHUP is here because the servers sit
 #: in their own sessions: a closed terminal hangs up only this process, and the servers would be orphaned
-#: still holding their ports.
-_SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM", signal.SIGHUP: "hangup"}
+#: still holding their ports. Only where it exists: Windows has no SIGHUP, and this line is read at import,
+#: so naming it unconditionally ended every command of every product there before any of it ran.
+_SIGNAL_WHY = {signal.SIGINT: "Ctrl-C", signal.SIGTERM: "SIGTERM",
+               **({signal.SIGHUP: "hangup"} if hasattr(signal, "SIGHUP") else {})}
 
 
 @dataclass(frozen=True)
