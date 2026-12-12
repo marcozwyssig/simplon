@@ -3057,13 +3057,13 @@ esac
 
 
 def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io/o/firn:v1", python: bool = True,
-               own: dict | None = None):
+               own: dict | str | None = None):
     import base64
     import os
     import subprocess
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool in ("bash", "base64", "tr", "mkdir", "sed", "cat", "ln", "mv", *(("python3",) if python else ())):
+    for tool in ("bash", "base64", "tr", "mkdir", "sed", "cat", "ln", "mv", "chmod", *(("python3",) if python else ())):
         found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
         (bin_dir / tool).symlink_to(found)
     if curl:
@@ -3073,11 +3073,11 @@ def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io
     (home / ".docker" / "cli-plugins").mkdir(parents=True)
     if own is not None:
         import json
-        (home / ".docker" / "config.json").write_text(json.dumps(own), encoding="utf-8")
+        (home / ".docker" / "config.json").write_text(own if isinstance(own, str) else json.dumps(own), encoding="utf-8")
         (home / ".docker" / "contexts" / "meta").mkdir(parents=True)
     (tmp_path / "temp").mkdir()
     env = {"PATH": str(bin_dir), "RUNNER_TEMP": str(tmp_path / "temp"), "GITHUB_ENV": str(tmp_path / "env"),
-           "HOME": str(home), "GITHUB_ACTOR": "someone", "GITHUB_TOKEN": "tok-secret", "IMAGES": images,
+           "GITHUB_PATH": str(tmp_path / "path"), "HOME": str(home), "GITHUB_ACTOR": "someone", "GITHUB_TOKEN": "tok-secret", "IMAGES": images,
            "GITHUB_REPOSITORY": "o/product", "CURL_ARGV": str(tmp_path / "argv"),
            "CURL_STDIN": str(tmp_path / "stdin"), "CURL_CODE": code}
     done = subprocess.run([str(bin_dir / "bash"), "-c", cipipeline.REGISTRY_LOGIN_SCRIPT], env=env,
@@ -3086,14 +3086,20 @@ def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io
     return done, config, base64, os
 
 
+def _helper(tmp_path):
+    return tmp_path / "temp" / "docker-credential-ghcr" / "docker-credential-simplon-ghcr"
+
+
 def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
     done, config, base64, os = _run_login(tmp_path, "200")
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert (tmp_path / "env").read_text() == f"DOCKER_CONFIG={config.parent}\n"
+    assert (tmp_path / "path").read_text() == f"{_helper(tmp_path).parent}\n"
     import json
     written = json.loads(config.read_text())
-    assert base64.b64decode(written["auths"]["ghcr.io"]["auth"]).decode() == "someone:tok-secret"
+    assert written["credHelpers"] == {"ghcr.io": "simplon-ghcr"} and "auths" not in written
+    assert "tok-secret" not in config.read_text()
     assert written["cliPluginsExtraDirs"] == [str(tmp_path / "home" / ".docker" / "cli-plugins")]
     assert oct(os.stat(config).st_mode & 0o777) == "0o600"
     assert "ghcr.io/o/firn:v1: this run may read it" in done.stdout
@@ -3102,6 +3108,26 @@ def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
     assert "tok-secret" not in argv and "bearer-xyz" not in argv
     assert "repository:o/firn:pull" in argv and "/v2/o/firn/manifests/v1" in argv
     assert "someone:tok-secret" in (tmp_path / "stdin").read_text()
+
+
+def test_the_credential_helper_hands_docker_the_runs_token_and_nothing_else(tmp_path):
+    """Review round 3: the token lives in a 0700 helper that `credHelpers["ghcr.io"]` names, so the runner's
+    `credsStore` stays for every other registry. Its answers are the credential-helper protocol docker speaks."""
+    import json
+    import subprocess
+    done, _, _, os = _run_login(tmp_path, "200")
+    helper = _helper(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert oct(os.stat(helper).st_mode & 0o777) == "0o700"
+    got = subprocess.run([str(helper), "get"], input="ghcr.io", capture_output=True, text=True, timeout=10)
+    assert got.returncode == 0 and json.loads(got.stdout) == {"ServerURL": "ghcr.io", "Username": "someone",
+                                                              "Secret": "tok-secret"}
+    listed = subprocess.run([str(helper), "list"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    assert json.loads(listed.stdout) == {"ghcr.io": "someone"}
+    for verb in ("store", "erase"):
+        refused = subprocess.run([str(helper), verb], input="{}", capture_output=True, text=True, timeout=10)
+        assert refused.returncode == 1 and "cannot be changed" in refused.stderr
 
 
 def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):
@@ -3142,26 +3168,40 @@ def test_every_pin_form_is_asked_under_its_repository(tmp_path, image, scope, ur
 
 def test_the_jobs_config_keeps_the_runners_and_lets_nothing_override_the_ghcr_login(tmp_path):
     """Review F3: the job's config was the ghcr.io login alone, so the runner's other logins, proxies, current context
-    and builders were gone for the whole job. It starts from the runner's now. `credsStore` and `credHelpers["ghcr.io"]`
-    are left out: measured, docker then never reads the inline ghcr.io auth (see `REGISTRY_LOGIN_SCRIPT`)."""
+    and builders were gone for the whole job. It starts from the runner's now, its `credsStore` included (round 3):
+    `credHelpers["ghcr.io"]` names the job's helper, which docker asks before the store (measured, see
+    `REGISTRY_LOGIN_SCRIPT`), and a stale inline ghcr.io auth is taken out."""
     own = {"auths": {"registry.example.com": {"auth": "b3RoZXI="}, "https://ghcr.io": {"auth": "c3RhbGU="}},
-           "credsStore": "desktop", "credHelpers": {"ghcr.io": "gh", "quay.io": "quay"},
+           "credsStore": "desktop", "credHelpers": {"GHCR.io": "gh", "quay.io": "quay"},
            "proxies": {"default": {"httpProxy": "http://proxy:3128"}}, "currentContext": "remote"}
     done, config, base64, os = _run_login(tmp_path, "200", own=own)
 
     assert done.returncode == 0, done.stdout + done.stderr
     import json
     written = json.loads(config.read_text())
-    assert set(written["auths"]) == {"registry.example.com", "ghcr.io"}
-    assert base64.b64decode(written["auths"]["ghcr.io"]["auth"]).decode() == "someone:tok-secret"
-    assert "credsStore" not in written and written["credHelpers"] == {"quay.io": "quay"}
+    assert set(written["auths"]) == {"registry.example.com"}
+    assert written["credsStore"] == "desktop"
+    assert written["credHelpers"] == {"quay.io": "quay", "ghcr.io": "simplon-ghcr"}
     assert written["proxies"] == own["proxies"] and written["currentContext"] == "remote"
     assert written["cliPluginsExtraDirs"] == [str(tmp_path / "home" / ".docker" / "cli-plugins")]
     assert (config.parent / "contexts").resolve() == tmp_path / "home" / ".docker" / "contexts"
     assert oct(os.stat(config).st_mode & 0o777) == "0o600"
-    assert "::notice::the runner's credsStore 'desktop' is left out" in done.stderr
     # the runner's own file is untouched (si#443)
     assert json.loads((tmp_path / "home" / ".docker" / "config.json").read_text()) == own
+
+
+@pytest.mark.parametrize("text", ['{"auths": {', "[1, 2]"])
+def test_a_runner_config_that_does_not_parse_is_named_and_read_as_empty(tmp_path, text):
+    """Review round 3: a corrupt runner config.json died in a traceback. docker itself warns `Error parsing config file`
+    and reads it as empty (measured, docker 29.10.2), so the step does the same and names the file."""
+    import json
+    done, config, _, _ = _run_login(tmp_path, "200", own=text)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Traceback" not in done.stderr
+    assert f"::warning::the runner's docker config {tmp_path / 'home' / '.docker' / 'config.json'} could not be read" \
+        in done.stderr
+    assert json.loads(config.read_text())["credHelpers"] == {"ghcr.io": "simplon-ghcr"}
 
 
 def test_without_python_the_config_is_the_login_alone_and_says_so(tmp_path):
@@ -3169,7 +3209,8 @@ def test_without_python_the_config_is_the_login_alone_and_says_so(tmp_path):
 
     assert done.returncode == 0, done.stdout + done.stderr
     import json
-    assert set(json.loads(config.read_text())["auths"]) == {"ghcr.io"}
+    written = json.loads(config.read_text())
+    assert written["credHelpers"] == {"ghcr.io": "simplon-ghcr"} and "auths" not in written
     assert "::warning::no python3 on this machine" in done.stdout
 
 

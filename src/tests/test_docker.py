@@ -893,13 +893,16 @@ def test_run_container_says_the_way_out_of_a_refused_pull_and_keeps_the_rc(monke
 
 from simplon.kernel.run import Result  # noqa: E402
 
-#: `docker pull`'s own words for the same refusal, measured 2026-12-12 with docker 29.10.2, rc 1 (review F1).
-_PULL_REFUSED = "Error response from daemon: error from registry: unauthorized\nunauthorized\n"
+#: `docker manifest inspect`'s own words, measured 2026-12-12 with docker 29.10.2, rc 1 each (review round 3).
 _FIRN = "ghcr.io/marcozwyssig/firn:v0.20.0"
+_MANIFEST_UNAUTHORIZED = f'Get "https://ghcr.io/v2/marcozwyssig/firn/manifests/v0.20.0": unauthorized\n'
+_MANIFEST_DENIED = f'Get "https://ghcr.io/v2/marcozwyssig/firn/manifests/v0.20.0": denied: denied\n'
+_MANIFEST_MISSING = f"no such manifest: {_FIRN}\n"
 
 
-def _streamed(monkeypatch, *, local: bool = False, pull: Result | None = None, rc: int = 125) -> list[list[str]]:
-    """A `docker` whose run streamed (err empty) and ended `rc`; inspect says whether the image is here, pull answers."""
+def _streamed(monkeypatch, *, local: bool = False, manifest: Result | None = None, rc: int = 125) -> list[list[str]]:
+    """A `docker` whose run streamed (err empty) and ended `rc`; inspect says whether the image is here, and the
+    registry's manifest answers `manifest` (refused anonymously by default)."""
     asked: list[list[str]] = []
 
     def answer(argv, **kw):
@@ -908,7 +911,9 @@ def _streamed(monkeypatch, *, local: bool = False, pull: Result | None = None, r
             return Result(rc=rc, out="", err="")
         if argv[1:3] == ["image", "inspect"]:
             return Result(rc=0 if local else 1, out="", err="")
-        return pull or Result(rc=1, out="", err=_PULL_REFUSED)
+        if argv[1:3] == ["manifest", "inspect"]:
+            return manifest or Result(rc=1, out="", err=_MANIFEST_UNAUTHORIZED)
+        raise AssertionError(f"not asked for: {argv}")
 
     monkeypatch.setattr(docker, "run", answer)
     monkeypatch.setattr(docker, "_daemon_reachable", lambda: True)
@@ -918,7 +923,7 @@ def _streamed(monkeypatch, *, local: bool = False, pull: Result | None = None, r
 @pytest.mark.parametrize("capture", [True, False])
 def test_a_refused_pull_is_said_in_both_capture_modes(monkeypatch, capsys, capture):
     """F1: with `capture=False` docker's words went to the terminal and `err` was empty, so the hint never fired on the
-    five streamed callers. The streamed run now asks the pull again, captured, and reads that."""
+    five streamed callers. The streamed run now asks the registry for the manifest, captured, and reads that."""
     if capture:
         monkeypatch.setattr(docker, "run", lambda argv, **kw: Result(rc=125, out="", err=_ANONYMOUS))
         monkeypatch.setattr(docker, "_daemon_reachable", lambda: True)
@@ -932,7 +937,25 @@ def test_a_refused_pull_is_said_in_both_capture_modes(monkeypatch, capsys, captu
     assert f"ghcr.io refused the pull of {_FIRN} (unauthorized)" in capsys.readouterr().err
 
 
-def test_a_streamed_run_whose_image_is_here_asks_no_pull(monkeypatch, capsys):
+@pytest.mark.parametrize("err, word", [(_MANIFEST_UNAUTHORIZED, "unauthorized"), (_MANIFEST_DENIED, "denied")])
+def test_the_manifest_probes_refusal_words_are_read(err, word):
+    assert docker.refused_pull(err, _FIRN).startswith(f"ghcr.io refused the pull of {_FIRN} ({word})")
+
+
+@pytest.mark.parametrize("manifest", [Result(rc=1, out="", err=_MANIFEST_MISSING), Result(rc=0, out="{}", err=""),
+                                      Result(rc=1, out="", err='Get "https://ghcr.io/v2/": dial tcp: i/o timeout\n')])
+def test_a_125_that_is_no_auth_refusal_pulls_no_layer_and_says_nothing(monkeypatch, capsys, manifest):
+    """Review round 3: a pull that died of a full disk or the network is a 125 with the image not here too. The probe
+    asks for the manifest only - never `docker pull`, which `_streamed` refuses - and stays silent unless refused."""
+    asked = _streamed(monkeypatch, manifest=manifest)
+
+    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
+
+    assert [a[1:3] for a in asked] == [["run", "--rm"], ["image", "inspect"], ["manifest", "inspect"]]
+    assert "refused the pull" not in capsys.readouterr().err
+
+
+def test_a_streamed_run_whose_image_is_here_asks_no_registry(monkeypatch, capsys):
     asked = _streamed(monkeypatch, local=True)
 
     docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
@@ -948,14 +971,6 @@ def test_a_streamed_run_that_is_not_125_asks_nothing_more(monkeypatch, rc):
     docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
 
     assert len(asked) == 1
-
-
-def test_a_streamed_run_whose_second_pull_works_says_no_refusal(monkeypatch, capsys):
-    _streamed(monkeypatch, pull=Result(rc=0, out="", err=""))
-
-    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
-
-    assert "refused the pull" not in capsys.readouterr().err
 
 
 def test_the_image_is_read_from_the_line_toolchain_writes(tmp_path):
