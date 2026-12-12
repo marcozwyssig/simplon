@@ -20,7 +20,8 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
 - **derived**: the kernel's `# GENERATED from` file that no `workflows:` entry declares, built from the
   command tree (`ci.yml`, the cadence files, the derived release).
 - **declared**: a `workflows:` entry without `exception:`. Since si#864 such an entry only shapes what the kernel
-  derives (a `release` entry's `name:` or `permissions:`); one that writes `jobs:` or `on:` is refused on load,
+  derives (a `release` entry's `name:` or `permissions:`); one that writes `jobs:` or `on:` is refused where the
+  workflows are generated (`support github workflows`, and every derivation that reads `workflows:`),
   so this class holds a product still on an older kernel.
 - **exception**: a `workflows:` entry that says why it is not derived, with `exception:` (si#864), or with
   `handwritten:`, the word si#864 retired, in a product still on an older kernel; the reason is shown with the

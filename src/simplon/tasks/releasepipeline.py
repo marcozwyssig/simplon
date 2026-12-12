@@ -399,7 +399,7 @@ def refuse_an_empty_entry(entry: workflowgen.Workflow) -> None:
         f"`produces: {{ release: <artifact> }}`), and this manifest declares none")
 
 
-def refuse_ci_where_handwritten(manifest: Manifest, entry: workflowgen.Workflow) -> None:
+def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) -> None:
     """si#862: with `workflows: release: { exception: }` and no jobs (si#864) the kernel derives no release.yml, so a ReleaseCommand's
     `ci:` key would shape nothing. A DIAGNOSIS, as `cipipeline._refuse_variants_nobody_derives` is for a CI leaf."""
     for words, spec in release_commands(manifest):
@@ -892,7 +892,7 @@ def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, 
     and a publish aggregate's job for it (`publishpipeline._promotion_jobs`). Where neither is derived - the
     release aggregate plans the command, a declared job runs it, it declares `unattended: false`, or no release.yml
     is derived at all (`why`), and no publish aggregate plans it - it would shape nothing and say nothing. A
-    DIAGNOSIS, as `refuse_ci_where_handwritten` is for the release aggregate's own `ci:`."""
+    DIAGNOSIS, as `refuse_ci_where_declined` is for the release aggregate's own `ci:`."""
     from simplon.tasks import publishpipeline  # it builds on this module
     timed = [cipipeline.Leaf(cipipeline._words(group, name), member)
              for group, members in manifest.commands.items()
@@ -1216,7 +1216,7 @@ def _promotion_note(job: workflowschema.Job, release: str) -> str:
 
 def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
     """si#862: `website: { pages: release }` where no release.yml is derived - no ReleaseCommand, or a release
-    declined by `exception:`. The switch would deploy nothing. A DIAGNOSIS, as `refuse_ci_where_handwritten` is
+    declined by `exception:`. The switch would deploy nothing. A DIAGNOSIS, as `refuse_ci_where_declined` is
     for the ReleaseCommand's `ci:`; `why` names which of the two. `pages: push` deploys from pages.yml (si#995), which
     needs no release."""
     pages = site.pages(data)

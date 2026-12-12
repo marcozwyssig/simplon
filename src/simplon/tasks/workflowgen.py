@@ -86,6 +86,8 @@ SECTION = "workflows"
 EXCEPTION_KEY = "exception"
 #: si#864: the word `exception:` replaced, refused by name rather than read as an alias.
 RETIRED_DECLINE = "handwritten"
+#: si#864: the keys a declining Exception (`exception:` without `jobs:` or `flow:`) may carry; any other is refused.
+_DECLINE_KEYS = frozenset({"path", EXCEPTION_KEY})
 
 #: Where GitHub looks. Not configurable: it is GitHub's path, not the product's, and a product that put
 #: its workflows elsewhere would have no workflows.
@@ -523,7 +525,7 @@ class Report(NamedTuple):
 
     agreed: tuple[str, ...]
     drifted: tuple[Drift, ...]
-    handwritten: tuple[str, ...]
+    declined: tuple[str, ...]
     unmanaged: tuple[str, ...]
     #: Declared hand-written, and there is no such file. THE MIRROR IMAGE of `unmanaged`: instead of a
     #: file nobody names, a name behind which no file stands - and it fails exactly the same way, by
@@ -597,16 +599,15 @@ def _workflow(key: str, body: object) -> Workflow:
     exception = _exception(body, where)
     if exception and body.get("jobs") is None and body.get(FLOW_KEY) is None:
         # An Exception that writes no job declines to be generated: the file is the product's own. It must
-        # decline COMPLETELY. Carrying a name or a trigger beside the decline would leave two readings of one
-        # entry and no way to tell which the author meant.
-        stray = sorted(k for k in ("note", "name") if body.get(k) is not None)
-        if _declared_trigger(body, where) is not None:
-            stray = sorted([*stray, "on"])
+        # decline COMPLETELY. Any other key beside the decline - a name, a trigger, `permissions:`, a misspelt
+        # `jbos:` - would be read by nothing and dropped without a word (under `release` it would also switch the
+        # derived release.yml off), so every key but the decline's own is named.
+        stray = sorted("on" if k is True else str(k) for k in body if k not in _DECLINE_KEYS)
         if stray:
             raise ValueError(
                 f"{where}: `{EXCEPTION_KEY}:` without `jobs:` says this file is the product's own and not "
-                f"generated, so it cannot also declare {', '.join(stray)} - write the jobs, or remove the "
-                f"declaration")
+                f"generated, so it cannot also declare {', '.join(f'`{k}:`' for k in stray)}, which nothing would "
+                f"read - write the jobs (check the key's spelling), or remove the declaration")
         return Workflow(key=key, path=path, exception=exception)
 
     if not exception:
@@ -657,12 +658,16 @@ def _workflow(key: str, body: object) -> Workflow:
 def _exception(body: Mapping[object, object], where: str) -> str:
     """si#864: the entry's `exception:` reason, "" where it writes none.
 
-    An EMPTY one is refused: it reads as an Exception and says nothing about why, and the reason is the part that
+    An EMPTY one is refused, and one that is no string (`true`, a list) is refused as no sentence: it reads as an
+    Exception and says nothing about why, and the reason is the part that
     decays - "this one is the product's own" is easy to keep believing after it stopped being true."""
     if EXCEPTION_KEY not in body:
         return ""
     said = body.get(EXCEPTION_KEY)
-    reason = said.strip() if isinstance(said, str) else ""
+    if said is not None and not isinstance(said, str):
+        raise ValueError(f"{where}: `{EXCEPTION_KEY}:` must be a sentence saying why no datum expresses this "
+                         f"workflow yet, got {type(said).__name__}")
+    reason = (said or "").strip()
     if not reason:
         raise ValueError(f"{where}: `{EXCEPTION_KEY}:` must say why no datum expresses this workflow yet, in a "
                          f"sentence, not be empty")
@@ -2533,12 +2538,12 @@ def check(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
                           reports=reports)
     agreed: list[str] = []
     drifted: list[Drift] = []
-    handwritten: list[str] = []
+    declined: list[str] = []
     absent: list[str] = []
 
     for workflow in workflows:
         if not workflow.generated:
-            (handwritten if (root / workflow.path).exists() else absent).append(workflow.path)
+            (declined if (root / workflow.path).exists() else absent).append(workflow.path)
             continue
         text = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
                       reports=reports)
@@ -2552,7 +2557,7 @@ def check(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
             fromfile=f"{workflow.path} (committed)", tofile=f"{source} (now)"))
         drifted.append(Drift(path=workflow.path, diff=diff))
 
-    return Report(agreed=tuple(agreed), drifted=tuple(drifted), handwritten=tuple(handwritten),
+    return Report(agreed=tuple(agreed), drifted=tuple(drifted), declined=tuple(declined),
                   unmanaged=unmanaged(workflows, root), absent=tuple(absent))
 
 

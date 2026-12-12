@@ -1149,7 +1149,8 @@ workflows:
 **Every entry that writes `jobs:` or `on:` is an Exception, and says so** (si#864). The kernel derives the
 workflows from the command tree ([below](#a-product-with-no-workflows-ci)); a workflow it does not derive is
 written here only with `exception: "<why no datum expresses this yet, with the ticket that will>"`. Without
-it the entry is refused on load, naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
+it the entry is refused where the workflows are generated (`support github workflows`, and every
+derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
 kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
 `support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable product,
 with the sum on [the rules page](../../with-what/rules/). An entry with `exception:` and no `jobs:` declines

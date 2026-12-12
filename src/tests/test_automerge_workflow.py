@@ -51,7 +51,7 @@ def _workflows(text: str, root=None):
 def _reader(root):
     """What `support github workflows` hands in: the hand-written trigger workflows read under `root`."""
     from simplon.tasks import automerge
-    return None if root is None else (lambda workflow, role: automerge.read_handwritten(workflow, role, root=root))
+    return None if root is None else (lambda workflow, role: automerge.read_declined(workflow, role, root=root))
 
 
 def _rendered(text: str | None = None, path: str = _PATH, root=None) -> str:

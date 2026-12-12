@@ -2065,7 +2065,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     si#874: `merge: auto` adds the auto-merge workflow (`automerge.derive`), listening to the CI workflow and every
     gate's workflow as written here, derived or declared, a hand-written one read by `read`
-    (`automerge.read_handwritten` with the product root, handed in by the task body); `workflows: auto-merge:`
+    (`automerge.read_declined` with the product root, handed in by the task body); `workflows: auto-merge:`
     switches it off.
     """
     from simplon.tasks import automerge  # it builds on this module's Derivation and gates
@@ -2156,7 +2156,7 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
     if entry is not None and not entry.generated:
-        releasepipeline.refuse_ci_where_handwritten(manifest, entry)
+        releasepipeline.refuse_ci_where_declined(manifest, entry)
         why = (f"`{workflowgen.SECTION}: {entry.key}:` is an `{workflowgen.EXCEPTION_KEY}:` without jobs, so the kernel "
                f"derives no release.yml")
         releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, why)

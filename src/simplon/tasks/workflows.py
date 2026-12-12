@@ -37,7 +37,7 @@ def assemble(manifest, data: Mapping, *, product: str, root: Path) -> tuple[work
     The reader is handed on as a `partial`, not called inside a lambda: its refusals are decided by a file on
     disk, and the refusal census follows calls, so a call here would count them (it did, five of them)."""
     return cipipeline.workflows(manifest, data, product=product,
-                                read=functools.partial(automerge.read_handwritten, root=root))
+                                read=functools.partial(automerge.read_declined, root=root))
 
 
 def generate(check: bool = False) -> int:

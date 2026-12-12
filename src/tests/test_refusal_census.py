@@ -46,7 +46,7 @@ refusal to overwrite a file at the derived ci.yml's path that this kernel did no
 a file on disk, not by the manifest, so it is not a manifest decision with no tool consulted; the walk does
 not reach `workflowgen.write` or `check` from either seam or from `render` (it is one call above it), and a key
 for it would match nothing. Beside it, for
-the same reason, `automerge.read_handwritten` (si#874): a hand-written trigger workflow's `name:` and `on:`, read
+the same reason, `automerge.read_declined` (si#874): a hand-written trigger workflow's `name:` and `on:`, read
 from its file under the product root (no file, a file outside the root, no workflow, no `name:`).
 `workflows.assemble` (src/simplon/tasks/workflows.py) hands it in as a reader, so the walk from
 `cipipeline.workflows` does not reach it;
@@ -1466,6 +1466,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # demands the SENTENCE, which is the same call as `missing help` on a command - and made in the same place, over
     # a merged surface the kernel's own manifest goes through.
     ("workflowgen", "_exception", "must say why no datum expresses this workflow"): EXPRESSION,
+    # si#864 review F3: `exception: true` or a list would have declined the file as `str()` of it; refused as no
+    # sentence, beside the empty reason and for its reason.
+    ("workflowgen", "_exception", "must be a sentence saying why"): EXPRESSION,
     # si#864, spec 2026-11-22 section 6.3: an entry that writes `jobs:` or `on:` must say `exception: "<why>"`. The
     # refused entry would have rendered a working workflow, so EXPRESSION. Measured 2026-12-12 over the GitHub API,
     # the ten reachable manifests: firn's `workflows: release:` (one job, seven steps) and secure-windows-images'
@@ -1482,6 +1485,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # GitHub itself requires a runner: a file without one is not a workflow that runs differently, it is a
     # file that never runs. (The trigger's refusal moved to `releasepipeline.refuse_untriggered_rollouts`, si#786.)
     ("workflowgen", "_workflow", "`jobs:` must be a non-empty mapping"): DIAGNOSIS,
+    # si#864 review F1: beside a declining `exception:` every key but `path:` is refused - a misspelt `jbos:` or a
+    # `permissions:` would be read by nothing, so the refused manifest had no working meaning for it.
     ("workflowgen", "_workflow", "so it cannot also declare"): DIAGNOSIS,
     # si#862 retired `release:`, `emulates:` and `timeout_minutes:` under `workflows:`, and a workflow-level machine
     # beside the release: the release is derived from the ReleaseCommand, whose `ci:` holds the three. Nothing reads
@@ -1666,7 +1671,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_the_release", "more than one release aggregate"): EXPRESSION,
     # si#862: with `workflows: release: { exception: }` and no jobs (si#864) no release.yml is derived, so a ReleaseCommand's `ci:` key
     # would shape nothing - `cipipeline._refuse_variants_nobody_derives`'s diagnosis, for the release.
-    ("releasepipeline", "refuse_ci_where_handwritten", "so the kernel derives no release.yml"): DIAGNOSIS,
+    ("releasepipeline", "refuse_ci_where_declined", "so the kernel derives no release.yml"): DIAGNOSIS,
     # si#1064: a publishing command's `ci: { timeout_minutes: }` is the time limit of its promotion job; where none
     # is derived for it (planned, run by a declared job, `unattended: false`, no release.yml) it would shape nothing.
     ("releasepipeline", "refuse_promotion_limits_nobody_reads", "and no such job is derived"): DIAGNOSIS,
@@ -2122,6 +2127,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("site", "_pinned_theme", "'theme' must pin a version"): REACH_MERGED,
     ("site", "_pinned_theme", "which is a query rather than a version"): REACH_MERGED,
     ("workflowgen", "_exception", "must say why no datum expresses this workflow"): REACH_MERGED,
+    ("workflowgen", "_exception", "must be a sentence saying why"): REACH_MERGED,
     # si#864: simplon's own `handoff-canary` writes jobs and carries the exception; `workflowgen.parse` reads the
     # kernel's manifest as it reads a product's.
     ("workflowgen", "_workflow", "and is no Exception (si#864)"): REACH_MERGED,
@@ -4129,18 +4135,18 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
 
 def test_refusals_decided_on_disk_are_outside_the_population():
     """NOT COUNTED BY RULING (module docstring): a refusal decided by a file on disk rather than by the manifest
-    is no load-time refusal. `automerge.read_handwritten` refuses on a hand-written workflow's file; the walk
+    is no load-time refusal. `automerge.read_declined` refuses on a hand-written workflow's file; the walk
     must not reach it, and it must still refuse (else this would hold over nothing)."""
     # arrange
     import inspect
     from simplon.tasks import automerge
 
     # act
-    reached = [site for site in _all_refusals() if site[0] == "automerge" and site[1] == "read_handwritten"]
+    reached = [site for site in _all_refusals() if site[0] == "automerge" and site[1] == "read_declined"]
 
     # assert
     assert reached == []
-    assert inspect.getsource(automerge.read_handwritten).count("raise ValueError(") >= 4
+    assert inspect.getsource(automerge.read_declined).count("raise ValueError(") >= 4
 
     # assert: and walking from where a workflow is generated (si#1010) does not pull in the foreign-file refusal,
     # which sits one call above `render`

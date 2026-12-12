@@ -918,12 +918,45 @@ def test_the_retired_handwritten_is_refused_by_name_with_or_without_a_reason(val
         workflowgen.parse(_section(f"workflows:\n release:\n  handwritten: {value}\n"))
 
 
-@pytest.mark.parametrize("value", ['""', "'   '", "true", "[a]"], ids=["empty", "blank", "boolean", "list"])
-def test_an_exception_must_say_why_in_a_sentence(value):
+@pytest.mark.parametrize("value", ['""', "'   '", "~"], ids=["empty", "blank", "null"])
+def test_an_empty_exception_is_refused(value):
     """An Exception with no reason reads as accounted for and says nothing - the reason is what decays."""
     # act / assert
     with pytest.raises(ValueError, match="`exception:` must say why no datum expresses this workflow yet"):
         workflowgen.parse(_section(f"workflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
+
+
+@pytest.mark.parametrize("value, kind", [("true", "bool"), ("[a]", "list"), ("42", "int")],
+                         ids=["boolean", "list", "number"])
+def test_an_exception_that_is_no_string_is_refused_as_no_sentence(value, kind):
+    """si#864 review F3: `exception: true` is no reason, and the message says what it got instead of "empty"."""
+    # act / assert
+    with pytest.raises(ValueError, match=f"`exception:` must be a sentence saying why .* got {kind}$"):
+        workflowgen.parse(_section(f"workflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
+
+
+@pytest.mark.parametrize("extra, named", [
+    ("jbos: { a: { runs-on: x, steps: [{ run: y }] } }", "`jbos:`"),
+    ("permissions: { id-token: write }", "`permissions:`"),
+    ("runner: foo", "`runner:`"),
+    ("on: [push]", "`on:`"),
+    ("note: ours", "`note:`"),
+], ids=["misspelt-jobs", "permissions", "runner", "on", "note"])
+def test_a_declining_exception_refuses_every_key_nothing_would_read(extra, named):
+    """si#864 review F1: an `exception:` without `jobs:` declines the file, so a key beside it - a typo of
+    `jobs:` above all - would be dropped without a word, and under `release` would switch release.yml off."""
+    # act / assert
+    with pytest.raises(ValueError, match=f"so it cannot also declare {re.escape(named)}, which nothing would read"):
+        workflowgen.parse(_section(f"workflows:\n publish:\n  exception: ours\n  {extra}\n"))
+
+
+def test_a_declining_exception_may_name_its_path():
+    # act
+    (declined,) = workflowgen.parse(_section(
+        "workflows:\n release:\n  exception: ours\n  path: .github/workflows/rel.yml\n"))
+
+    # assert
+    assert not declined.generated and declined.path == ".github/workflows/rel.yml"
 
 
 def test_rendering_a_hand_written_workflow_is_refused(manifest):
@@ -1088,7 +1121,7 @@ def test_a_declared_hand_written_file_is_not_unmanaged(manifest, tree):
 
     # Assert
     assert report.unmanaged == ()
-    assert report.handwritten == (".github/workflows/release.yml",)
+    assert report.declined == (".github/workflows/release.yml",)
     assert report.ok
 
 
@@ -1495,7 +1528,7 @@ def test_a_hand_written_declaration_whose_file_is_gone_is_red(manifest, tree):
 
     # Assert
     assert report.absent == (".github/workflows/release.yml",)
-    assert report.handwritten == (), "a declaration with no file is not a hand-written workflow"
+    assert report.declined == (), "a declaration with no file is not a hand-written workflow"
     assert not report.ok
 
 
@@ -1515,7 +1548,7 @@ def test_a_hand_written_declaration_whose_file_exists_stays_green(manifest, tree
 
     # Assert
     assert report.absent == ()
-    assert report.handwritten == (".github/workflows/release.yml",)
+    assert report.declined == (".github/workflows/release.yml",)
     assert report.ok
 
 
