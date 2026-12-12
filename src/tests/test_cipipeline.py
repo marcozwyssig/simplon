@@ -3056,13 +3056,14 @@ esac
 """
 
 
-def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io/o/firn:v1"):
+def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io/o/firn:v1", python: bool = True,
+               own: dict | None = None):
     import base64
     import os
     import subprocess
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for tool in ("bash", "base64", "tr", "mkdir", "sed", "cat"):
+    for tool in ("bash", "base64", "tr", "mkdir", "sed", "cat", "ln", "mv", *(("python3",) if python else ())):
         found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
         (bin_dir / tool).symlink_to(found)
     if curl:
@@ -3070,6 +3071,10 @@ def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io
         (bin_dir / "curl").chmod(0o755)
     home = tmp_path / "home"
     (home / ".docker" / "cli-plugins").mkdir(parents=True)
+    if own is not None:
+        import json
+        (home / ".docker" / "config.json").write_text(json.dumps(own), encoding="utf-8")
+        (home / ".docker" / "contexts" / "meta").mkdir(parents=True)
     (tmp_path / "temp").mkdir()
     env = {"PATH": str(bin_dir), "RUNNER_TEMP": str(tmp_path / "temp"), "GITHUB_ENV": str(tmp_path / "env"),
            "HOME": str(home), "GITHUB_ACTOR": "someone", "GITHUB_TOKEN": "tok-secret", "IMAGES": images,
@@ -3117,3 +3122,67 @@ def test_without_curl_the_login_stands_and_says_it_asked_nothing(tmp_path):
     assert done.returncode == 0
     assert config.is_file()
     assert "::warning::no curl on this machine, so whether this run may read ghcr.io/o/firn:v1 was NOT asked" in done.stdout
+
+
+@pytest.mark.parametrize("image, scope, url", [
+    # review F2a: a `<tag>@<digest>` pin (firnrelease's form) kept the tag in the repository, and real ghcr.io
+    # answered 404 to `/v2/o/firn:v1/manifests/sha256:...` where the digest under `o/firn` answered 200
+    ("ghcr.io/o/firn:v1@sha256:abc", "repository:o/firn:pull", "/v2/o/firn/manifests/sha256:abc"),
+    # review F2b: `registry_pins` matches the host case-blind, so the script must take an upper-case one off too
+    ("GHCR.io/o/firn:v1", "repository:o/firn:pull", "/v2/o/firn/manifests/v1"),
+    ("ghcr.io/o/firn", "repository:o/firn:pull", "/v2/o/firn/manifests/latest"),
+])
+def test_every_pin_form_is_asked_under_its_repository(tmp_path, image, scope, url):
+    done, _, _, _ = _run_login(tmp_path, "200", images=image)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    argv = (tmp_path / "argv").read_text()
+    assert f"scope={scope}" in argv and argv.rstrip().endswith(url), argv
+
+
+def test_the_jobs_config_keeps_the_runners_and_lets_nothing_override_the_ghcr_login(tmp_path):
+    """Review F3: the job's config was the ghcr.io login alone, so the runner's other logins, proxies, current context
+    and builders were gone for the whole job. It starts from the runner's now. `credsStore` and `credHelpers["ghcr.io"]`
+    are left out: measured, docker then never reads the inline ghcr.io auth (see `REGISTRY_LOGIN_SCRIPT`)."""
+    own = {"auths": {"registry.example.com": {"auth": "b3RoZXI="}, "https://ghcr.io": {"auth": "c3RhbGU="}},
+           "credsStore": "desktop", "credHelpers": {"ghcr.io": "gh", "quay.io": "quay"},
+           "proxies": {"default": {"httpProxy": "http://proxy:3128"}}, "currentContext": "remote"}
+    done, config, base64, os = _run_login(tmp_path, "200", own=own)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    import json
+    written = json.loads(config.read_text())
+    assert set(written["auths"]) == {"registry.example.com", "ghcr.io"}
+    assert base64.b64decode(written["auths"]["ghcr.io"]["auth"]).decode() == "someone:tok-secret"
+    assert "credsStore" not in written and written["credHelpers"] == {"quay.io": "quay"}
+    assert written["proxies"] == own["proxies"] and written["currentContext"] == "remote"
+    assert written["cliPluginsExtraDirs"] == [str(tmp_path / "home" / ".docker" / "cli-plugins")]
+    assert (config.parent / "contexts").resolve() == tmp_path / "home" / ".docker" / "contexts"
+    assert oct(os.stat(config).st_mode & 0o777) == "0o600"
+    assert "::notice::the runner's credsStore 'desktop' is left out" in done.stderr
+    # the runner's own file is untouched (si#443)
+    assert json.loads((tmp_path / "home" / ".docker" / "config.json").read_text()) == own
+
+
+def test_without_python_the_config_is_the_login_alone_and_says_so(tmp_path):
+    done, config, base64, _ = _run_login(tmp_path, "200", python=False, own={"auths": {"quay.io": {"auth": "eA=="}}})
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    import json
+    assert set(json.loads(config.read_text())["auths"]) == {"ghcr.io"}
+    assert "::warning::no python3 on this machine" in done.stdout
+
+
+def test_a_packages_write_already_there_is_kept(tmp_path, monkeypatch):
+    """Review F6a: the login appended `packages: read` after the scopes there, downgrading a `packages: write`."""
+    import dataclasses
+    from simplon.model import workflowschema
+    loaded = _load(_GHCR_PINNED % "ghcr.io/o/firn:v1")
+    derivation = cipipeline.derive(loaded, {})
+    held = (workflowschema.Permission(scope="contents", access="read"),
+            workflowschema.Permission(scope="packages", access="write"))
+    derivation = derivation._replace(model=dataclasses.replace(derivation.model, permission=held))
+
+    assert cipipeline._logged_in(derivation, loaded).model.permission == held
+    fresh = cipipeline._logged_in(cipipeline.derive(loaded, {}), loaded).model.permission
+    assert [(p.scope, p.access) for p in fresh] == [("contents", "read"), ("packages", "read")]

@@ -192,6 +192,9 @@ jobs:
       # Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
       # which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
       # a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      # The token sits in that file, mode 0600, for the rest of the job, so every later step of the job can
+      # read it, as every step can read GITHUB_TOKEN itself; this workflow gives it contents: read and
+      # packages: read and nothing more.
       - name: Log in to ghcr.io with the run's token for the images the manifest pins there
         id: prepare_registry
         timeout-minutes: 5
@@ -204,12 +207,52 @@ jobs:
           config="$RUNNER_TEMP/docker-config-ghcr"
           own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
           mkdir -p "$config"
-          plugins=""
-          if [ -d "$own/cli-plugins" ]; then
-            plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
-          fi
           auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
-          (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          for kept in contexts buildx; do
+            if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+              ln -s "$own/$kept" "$config/$kept"
+            fi
+          done
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json.new" <<'PY'
+          import json, os, sys
+          own = os.environ["OWN"]
+          try:
+              with open(os.path.join(own, "config.json"), encoding="utf-8") as kept:
+                  config = json.load(kept)
+          except FileNotFoundError:
+              config = {}
+          store = config.pop("credsStore", None)
+          if store:
+              print(f"::notice::the runner's credsStore {store!r} is left out of this job's docker config: with one set, "
+                    "docker asks it for ghcr.io and never reads the login written here. Logins it holds for other "
+                    "registries are not seen by this job's docker", file=sys.stderr)
+          helpers = config.get("credHelpers") or {}
+          for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+              del helpers[server]
+          auths = config.setdefault("auths", {})
+          for server in [server for server in auths
+                         if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+              del auths[server]
+          auths["ghcr.io"] = {"auth": os.environ["AUTH"]}
+          plugins = os.path.join(own, "cli-plugins")
+          extra = config.setdefault("cliPluginsExtraDirs", [])
+          if os.path.isdir(plugins) and plugins not in extra:
+              extra.append(plugins)
+          if not extra:
+              del config["cliPluginsExtraDirs"]
+          json.dump(config, sys.stdout)
+          PY
+            )
+            mv "$config/config.json.new" "$config/config.json"
+          else
+            echo "::warning::no python3 on this machine, so this job's docker config holds only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+            plugins=""
+            if [ -d "$own/cli-plugins" ]; then
+              plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+            fi
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          fi
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
           echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
           if ! command -v curl >/dev/null 2>&1; then
@@ -218,9 +261,9 @@ jobs:
           fi
           refused=0
           for image in $IMAGES; do
-            name="${image#ghcr.io/}"
+            name="${image#*/}"
             case "$name" in
-              *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+              *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
               *:*) ref="${name##*:}"; name="${name%:*}" ;;
               *) ref=latest ;;
             esac
@@ -462,6 +505,9 @@ jobs:
       # Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
       # which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
       # a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      # The token sits in that file, mode 0600, for the rest of the job, so every later step of the job can
+      # read it, as every step can read GITHUB_TOKEN itself; this workflow gives it contents: read and
+      # packages: read and nothing more.
       - name: Log in to ghcr.io with the run's token for the images the manifest pins there
         id: prepare_registry
         timeout-minutes: 5
@@ -474,12 +520,52 @@ jobs:
           config="$RUNNER_TEMP/docker-config-ghcr"
           own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
           mkdir -p "$config"
-          plugins=""
-          if [ -d "$own/cli-plugins" ]; then
-            plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
-          fi
           auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
-          (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          for kept in contexts buildx; do
+            if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+              ln -s "$own/$kept" "$config/$kept"
+            fi
+          done
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json.new" <<'PY'
+          import json, os, sys
+          own = os.environ["OWN"]
+          try:
+              with open(os.path.join(own, "config.json"), encoding="utf-8") as kept:
+                  config = json.load(kept)
+          except FileNotFoundError:
+              config = {}
+          store = config.pop("credsStore", None)
+          if store:
+              print(f"::notice::the runner's credsStore {store!r} is left out of this job's docker config: with one set, "
+                    "docker asks it for ghcr.io and never reads the login written here. Logins it holds for other "
+                    "registries are not seen by this job's docker", file=sys.stderr)
+          helpers = config.get("credHelpers") or {}
+          for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+              del helpers[server]
+          auths = config.setdefault("auths", {})
+          for server in [server for server in auths
+                         if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+              del auths[server]
+          auths["ghcr.io"] = {"auth": os.environ["AUTH"]}
+          plugins = os.path.join(own, "cli-plugins")
+          extra = config.setdefault("cliPluginsExtraDirs", [])
+          if os.path.isdir(plugins) and plugins not in extra:
+              extra.append(plugins)
+          if not extra:
+              del config["cliPluginsExtraDirs"]
+          json.dump(config, sys.stdout)
+          PY
+            )
+            mv "$config/config.json.new" "$config/config.json"
+          else
+            echo "::warning::no python3 on this machine, so this job's docker config holds only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+            plugins=""
+            if [ -d "$own/cli-plugins" ]; then
+              plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+            fi
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          fi
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
           echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
           if ! command -v curl >/dev/null 2>&1; then
@@ -488,9 +574,9 @@ jobs:
           fi
           refused=0
           for image in $IMAGES; do
-            name="${image#ghcr.io/}"
+            name="${image#*/}"
             case "$name" in
-              *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+              *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
               *:*) ref="${name##*:}"; name="${name%:*}" ;;
               *) ref=latest ;;
             esac
@@ -667,6 +753,9 @@ jobs:
       # Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
       # which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
       # a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      # The token sits in that file, mode 0600, for the rest of the job, so every later step of the job can
+      # read it, as every step can read GITHUB_TOKEN itself; this workflow gives it contents: read and
+      # packages: read and nothing more.
       - name: Log in to ghcr.io with the run's token for the images the manifest pins there
         id: prepare_registry
         timeout-minutes: 5
@@ -679,12 +768,52 @@ jobs:
           config="$RUNNER_TEMP/docker-config-ghcr"
           own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
           mkdir -p "$config"
-          plugins=""
-          if [ -d "$own/cli-plugins" ]; then
-            plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
-          fi
           auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
-          (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          for kept in contexts buildx; do
+            if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+              ln -s "$own/$kept" "$config/$kept"
+            fi
+          done
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json.new" <<'PY'
+          import json, os, sys
+          own = os.environ["OWN"]
+          try:
+              with open(os.path.join(own, "config.json"), encoding="utf-8") as kept:
+                  config = json.load(kept)
+          except FileNotFoundError:
+              config = {}
+          store = config.pop("credsStore", None)
+          if store:
+              print(f"::notice::the runner's credsStore {store!r} is left out of this job's docker config: with one set, "
+                    "docker asks it for ghcr.io and never reads the login written here. Logins it holds for other "
+                    "registries are not seen by this job's docker", file=sys.stderr)
+          helpers = config.get("credHelpers") or {}
+          for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+              del helpers[server]
+          auths = config.setdefault("auths", {})
+          for server in [server for server in auths
+                         if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+              del auths[server]
+          auths["ghcr.io"] = {"auth": os.environ["AUTH"]}
+          plugins = os.path.join(own, "cli-plugins")
+          extra = config.setdefault("cliPluginsExtraDirs", [])
+          if os.path.isdir(plugins) and plugins not in extra:
+              extra.append(plugins)
+          if not extra:
+              del config["cliPluginsExtraDirs"]
+          json.dump(config, sys.stdout)
+          PY
+            )
+            mv "$config/config.json.new" "$config/config.json"
+          else
+            echo "::warning::no python3 on this machine, so this job's docker config holds only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+            plugins=""
+            if [ -d "$own/cli-plugins" ]; then
+              plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+            fi
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+          fi
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
           echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
           if ! command -v curl >/dev/null 2>&1; then
@@ -693,9 +822,9 @@ jobs:
           fi
           refused=0
           for image in $IMAGES; do
-            name="${image#ghcr.io/}"
+            name="${image#*/}"
             case "$name" in
-              *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+              *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
               *:*) ref="${name##*:}"; name="${name%:*}" ;;
               *) ref=latest ;;
             esac

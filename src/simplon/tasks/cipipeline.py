@@ -1497,16 +1497,68 @@ REGISTRY_LOGIN_NAME = "Log in to ghcr.io with the run's token for the images the
 #: asks ghcr.io for each pinned image's manifest with that credential - the smallest real read - so a refusal is
 #: red here, naming the image and the way out, rather than a bare `unauthorized` in whichever step pulls first.
 #: The token reaches curl over stdin (`--config -`), never argv. A curl that fails is red with curl's own words.
+#:
+#: THE JOB'S CONFIG STARTS FROM THE RUNNER'S (review F3): its `config.json` is copied, its `contexts` and `buildx`
+#: are linked, so its other logins, proxies, current context and builders stay what they were. Only ghcr.io changes,
+#: and two keys could take it back. Measured 2026-12-12 with docker 29.10.2, a bogus inline ghcr.io auth and a pull
+#: of the private firn: alone it is used (`denied`); beside a `credsStore` whose helper holds nothing for ghcr.io it is
+#: never read (`unauthorized`, the helper asked `get`); beside a `credsStore` whose helper is not installed the pull
+#: fails on the missing helper; beside `credHelpers["ghcr.io"]` it is never read. So `credHelpers["ghcr.io"]` and the
+#: `credsStore` are left out, the store with a notice, since logins only it holds are then not seen in this job.
+#: Nothing is read out of a helper. Without python3 the file holds the ghcr.io login alone, and a warning says so.
+#:
+#: The image's host is taken off by position, whatever its case (`registry_pins` matches it case-blind), and a
+#: `<tag>@<digest>` pin (`firnrelease`'s form) is asked by its digest under the repository without the tag.
 REGISTRY_LOGIN_SCRIPT = r"""set -euo pipefail
 config="$RUNNER_TEMP/docker-config-ghcr"
 own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
 mkdir -p "$config"
-plugins=""
-if [ -d "$own/cli-plugins" ]; then
-  plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
-fi
 auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
-(umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+for kept in contexts buildx; do
+  if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+    ln -s "$own/$kept" "$config/$kept"
+  fi
+done
+if command -v python3 >/dev/null 2>&1; then
+  (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json.new" <<'PY'
+import json, os, sys
+own = os.environ["OWN"]
+try:
+    with open(os.path.join(own, "config.json"), encoding="utf-8") as kept:
+        config = json.load(kept)
+except FileNotFoundError:
+    config = {}
+store = config.pop("credsStore", None)
+if store:
+    print(f"::notice::the runner's credsStore {store!r} is left out of this job's docker config: with one set, "
+          "docker asks it for ghcr.io and never reads the login written here. Logins it holds for other "
+          "registries are not seen by this job's docker", file=sys.stderr)
+helpers = config.get("credHelpers") or {}
+for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+    del helpers[server]
+auths = config.setdefault("auths", {})
+for server in [server for server in auths
+               if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+    del auths[server]
+auths["ghcr.io"] = {"auth": os.environ["AUTH"]}
+plugins = os.path.join(own, "cli-plugins")
+extra = config.setdefault("cliPluginsExtraDirs", [])
+if os.path.isdir(plugins) and plugins not in extra:
+    extra.append(plugins)
+if not extra:
+    del config["cliPluginsExtraDirs"]
+json.dump(config, sys.stdout)
+PY
+  )
+  mv "$config/config.json.new" "$config/config.json"
+else
+  echo "::warning::no python3 on this machine, so this job's docker config holds only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+  plugins=""
+  if [ -d "$own/cli-plugins" ]; then
+    plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+  fi
+  (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+fi
 echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
 echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
 if ! command -v curl >/dev/null 2>&1; then
@@ -1515,9 +1567,9 @@ if ! command -v curl >/dev/null 2>&1; then
 fi
 refused=0
 for image in $IMAGES; do
-  name="${image#ghcr.io/}"
+  name="${image#*/}"
   case "$name" in
-    *@*) ref="${name#*@}"; name="${name%%@*}" ;;
+    *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
     *:*) ref="${name##*:}"; name="${name%:*}" ;;
     *) ref=latest ;;
   esac
@@ -1542,7 +1594,10 @@ ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`pa
 anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
 Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
 which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
-a login left in the runner's own config outlives its token and breaks every later public pull (si#443)."""
+a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+The token sits in that file, mode 0600, for the rest of the job, so every later step of the job can
+read it, as every step can read GITHUB_TOKEN itself; this workflow gives it contents: read and
+packages: read and nothing more."""
 #: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
 PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
                  "(si#1130)")
@@ -1583,7 +1638,10 @@ def _logged_in(derivation: Derivation, manifest: Manifest) -> Derivation:
     scopes = derivation.model.permission or tuple(
         workflowschema.Permission(scope=scope, access=access)
         for scope, access in workflowgen._WORKFLOW_DEFAULT_PERMISSIONS.items())
-    permission = (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
+    if any(scope.scope == "packages" and scope.access in ("read", "write") for scope in scopes):
+        permission = scopes                     # review F6: a `packages: write` already there is kept, not downgraded
+    else:
+        permission = (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
     model = dataclasses.replace(derivation.model, job=jobs, permission=permission)
     return derivation._replace(model=model)
 
