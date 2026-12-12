@@ -866,7 +866,7 @@ build_image typeOf simplon.pipeline.CatalogueTask {
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
-    help = "the tag to build under, for a version only known after a build"
+    help = "the tag to build under, for a version only known after a build; a release version (vX.Y.Z) is stamped as VERSION too"
   }
   params p_platform typeOf simplon.pipeline.TaskParam {
     key = "platform"
