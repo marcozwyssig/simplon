@@ -1050,6 +1050,23 @@ declares this section places it in one line under `test`. A checkout with no tag
 *checkout* - `actions/checkout` fetches no tags unless you ask - rather than blamed on the page, and a
 run that ruled on nothing is red rather than green.
 
+**The page can also be the release's notes** (si#1137). `release:notes` writes one line per merge by
+default; pinned with `with: { source: page }` it writes the tag's own `## X.Y.Z` section of this page to
+its `release-notes` artifact instead, which `release:github-draft` then takes as the release's body. A
+missing or empty section is red and writes nothing, naming the page and the heading. That is the check
+the gate above cannot make before the tag, because it rules on a version only once the tag exists: place
+the leaf first in a release aggregate and an undocumented version stops before anything is built. It reads
+no GitHub, so a dry run runs it too.
+
+```yaml
+ci:
+  release:
+    commands:
+      notes: { task: "release:notes", with: { source: page }, produces: { release-notes: app-notes } }
+artifacts:
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+```
+
 ### `sources:` - submodules every job checks out at their pins
 
 A product that builds from a git submodule, a private one above all, declares it once. The kernel then makes

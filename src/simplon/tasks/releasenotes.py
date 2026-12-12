@@ -42,6 +42,13 @@ line per merge since the previous `vX.Y.Z` tag with the tickets it names, throug
 page stays: generated notes name every ticket in their range by construction, which is what the guard
 enforces on prose, but they do not say what a change MEANT.
 
+OR THE PAGE ITSELF (si#1137). `release:notes` with `source: page` writes the tag's own `## X.Y.Z` section of
+the page `releases:` declares, read through `declared` and `sections` - the reader and the split the gate
+uses, so the notes and the gate agree on what a section is. It is also the check the gate cannot be: the
+gate rules on a version only once its tag exists, and a release chain that builds and pushes before
+`release:tag` has published by then. Placed before the build, this leaf refuses an undocumented version
+first, naming the page and the heading it looked for.
+
 THE REFUSALS HERE ARE RUN-TIME, and that is a deliberate placement rather than an accident. The
 `releases:` section is read inside the body, the shape `tasks.artifact` reads `artifacts:` with, so no
 load-time refusal is added and the kernel's refusal census keeps its counts. A product meets these
@@ -535,24 +542,31 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
-def _assess(root: Path, spec: Declared) -> int:
-    """The four verdicts over one product, separated from `check` so the manifest and the git failures
-    are handled once, at the seam, rather than in the middle of the rule."""
+def _page_text(spec: Declared) -> str | None:
+    """The declared page's text, or None after saying which of three mistakes kept it out of reach."""
     # THREE DIFFERENT MISTAKES, and they need three different fixes - "the notes could not be read" would
     # send a reader looking in the wrong place for two of them.
     if not spec.page.exists():
         log.error(f"the declared release notes are not there: {spec.page} does not exist. The manifest "
                   f"says this is where they live, so either the path is wrong or the page is missing")
-        return 1
+        return None
     if not spec.page.is_file():
         log.error(f"the declared release notes are not a file: {spec.page} is a directory. `page:` names "
                   f"the page itself, not the directory it sits in")
-        return 1
+        return None
     try:
-        body = spec.page.read_text(encoding="utf-8")
+        return spec.page.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         log.error(f"the declared release notes could not be read: {spec.page} ({exc}). The page is "
                   f"Markdown in UTF-8, which is what its headings are looked for in")
+        return None
+
+
+def _assess(root: Path, spec: Declared) -> int:
+    """The four verdicts over one product, separated from `check` so the manifest and the git failures
+    are handled once, at the seam, rather than in the middle of the rule."""
+    body = _page_text(spec)
+    if body is None:
         return 1
 
     released = released_versions(root)
@@ -719,16 +733,68 @@ def _notes_entry(document: Mapping[str, Any], name: str) -> artifactschema.Relea
                                  "release:notes")
 
 
-def write(name: str = "", tag: str = "") -> int:
-    """`release:notes`: write `render(root, tag)` to the `release-notes` artifact `name`'s `path:`."""
+def page_section(spec: Declared, tag: str) -> str | None:
+    """`tag`'s `## X.Y.Z` section of the declared page, stripped, or None after saying why there is none.
+
+    `sections` is the gate's own split, so a section here ends where the gate says it ends: at the next
+    `## X.Y.Z` heading. The heading itself is not written - the GitHub Release that takes this text as its
+    body is titled by the tag already - and a section with nothing under it is refused like a missing one,
+    because a release whose notes say nothing is the undocumented version this exists to stop.
+    """
+    version = version_of(tag[1:]) if tag.startswith("v") else None
+    if version is None:
+        log.error(f"'{tag}' is no release tag vX.Y.Z, so it names no `## X.Y.Z` section of {spec.page.name}; "
+                  f"nothing was written")
+        return None
+    body = _page_text(spec)
+    if body is None:
+        return None
+    heading = f"## {spell(version)}"
+    found = sections(body)
+    if version not in found:
+        log.error(f"{spec.page} has no section `{heading}` for {tag}: write it, under that heading, before "
+                  f"the release; nothing was written")
+        return None
+    text = found[version].strip()
+    if not text:
+        log.error(f"{spec.page}'s section `{heading}` is empty: write what {tag} changed under it before the "
+                  f"release; nothing was written")
+        return None
+    return text + "\n"
+
+
+#: Where `release:notes` takes the notes from (si#1137): the merges since the previous tag, or the tag's
+#: section of the declared page.
+SOURCES = ("merges", "page")
+
+
+def write(name: str = "", tag: str = "", source: str = "merges") -> int:
+    """`release:notes`: write the notes for `tag` to the `release-notes` artifact `name`'s `path:`.
+
+    `source: merges` writes `render(root, tag)`; `source: page` writes `page_section`, and a missing or empty
+    section is red with nothing written.
+    """
     if not tag.strip():
         raise ValueError("which release? pass the tag being cut, exactly as it will exist (e.g. v1.4.0)")
+    if source not in SOURCES:
+        raise ValueError(f"source '{source}' is not one of {', '.join(SOURCES)}: `merges` lists the merges "
+                         f"since the previous tag, `page` writes the tag's section of `{SECTION}: page:`")
     ctx = context.current()
-    entry = _notes_entry(ctx.manifest_data(), name)
+    document = ctx.manifest_data()
+    entry = _notes_entry(document, name)
+    origin = "the merges since the previous tag"
+    if source == "page":
+        spec = declared(document)
+        text = page_section(spec, tag.strip()) if spec is not None else None
+        if spec is None or text is None:
+            return 1
+        origin = f"its section of {spec.page.name}"
+    else:
+        text = render(ctx.root, tag.strip())
     target = ctx.root / str(entry.path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render(ctx.root, tag.strip()), encoding="utf-8")
-    log.ok(f"wrote the notes for {tag.strip()} to {entry.path}")
+    target.write_text(text, encoding="utf-8")
+    log.ok(f"wrote the notes for {tag.strip()} from {origin} to {entry.path}")
     # si#1062: the promised names a caller may break on, printed for the releaser and kept out of the
     # notes file; a list to read, never a refusal (see `surfacediff`).
     # A bug in the diff is said as one, never as a changed exit code: the notes are written either way.
