@@ -1493,54 +1493,79 @@ checks what `uname -m` prints against the cell's expected value before anything 
 REGISTRY_HOST = "ghcr.io"
 REGISTRY_LOGIN_NAME = "Log in to ghcr.io with the run's token for the images the manifest pins there"
 #: No docker client: on a self-hosted runner the kernel provisions docker (DELIVERY_DOCKER_BOOTSTRAP) and none may
-#: be on PATH yet. So the step writes the entry `docker login` would write (`auths`, base64 of `user:token`), and
-#: asks ghcr.io for each pinned image's manifest with that credential - the smallest real read - so a refusal is
-#: red here, naming the image and the way out, rather than a bare `unauthorized` in whichever step pulls first.
-#: The token reaches curl over stdin (`--config -`), never argv. A curl that fails is red with curl's own words.
+#: be on PATH yet. So the step writes what docker reads itself, and asks ghcr.io for each pinned image's manifest
+#: with the run's token - the smallest real read - so a refusal is red here, naming the image and the way out,
+#: rather than a bare `unauthorized` in whichever step pulls first. The token reaches curl over stdin
+#: (`--config -`), never argv. A curl that fails is red with curl's own words.
+#:
+#: THE TOKEN IS HANDED TO DOCKER BY A CREDENTIAL HELPER (review round 3): `docker-credential-simplon-ghcr`, a script
+#: of mode 0700 in its own directory under RUNNER_TEMP, put on PATH through GITHUB_PATH, that answers `get` with the
+#: run's actor and token and refuses `store` and `erase`. The job's config names it in `credHelpers["ghcr.io"]`.
+#: The token lives in that script and nowhere else: config.json carries no ghcr.io auth.
 #:
 #: THE JOB'S CONFIG STARTS FROM THE RUNNER'S (review F3): its `config.json` is copied, its `contexts` and `buildx`
-#: are linked, so its other logins, proxies, current context and builders stay what they were. Only ghcr.io changes,
-#: and two keys could take it back. Measured 2026-12-12 with docker 29.10.2, a bogus inline ghcr.io auth and a pull
-#: of the private firn: alone it is used (`denied`); beside a `credsStore` whose helper holds nothing for ghcr.io it is
-#: never read (`unauthorized`, the helper asked `get`); beside a `credsStore` whose helper is not installed the pull
-#: fails on the missing helper; beside `credHelpers["ghcr.io"]` it is never read. So `credHelpers["ghcr.io"]` and the
-#: `credsStore` are left out, the store with a notice, since logins only it holds are then not seen in this job.
-#: Nothing is read out of a helper. Without python3 the file holds the ghcr.io login alone, and a warning says so.
+#: are linked, so its other logins, its `credsStore`, proxies, current context and builders stay what they were.
+#: Measured 2026-12-12 with docker 29.10.2 and a pull of the private firn: an inline ghcr.io auth beside a
+#: `credsStore` whose helper holds nothing for ghcr.io is never read (`unauthorized`, the store asked `get`), which
+#: is why the run's token is not inline; with `credHelpers["ghcr.io"]` naming this helper beside that same
+#: `credsStore`, `docker manifest inspect` and `docker pull` of the firn succeed, the helper asked `get ghcr.io`,
+#: and a pull from Docker Hub still asks the store (`get https://index.docker.io/v1/`). A helper that is not on
+#: PATH fails `docker pull` loudly (`executable file not found`), and `docker manifest inspect` falls back to an
+#: anonymous read. A runner `config.json` that does not parse is what docker itself only warns about, `Error
+#: parsing config file`, and then reads as empty: so this step does the same, with a `::warning::` naming the file,
+#: and starts from an empty config. Without python3 the config names the helper alone, and a warning says so.
 #:
 #: The image's host is taken off by position, whatever its case (`registry_pins` matches it case-blind), and a
 #: `<tag>@<digest>` pin (`firnrelease`'s form) is asked by its digest under the repository without the tag.
 REGISTRY_LOGIN_SCRIPT = r"""set -euo pipefail
 config="$RUNNER_TEMP/docker-config-ghcr"
+helper="$RUNNER_TEMP/docker-credential-ghcr"
 own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
-mkdir -p "$config"
-auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\r\n')"
+mkdir -p "$config" "$helper"
+(umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
+#!/bin/sh
+case "\$1" in
+  get) cat >/dev/null; printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+  list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
+  *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
+esac
+HELPER
+)
+chmod 700 "$helper/docker-credential-simplon-ghcr"
+echo "$helper" >> "$GITHUB_PATH"
+export PATH="$helper:$PATH"
 for kept in contexts buildx; do
   if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
     ln -s "$own/$kept" "$config/$kept"
   fi
 done
 if command -v python3 >/dev/null 2>&1; then
-  (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json.new" <<'PY'
+  (umask 077 && OWN="$own" python3 - > "$config/config.json.new" <<'PY'
 import json, os, sys
 own = os.environ["OWN"]
+path = os.path.join(own, "config.json")
 try:
-    with open(os.path.join(own, "config.json"), encoding="utf-8") as kept:
+    with open(path, encoding="utf-8") as kept:
         config = json.load(kept)
 except FileNotFoundError:
     config = {}
-store = config.pop("credsStore", None)
-if store:
-    print(f"::notice::the runner's credsStore {store!r} is left out of this job's docker config: with one set, "
-          "docker asks it for ghcr.io and never reads the login written here. Logins it holds for other "
-          "registries are not seen by this job's docker", file=sys.stderr)
-helpers = config.get("credHelpers") or {}
+except (OSError, ValueError) as error:
+    config = None
+    why = error
+else:
+    why = "it is not a JSON object"
+if not isinstance(config, dict):
+    print(f"::warning::the runner's docker config {path} could not be read ({why}), so this job's starts empty: "
+          "docker itself reads such a file as empty. Fix or remove it on the runner", file=sys.stderr)
+    config = {}
+helpers = config.setdefault("credHelpers", {})
 for server in [server for server in helpers if server.lower() == "ghcr.io"]:
     del helpers[server]
-auths = config.setdefault("auths", {})
+helpers["ghcr.io"] = "simplon-ghcr"
+auths = config.get("auths") or {}
 for server in [server for server in auths
                if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
     del auths[server]
-auths["ghcr.io"] = {"auth": os.environ["AUTH"]}
 plugins = os.path.join(own, "cli-plugins")
 extra = config.setdefault("cliPluginsExtraDirs", [])
 if os.path.isdir(plugins) and plugins not in extra:
@@ -1552,15 +1577,15 @@ PY
   )
   mv "$config/config.json.new" "$config/config.json"
 else
-  echo "::warning::no python3 on this machine, so this job's docker config holds only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+  echo "::warning::no python3 on this machine, so this job's docker config names only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
   plugins=""
   if [ -d "$own/cli-plugins" ]; then
     plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
   fi
-  (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}%s}\n' "$auth" "$plugins" > "$config/config.json")
+  (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
 fi
 echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
-echo "ghcr.io login for $GITHUB_ACTOR in $config, which the runner empties when the job ends"
+echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
 if ! command -v curl >/dev/null 2>&1; then
   echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
   exit 0
@@ -1592,12 +1617,13 @@ exit "$refused"
 REGISTRY_LOGIN_NOTE = """si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
 ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
 anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
-Read is red here, named, with the way out. The login is written to a docker config under RUNNER_TEMP,
-which the runner empties for every job, and DOCKER_CONFIG points there for the job's later steps only:
-a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
-The token sits in that file, mode 0600, for the rest of the job, so every later step of the job can
-read it, as every step can read GITHUB_TOKEN itself; this workflow gives it contents: read and
-packages: read and nothing more."""
+Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
+of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
+DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
+and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+That script WIDENS THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this workflow's,
+with contents: read and packages: read and nothing more."""
 #: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
 PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
                  "(si#1130)")

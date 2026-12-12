@@ -745,24 +745,30 @@ def _streamed_refusal(argv: list[str], result: Result) -> str:
     """`refused_pull` for a run that streamed its stderr, so `result.err` is empty (si#1130, review F1).
 
     docker says 125 when the daemon answered with an error, a refused pull among them, so only a 125 is looked at.
-    An image this machine already holds was not pulled, so nothing was refused; otherwise the pull is asked again,
-    captured, and its words are read. Measured 2026-12-12 with docker 29.10.2 and an empty DOCKER_CONFIG against
-    the private `ghcr.io/marcozwyssig/firn:v0.20.0`: `docker pull` exits 1 with `Error response from daemon:
-    error from registry: unauthorized`, the run's words without the `Unable to find image` line."""
+    An image this machine already holds was not pulled, so nothing was refused. Otherwise the registry is asked for
+    the image's manifest alone, captured: `docker manifest inspect` downloads no layer (review round 3: a second
+    `docker pull` would fetch the whole image again after a pull that died of a full disk, and leave it behind), and
+    asks with the same client credentials the run's pull used. Only its auth refusal is read; a missing tag, a
+    network error or a readable manifest says nothing here, and the run's own words already stood on the terminal.
+    Measured 2026-12-12 with docker 29.10.2 against the private `ghcr.io/marcozwyssig/firn:v0.20.0`, rc 1 each:
+    anonymously `Get "https://ghcr.io/v2/marcozwyssig/firn/manifests/v0.20.0": unauthorized`; with a bogus stored
+    login the same with `denied: denied`; a missing tag `no such manifest: <image>`. (`docker buildx imagetools
+    inspect` names neither word, only `401 Unauthorized` and `403 Forbidden` of its token request.)"""
     if result.rc != 125 or result.timed_out or not (image := _run_image(argv)):
         return ""
     if run(["docker", "image", "inspect", image], capture=True, timeout=_LOCAL_LIMIT).ok:
         return ""
-    pulled = run(["docker", "pull", "-q", image], capture=True, timeout=limits.DOCKER_PULL, terminal=False)
-    return "" if pulled.ok else refused_pull(pulled.err, image)
+    asked = run(["docker", "manifest", "inspect", image], capture=True, timeout=limits.REGISTRY_LOGIN, terminal=False)
+    return "" if asked.ok else refused_pull(asked.err, image)
 
 
 #: What `docker run` says when the registry refuses the pull of an image it does not hold (si#1130), measured
 #: 2026-12-12 with docker 29 against the private `ghcr.io/marcozwyssig/firn:v0.20.0`, rc 125 both times:
 #: anonymously `Unable to find image '<image>' locally` then `docker: Error response from daemon: error from
 #: registry: unauthorized`; with a stored ghcr.io login whose token is invalid the same with `denied` (si#443).
+#: `docker manifest inspect`'s words for the same two (`_streamed_refusal`) end `/manifests/<ref>": unauthorized`.
 _NOT_LOCAL = re.compile(r"Unable to find image '([^']+)' locally")
-_REFUSED = re.compile(r"error from registry: (unauthorized|denied)")
+_REFUSED = re.compile(r"(?:error from registry|/manifests/[^\s\"]+\"): (unauthorized|denied)")
 
 
 def refused_pull(err: str, image: str = "") -> str:
