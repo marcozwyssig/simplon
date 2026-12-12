@@ -23,6 +23,47 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.60.0
+
+**What a product has to do:** nothing; every change below is opt-in or narrows a refusal. Check these
+where a product relies on the old behaviour:
+
+- **A `params:` value read from a variable no `env:` of the workflow sets is no longer refused**
+  (si#1024). The generator cannot prove a variable unset (`HOME`, `PATH`, a self-hosted runner's own
+  environment, `$GITHUB_ENV`), so the line it writes is `"${NAME?...}"` and the step stops red on the
+  runner where the variable is unset; the command never runs over an empty value. On a step whose shell is
+  not bash or sh (pwsh, cmd, `python {0}`) such a name is refused at generation, because that guard cannot
+  be written there. A shell is read by its program's basename, so `/bin/bash -e {0}` is bash.
+- **An artifact name that crosses between jobs is refused only where upload-artifact refuses it**
+  (si#1024): `" : < > | * ? \ /`, CR and LF, read from the action's source at the commit its `v4` tag
+  pointed to on 2026-12-11 (a moved `v4` is not detected). `app+checked`, `app@checked` and `app checked`
+  now cross. The archive's file name is percent-encoded, so no shell or glob reads more into a name. A name
+  holding `${{` is refused: GitHub would evaluate it in `with: name:`.
+- **A product can collapse waiting main-push CI runs** (si#1075): `ci: { main_queue: single }` beside
+  `prepare:`. `each`, the default, keeps one run per push; `single` keeps only the newest waiting main run
+  behind the one in progress; `max` runs every push in order (`queue: max`, which gives up cancelling a
+  superseded pull-request run). The key is refused beside a declared `workflows: ci:`, where it shapes
+  nothing. simplon itself now uses `single`. `release:check` names a run replaced under `single` and points
+  at the commit main carries now, because re-running a replaced run can replace the head's waiting one.
+- **`token: app` can mint an owner-wide, read-only token** (si#1026): bind `with: { owner: <login> }`
+  and no `repository`. It reads the secrets `<OWNER>_OWNER_CLIENT` and `<OWNER>_OWNER_PEM`, a namespace no
+  per-repository secret name can produce. A written but empty `repository:` is refused, never widened to
+  the owner, and an `owner` that is no GitHub login is refused.
+
+### The workflow census reads with an App token (si#1026)
+
+`docs:workflows-census` takes the token a `token: app` step mints (`GH_APP_TOKEN`) before the user's, and
+what GitHub answers decides how it lists: a user token through `/user/repos`, an installation token through
+`/installation/repositories`. An installation that is not on all of the owner's repositories, a repository
+of another account, a page that ends short and a probe neither route answers are each red with the
+reason, never an empty table. The nightly run itself waits on the App being installed (si#1026) and on a
+way for the leaf to open its pull request (si#1022).
+
+### Also in this release
+
+- si#1024 reached main through #1108; its last commit, si#1075 and si#1026 through one batch, #1110,
+  folding #1106 and #1107. These notes came through their own PR.
+
 ## 0.59.0
 
 **What a product has to do:** nothing, unless it wants the new form below. The `cadence: tag` value
