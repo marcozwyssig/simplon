@@ -765,8 +765,11 @@ allure would not have read them there either.
 ## The failure list: `test:failures`
 
 `test:failures` runs no tests either. It reads back the JUnit XML every gate in `suites:` left and prints,
-per gate, one verdict line and one `FAILED <gate>: <test id>` line per red test
-([simplon#679](https://github.com/marcozwyssig/simplon/issues/679)). A pytest gate is read from its
+per gate, one verdict line, one `FAILED <gate>: <test id>` line per red test
+([simplon#679](https://github.com/marcozwyssig/simplon/issues/679)) and one `XFAIL <gate>: <test id> -
+<reason>` line per expected failure ([simplon#1052](https://github.com/marcozwyssig/simplon/issues/1052)):
+an excused test did not run its assertion, and its reason says why, which a count cannot. A reason longer
+than 160 characters is cut and ends in `...`; the whole text stays in the JUnit file. A pytest gate is read from its
 `junit:` in the reports dir (`<junit>-filtered.xml` with `--filtered`); a `command:` or `impl:` gate from
 the JUnit XML at the top level of its `results_from:`. The same text goes to `failures.txt` in the reports
 dir, so two runs diff with plain `diff`, and to `$GITHUB_STEP_SUMMARY` when that is set.
@@ -778,7 +781,15 @@ Each gate gets one of:
 - **INCOMPLETE** - nothing failed, but tests were skipped with a reason containing `simplon: not started`
   (`simplon.tasks.junitsummary.NOT_STARTED`). That text is the kernel's contract with a product that stops
   starting tests (a suite budget that ran out): put it in the `pytest.skip(...)` reason. Any other skip is
-  an ordinary skip.
+  an ordinary skip. A suite that already writes a wording of its own keeps it and names it on the command
+  instead; the named text then replaces the kernel's:
+
+  ```yaml
+  ci:
+    test:
+      commands:
+        failures: { task: "test:failures", with: { not_started: "#1935: suite budget" } }
+  ```
 - **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case. Whatever the
   cause (a cancelled run, a killed pytest, a preamble that stopped the suite), the file is the only witness.
 - **NOT READ** - the gate leaves nothing this task reads: an `impl:` or `command:` gate without
@@ -790,6 +801,42 @@ gate's own step is already red for it. A missing report is what nothing else in 
 that printed nothing for it would read as "0 failures". The catalogue marks it `after_all`, so a derived
 job runs it last and `if: always()`, beside the report step. It has no cutoff: on a workstation, a report
 an earlier run left is read as this run's.
+
+**There is no switch that makes a missing report exit 0**, though one was asked for: a product whose own
+reporter always exited 0, because *the verdict belongs to the suite step*. Where that step is red, this red
+is a second one on a run that is red anyway, and costs nothing. Where it is not - the reports never reached
+this step, a gate never ran in this job - this exit code is the only red there is, and a 0 would give "no
+report" and "no failures" one value to everything that reads the exit code. That product had measured the
+text half of the same defect itself: a run cut by its job timeout mid-suite, the suite's report never
+written, and its failure list still saying GREEN because the suites after it were green. It reopens when a
+product measures a run in which NO VERDICT is red for a gate that run was never meant to execute.
+
+### A gate whose runner is not pytest: `results_from:`
+
+A pytest gate is always read: the kernel chose its `junit:` path. An `impl:` or `command:` gate runs a
+runner the kernel cannot see, so `test:failures` reads it only where the gate says the runner wrote -
+[`results_from:`](#where-your-runner-put-its-results), the same key that hands those results to the
+report. Without it the gate is NOT READ, whatever its runner wrote and wherever. A Playwright suite behind
+an `impl:` gate, for instance (netctl's `acceptance-ui`), names the directory its JUnit reporter writes into:
+
+```yaml
+suites:
+  gates:
+    - name: acceptance-ui
+      impl: "orchestrator.tooling:acceptance_ui"
+      results_from: "src/netctl/src/java/web/src/main/frontend/e2e/reports"
+```
+
+Only `.xml` files at the top level of that directory are read, and only those whose root is a JUnit
+`<testsuite>` or `<testsuites>`. A directory that is missing, empty or holds a JUnit file with no test case
+in it is NO VERDICT; one holding results in another format only (a TRX) is NOT READ. Declaring the key
+is also a promise to the gate itself: a runner that then writes nothing there makes the gate red, for the
+reason [a level that contributed nothing is red](#a-level-that-contributed-nothing-is-red).
+
+**One difference from a list you may be replacing.** A line names its gate, `FAILED <gate>: <test id>`,
+not the bare `FAILED <test id>` a reporter reading one suite file at a time can get away with. Two lists written by
+`test:failures` diff cleanly against each other; a list it wrote does not diff line for line against one
+the old format wrote.
 
 ## What a gate assures that an aggregate does not
 

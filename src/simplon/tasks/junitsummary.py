@@ -13,13 +13,29 @@ file, a Gradle build's `TEST-*.xml`), at its top level only, the same reach `all
 that directory. Any other format there (a `dotnet test` TRX) is not read, and the gate SAYS so.
 
 FOUR VERDICTS PER SUITE, AND ONLY ONE OF THEM IS RED HERE. PASSED; FAILED with the failing test ids;
-INCOMPLETE when nothing failed but tests carry `NOT_STARTED` in their skip reason; NO VERDICT when there is
+INCOMPLETE when nothing failed but tests carry the not-started mark in their skip reason (`NOT_STARTED`, or
+the product's own wording pinned with `with: { not_started: ... }`, si#1052); NO VERDICT when there is
 no report to read. Failures alone exit 0: the gate's own step is already red, and a second red step for the
 same cause says nothing new. A missing report is the opposite - nothing else in the run says "this suite
 has no verdict", and a list that printed nothing for it would read as "0 failures", which is the recurring
 defect: "nothing to do" and "failed" given one value. So it is NO VERDICT and red, WHATEVER THE CAUSE (a
 cancelled run, a killed pytest, a preamble that never let the suite start): the file is the only witness
 read here, and the run's stamp is not (it holds the last invoked gate only).
+
+THERE IS NO SWITCH THAT MAKES A MISSING REPORT EXIT 0 (si#1052, asked for by netctl, whose own reporter
+always exited 0 because "the verdict belongs to the suite step"). Weighed: where the suite step is already
+red, this red is a second red step on a run that is red anyway, and costs nothing; where it is not - the
+reports did not reach this step, a gate never ran in this job, a run nobody started - this exit code is the
+ONLY red signal there is, and a 0 there makes "no report" and "no failures" one value at the exit-code seam.
+netctl measured the text half of that defect itself (netctl#1935: run 43458633341 said GREEN with the
+`system` report missing). An option whose text still says NO VERDICT but exits 0 would be read by everything
+downstream of the exit code exactly as that GREEN was. Reopens when a product measures a run in which NO VERDICT
+is red for a gate that run was never meant to execute.
+
+XFAILS ARE LISTED WITH THEIR REASON (si#1052, netctl#1508), one `XFAIL <suite>: <id> - <reason>` line each
+beside the failures: an excused test did not run its assertion, and the reason says why, which a count
+cannot. A reason past `REASON_MAX` characters is cut, visibly (`...`): the list exists to be scanned, and
+the full text stays in the junit file.
 
 A REPORT WITH NO TEST CASE IN IT IS NO VERDICT TOO, for `testrun._harvested`'s reason: a results file
 carrying no case is what a runner whose selection matched nothing writes before it exits 0, and it is not
@@ -54,6 +70,10 @@ from simplon.tasks import testrun
 #: imported from here; a skip for any other reason is an ordinary skip.
 NOT_STARTED = "simplon: not started"
 
+#: How much of an xfail reason survives into the list (netctl#1508 measured a 400-character static reason
+#: burying the one-line ones beside it); the full text stays in the junit file.
+REASON_MAX = 160
+
 PASSED, FAILED, INCOMPLETE, NO_VERDICT, NOT_READ = "PASSED", "FAILED", "INCOMPLETE", "NO VERDICT", "NOT READ"
 
 #: The file the list is written to in the reports dir; a filtered run's carries `-filtered`.
@@ -65,7 +85,8 @@ SUMMARY_HEADING = "## Test failures per suite"
 
 @dataclass
 class Suite:
-    """One gate's reading. `why` explains a NO VERDICT or NOT READ; `failed` holds the red test ids."""
+    """One gate's reading. `why` explains a NO VERDICT or NOT READ; `failed` holds the red test ids,
+    `xfailed` the excused ones, each with the reason its junit gave (empty when it gave none)."""
 
     name: str
     verdict: str = PASSED
@@ -74,21 +95,21 @@ class Suite:
     passed: int = 0
     errors: int = 0
     skipped: int = 0
-    xfailed: int = 0
+    xfailed: list[tuple[str, str]] = field(default_factory=list)
     not_started: int = 0
 
     @property
     def total(self) -> int:
-        return len(self.failed) + self.passed + self.skipped + self.xfailed + self.not_started
+        return len(self.failed) + self.passed + self.skipped + len(self.xfailed) + self.not_started
 
 
 def _is_junit(root: ElementTree.Element) -> bool:
     return root.tag in ("testsuite", "testsuites")
 
 
-def _read(suite: Suite, root: ElementTree.Element) -> None:
-    """Count one JUnit document's cases into `suite`. A case id is `classname::name`, so a line diffs
-    cleanly against the same line of another run."""
+def _read(suite: Suite, root: ElementTree.Element, mark: str) -> None:
+    """Count one JUnit document's cases into `suite`; a skip whose reason contains `mark` is not started.
+    A case id is `classname::name`, so a line diffs cleanly against the same line of another run."""
     for case in root.iter("testcase"):
         nodeid = "::".join(part for part in (case.get("classname"), case.get("name")) if part)
         skip = case.find("skipped")
@@ -100,8 +121,8 @@ def _read(suite: Suite, root: ElementTree.Element) -> None:
         elif skip is not None:
             # pytest writes an XFAIL as `<skipped type="pytest.xfail">`: excused, not a skip nobody meant.
             if skip.get("type") == "pytest.xfail":
-                suite.xfailed += 1
-            elif NOT_STARTED in (skip.get("message") or ""):
+                suite.xfailed.append((nodeid, skip.get("message") or ""))
+            elif mark in (skip.get("message") or ""):
                 suite.not_started += 1
             else:
                 suite.skipped += 1
@@ -120,7 +141,7 @@ def _settled(suite: Suite, shown: str) -> Suite:
     return suite
 
 
-def _pytest_suite(name: str, path: Path, shown: str) -> Suite:
+def _pytest_suite(name: str, path: Path, shown: str, mark: str) -> Suite:
     suite = Suite(name)
     try:
         root = ElementTree.parse(path).getroot()
@@ -130,11 +151,11 @@ def _pytest_suite(name: str, path: Path, shown: str) -> Suite:
     except (OSError, ElementTree.ParseError) as exc:
         suite.verdict, suite.why = NO_VERDICT, f"{shown} cannot be read as JUnit XML ({exc})"
         return suite
-    _read(suite, root)
+    _read(suite, root, mark)
     return _settled(suite, shown)
 
 
-def _harvested_suite(name: str, directory: Path, shown: str) -> Suite:
+def _harvested_suite(name: str, directory: Path, shown: str, mark: str) -> Suite:
     """The JUnit XML a product's own runner wrote into `results_from`, every file of it one suite."""
     suite = Suite(name)
     if not directory.is_dir():
@@ -154,7 +175,7 @@ def _harvested_suite(name: str, directory: Path, shown: str) -> Suite:
             suite.verdict, suite.why = NO_VERDICT, f"{shown}/{path.name} cannot be read as JUnit XML ({exc})"
             return suite
         if _is_junit(root):
-            _read(suite, root)
+            _read(suite, root, mark)
             read += 1
     if not read:
         # Results ARE there, in a format this task does not read (a TRX). Not NO VERDICT: the gate has one,
@@ -165,16 +186,17 @@ def _harvested_suite(name: str, directory: Path, shown: str) -> Suite:
     return _settled(suite, shown)
 
 
-def read(cfg: testrun.Suites, root: Path, *, filtered: bool) -> list[Suite]:
-    """Every gate of `cfg`, in its declared order, read from the reports it left under `root`."""
+def read(cfg: testrun.Suites, root: Path, *, filtered: bool, mark: str = NOT_STARTED) -> list[Suite]:
+    """Every gate of `cfg`, in its declared order, read from the reports it left under `root`; `mark` is the
+    skip reason that says a test was not started."""
     suites = []
     for gate in cfg.gates:
         if gate.suite:
             name = f"{os.path.splitext(gate.junit)[0]}-filtered.xml" if filtered else gate.junit
             shown = f"{cfg.reports}/{name}"
-            suites.append(_pytest_suite(gate.name, root / cfg.reports / name, shown))
+            suites.append(_pytest_suite(gate.name, root / cfg.reports / name, shown, mark))
         elif gate.results_from:
-            suites.append(_harvested_suite(gate.name, root / gate.results_from, gate.results_from))
+            suites.append(_harvested_suite(gate.name, root / gate.results_from, gate.results_from, mark))
         else:
             kind = "an 'impl'" if gate.impl else "a 'command'"
             suites.append(Suite(gate.name, NOT_READ, f"{kind} gate without 'results_from' leaves no junit"))
@@ -185,20 +207,30 @@ def _tally(suite: Suite) -> str:
     tally = (f"{len(suite.failed) - suite.errors} failed, {suite.errors} errors, {suite.passed} passed, "
              f"{suite.skipped} skipped")
     if suite.xfailed:
-        tally += f", {suite.xfailed} xfailed"
+        tally += f", {len(suite.xfailed)} xfailed"
     if suite.not_started:
         tally += f", {suite.not_started} not started"
     return f"{tally} ({suite.total} total)"
 
 
+def _excused(suite: Suite) -> list[str]:
+    lines = []
+    for nodeid, reason in suite.xfailed:
+        if len(reason) > REASON_MAX:
+            reason = reason[:REASON_MAX].rstrip() + "..."
+        lines.append(f"XFAIL {suite.name}: {nodeid}" + (f" - {reason}" if reason else ""))
+    return lines
+
+
 def render(suites: list[Suite]) -> str:
-    """The list as plain text: per suite its verdict line and one `FAILED <suite>: <id>` line per red test,
-    then the overall line."""
+    """The list as plain text: per suite its verdict line, one `FAILED <suite>: <id>` line per red test and
+    one `XFAIL <suite>: <id> - <reason>` line per excused one, then the overall line."""
     lines = []
     for suite in suites:
         detail = suite.why if suite.verdict in (NO_VERDICT, NOT_READ) else _tally(suite)
         lines.append(f"== {suite.name}: {suite.verdict} - {detail}")
         lines += [f"FAILED {suite.name}: {nodeid}" for nodeid in suite.failed]
+        lines += _excused(suite)
     lines += ["", f"== overall: {overall(suites)}"]
     return "\n".join(lines) + "\n"
 
@@ -232,12 +264,22 @@ def overall(suites: list[Suite]) -> str:
     return "; ".join(parts) or PASSED
 
 
-def summary(filtered: bool = False) -> int:
+def summary(filtered: bool = False, not_started: str = NOT_STARTED) -> int:
     """Print the failures of every suite in `suites:` from the junit each left behind, write them to the
-    reports dir and to `$GITHUB_STEP_SUMMARY`; red only when a suite has no verdict."""
+    reports dir and to `$GITHUB_STEP_SUMMARY`; red only when a suite has no verdict.
+
+    `not_started` is the skip reason the product's own suite gives a test it no longer starts, when that is
+    not the kernel's `NOT_STARTED` (si#1052: netctl's suite budget writes `#1935: suite budget`)."""
+    if not not_started:
+        # Every skip reason contains the empty string, so an empty mark would call every ordinary skip
+        # not started and every suite with one INCOMPLETE.
+        log.error("test:failures: `not_started` is empty, and an empty mark is in every skip reason; give the "
+                  f"text the product's suite puts in a test it no longer starts, or leave it out for "
+                  f"'{NOT_STARTED}'")
+        return 2
     cfg = testrun.config()
     root = context.current().root
-    suites = read(cfg, root, filtered=filtered)
+    suites = read(cfg, root, filtered=filtered, mark=not_started)
     text = render(suites)
     print(text, end="")
     reports = root / cfg.reports
