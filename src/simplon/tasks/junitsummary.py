@@ -56,6 +56,7 @@ OUTPUT: stdout, `failures.txt` (`failures-filtered.txt`) in the reports dir so t
 from __future__ import annotations
 
 import os
+import re
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -216,6 +217,8 @@ def _tally(suite: Suite) -> str:
 def _excused(suite: Suite) -> list[str]:
     lines = []
     for nodeid, reason in suite.xfailed:
+        # One line per test: a reason written over several lines would otherwise break the list's own format.
+        reason = " ".join(reason.split())
         if len(reason) > REASON_MAX:
             reason = reason[:REASON_MAX].rstrip() + "..."
         lines.append(f"XFAIL {suite.name}: {nodeid}" + (f" - {reason}" if reason else ""))
@@ -264,18 +267,26 @@ def overall(suites: list[Suite]) -> str:
     return "; ".join(parts) or PASSED
 
 
+def fenced(text: str) -> str:
+    """`text` as a markdown code block whose fence is longer than any backtick run inside it, so a test id or
+    an xfail reason carrying ``` cannot close the block early and spill into the step summary as markdown."""
+    longest = max((len(run) for run in re.findall("`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{text}{fence}\n"
+
+
 def summary(filtered: bool = False, not_started: str = NOT_STARTED) -> int:
     """Print the failures of every suite in `suites:` from the junit each left behind, write them to the
     reports dir and to `$GITHUB_STEP_SUMMARY`; red only when a suite has no verdict.
 
     `not_started` is the skip reason the product's own suite gives a test it no longer starts, when that is
     not the kernel's `NOT_STARTED` (si#1052: netctl's suite budget writes `#1935: suite budget`)."""
-    if not not_started:
-        # Every skip reason contains the empty string, so an empty mark would call every ordinary skip
-        # not started and every suite with one INCOMPLETE.
-        log.error("test:failures: `not_started` is empty, and an empty mark is in every skip reason; give the "
-                  f"text the product's suite puts in a test it no longer starts, or leave it out for "
-                  f"'{NOT_STARTED}'")
+    if not not_started.strip():
+        # The mark is matched as a substring: an empty one is in every skip reason, a blank one in every
+        # reason with a space, so either would call ordinary skips not started and their suites INCOMPLETE.
+        log.error(f"test:failures: `not_started` ({not_started!r}; `--not-started` on the command line) is "
+                  "blank, and a blank mark matches ordinary skip reasons; give the text the product's suite "
+                  f"puts in a test it no longer starts, or leave it out for '{NOT_STARTED}'")
         return 2
     cfg = testrun.config()
     root = context.current().root
@@ -290,5 +301,5 @@ def summary(filtered: bool = False, not_started: str = NOT_STARTED) -> int:
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
         with open(step_summary, "a", encoding="utf-8") as stream:
-            stream.write(f"{SUMMARY_HEADING}\n\n```\n{text}```\n")
+            stream.write(f"{SUMMARY_HEADING}\n\n{fenced(text)}")
     return 1 if no_verdict(suites) else 0

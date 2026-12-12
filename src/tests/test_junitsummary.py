@@ -13,6 +13,7 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
 import typer
 from click.testing import CliRunner
 from typer.main import get_command
@@ -198,6 +199,38 @@ def test_xfails_are_listed_with_their_reason_and_a_long_one_is_cut_visibly(monke
     assert "XFAIL unit: test_it::test_bare\n" in out
 
 
+MULTILINE = '''
+import pytest
+
+
+def test_two_lines():
+    pytest.xfail("first line\\n  second line")
+
+def test_fenced():
+    pytest.xfail("see ``` below")
+'''
+
+
+def test_a_multi_line_reason_stays_on_its_xfail_line_and_cannot_close_the_summary_fence(monkeypatch, tmp_path,
+                                                                                        capsys):
+    # arrange
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", MULTILINE)
+    _real_junit(tmp_path, "system.xml", GREEN)
+    step_summary = tmp_path / "step-summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(step_summary))
+
+    # act
+    junitsummary.summary()
+
+    # assert
+    out = _listed(capsys)
+    assert "XFAIL unit: test_it::test_two_lines - first line second line\n" in out
+    assert all(line.startswith(("==", "FAILED ", "XFAIL ")) for line in out.splitlines() if line)
+    written = step_summary.read_text(encoding="utf-8")
+    assert written == f"{junitsummary.SUMMARY_HEADING}\n\n````\n{out}````\n"
+
+
 BUDGET_OF_ITS_OWN = '''
 import pytest
 
@@ -245,18 +278,21 @@ def test_without_a_mark_of_its_own_a_products_budget_skip_is_an_ordinary_skip(mo
     assert "== unit: INCOMPLETE - 0 failed, 0 errors, 1 passed, 2 skipped, 1 not started (4 total)" in _listed(capsys)
 
 
-def test_an_empty_mark_is_refused_before_anything_is_read_or_written(monkeypatch, tmp_path, capsys):
-    # arrange: "" is in every skip reason, so it would make every ordinary skip NOT STARTED
+@pytest.mark.parametrize("mark", ["", " ", "\t"], ids=["empty", "space", "tab"])
+def test_a_blank_mark_is_refused_before_anything_is_read_or_written(monkeypatch, tmp_path, capsys, mark):
+    # arrange: "" is in every skip reason and " " in every one with a space, so either would make ordinary
+    # skips NOT STARTED
     _product(monkeypatch, tmp_path, PYTEST_GATES)
     _real_junit(tmp_path, "unit.xml", MIXED)
     _real_junit(tmp_path, "system.xml", GREEN)
 
     # act
-    rc = junitsummary.summary(not_started="")
+    rc = junitsummary.summary(not_started=mark)
 
     # assert
     assert rc == 2
-    assert "`not_started` is empty" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "`not_started`" in err and "`--not-started`" in err and "is blank" in err
     assert not (tmp_path / REPORTS / "failures.txt").exists()
 
 

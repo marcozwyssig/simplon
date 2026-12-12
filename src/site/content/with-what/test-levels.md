@@ -768,8 +768,9 @@ allure would not have read them there either.
 per gate, one verdict line, one `FAILED <gate>: <test id>` line per red test
 ([simplon#679](https://github.com/marcozwyssig/simplon/issues/679)) and one `XFAIL <gate>: <test id> -
 <reason>` line per expected failure ([simplon#1052](https://github.com/marcozwyssig/simplon/issues/1052)):
-an excused test did not run its assertion, and its reason says why, which a count cannot. A reason longer
-than 160 characters is cut and ends in `...`; the whole text stays in the JUnit file. A pytest gate is read from its
+an excused test did not run its assertion, and its reason says why, which a count cannot. A reason is
+collapsed onto its one line, and one longer than `simplon.tasks.junitsummary.REASON_MAX` characters is cut
+and ends in `...`; the whole text stays in the JUnit file. A pytest gate is read from its
 `junit:` in the reports dir (`<junit>-filtered.xml` with `--filtered`); a `command:` or `impl:` gate from
 the JUnit XML at the top level of its `results_from:`. The same text goes to `failures.txt` in the reports
 dir, so two runs diff with plain `diff`, and to `$GITHUB_STEP_SUMMARY` when that is set.
@@ -790,6 +791,9 @@ Each gate gets one of:
       commands:
         failures: { task: "test:failures", with: { not_started: "#1935: suite budget" } }
   ```
+
+  The text is matched as a case-sensitive substring of the skip reason, so pick one nothing else says: a
+  generic word such as `skip` would make ordinary skips not started too. A blank one is refused.
 - **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case. Whatever the
   cause (a cancelled run, a killed pytest, a preamble that stopped the suite), the file is the only witness.
 - **NOT READ** - the gate leaves nothing this task reads: an `impl:` or `command:` gate without
@@ -831,7 +835,9 @@ Only `.xml` files at the top level of that directory are read, and only those wh
 `<testsuite>` or `<testsuites>`. A directory that is missing, empty or holds a JUnit file with no test case
 in it is NO VERDICT; one holding results in another format only (a TRX) is NOT READ. Declaring the key
 is also a promise to the gate itself: a runner that then writes nothing there makes the gate red, for the
-reason [a level that contributed nothing is red](#a-level-that-contributed-nothing-is-red).
+reason [a level that contributed nothing is red](#a-level-that-contributed-nothing-is-red). So check when
+your runner writes there: netctl's Playwright config adds its JUnit reporter only when `CI` is set, so the
+same gate run on a workstation without `CI` writes no JUnit and is red for contributing nothing.
 
 **One difference from a list you may be replacing.** A line names its gate, `FAILED <gate>: <test id>`,
 not the bare `FAILED <test id>` a reporter reading one suite file at a time can get away with. Two lists written by
