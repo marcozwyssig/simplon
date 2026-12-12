@@ -217,6 +217,7 @@ def test_a_publishing_command_a_declared_job_runs_gets_no_derived_job():
     # arrange: the product still writes the job, as firn does until it deletes it
     tail = """workflows:
   release:
+    exception: "a test fixture"
     jobs:
       open-vsx:
         runs-on: ubuntu-latest
@@ -242,6 +243,7 @@ def test_a_declared_job_running_the_command_as_a_run_line_gets_no_derived_job():
     # arrange: the review of PR #982, Minor 3 - a verbatim `run:` that invokes the launcher runs it too
     tail = """workflows:
   release:
+    exception: "a test fixture"
     jobs:
       publish-vsx:
         runs-on: ubuntu-latest
@@ -273,6 +275,7 @@ def test_a_run_line_that_does_not_invoke_the_command_does_not_claim_it(script):
     # argument, a comment), or a rehearsal only - each would drop the promotion with nothing publishing it
     tail = f"""workflows:
   release:
+    exception: "a test fixture"
     jobs:
       other:
         runs-on: ubuntu-latest
@@ -295,6 +298,7 @@ def test_a_run_line_that_invokes_the_command_claims_it(script):
     # arrange: the launcher in command position, at the start of a line or after a shell separator
     tail = f"""workflows:
   release:
+    exception: "a test fixture"
     jobs:
       other:
         runs-on: ubuntu-latest
@@ -335,6 +339,7 @@ def test_a_declared_job_taking_the_promotions_name_is_refused():
     # arrange
     tail = """workflows:
   release:
+    exception: "a test fixture"
     jobs:
       open-vsx:
         runs-on: ubuntu-latest
@@ -475,6 +480,7 @@ def test_a_time_limit_on_a_release_command_that_does_not_publish_is_still_refuse
 
 _DECLARED_JOB = """workflows:
   release:
+    exception: "a test fixture"
     jobs:
       publish-vsx:
         runs-on: ubuntu-latest
@@ -494,8 +500,8 @@ _DECLARED_JOB = """workflows:
     (lambda text: text + _DECLARED_JOB, "a job declared under `workflows: release:` runs it"),
     (lambda text: text.replace("ci: { timeout_minutes: 30 }", "ci: { timeout_minutes: 30 }, unattended: false"),
      "it declares `unattended: false`, so a person runs it"),
-    (lambda text: text + "workflows:\n  release: { handwritten: true, path: .github/workflows/release.yml }\n",
-     "`workflows: release:` is `handwritten:`, so the kernel derives no release.yml"),
+    (lambda text: text + "workflows:\n  release: { exception: ours, path: .github/workflows/release.yml }\n",
+     "`workflows: release:` is an `exception:` without jobs, so the kernel derives no release.yml"),
     (lambda text: text.replace("produces: { release: app-release },", ""),
      "this manifest declares no ReleaseCommand"),
 ], ids=["planned", "declared", "unattended-false", "handwritten", "no-release"])
@@ -601,12 +607,12 @@ def test_an_artifacts_limit_whose_every_producer_skips_ci_names_them_in_its_refu
 
 def test_an_artifacts_limit_beside_a_handwritten_release_is_refused():
     # arrange
-    text = _artifacts_timed(240) + "workflows:\n  release: { handwritten: true, path: .github/workflows/release.yml }\n"
+    text = _artifacts_timed(240) + "workflows:\n  release: { exception: ours, path: .github/workflows/release.yml }\n"
     loaded, data = _load(text), yaml.safe_load(text)
 
     # act / assert: the reading si#862 gives every key of the release aggregate's `ci:`
     with pytest.raises(ValueError, match=r"the release aggregate 'release all' declares `ci: "
-                                         r"artifacts_timeout_minutes:`, and `workflows: release:` is `handwritten:`"):
+                                         r"artifacts_timeout_minutes:`, and `workflows: release:` is an `exception:` without jobs"):
         cipipeline.workflows(loaded, data, product="app")
 
 

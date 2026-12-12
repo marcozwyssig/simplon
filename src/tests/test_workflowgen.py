@@ -28,6 +28,7 @@ import pytest
 import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
+from simplon.model import workflowschema
 from simplon.tasks import workflowgen
 from simplon.manifest import load as manifest_mod
 
@@ -85,6 +86,7 @@ def _render(manifest, body: str, key: str = "ci") -> str:
 _MINIMAL = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -124,6 +126,7 @@ def test_a_quoted_on_key_is_read_as_the_trigger_too(manifest):
     workflows = workflowgen.parse(_section("""
     workflows:
       ci:
+        exception: "a test fixture"
         "on": [push]
         jobs:
           build: { runs-on: ubuntu-latest, steps: [{ command: test all }] }
@@ -142,6 +145,7 @@ def test_declaring_the_trigger_under_both_spellings_is_refused():
         workflowgen.parse(_section("""
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             "on": [pull_request]
             jobs:
@@ -255,6 +259,7 @@ def test_a_nested_group_is_addressed_by_its_path(manifest):
     doc = yaml.safe_load(_render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -276,6 +281,7 @@ def test_a_command_the_manifest_does_not_declare_stops_generation(manifest):
         _render(manifest, """
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs:
               build: { runs-on: ubuntu-latest, steps: [{ command: test unit }] }
@@ -379,6 +385,7 @@ def test_a_job_may_decline_the_checkout(manifest):
     doc = yaml.safe_load(_render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -403,6 +410,7 @@ def test_the_interpreter_version_stays_a_string(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -437,6 +445,7 @@ def test_the_product_keys_the_kernel_does_not_understand_are_carried_through(man
     doc = yaml.safe_load(_render(manifest, """
     workflows:
       release:
+        exception: "a test fixture"
         on: { push: { tags: ["v*"] } }
         jobs:
           publish:
@@ -474,6 +483,7 @@ def test_a_verbatim_step_keeps_a_multi_line_script_intact(manifest):
     doc = yaml.safe_load(_render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -501,6 +511,7 @@ def test_the_declared_order_of_a_trigger_survives(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on:
           push: { branches: [main] }
           pull_request: null
@@ -527,6 +538,7 @@ def test_prose_is_carried_at_every_level_it_can_be_declared(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         note: |
           why this workflow exists
         on: [push]
@@ -556,6 +568,7 @@ def test_a_paragraph_break_inside_a_note_survives_as_one(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         note: |
           first paragraph
 
@@ -576,6 +589,7 @@ def test_the_step_a_note_belongs_to_is_the_one_it_sits_above(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -605,6 +619,7 @@ def test_a_product_may_declare_a_workflow_the_kernel_knows_nothing_about(manifes
     text = _render(manifest, """
     workflows:
       nightly:
+        exception: "a test fixture"
         note: |
           The full system gate, measured at 16m03s. No `push` trigger, deliberately: it is too long to
           sit in front of a pull request, and a gate people learn to skip is worse than no gate.
@@ -704,10 +719,12 @@ def test_two_workflows_may_not_write_one_file():
         workflowgen.parse(_section("""
         workflows:
           ci:
+            exception: "a test fixture"
             path: .github/workflows/build.yml
             on: [push]
             jobs: { a: { runs-on: x, steps: [{ run: y }] } }
           build:
+            exception: "a test fixture"
             on: [push]
             jobs: { a: { runs-on: x, steps: [{ run: y }] } }
         """))
@@ -722,6 +739,7 @@ def test_a_workflow_declaring_no_trigger_gets_the_ci_default(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         jobs:
           build: { runs-on: x, steps: [{ command: test all }] }
     """)
@@ -765,6 +783,7 @@ def test_a_job_declaring_no_runner_is_refused():
         workflowgen.parse(_section("""
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs: { a: { steps: [{ run: y }] } }
         """))
@@ -786,6 +805,7 @@ def test_a_step_must_be_one_thing_or_the_other(steps, complaint):
         workflowgen.parse(_section(f"""
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs: {{ a: {{ runs-on: x, steps: {steps} }} }}
         """))
@@ -799,6 +819,7 @@ def test_a_non_boolean_checkout_is_refused():
         workflowgen.parse(_section("""
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs: { a: { runs-on: x, checkout: "no", steps: [{ run: y }] } }
         """))
@@ -814,13 +835,13 @@ def test_a_workflow_may_declare_itself_hand_written():
     workflows = workflowgen.parse(_section("""
     workflows:
       release:
-        handwritten: two shell scripts and a great deal of reasoning
+        exception: two shell scripts and a great deal of reasoning
     """))
 
     # Assert
     assert not workflows[0].generated
     assert workflows[0].path == ".github/workflows/release.yml"
-    assert "reasoning" in workflows[0].handwritten
+    assert "reasoning" in workflows[0].exception
 
 
 def test_a_decline_must_say_why():
@@ -831,7 +852,7 @@ def test_a_decline_must_say_why():
         workflowgen.parse(_section("""
         workflows:
           release:
-            handwritten: ""
+            exception: ""
         """))
 
 
@@ -842,10 +863,100 @@ def test_a_decline_may_not_also_declare_the_workflow():
         workflowgen.parse(_section("""
         workflows:
           release:
-            handwritten: hand-written
+            exception: hand-written
+            name: release
             on: [push]
-            jobs: { a: { runs-on: x, steps: [{ run: y }] } }
         """))
+
+
+@pytest.mark.parametrize("body, written", [
+    ("on: [push]\n  jobs: { a: { runs-on: x, steps: [{ run: y }] } }", "`jobs:` and `on:`"),
+    ("jobs: { a: { runs-on: x, steps: [{ run: y }] } }", "`jobs:`"),
+    ("on: [push]", "`on:`"),
+], ids=["jobs-and-on", "jobs", "on"])
+def test_an_entry_that_writes_its_own_workflow_without_an_exception_is_refused(body, written):
+    """si#864, spec 6.3: the kernel derives the workflows, and an entry that writes jobs or a trigger is a counted
+    Exception or nothing. The message names both ways out, so the fix never needs this source."""
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        workflowgen.parse(_section(f"workflows:\n ci:\n  {body}\n"))
+    said = str(refused.value)
+    assert f"workflow 'ci': writes {written} and is no Exception (si#864)" in said
+    assert 'exception: "<why>"' in said and "so the kernel derives the file" in said
+
+
+def test_an_exception_with_jobs_is_rendered_as_written_and_counted(manifest):
+    """si#864: `exception:` beside jobs is not a decline - the jobs render as before, and the reason is the
+    Exception the verb reports and `exceptions` counts."""
+    # arrange
+    workflows = workflowgen.parse(_section("""
+    workflows:
+      ci:
+        exception: the lab gate is no datum yet (si#1)
+        on: [push]
+        jobs: { a: { runs-on: x, steps: [{ command: test all }] } }
+      release:
+        note: shapes the derived release
+    """))
+
+    # act
+    text = workflowgen.render(workflows[0], manifest=manifest, product="sample", source="sample.yaml", artifacts={})
+    counted = workflowgen.exceptions(workflows)
+
+    # assert
+    assert workflows[0].generated and "exec ./sample.sh test all" in text
+    assert counted == (workflowschema.WorkflowException(path=".github/workflows/ci.yml",
+                                                        reason="the lab gate is no datum yet (si#1)"),)
+
+
+@pytest.mark.parametrize("value", ['"because"', "{ reason: x }", "''"], ids=["with-reason", "mapping", "empty"])
+def test_the_retired_handwritten_is_refused_by_name_with_or_without_a_reason(value):
+    """si#864: `handwritten:` folds into `exception:`, and the old word fails loudly - never read as an alias,
+    even beside a perfectly good reason."""
+    # act / assert
+    with pytest.raises(ValueError, match=r"`handwritten:` is retired \(si#864\).*write `exception: "):
+        workflowgen.parse(_section(f"workflows:\n release:\n  handwritten: {value}\n"))
+
+
+@pytest.mark.parametrize("value", ['""', "'   '", "~"], ids=["empty", "blank", "null"])
+def test_an_empty_exception_is_refused(value):
+    """An Exception with no reason reads as accounted for and says nothing - the reason is what decays."""
+    # act / assert
+    with pytest.raises(ValueError, match="`exception:` must say why no datum expresses this workflow yet"):
+        workflowgen.parse(_section(f"workflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
+
+
+@pytest.mark.parametrize("value, kind", [("true", "bool"), ("[a]", "list"), ("42", "int")],
+                         ids=["boolean", "list", "number"])
+def test_an_exception_that_is_no_string_is_refused_as_no_sentence(value, kind):
+    """si#864 review F3: `exception: true` is no reason, and the message says what it got instead of "empty"."""
+    # act / assert
+    with pytest.raises(ValueError, match=f"`exception:` must be a sentence saying why .* got {kind}$"):
+        workflowgen.parse(_section(f"workflows:\n ci:\n  exception: {value}\n  jobs: {{ a: {{ runs-on: x }} }}\n"))
+
+
+@pytest.mark.parametrize("extra, named", [
+    ("jbos: { a: { runs-on: x, steps: [{ run: y }] } }", "`jbos:`"),
+    ("permissions: { id-token: write }", "`permissions:`"),
+    ("runner: foo", "`runner:`"),
+    ("on: [push]", "`on:`"),
+    ("note: ours", "`note:`"),
+], ids=["misspelt-jobs", "permissions", "runner", "on", "note"])
+def test_a_declining_exception_refuses_every_key_nothing_would_read(extra, named):
+    """si#864 review F1: an `exception:` without `jobs:` declines the file, so a key beside it - a typo of
+    `jobs:` above all - would be dropped without a word, and under `release` would switch release.yml off."""
+    # act / assert
+    with pytest.raises(ValueError, match=f"so it cannot also declare {re.escape(named)}, which nothing would read"):
+        workflowgen.parse(_section(f"workflows:\n publish:\n  exception: ours\n  {extra}\n"))
+
+
+def test_a_declining_exception_may_name_its_path():
+    # act
+    (declined,) = workflowgen.parse(_section(
+        "workflows:\n release:\n  exception: ours\n  path: .github/workflows/rel.yml\n"))
+
+    # assert
+    assert not declined.generated and declined.path == ".github/workflows/rel.yml"
 
 
 def test_rendering_a_hand_written_workflow_is_refused(manifest):
@@ -855,11 +966,11 @@ def test_rendering_a_hand_written_workflow_is_refused(manifest):
     workflows = workflowgen.parse(_section("""
     workflows:
       release:
-        handwritten: hand-written on purpose
+        exception: hand-written on purpose
     """))
 
     # Act / Assert
-    with pytest.raises(ValueError, match="declared hand-written"):
+    with pytest.raises(ValueError, match="is an Exception the kernel does not generate"):
         workflowgen.render(workflows[0], manifest=manifest, product="sample", source="sample.yaml")
 
 
@@ -994,14 +1105,14 @@ def test_both_extensions_are_scanned(manifest, tree):
 
 
 def test_a_declared_hand_written_file_is_not_unmanaged(manifest, tree):
-    """The one line that moves a file out of the reported bucket. That is what makes `handwritten:` an
+    """The one line that moves a file out of the reported bucket. That is what makes `exception:` an
     answer rather than a hole: it costs a sentence and it is visible in the manifest."""
     # Arrange
     (tree / ".github/workflows/release.yml").write_text("name: release\n", encoding="utf-8")
     workflows = workflowgen.parse(_section("""
     workflows:
       release:
-        handwritten: two shell scripts and a great deal of reasoning
+        exception: two shell scripts and a great deal of reasoning
     """))
 
     # Act
@@ -1010,7 +1121,7 @@ def test_a_declared_hand_written_file_is_not_unmanaged(manifest, tree):
 
     # Assert
     assert report.unmanaged == ()
-    assert report.handwritten == (".github/workflows/release.yml",)
+    assert report.declined == (".github/workflows/release.yml",)
     assert report.ok
 
 
@@ -1023,7 +1134,7 @@ def test_a_hand_written_workflow_is_never_written_to(manifest, tree):
     workflows = workflowgen.parse(_section("""
     workflows:
       release:
-        handwritten: hand-written on purpose
+        exception: hand-written on purpose
     """))
 
     # Act
@@ -1072,6 +1183,7 @@ def test_a_workflow_level_key_the_kernel_does_not_know_is_carried(manifest, key,
     doc = yaml.safe_load(_render(manifest, f"""
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         {key}: {workflowgen._scalar(value)}
         jobs:
@@ -1095,6 +1207,7 @@ def test_the_shell_default_that_keeps_a_pipeline_honest_survives(manifest):
     doc = yaml.safe_load(_render(manifest, """
     workflows:
       nightly:
+        exception: "a test fixture"
         on: { schedule: [{ cron: "0 2 * * *" }] }
         defaults:
           run:
@@ -1113,6 +1226,7 @@ def test_the_workflow_level_keys_sit_between_the_trigger_and_the_jobs(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         permissions: { contents: read }
         concurrency: { group: ci }
@@ -1159,6 +1273,7 @@ def test_a_command_step_carries_the_modifiers_a_real_workflow_needs(manifest, ke
     doc = yaml.safe_load(_render(manifest, f"""
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -1181,6 +1296,7 @@ def test_a_named_command_step_puts_the_name_first(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -1219,6 +1335,7 @@ def _launcher_run(manifest, *, workflow_defaults: str = "", job_defaults: str = 
     text = _render(manifest, f"""
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         {workflow_defaults}
         jobs:
@@ -1303,6 +1420,7 @@ def test_a_command_step_may_not_carry_a_second_body(manifest):
             workflowgen.parse(_section(f"""
             workflows:
               ci:
+                exception: "a test fixture"
                 on: [push]
                 jobs:
                   build:
@@ -1321,6 +1439,7 @@ def test_a_conditional_command_step_is_still_resolved_against_the_manifest(manif
         _render(manifest, """
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs:
               build:
@@ -1346,6 +1465,7 @@ def test_a_multi_line_script_is_written_as_a_literal_block(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -1375,6 +1495,7 @@ def test_a_single_line_run_stays_a_plain_scalar(manifest):
     text = _render(manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build: { runs-on: ubuntu-latest, steps: [{ run: echo hi }] }
@@ -1398,7 +1519,7 @@ def test_a_hand_written_declaration_whose_file_is_gone_is_red(manifest, tree):
     workflows = workflowgen.parse(_section("""
     workflows:
       release:
-        handwritten: two shell scripts and a great deal of reasoning
+        exception: two shell scripts and a great deal of reasoning
     """))
 
     # Act
@@ -1407,7 +1528,7 @@ def test_a_hand_written_declaration_whose_file_is_gone_is_red(manifest, tree):
 
     # Assert
     assert report.absent == (".github/workflows/release.yml",)
-    assert report.handwritten == (), "a declaration with no file is not a hand-written workflow"
+    assert report.declined == (), "a declaration with no file is not a hand-written workflow"
     assert not report.ok
 
 
@@ -1418,7 +1539,7 @@ def test_a_hand_written_declaration_whose_file_exists_stays_green(manifest, tree
     workflows = workflowgen.parse(_section("""
     workflows:
       release:
-        handwritten: two shell scripts and a great deal of reasoning
+        exception: two shell scripts and a great deal of reasoning
     """))
 
     # Act
@@ -1427,7 +1548,7 @@ def test_a_hand_written_declaration_whose_file_exists_stays_green(manifest, tree
 
     # Assert
     assert report.absent == ()
-    assert report.handwritten == (".github/workflows/release.yml",)
+    assert report.declined == (".github/workflows/release.yml",)
     assert report.ok
 
 
@@ -1447,6 +1568,7 @@ def test_a_product_may_declare_the_nightly_agile_cockpit_actually_has(manifest):
     text = _render(manifest, """
     workflows:
       nightly:
+        exception: "a test fixture"
         note: |
           The full system gate, measured at 16m03s. No `push` trigger, deliberately: it is too long to
           sit in front of a pull request, and a gate people learn to skip is worse than no gate.
@@ -1508,6 +1630,7 @@ def test_the_three_levels_agree_about_a_key_they_do_not_know():
     carried = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         some-future-key: value
         jobs:
@@ -1528,6 +1651,7 @@ def test_the_three_levels_agree_about_a_key_they_do_not_know():
         workflowgen.parse(_section("""
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs:
               build: { runs-on: ubuntu-latest, steps: [{ some-future-key: value }] }
@@ -1539,6 +1663,7 @@ def test_the_three_levels_agree_about_a_key_they_do_not_know():
 _LABEL_LIST = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -1654,6 +1779,7 @@ ci:
 _DERIVED = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           gate:
@@ -1738,6 +1864,7 @@ def test_a_derived_step_cannot_also_be_a_step_of_its_own():
         workflowgen.parse(_section("""
             workflows:
               ci:
+                exception: "a test fixture"
                 on: [push]
                 jobs:
                   gate:
@@ -1759,6 +1886,7 @@ def test_a_derived_block_sits_beside_a_products_own_steps_in_the_order_it_wrote_
     text = _render(derive_manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           gate:
@@ -1796,6 +1924,7 @@ def test_a_derive_that_does_not_name_groups_is_refused(value):
         workflowgen.parse(_section(f"""
             workflows:
               ci:
+                exception: "a test fixture"
                 on: [push]
                 jobs:
                   gate:
@@ -1857,6 +1986,7 @@ _ROLLOUT_SECTION = """
                 repository: { url: github.com/me/app }, deploys: "1.4.0" }
     workflows:
       rollout:
+        exception: "a test fixture"
         on: { release: { types: [published] } }
         runner: { kind: github-ubuntu }
         flow:
@@ -2039,6 +2169,7 @@ support:
 _SELF_HOSTED = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -2082,6 +2213,7 @@ def test_a_github_hosted_job_gets_no_disk_steps(disk_manifest):
     doc = yaml.safe_load(_render(disk_manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -2115,6 +2247,7 @@ def test_a_github_hosted_jobs_note_names_setup_python_only_where_a_step_runs_it(
     out = _render(disk_manifest, f"""
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -2139,6 +2272,7 @@ def test_a_job_that_names_its_own_machine_gets_no_disk_steps(disk_manifest):
     doc = yaml.safe_load(_render(disk_manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -2206,6 +2340,7 @@ def test_a_github_hosted_job_gets_no_docker_probe(docker_manifest):
     doc = yaml.safe_load(_render(docker_manifest, """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -2245,6 +2380,7 @@ def kernel_manifest():
 _PARAMS = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           build:
@@ -2281,6 +2417,7 @@ def test_a_manifest_step_naming_a_parameter_the_command_lacks_is_refused(kernel_
 _RELEASE_TAG = """
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           cut:
@@ -2431,6 +2568,7 @@ def test_a_required_parameter_is_a_positional_and_a_defaulted_one_an_option():
     text = _render(loaded, """
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs:
               j:
@@ -2545,6 +2683,7 @@ def _env_steps(step: str, job_env: str = "", workflow_env: str = "") -> str:
     return f"""
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
 {workflow_env}        jobs:
           build:
@@ -2797,6 +2936,7 @@ def test_a_workflow_without_release_is_not_given_the_release_trigger():
     parsed = workflowgen.parse(_section("""
         workflows:
           ci:
+            exception: "a test fixture"
             jobs: { a: { runs-on: x, steps: [{ run: y }] } }
         """))[0]
 
@@ -2844,6 +2984,7 @@ ci:
 _RELEASE_WORKFLOWS = """
 workflows:
   release:
+    exception: "a test fixture"
     jobs:
       announce:
         runs-on: ubuntu-latest

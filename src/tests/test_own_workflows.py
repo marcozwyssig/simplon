@@ -121,7 +121,7 @@ def test_the_gate_is_ruling_on_something():
     report = _report()
 
     # Assert
-    assert set(report.agreed) | set(report.handwritten) == set(WORKFLOW_PATHS)
+    assert set(report.agreed) | set(report.declined) == set(WORKFLOW_PATHS)
 
 
 # --- the two decisions this repository made, stated as assertions ------------------------------------------
@@ -191,7 +191,8 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
         # nor does si#756's reap, which runs before the checkout the launcher lives in
         runs = [step["run"] for job in doc["jobs"].values() for step in job["steps"]
                 if "run" in step and HANDOFF_PREFIX not in step["run"]
-                and step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+                and step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES
+                and step.get("name") != cipipeline.REGISTRY_LOGIN_NAME]
 
         # Assert
         assert runs, f"{name} runs no product command at all"
@@ -502,7 +503,8 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     # The gate (spec 5.2): on ghr-8 simplon places the docker probe and the disk preflight (and, since si#1003, no
     # install step: it names no `ci: prepare:`), the first leaf waits on them by GitHub's default, every later one
     # runs unless cancelled or a preparation went red, the report always.
-    assert prepared == ["prepare_docker", "prepare_disk"]
+    # si#1130: simplon pins firn on ghcr.io, so the registry login prepares first of all.
+    assert prepared == ["prepare_registry", "prepare_docker", "prepare_disk"]
     assert "if" not in by_leaf[leaves[0]]
     # A consumer also waits for its producer (si#858 final review): `test image` runs the image `build image`
     # builds, so a red producer leaves it skipped rather than red on the missing image.

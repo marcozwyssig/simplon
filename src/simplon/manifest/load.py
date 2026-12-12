@@ -88,6 +88,8 @@ class Manifest(NamedTuple):
     prepare: tuple[str, ...] = ()
     # `ci: main_queue:` (si#1075): one of `MAIN_QUEUES`, "" when unwritten, which is `each` (si#990).
     main_queue: str = ""
+    # `ci: trigger:` (si#1058): one of `TRIGGERS`, "" when unwritten, which is `pull_request`.
+    trigger: str = ""
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -1035,7 +1037,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
         _validate_param_bindings(commands)
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
                       generate=generate, areas=areas, sources=declared_sources,
-                      prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")))
+                      prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")),
+                      trigger=_ci_trigger(data.get("ci")))
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
@@ -1176,6 +1179,15 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"members in one job on the gate's machine (the product's unless `runner:` sits beside the gate): "
                 f"no derived workflow runs a gated matrix, so one of "
                 f"the two would shape nothing - drop one of them")
+        gate = raw.get("gate")
+        if isinstance(gate, Mapping) and gate.get("synchronize") is False and "label" not in gate:
+            # si#1058 review F2, an EXPRESSION RULE (Marco, 2026-12-12): the gate would work, run on `opened` and
+            # `reopened` only, but nothing could give a later head a run of it, and a push that brings the gate's
+            # paths would merge on CI alone. Here and not in `_ci_gate`, so it rules on every placed aggregate.
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: gate: synchronize: false` with no `label:`: only opening and "
+                f"reopening the pull request would run the gate, so nothing could give a later head a run of it. Name "
+                f"the `label:` that runs it on a later head, or drop `synchronize: false`")
         return ""
     if isinstance(raw, bool):
         raise ValueError(
@@ -1374,12 +1386,12 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
     if not isinstance(gate, Mapping):
         raise ValueError(
             f"'{where}' declares `ci: gate: {json.dumps(gate, default=str)}`, but `ci: gate:` is a mapping of "
-            f"`paths:` and `label:`")
+            f"`paths:`, `label:` and `synchronize:`")
     if "env" in gate:
         raise ValueError(
             f"'{where}' declares `ci: gate: env:`, which is retired (si#1018): the gated job's literals are the "
             f"aggregate's `ci: env:`, beside `gate:` - move the mapping there")
-    known = ("paths", "label")
+    known = ("paths", "label", "synchronize")
     unknown = [str(key) for key in gate if key not in known]
     if unknown:
         # si#1049: the keys that shape the gated job sit beside the gate, and a reader who wrote one inside is told so.
@@ -1416,7 +1428,16 @@ def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
             f"'{where}' declares a `ci: gate:` with no start: a gate with neither `paths:` "
             f"nor `label:` never runs on a pull request. Name the paths that start it, the label that starts "
             f"it, or both")
-    return CiGate(paths=tuple(path.strip() for path in paths or ()), label=(label or "").strip())
+    synchronize = gate.get("synchronize")
+    if synchronize is not None and not isinstance(synchronize, bool):
+        # si#1058: a DIAGNOSIS. A string "false" is true to Python, so the gate would run on every push it was
+        # written to stop: "asked" and "not asked" on one value.
+        raise ValueError(
+            f"'{where}' declares `ci: gate: synchronize: {json.dumps(synchronize, default=str)}`. `synchronize:` is "
+            f"`true` (a push to the pull request runs the gate, the default) or `false` (it does not; opening, "
+            f"reopening and the gate's label do)")
+    return CiGate(paths=tuple(path.strip() for path in paths or ()), label=(label or "").strip(),
+                  synchronize=synchronize)
 
 
 #: si#993 decision F1 (Marco, 2026-12-08): the matrix axes, each allowed on a leaf or on an aggregate without a gate,
@@ -1511,6 +1532,28 @@ def _ci_main_queue(section: object) -> str:
             f"push to the default branch gets its own run, the default), `{MAIN_QUEUE_SINGLE}` (of the push runs "
             f"waiting behind one in progress only the newest runs) or `{MAIN_QUEUE_MAX}` (every push runs, queued "
             f"in order)")
+    return value
+
+
+#: si#1058 (netctl#935): `ci: trigger:`, in GitHub's event words. `pull_request` starts the derived ci.yml on a pull
+#: request's events and on a push to the default branch (si#858, and what an unwritten key means); `push` starts it on
+#: a push to any branch and on no pull request event, one run per push.
+TRIGGER_PULL_REQUEST = "pull_request"
+TRIGGER_PUSH = "push"
+TRIGGERS = (TRIGGER_PULL_REQUEST, TRIGGER_PUSH)
+
+
+def _ci_trigger(section: object) -> str:
+    """si#1058: `ci: trigger:` as written, "" when unwritten. A DIAGNOSIS: any other value would leave the pull
+    request trigger in place without a word, so "nothing asked" and "asked wrongly" would be one outcome."""
+    value = section.get("trigger") if isinstance(section, Mapping) else None
+    if value is None:
+        return ""
+    if not isinstance(value, str) or value not in TRIGGERS:
+        raise ValueError(
+            f"`ci: trigger: {json.dumps(value, default=str)}` - `ci: trigger:` is `{TRIGGER_PULL_REQUEST}` (a pull "
+            f"request's events and a push to the default branch start ci.yml, the default) or `{TRIGGER_PUSH}` (a "
+            f"push to any branch starts it, and no pull request event does)")
     return value
 
 

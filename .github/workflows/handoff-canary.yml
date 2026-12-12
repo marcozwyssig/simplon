@@ -5,8 +5,8 @@
 # something that is gone. `--check` reports drift and returns 1.
 
 # The job hand-off canary (si#639) on every push, in a workflow of its own because the derived ci.yml
-# runs its leaves in one job, where nothing would cross a job boundary (spec 5.3a). Until #864 adds
-# `exception:`, this is a plain declared workflow; that ticket turns it into one.
+# runs its leaves in one job, where nothing would cross a job boundary (spec 5.3a). A counted Exception
+# (si#864).
 name: handoff-canary
 on:
   pull_request: null

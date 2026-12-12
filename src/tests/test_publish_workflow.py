@@ -213,16 +213,17 @@ def test_an_aggregate_that_plans_no_publishing_leaf_is_refused():
 
 def test_a_handwritten_workflow_of_the_same_name_is_refused():
     # arrange
-    text = _product(tail="workflows:\n  publish: { handwritten: \"our own\" }\n")
+    text = _product(tail="workflows:\n  publish: { exception: \"our own\" }\n")
 
     # act / assert
-    with pytest.raises(ValueError, match=r"is declared hand-written \(our own\) - one file has one owner"):
+    with pytest.raises(ValueError,
+                       match=r"is an Exception the kernel does not generate \(our own\) - one file has one owner"):
         _workflows(text)
 
 
 def test_a_generated_workflows_entry_of_the_same_name_is_refused():
     # arrange: a `workflows:` entry that is not hand-written still owns the file
-    text = _product(tail="workflows:\n  publish:\n    jobs:\n"
+    text = _product(tail="workflows:\n  publish:\n    exception: ours\n    jobs:\n"
                          "      j: { runs-on: ubuntu-latest, steps: [{ command: \"build image\" }] }\n")
 
     # act / assert
@@ -253,6 +254,7 @@ ci:
       publish: { depends_on: [cut], passes: [tag], ci: { publish: [dispatch] }, help: p }
 workflows:
   docs:
+    exception: "a test fixture"
     jobs:
       j: { runs-on: ubuntu-latest, steps: [{ command: "release cut" }] }
 """

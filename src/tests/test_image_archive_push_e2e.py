@@ -120,6 +120,7 @@ def _invoke(ctx: ProductContext, *argv: str) -> None:
 _SPLIT = """
 workflows:
   ci:
+    exception: "a test fixture"
     on: [push]
     jobs:
       artifacts:

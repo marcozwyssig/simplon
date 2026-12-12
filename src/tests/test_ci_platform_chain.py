@@ -355,7 +355,7 @@ def test_a_chain_in_a_ci_yml_the_product_writes_is_refused(tmp_path, monkeypatch
     nothing, which `_refuse_variants_nobody_derives` says for a leaf's `platforms:` too."""
     text = _text(_CELLS) + textwrap.dedent("""
         workflows:
-          ci: { handwritten: "ours" }
+          ci: { exception: "ours" }
         """)
     with pytest.raises(ValueError, match=r"`build build` declares `ci: platforms:`, and its matrix job would run in "
                                          r"ci.yml, which the manifest declares as its own \(`workflows: ci:`\)"):

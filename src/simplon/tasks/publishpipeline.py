@@ -120,7 +120,7 @@ def refuse_declared(words: str, declared: Sequence[workflowgen.Workflow]) -> Non
     key = key_of(words)
     for entry in declared:
         if entry.key == key:
-            said = (f"is declared hand-written ({entry.handwritten})" if not entry.generated
+            said = (f"is an Exception the kernel does not generate ({entry.exception})" if not entry.generated
                     else "is declared there")
             raise ValueError(
                 f"aggregate '{words}' declares `ci: publish:`, so the kernel derives {key}.yml for it, and "

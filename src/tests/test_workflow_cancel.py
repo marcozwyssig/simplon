@@ -37,6 +37,7 @@ ci:
 
 _WORKFLOWS = """
 ci:
+  exception: "a test fixture"
   on: [push]
   jobs:
     build:

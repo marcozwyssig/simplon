@@ -1102,6 +1102,7 @@ _CI_PATH = ".github/workflows/ci.yml"
 _DECLARED_CI = """
         workflows:
           ci:
+            exception: "a test fixture"
             on: [push]
             jobs:
               build:
@@ -1157,7 +1158,7 @@ def test_a_hand_written_ci_file_is_not_overwritten(tmp_path, monkeypatch, check)
 
     said = str(refused.value)
     assert _CI_PATH in said
-    assert "handwritten:" in said and "workflows: ci:" in said
+    assert "exception:" in said and "workflows: ci:" in said
     assert "delete" in said
     assert target.read_bytes() == own
 
@@ -1167,6 +1168,7 @@ def test_another_entry_writing_ci_yml_is_refused(tmp_path, monkeypatch):
     _product(tmp_path, monkeypatch, _THREE + """
         workflows:
           checks:
+            exception: "a test fixture"
             path: .github/workflows/ci.yml
             on: [push]
             jobs:
@@ -1204,7 +1206,7 @@ _NO_LEAF = """
 _OTHER_WORKFLOW = """
         workflows:
           release:
-            handwritten: two shell scripts and a great deal of reasoning
+            exception: two shell scripts and a great deal of reasoning
         """
 
 
@@ -1681,6 +1683,83 @@ def test_a_main_queue_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeyp
         """ + _DECLARED_CI)
 
     with pytest.raises(ValueError, match=r"`ci: main_queue: single` shapes the derived ci.yml, and the manifest "
+                                         r"declares `workflows: ci:`"):
+        workflows_task.generate()
+
+
+def _with_trigger(trigger: str, queue: str = "") -> str:
+    """`_NIGHTLY` with `ci: trigger:` (and `ci: main_queue:` where given) beside its groups."""
+    said = f"ci:\n  trigger: {trigger}\n" + (f"  main_queue: {queue}\n" if queue else "")
+    return textwrap.dedent(_NIGHTLY).replace("ci:\n", said, 1)
+
+
+_SUPERSEDED_PUSH = "github.event_name == 'push' && github.ref != 'refs/heads/main'"
+
+
+def test_trigger_push_runs_ci_on_every_push_and_on_no_pull_request(tmp_path, monkeypatch):
+    """si#1058 (netctl#935): `ci: trigger: push` starts ci.yml on a push to any branch and on a dispatch, never on a
+    pull request event, so a pull request's head is verified once per push and not twice."""
+    files = _generated(tmp_path, monkeypatch, _with_trigger("push"))
+
+    push, _ = files[_CI_PATH]
+    assert push[True] == {"push": None, "workflow_dispatch": None}  # YAML 1.1 reads the bare key `on` as a bool
+    nightly, _ = files[_NIGHTLY_PATH]
+    assert "push" not in nightly[True] and "pull_request" not in nightly[True]
+
+
+def test_trigger_push_cancels_a_superseded_branch_run_and_never_a_default_branch_run(tmp_path, monkeypatch):
+    """si#1058: under `ci: trigger: push` a branch's head is what a pull request's is under the default trigger, so a
+    push to a branch other than the default one shares its ref's group and cancels the run it supersedes (netctl#936);
+    a default-branch push or a dispatch takes its run id and is never cancelled (netctl#976, si#990)."""
+    files = _generated(tmp_path, monkeypatch, _with_trigger("push"))
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {"group": f"ci-${{{{ {_SUPERSEDED_PUSH} && github.ref || github.run_id }}}}",
+                                   "cancel-in-progress": True}
+
+
+def test_trigger_push_with_main_queue_single_cancels_only_a_branch_run(tmp_path, monkeypatch):
+    """si#1058 beside si#1075: the queue keeps its group; what cancels a run in progress is a branch push, as a pull
+    request run does under the default trigger."""
+    files = _generated(tmp_path, monkeypatch, _with_trigger("push", queue="single"))
+
+    push, _ = files[_CI_PATH]
+    assert push["concurrency"] == {"group": _MAIN_GROUP, "cancel-in-progress": f"${{{{ {_SUPERSEDED_PUSH} }}}}"}
+
+
+def test_trigger_pull_request_is_the_default(tmp_path, monkeypatch):
+    """si#1058: `ci: trigger: pull_request` says what an unwritten key says, so the default did not move."""
+    (tmp_path / "said").mkdir()
+    (tmp_path / "none").mkdir()
+    written = _generated(tmp_path / "said", monkeypatch, _with_trigger("pull_request"))[_CI_PATH][0]
+    unwritten = _generated(tmp_path / "none", monkeypatch, _NIGHTLY)[_CI_PATH][0]
+
+    assert written[True] == unwritten[True] == {"pull_request": None, "push": {"branches": ["main"]},
+                                                "workflow_dispatch": None}
+    assert written["concurrency"] == unwritten["concurrency"]
+
+
+@pytest.mark.parametrize("value", ["pull-request", "true", "[push]"], ids=["word", "bool", "list"])
+def test_a_trigger_that_names_no_trigger_is_refused(value):
+    # arrange: a typo would otherwise keep the pull request trigger without a word
+    text = textwrap.dedent(_NIGHTLY).replace("ci:\n", f"ci:\n  trigger: {value}\n", 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`ci: trigger:` is `pull_request` .* or `push`"):
+        _load(text)
+
+
+def test_a_trigger_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeypatch):
+    """si#1058: with `workflows: ci:` declared the kernel derives no ci.yml, so the key would do nothing."""
+    _product(tmp_path, monkeypatch, """
+        ci:
+          trigger: push
+          build:
+            commands:
+              one: { task: ship, unattended: true }
+        """ + _DECLARED_CI)
+
+    with pytest.raises(ValueError, match=r"`ci: trigger: push` shapes the derived ci.yml, and the manifest "
                                          r"declares `workflows: ci:`"):
         workflows_task.generate()
 
@@ -2187,7 +2266,7 @@ def test_no_emulation_on_a_kind_that_cannot(tmp_path, monkeypatch):
 
 _HANDWRITTEN_NIGHTLY = """
         workflows:
-          ci-nightly: { handwritten: "ours" }
+          ci-nightly: { exception: "ours" }
         """
 
 
@@ -2889,3 +2968,262 @@ def test_a_route_aggregate_in_a_gate_is_refused():
     with pytest.raises(ValueError, match=r"'build chain' is a member of the gate of `test lab`, and declares "
                                          r"`ci: routes:`"):
         cipipeline.gates(loaded)
+
+# --- the registry login (si#1130) --------------------------------------------------------------------------
+
+#: A product whose `test model` pins an image on ghcr.io, with a python cell and a route cell beside the main run.
+_GHCR_PINNED = """
+        ci:
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              model: { task: "test:model", unattended: true, with: { image: "%s" } }
+              suite: { task: ship, unattended: true, ci: { python: ["3.13"] } }
+              routed: { task: ship, unattended: true, ci: { routes: [venv, container] } }
+        """
+
+
+def _login_steps(doc: dict, job: str) -> list[dict]:
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") == cipipeline.REGISTRY_LOGIN_NAME]
+
+
+def test_a_pinned_ghcr_image_logs_every_derived_job_in_before_its_first_pull(tmp_path, monkeypatch):
+    """si#1130: firn's images went private and simplon's suite was red with a bare `unauthorized` in the python cell,
+    a job whose leaf names no image. So every job that runs the product logs in, first after the checkout."""
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % "ghcr.io/o/firn:v1")
+
+    push, text = files[_CI_PATH]
+    assert push["permissions"] == {"contents": "read", "packages": "read"}
+    assert "packages: read - the registry login step" in _comments(text)
+    for job in ("ci", "test-suite-python", "test-routed-routes"):
+        steps = _cell_steps(push, job)
+        (login,) = _login_steps(push, job)
+        launched = [step for step in steps if "./demo.sh" in step.get("run", "")]
+        assert launched and all(steps.index(login) < steps.index(step) for step in launched), job
+        assert login["id"] == "prepare_registry"
+        assert login["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "IMAGES": "ghcr.io/o/firn:v1"}
+        assert login["timeout-minutes"] == 5
+    # a leaf after the first waits for the login: one cause, one red step
+    gated = [step for step in _cell_steps(push, "ci") if "./demo.sh test model" in step.get("run", "")]
+    assert gated and "steps.prepare_registry.outcome == 'success'" in gated[0]["if"]
+
+
+def test_a_route_cells_anonymous_pull_comes_after_the_login(tmp_path, monkeypatch):
+    """si#1018 still holds on the container cell: its host docker pulls only the public kernel image, so its
+    DOCKER_CONFIG ends up the empty one, which the anonymous pull sets after the login."""
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % "ghcr.io/o/firn:v1")
+
+    push, _ = files[_CI_PATH]
+    steps = _cell_steps(push, "test-routed-routes")
+    (login,) = _login_steps(push, "test-routed-routes")
+    (anonymous,) = [step for step in steps if step.get("name") == cipipeline.ANONYMOUS_PULL_NAME]
+    assert steps.index(login) < steps.index(anonymous)
+
+
+@pytest.mark.parametrize("image", ["docker.io/library/alpine:3.20", "ghcr.io.evil.example/o/firn:v1"])
+def test_no_ghcr_pin_no_login_and_no_packages_scope(tmp_path, monkeypatch, image):
+    """A product that pins nothing on ghcr.io gets neither the step nor the scope; a host that merely starts with
+    `ghcr.io` is somebody else's and is never handed the run's token."""
+    files = _generated(tmp_path, monkeypatch, _GHCR_PINNED % image)
+
+    push, text = files[_CI_PATH]
+    assert push["permissions"] == {"contents": "read"}
+    assert cipipeline.REGISTRY_LOGIN_NAME not in text and "packages" not in text
+
+
+def test_the_pins_are_each_image_once_and_sorted():
+    loaded = _load("""
+        ci:
+          test:
+            commands:
+              b: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
+              a: { task: "test:model", unattended: true, with: { image: "GHCR.io/o/firn:v1" } }
+              c: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
+              d: { task: "test:model", unattended: true, with: { image: "quay.io/o/firn:v2" } }
+        """)
+    assert cipipeline.registry_pins(loaded) == ("GHCR.io/o/firn:v1", "ghcr.io/o/firn:v2")
+
+
+# The step's script, run in bash with a curl on PATH that answers as ghcr.io would. A stub: it proves what the
+# script does with an answer, not that ghcr.io gives it; CI on ghr-8 is the real run.
+_FAKE_CURL = """#!/bin/sh
+printf '%s\\n' "$*" >> "$CURL_ARGV"
+cat >> "$CURL_STDIN"
+case "$*" in
+  *ghcr.io/token*) printf '{"token":"bearer-xyz"}' ;;
+  *) printf '%s' "$CURL_CODE" ;;
+esac
+"""
+
+
+def _run_login(tmp_path, code: str, *, curl: bool = True, images: str = "ghcr.io/o/firn:v1", python: bool = True,
+               own: dict | str | None = None):
+    import base64
+    import os
+    import subprocess
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "base64", "tr", "mkdir", "sed", "cat", "ln", "mv", "chmod", *(("python3",) if python else ())):
+        found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+        (bin_dir / tool).symlink_to(found)
+    if curl:
+        (bin_dir / "curl").write_text(_FAKE_CURL, encoding="utf-8")
+        (bin_dir / "curl").chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".docker" / "cli-plugins").mkdir(parents=True)
+    if own is not None:
+        import json
+        (home / ".docker" / "config.json").write_text(own if isinstance(own, str) else json.dumps(own), encoding="utf-8")
+        (home / ".docker" / "contexts" / "meta").mkdir(parents=True)
+    (tmp_path / "temp").mkdir()
+    env = {"PATH": str(bin_dir), "RUNNER_TEMP": str(tmp_path / "temp"), "GITHUB_ENV": str(tmp_path / "env"),
+           "GITHUB_PATH": str(tmp_path / "path"), "HOME": str(home), "GITHUB_ACTOR": "someone", "GITHUB_TOKEN": "tok-secret", "IMAGES": images,
+           "GITHUB_REPOSITORY": "o/product", "CURL_ARGV": str(tmp_path / "argv"),
+           "CURL_STDIN": str(tmp_path / "stdin"), "CURL_CODE": code}
+    done = subprocess.run([str(bin_dir / "bash"), "-c", cipipeline.REGISTRY_LOGIN_SCRIPT], env=env,
+                          capture_output=True, text=True, timeout=30)
+    config = tmp_path / "temp" / "docker-config-ghcr" / "config.json"
+    return done, config, base64, os
+
+
+def _helper(tmp_path):
+    return tmp_path / "temp" / "docker-credential-ghcr" / "docker-credential-simplon-ghcr"
+
+
+def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
+    done, config, base64, os = _run_login(tmp_path, "200")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "env").read_text() == f"DOCKER_CONFIG={config.parent}\n"
+    assert (tmp_path / "path").read_text() == f"{_helper(tmp_path).parent}\n"
+    import json
+    written = json.loads(config.read_text())
+    assert written["credHelpers"] == {"ghcr.io": "simplon-ghcr"} and "auths" not in written
+    assert "tok-secret" not in config.read_text()
+    assert written["cliPluginsExtraDirs"] == [str(tmp_path / "home" / ".docker" / "cli-plugins")]
+    assert oct(os.stat(config).st_mode & 0o777) == "0o600"
+    assert "ghcr.io/o/firn:v1: this run may read it" in done.stdout
+    # the token reaches curl over stdin, never argv
+    argv = (tmp_path / "argv").read_text()
+    assert "tok-secret" not in argv and "bearer-xyz" not in argv
+    assert "repository:o/firn:pull" in argv and "/v2/o/firn/manifests/v1" in argv
+    assert "someone:tok-secret" in (tmp_path / "stdin").read_text()
+
+
+def test_the_credential_helper_hands_docker_the_runs_token_and_nothing_else(tmp_path):
+    """Review round 3: the token lives in a 0700 helper that `credHelpers["ghcr.io"]` names, so the runner's
+    `credsStore` stays for every other registry. Its answers are the credential-helper protocol docker speaks."""
+    import json
+    import subprocess
+    done, _, _, os = _run_login(tmp_path, "200")
+    helper = _helper(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert oct(os.stat(helper).st_mode & 0o777) == "0o700"
+    got = subprocess.run([str(helper), "get"], input="ghcr.io", capture_output=True, text=True, timeout=10)
+    assert got.returncode == 0 and json.loads(got.stdout) == {"ServerURL": "ghcr.io", "Username": "someone",
+                                                              "Secret": "tok-secret"}
+    listed = subprocess.run([str(helper), "list"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    assert json.loads(listed.stdout) == {"ghcr.io": "someone"}
+    for verb in ("store", "erase"):
+        refused = subprocess.run([str(helper), verb], input="{}", capture_output=True, text=True, timeout=10)
+        assert refused.returncode == 1 and "cannot be changed" in refused.stderr
+
+
+def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):
+    """See it red: the package does not grant the repository Read, and ghcr.io answers 403 for its manifest."""
+    done, _, _, _ = _run_login(tmp_path, "403", images="ghcr.io/o/firn:v1 ghcr.io/o/other@sha256:abc")
+
+    assert done.returncode == 1
+    assert "::error::ghcr.io answered 403 to this run's read of ghcr.io/o/firn:v1" in done.stdout
+    assert "Manage Actions access, and add o/product with role Read" in done.stdout
+    assert "packages: read" in done.stdout
+    # every pin is asked, a digest by its digest
+    assert "/v2/o/other/manifests/sha256:abc" in (tmp_path / "argv").read_text()
+
+
+def test_without_curl_the_login_stands_and_says_it_asked_nothing(tmp_path):
+    done, config, _, _ = _run_login(tmp_path, "", curl=False)
+
+    assert done.returncode == 0
+    assert config.is_file()
+    assert "::warning::no curl on this machine, so whether this run may read ghcr.io/o/firn:v1 was NOT asked" in done.stdout
+
+
+@pytest.mark.parametrize("image, scope, url", [
+    # review F2a: a `<tag>@<digest>` pin (firnrelease's form) kept the tag in the repository, and real ghcr.io
+    # answered 404 to `/v2/o/firn:v1/manifests/sha256:...` where the digest under `o/firn` answered 200
+    ("ghcr.io/o/firn:v1@sha256:abc", "repository:o/firn:pull", "/v2/o/firn/manifests/sha256:abc"),
+    # review F2b: `registry_pins` matches the host case-blind, so the script must take an upper-case one off too
+    ("GHCR.io/o/firn:v1", "repository:o/firn:pull", "/v2/o/firn/manifests/v1"),
+    ("ghcr.io/o/firn", "repository:o/firn:pull", "/v2/o/firn/manifests/latest"),
+])
+def test_every_pin_form_is_asked_under_its_repository(tmp_path, image, scope, url):
+    done, _, _, _ = _run_login(tmp_path, "200", images=image)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    argv = (tmp_path / "argv").read_text()
+    assert f"scope={scope}" in argv and argv.rstrip().endswith(url), argv
+
+
+def test_the_jobs_config_keeps_the_runners_and_lets_nothing_override_the_ghcr_login(tmp_path):
+    """Review F3: the job's config was the ghcr.io login alone, so the runner's other logins, proxies, current context
+    and builders were gone for the whole job. It starts from the runner's now, its `credsStore` included (round 3):
+    `credHelpers["ghcr.io"]` names the job's helper, which docker asks before the store (measured, see
+    `REGISTRY_LOGIN_SCRIPT`), and a stale inline ghcr.io auth is taken out."""
+    own = {"auths": {"registry.example.com": {"auth": "b3RoZXI="}, "https://ghcr.io": {"auth": "c3RhbGU="}},
+           "credsStore": "desktop", "credHelpers": {"GHCR.io": "gh", "quay.io": "quay"},
+           "proxies": {"default": {"httpProxy": "http://proxy:3128"}}, "currentContext": "remote"}
+    done, config, base64, os = _run_login(tmp_path, "200", own=own)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    import json
+    written = json.loads(config.read_text())
+    assert set(written["auths"]) == {"registry.example.com"}
+    assert written["credsStore"] == "desktop"
+    assert written["credHelpers"] == {"quay.io": "quay", "ghcr.io": "simplon-ghcr"}
+    assert written["proxies"] == own["proxies"] and written["currentContext"] == "remote"
+    assert written["cliPluginsExtraDirs"] == [str(tmp_path / "home" / ".docker" / "cli-plugins")]
+    assert (config.parent / "contexts").resolve() == tmp_path / "home" / ".docker" / "contexts"
+    assert oct(os.stat(config).st_mode & 0o777) == "0o600"
+    # the runner's own file is untouched (si#443)
+    assert json.loads((tmp_path / "home" / ".docker" / "config.json").read_text()) == own
+
+
+@pytest.mark.parametrize("text", ['{"auths": {', "[1, 2]"])
+def test_a_runner_config_that_does_not_parse_is_named_and_read_as_empty(tmp_path, text):
+    """Review round 3: a corrupt runner config.json died in a traceback. docker itself warns `Error parsing config file`
+    and reads it as empty (measured, docker 29.10.2), so the step does the same and names the file."""
+    import json
+    done, config, _, _ = _run_login(tmp_path, "200", own=text)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Traceback" not in done.stderr
+    assert f"::warning::the runner's docker config {tmp_path / 'home' / '.docker' / 'config.json'} could not be read" \
+        in done.stderr
+    assert json.loads(config.read_text())["credHelpers"] == {"ghcr.io": "simplon-ghcr"}
+
+
+def test_without_python_the_config_is_the_login_alone_and_says_so(tmp_path):
+    done, config, base64, _ = _run_login(tmp_path, "200", python=False, own={"auths": {"quay.io": {"auth": "eA=="}}})
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    import json
+    written = json.loads(config.read_text())
+    assert written["credHelpers"] == {"ghcr.io": "simplon-ghcr"} and "auths" not in written
+    assert "::warning::no python3 on this machine" in done.stdout
+
+
+def test_a_packages_write_already_there_is_kept(tmp_path, monkeypatch):
+    """Review F6a: the login appended `packages: read` after the scopes there, downgrading a `packages: write`."""
+    import dataclasses
+    from simplon.model import workflowschema
+    loaded = _load(_GHCR_PINNED % "ghcr.io/o/firn:v1")
+    derivation = cipipeline.derive(loaded, {})
+    held = (workflowschema.Permission(scope="contents", access="read"),
+            workflowschema.Permission(scope="packages", access="write"))
+    derivation = derivation._replace(model=dataclasses.replace(derivation.model, permission=held))
+
+    assert cipipeline._logged_in(derivation, loaded).model.permission == held
+    fresh = cipipeline._logged_in(cipipeline.derive(loaded, {}), loaded).model.permission
+    assert [(p.scope, p.access) for p in fresh] == [("contents", "read"), ("packages", "read")]

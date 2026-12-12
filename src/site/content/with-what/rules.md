@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 575 | nothing - the declaration had no working meaning |
-| expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **646** | |
+| diagnosis | 579 | nothing - the declaration had no working meaning |
+| expression rule | 75 | something it could otherwise have said |
+| **all load-time refusals** | **654** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -89,6 +89,40 @@ per push without a word; and the key is refused beside a declared `workflows: ci
 kernel derives.
 
 si#1026 added a diagnosis: an owner-wide `token: app` leaf whose `owner` is no GitHub login.
+
+si#1058 added four diagnoses and an expression rule. The diagnoses: `ci: trigger:` is `pull_request` or `push`,
+since a typo would keep the pull request trigger without a word; the key is refused beside a declared
+`workflows: ci:`, where it shapes nothing the kernel derives; a gate's `synchronize:` is a boolean, since the
+string `"false"` would read as true and run the gate on the pushes it was written to stop; and `synchronize:` is
+refused on a gate whose file the product writes itself, where it shapes nothing. The expression rule refuses
+`synchronize: false` on a gate with no `label:` (Marco, 2026-12-12): the gate would run on opening and reopening,
+but nothing could give a later head a run, and a push bringing the gate's paths would merge on CI alone (measured
+in the review of #1116). netctl accepts a gap of that shape for its lab and keeps the label to close it. It binds
+the kernel with the product, refuses no reachable manifest (none wrote `synchronize:` before), and reopens when a
+product asks for a paths-only gate that runs once per pull request.
+
+si#864 added three expression rules and reworded a fourth. A `workflows:` entry that writes `jobs:` or `on:` must
+say `exception: "<why no datum expresses it yet>"`: the kernel derives the workflows, and what it does not derive
+is a counted Exception, never a quiet override. `handwritten:` is folded into that word and fails loudly by name.
+The empty `exception:` is refused as the empty `handwritten:` was, and one that is no string (`true`, a list)
+as no sentence. A declining `exception:` (no `jobs:`) beside any key but `path:` is a diagnosis: nothing would
+read that key. The expression rules bind the kernel's own manifest, whose
+hand-off canary carries the first Exception. How many Exceptions the reachable products hold is measured, not
+typed:
+
+{{< exception-sum.inline >}}
+{{- $census := index site.Data "workflow-census" -}}
+{{- if not $census -}}
+  {{- errorf "with-what/rules: src/site/data/workflow-census.json is missing or empty - run `simplon support workflows-census`" -}}
+{{- end -}}
+{{- $sum := index $census "counts" "exception" -}}
+{{- if eq $sum nil -}}
+  {{- errorf "with-what/rules: workflow-census.json carries no counts.exception - a sum that was not measured is not zero; rerun `simplon support workflows-census`" -}}
+{{- end -}}
+<p><strong>{{ $sum }}</strong> Exception(s) across {{ len $census.products }} reachable products,
+measured {{ $census.measured }} by <code>docs:workflows-census</code>; the table per product is on
+<a href="../workflows/">the workflows page</a>.</p>
+{{< /exception-sum.inline >}}
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
@@ -390,7 +424,8 @@ kernel's own `ci release all` with the product's. The two si#490 expression rule
 `on:` and its own `concurrency:`, moved with the release to the ReleaseCommand and are unchanged. **Diagnoses:**
 the retired `workflows:` keys `release:`, `emulates:` and `timeout_minutes:`, and a workflow-level machine
 beside the release, each named with its new place on the ReleaseCommand's `ci:`, since nothing reads them any
-more; a ReleaseCommand `ci:` key where `workflows: release:` is `handwritten:`, which would shape nothing; a
+more; a ReleaseCommand `ci:` key where `workflows: release:` declines the file (then `handwritten:`, since si#864 an
+`exception:` without jobs), which would shape nothing; a
 `workflows: release:` with no `jobs:` and no ReleaseCommand, a workflow with no job.
 Its `website: { pages: release, by: }` switch, which derives the `docs` and `pages` jobs, added diagnoses only:
 a `pages:` value other than `release` (cleon's per-push deploy is the trigger that would add a second), `pages:`
@@ -505,7 +540,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 63 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 67 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

@@ -21,7 +21,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.kernel import log
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
-from simplon.manifest.load import MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, Manifest, on_tag_alone
+from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
+                                   on_tag_alone)
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
@@ -726,14 +727,16 @@ REPORT_UPLOAD = "report-upload"
 DISK_CLEANUP = "disk-cleanup"
 #: si#860: the registration of every platform the job's leaves name in `ci: emulates:`, the last preparation step.
 EMULATION = "emulation"
+#: si#1130: the step a derived job runs first when the manifest pins an image on `REGISTRY_HOST` (`registry_pins`).
+REGISTRY_LOGIN = "registry-login"
 
 #: The step ids of the preparation steps. An `_`, never a `-`: a leaf's condition reads them in an expression,
 #: where `steps.prepare-docker` would be a subtraction.
 PREPARE = {"sources": "prepare_sources", "docker": "prepare_docker", "disk": "prepare_disk",
            "install": "prepare_install", "emulation": "prepare_emulation", "arch": "prepare_arch",
-           "pull": "prepare_pull"}
+           "pull": "prepare_pull", "registry": "prepare_registry"}
 _PREPARES = {SOURCES: PREPARE["sources"], DOCKER_PREFLIGHT: PREPARE["docker"], DISK_PREFLIGHT: PREPARE["disk"],
-             INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"]}
+             INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"], REGISTRY_LOGIN: PREPARE["registry"]}
 
 
 def _installs(count: int) -> list[str]:
@@ -754,15 +757,20 @@ def _install_steps(kernel: Mapping[str, object]) -> list[str]:
     """The install steps among `kernel`'s names, in job order."""
     return [name for name in kernel if name == INSTALL or name.startswith(f"{INSTALL}-")]
 
+#: The pull request activity types a gate's file listens to (si#861 decision 2); `synchronize: false` drops that one.
+_GATE_TYPES = ("opened", "reopened", "synchronize", "labeled")
+
 #: The model's trigger events, as the `on:` keys and bodies GitHub reads. `derive` names the events and
 #: `to_workflow` writes them from here, so the rendered `on:` is the model's and not a second copy; the default
 #: set renders exactly `workflowgen._CI_TRIGGER`.
 _TRIGGERS: Mapping[str, tuple[str, object]] = {
     "pull_request": ("pull_request", None),
     "push_main": ("push", {"branches": [workflowgen.DEFAULT_BRANCH]}),
+    # si#1058: `ci: trigger: push`, a push to any branch (netctl#935).
+    "push": ("push", None),
     "dispatch": ("workflow_dispatch", None),
     # si#861 decision 2: a gate's file, on the pull request events its decide table reads, never on a push.
-    "pull_request_gate": ("pull_request", {"types": ["opened", "reopened", "synchronize", "labeled"]}),
+    "pull_request_gate": ("pull_request", {"types": list(_GATE_TYPES)}),
     # si#874: the auto-merge workflow's one event; the workflows and the types are the model's (`_on`).
     "workflow_run": ("workflow_run", None),
     # si#995, F3: pages.yml, after a run of the CI workflow on the default branch.
@@ -1011,7 +1019,11 @@ GATE_OPEN = f"needs.{DECIDE_JOB}.outputs.run == 'true'"
 #: GitHub's files endpoint lists at most 3000 files: where no listed file matches, the pull request's own
 #: `changed_files` count is asked for, and a list shorter than that count is taken as a match, since a truncated
 #: list cannot say "nothing matches". A file name is the author's, so the listing is logged between
-#: `::stop-commands::` and its token, where a name that reads as a workflow command is only text.
+#: `::stop-commands::` and its token, where a name that reads as a workflow command is only text. `SYNCHRONIZE` is
+#: `false` for a gate with `synchronize: false` (si#1058), whose file hears no `synchronize`: then every pull request
+#: event while the gate's label is on the pull request opens it, whatever the paths say and whichever label was just
+#: added, since no push ran it for the head. A skipped run there would be a green run of the gate for a head nothing
+#: verified, and rule `gate-label-needs-run` would take it as the label's run (si#1058 review F1).
 GATE_DECIDE_SCRIPT = r"""set -euo pipefail
 decide() {
   why="$(printf '%s' "$2" | tr '\r\n' '  ')"
@@ -1061,6 +1073,9 @@ case "$EVENT" in
   pull_request) ;;
   *) echo "::error::the gate reads no '$EVENT' event"; exit 1 ;;
 esac
+if [ "$SYNCHRONIZE" = false ] && has_label; then
+  decide true "$ACTION, and the pull request carries the label $LABEL; the gate does not run on synchronize, so every event with its label on runs it"
+fi
 case "$ACTION" in
   opened)
     if [ -z "$PATTERN" ]; then decide false "opened, and the gate has no paths:; it opens on its label $LABEL"; fi
@@ -1109,6 +1124,13 @@ DECIDE_NOTE = (
     "GitHub's files endpoint lists at most 3000 files: where the pull request changes more files than are "
     "listed, the gate takes that as a match rather than trust a truncated list. The changed files are logged "
     "with workflow commands stopped, since a file name is the pull request author's.")
+#: si#1058: what the decide note says of a gate with `synchronize: false`, after DECIDE_NOTE.
+DECIDE_NOTE_WITHOUT_SYNCHRONIZE = (
+    "si#1058: the gate of `{words}` declares `synchronize: false`, so this file listens to no `synchronize`: a push to "
+    "the pull request starts no run of it, and the new head has no verdict of the gate until a pull request event "
+    "arrives while the gate's label is on (adding any label, or the gate's label again, or reopening) or somebody "
+    "dispatches the workflow. Every pull request event with the gate's label on runs it, whatever the paths say, since "
+    "no push ran it for the head.")
 
 GATED_NOTE = (
     "si#861: the members of `{words}`, behind its gate: this job runs only when the decide job says so. It runs "
@@ -1168,13 +1190,16 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
         gate=workflowschema.Gate(paths=gate.paths, label=gate.label,
-                                 pattern=glob_pattern(gate.paths) if gate.paths else ""))
+                                 pattern=glob_pattern(gate.paths) if gate.paths else "",
+                                 without_synchronize=gate.synchronize is False))
     gated = dataclasses.replace(
         _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
              own_machine=own is not None),
         needs=(decide,), condition=GATE_OPEN, timeout_minutes=ci.timeout_minutes,
         env=tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in ci.env.items()))
-    events = (workflowschema.Trigger(event="pull_request_gate"),
+    # si#1058: `synchronize: false` takes that event off the gate's pull request types, so a push starts no run.
+    types = (tuple(kind for kind in _GATE_TYPES if kind != "synchronize") if gate.synchronize is False else ())
+    events = (workflowschema.Trigger(event="pull_request_gate", types=types),
               *(workflowschema.Trigger(event="schedule", cron=cron) for cron in _gate_cron(ci.cadence)),
               workflowschema.Trigger(event="dispatch"))
     model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(decide, gated), trigger=events)
@@ -1190,7 +1215,7 @@ def _decide_job(job: workflowschema.Job, run: GateRun) -> workflowgen.Job:
     decide = workflowgen.Step(verbatim={
         "name": DECIDE_NAME, "id": DECIDE_STEP, "shell": "bash",
         "env": {"GH_TOKEN": "${{ github.token }}", **DECIDE_EVENT_ENV, "PATTERN": job.gate.pattern,
-                "LABEL": job.gate.label},
+                "LABEL": job.gate.label, "SYNCHRONIZE": "false" if job.gate.without_synchronize else "true"},
         "run": GATE_DECIDE_SCRIPT})
     verdict = workflowgen.Step(verbatim={
         "name": VERDICT_NAME, "shell": "bash",
@@ -1201,7 +1226,8 @@ def _decide_job(job: workflowschema.Job, run: GateRun) -> workflowgen.Job:
         "timeout-minutes": job.timeout_minutes, "permissions": {"contents": "read", "pull-requests": "read"},
         "outputs": {"run": f"${{{{ steps.{DECIDE_STEP}.outputs.run }}}}",
                     "why": f"${{{{ steps.{DECIDE_STEP}.outputs.why }}}}"}}
-    note = "\n\n".join(textwrap.fill(part.format(words=run.words), width=95) for part in DECIDE_NOTE)
+    parts = (*DECIDE_NOTE, *((DECIDE_NOTE_WITHOUT_SYNCHRONIZE,) if job.gate.without_synchronize else ()))
+    note = "\n\n".join(textwrap.fill(part.format(words=run.words), width=95) for part in parts)
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=(decide, verdict),
                            checkout=False, note=note, runner=runners.TABLE[kind], prepared=True, extras=extras)
 
@@ -1280,7 +1306,9 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         jobs += [_chain_job(manifest, data, run, condition=condition) for run in mine]
         held += mine
     if path == PATH:
-        events = [workflowschema.Trigger(event=event) for event in ("pull_request", "push_main", "dispatch")]
+        # si#1058: `ci: trigger: push` runs ci.yml once per push to any branch and on no pull request event.
+        starts = ("push", "dispatch") if manifest.trigger == TRIGGER_PUSH else ("pull_request", "push_main", "dispatch")
+        events = [workflowschema.Trigger(event=event) for event in starts]
     else:
         crons = [NIGHTLY_CRON] if cadences == ("nightly",) else [] if cadences == ("manual",) else list(cadences)
         events = [*(workflowschema.Trigger(event="schedule", cron=cron) for cron in crons),
@@ -1458,6 +1486,190 @@ echo "cell $CELL runs on $arch"
 ARCH_CHECK_NOTE = """si#860: a cell that silently runs on another architecture than it names (a runner label
 GitHub re-pointed, an emulated interpreter) is green and has verified the wrong machine, so the job
 checks what `uname -m` prints against the cell's expected value before anything else runs."""
+
+
+#: si#1130: the registry a derived job logs in to, and only for the images the manifest pins there. GitHub's own,
+#: because the token handed over is the run's GITHUB_TOKEN (`githubpackages.is_github_packages`'s reason).
+REGISTRY_HOST = "ghcr.io"
+REGISTRY_LOGIN_NAME = "Log in to ghcr.io with the run's token for the images the manifest pins there"
+#: No docker client: on a self-hosted runner the kernel provisions docker (DELIVERY_DOCKER_BOOTSTRAP) and none may
+#: be on PATH yet. So the step writes what docker reads itself, and asks ghcr.io for each pinned image's manifest
+#: with the run's token - the smallest real read - so a refusal is red here, naming the image and the way out,
+#: rather than a bare `unauthorized` in whichever step pulls first. The token reaches curl over stdin
+#: (`--config -`), never argv. A curl that fails is red with curl's own words.
+#:
+#: THE TOKEN IS HANDED TO DOCKER BY A CREDENTIAL HELPER (review round 3): `docker-credential-simplon-ghcr`, a script
+#: of mode 0700 in its own directory under RUNNER_TEMP, put on PATH through GITHUB_PATH, that answers `get` with the
+#: run's actor and token and refuses `store` and `erase`. The job's config names it in `credHelpers["ghcr.io"]`.
+#: The token lives in that script and nowhere else: config.json carries no ghcr.io auth.
+#:
+#: THE JOB'S CONFIG STARTS FROM THE RUNNER'S (review F3): its `config.json` is copied, its `contexts` and `buildx`
+#: are linked, so its other logins, its `credsStore`, proxies, current context and builders stay what they were.
+#: Measured 2026-12-12 with docker 29.10.2 and a pull of the private firn: an inline ghcr.io auth beside a
+#: `credsStore` whose helper holds nothing for ghcr.io is never read (`unauthorized`, the store asked `get`), which
+#: is why the run's token is not inline; with `credHelpers["ghcr.io"]` naming this helper beside that same
+#: `credsStore`, `docker manifest inspect` and `docker pull` of the firn succeed, the helper asked `get ghcr.io`,
+#: and a pull from Docker Hub still asks the store (`get https://index.docker.io/v1/`). A helper that is not on
+#: PATH fails `docker pull` loudly (`executable file not found`), and `docker manifest inspect` falls back to an
+#: anonymous read. A runner `config.json` that does not parse is what docker itself only warns about, `Error
+#: parsing config file`, and then reads as empty: so this step does the same, with a `::warning::` naming the file,
+#: and starts from an empty config. Without python3 the config names the helper alone, and a warning says so.
+#:
+#: The image's host is taken off by position, whatever its case (`registry_pins` matches it case-blind), and a
+#: `<tag>@<digest>` pin (`firnrelease`'s form) is asked by its digest under the repository without the tag.
+REGISTRY_LOGIN_SCRIPT = r"""set -euo pipefail
+config="$RUNNER_TEMP/docker-config-ghcr"
+helper="$RUNNER_TEMP/docker-credential-ghcr"
+own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+mkdir -p "$config" "$helper"
+(umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
+#!/bin/sh
+case "\$1" in
+  get) cat >/dev/null; printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+  list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
+  *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
+esac
+HELPER
+)
+chmod 700 "$helper/docker-credential-simplon-ghcr"
+echo "$helper" >> "$GITHUB_PATH"
+export PATH="$helper:$PATH"
+for kept in contexts buildx; do
+  if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+    ln -s "$own/$kept" "$config/$kept"
+  fi
+done
+if command -v python3 >/dev/null 2>&1; then
+  (umask 077 && OWN="$own" python3 - > "$config/config.json.new" <<'PY'
+import json, os, sys
+own = os.environ["OWN"]
+path = os.path.join(own, "config.json")
+try:
+    with open(path, encoding="utf-8") as kept:
+        config = json.load(kept)
+except FileNotFoundError:
+    config = {}
+except (OSError, ValueError) as error:
+    config = None
+    why = error
+else:
+    why = "it is not a JSON object"
+if not isinstance(config, dict):
+    print(f"::warning::the runner's docker config {path} could not be read ({why}), so this job's starts empty: "
+          "docker itself reads such a file as empty. Fix or remove it on the runner", file=sys.stderr)
+    config = {}
+helpers = config.setdefault("credHelpers", {})
+for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+    del helpers[server]
+helpers["ghcr.io"] = "simplon-ghcr"
+auths = config.get("auths") or {}
+for server in [server for server in auths
+               if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+    del auths[server]
+plugins = os.path.join(own, "cli-plugins")
+extra = config.setdefault("cliPluginsExtraDirs", [])
+if os.path.isdir(plugins) and plugins not in extra:
+    extra.append(plugins)
+if not extra:
+    del config["cliPluginsExtraDirs"]
+json.dump(config, sys.stdout)
+PY
+  )
+  mv "$config/config.json.new" "$config/config.json"
+else
+  echo "::warning::no python3 on this machine, so this job's docker config names only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+  plugins=""
+  if [ -d "$own/cli-plugins" ]; then
+    plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+  fi
+  (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
+fi
+echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
+if ! command -v curl >/dev/null 2>&1; then
+  echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+  exit 0
+fi
+refused=0
+for image in $IMAGES; do
+  name="${image#*/}"
+  case "$name" in
+    *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
+    *:*) ref="${name##*:}"; name="${name%:*}" ;;
+    *) ref=latest ;;
+  esac
+  token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+    | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+    | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+  code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+    | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+      -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+      "https://ghcr.io/v2/$name/manifests/$ref")"
+  if [ "$code" = 200 ]; then
+    echo "$image: this run may read it"
+    continue
+  fi
+  echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+  refused=1
+done
+exit "$refused"
+"""
+REGISTRY_LOGIN_NOTE = """si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
+of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
+DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
+and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+That script WIDENS THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this workflow's,
+with contents: read and packages: read and nothing more."""
+#: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
+PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
+                 "(si#1130)")
+
+
+def registry_pins(manifest: Manifest) -> tuple[str, ...]:
+    """The images the manifest's commands pin on `REGISTRY_HOST` in `with: image:`, sorted, each once (si#1130).
+
+    THE MANIFEST'S PINS AND NOT A JOB'S LEAVES. A job pulls more than its leaves name: simplon's test suite pulls
+    the firn images its e2e tests name (v0.2.0, v0.21.0, v0.23.0 in run 48960642782) and no leaf of it names one.
+    The pins say which registry the product's toolchains live on; a product that pins none there gets no login
+    and no `packages:` scope."""
+    found = {image for members in manifest.commands.values() for spec in members.values()
+             if isinstance(spec, TaskCommand) and isinstance(image := spec.with_.get("image"), str)
+             and image.split("/")[0].lower() == REGISTRY_HOST}
+    return tuple(sorted(found))
+
+
+def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
+    """The login step (`REGISTRY_LOGIN_SCRIPT`) for `pins`, a preparation step every later leaf waits for."""
+    return workflowgen.Step(note=REGISTRY_LOGIN_NOTE, verbatim={
+        "name": REGISTRY_LOGIN_NAME, "id": PREPARE["registry"], "timeout-minutes": 5, "shell": "bash",
+        "env": {_GITHUB_TOKEN: _SECRET.format(name=_GITHUB_TOKEN), "IMAGES": " ".join(pins)},
+        "run": REGISTRY_LOGIN_SCRIPT})
+
+
+def _logged_in(derivation: Derivation, manifest: Manifest) -> Derivation:
+    """`derivation` with the registry login first in every job that runs the product (si#1130), and the workflow's
+    token given `packages: read` beside the kernel's default `contents: read`, where the manifest pins an image on
+    `REGISTRY_HOST`; unchanged where it pins none. A gate's decide job and the merge job run no product command and
+    are left as they are. A route job's container cell then points DOCKER_CONFIG at its empty directory (si#1018),
+    since its host docker pulls only the public kernel image."""
+    if not registry_pins(manifest):
+        return derivation
+    login = workflowschema.Step(kernel_step=REGISTRY_LOGIN)
+    jobs = tuple(job if job.gate is not None or job.merge is not None else
+                 dataclasses.replace(job, step=(login, *job.step)) for job in derivation.model.job)
+    scopes = derivation.model.permission or tuple(
+        workflowschema.Permission(scope=scope, access=access)
+        for scope, access in workflowgen._WORKFLOW_DEFAULT_PERMISSIONS.items())
+    if any(scope.scope == "packages" and scope.access in ("read", "write") for scope in scopes):
+        permission = scopes                     # review F6: a `packages: write` already there is kept, not downgraded
+    else:
+        permission = (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
+    model = dataclasses.replace(derivation.model, job=jobs, permission=permission)
+    return derivation._replace(model=model)
 
 
 def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, condition: str) -> workflowschema.Job:
@@ -1804,6 +2016,10 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # si#861: a gate's file queues its gated job alone, per ref (`_to_job`): the decide job is never queued.
     queued = ({} if key == KEY or derivation.gate is not None else
               {"concurrency": {"group": group, "cancel-in-progress": False}})
+    # The runs a newer one supersedes: a pull request's (si#990), or under `ci: trigger: push` (si#1058) a push to
+    # a branch other than the default one, which is what a pull request's head is there (netctl#936, netctl#976).
+    superseded = (f"github.event_name == 'push' && github.ref != 'refs/heads/{workflowgen.DEFAULT_BRANCH}'"
+                  if manifest.trigger == TRIGGER_PUSH else "github.event_name == 'pull_request'")
     if key == KEY and manifest.main_queue in (MAIN_QUEUE_SINGLE, MAIN_QUEUE_MAX):
         # si#1075: a push run shares its ref's group too; a dispatch stays a group of its own, so nobody's dispatch
         # is displaced. `single`: a default-branch run finishes and, of the push runs waiting behind it, GitHub keeps
@@ -1813,7 +2029,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         # document beside `queue: max`.
         group = f"{key}-${{{{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}}}"
         queued = {"concurrency": (
-            {"group": group, "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+            {"group": group, "cancel-in-progress": f"${{{{ {superseded} }}}}"}
             if manifest.main_queue == MAIN_QUEUE_SINGLE else
             {"group": group, "cancel-in-progress": False, "queue": "max"})}
     elif key == KEY:
@@ -1821,7 +2037,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         # it supersedes. Any other run is its own group (its run id): a default-branch run or a dispatch is never
         # cancelled, and never displaced either, as one pending run per group would be. No branch is named.
         queued = {"concurrency": {
-            "group": f"{key}-${{{{ github.event_name == 'pull_request' && github.ref || github.run_id }}}}",
+            "group": f"{key}-${{{{ {superseded} && github.ref || github.run_id }}}}",
             "cancel-in-progress": True}}
     if any(job.merge is not None for job in derivation.model.job):
         # si#874: none at workflow level. That group is taken before the job's `if:`, so every labeled event and
@@ -1919,6 +2135,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             # si#860: the release's emulation step (si#570), with the id the later leaves' gate reads.
             steps.append(workflowgen.emulation_step(emulates, step_id=PREPARE["emulation"])._replace(
                 note=EMULATION_NOTE))
+        elif step.kernel_step == REGISTRY_LOGIN:
+            steps.append(_registry_login_step(registry_pins(manifest)))
         elif _prepare_id(step.kernel_step):
             prepared = kernel[step.kernel_step]
             steps.append(prepared._replace(modifiers={"id": _prepare_id(step.kernel_step), **prepared.modifiers}))
@@ -2045,7 +2263,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     ONE SWITCH RULE (si#860 final review): A DECLARED `workflows:` KEY SWITCHES OFF THE DERIVED WORKFLOW WITH THAT
     KEY, AND ONLY THAT ONE. The release is the one reading of it that differs (si#862, `_with_release`): a declared
-    `workflows: release:` adds its jobs to the derived release.yml, and only its `handwritten:` switches it off.
+    `workflows: release:` adds its jobs to the derived release.yml, and only an `exception:` without jobs switches it off.
     `workflows: ci:` is the product's own push CI, so ci.yml is not derived and nothing else changes; `workflows: ci-nightly:` (and `ci-manual`, `ci-scheduled`) is the product's own cadence file,
     which is the way out `workflowgen._refuse_foreign_files` names for a hand-written one. A switch that took
     the cadence files with it would drop their leaves without a word. Every other product gets the derived
@@ -2065,7 +2283,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     si#874: `merge: auto` adds the auto-merge workflow (`automerge.derive`), listening to the CI workflow and every
     gate's workflow as written here, derived or declared, a hand-written one read by `read`
-    (`automerge.read_handwritten` with the product root, handed in by the task body); `workflows: auto-merge:`
+    (`automerge.read_declined` with the product root, handed in by the task body); `workflows: auto-merge:`
     switches it off.
     """
     from simplon.tasks import automerge  # it builds on this module's Derivation and gates
@@ -2081,6 +2299,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     _refuse_chains_nobody_derives(matrices, own)
     if KEY in own:
         _refuse_a_main_queue_nobody_derives(manifest)
+        _refuse_a_trigger_nobody_derives(manifest)
         _refuse_variants_nobody_derives(manifest, bool(_cadence_groups(manifest, own)),
                                         {member.words for run in runs for member in run.members})
     else:
@@ -2096,6 +2315,8 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
             derivations.append(derive(manifest, data))
     derivations += _cadence_derivations(manifest, data, own)
     derivations += [derive_gate(manifest, data, run) for run in derived_gates]
+    # si#1130: every one of them runs the product, so each logs in where the manifest pins an image on ghcr.io.
+    derivations = [_logged_in(derivation, manifest) for derivation in derivations]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
     # si#995: `website: pages: push` derives pages.yml, unless the product declares `workflows: pages:` itself.
     from simplon.tasks import releasepipeline  # it builds on this module's runner and trigger readers
@@ -2139,7 +2360,7 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     """si#862: the declared workflows with the derived release.yml among them, where the manifest has a ReleaseCommand.
 
     `workflows: release:` is the one key the switch rule reads differently: its jobs are ADDED to the derived
-    release.yml, beside the `release` job, and only its `handwritten:` switches the derivation off (a ReleaseCommand
+    release.yml, beside the `release` job, and only an `exception:` without jobs switches the derivation off (a ReleaseCommand
     `ci:` key is then refused as shaping nothing). Jobs rather than a file of their own because PyPI's Trusted
     Publishing is bound to the file name release.yml. Without a ReleaseCommand the entry is an ordinary declared
     workflow. The derived file stands where the entry stood, or after the declared ones."""
@@ -2156,8 +2377,9 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
         return tuple(declared)
     if entry is not None and not entry.generated:
-        releasepipeline.refuse_ci_where_handwritten(manifest, entry)
-        why = f"`{workflowgen.SECTION}: {entry.key}:` is `handwritten:`, so the kernel derives no release.yml"
+        releasepipeline.refuse_ci_where_declined(manifest, entry)
+        why = (f"`{workflowgen.SECTION}: {entry.key}:` is an `{workflowgen.EXCEPTION_KEY}:` without jobs, so the kernel "
+               f"derives no release.yml")
         releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, why)
         releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, why)
         releasepipeline.refuse_pages_nobody_derives(data, why)
@@ -2197,10 +2419,17 @@ def _refuse_variants_in_owned_gates(owned: Sequence[GateRun], derived: Sequence[
     member also ends the derived runs, which read its keys; and a member of a `derived` gate as well runs in
     that gate's file, which reads them (final review).
     Not built, noted: the mirror case, an `after_all` member's key accepted where every file it ends is the
-    product's own."""
+    product's own. si#1058: the gate's own `synchronize:` is refused there too, for the same reason."""
     read = {member.words for run in derived for member in run.members}
     for run in owned:
         stem = _key_of(run.path)
+        if run.ci.gate is not None and run.ci.gate.synchronize is not None:
+            # si#1058 review F3: only a derived gate file reads `synchronize:`; the product's own file has its `on:`.
+            raise ValueError(
+                f"the gate of `{run.words}` declares `synchronize: {str(run.ci.gate.synchronize).lower()}`, and its "
+                f"file is the product's own {stem}.yml (`{workflowgen.SECTION}: {stem}:`): the kernel derives no such "
+                f"file, and the key would shape nothing in it. Take the key off and write the `on:` in {stem}.yml, or "
+                f"drop `{workflowgen.SECTION}: {stem}:` so the kernel derives {stem}.yml and reads it")
         for member in run.members:
             written = [key for key in _VARIANT_KEYS if getattr(member.spec.ci, key) not in ((), {}, None)]
             if written and not member.spec.after_all and member.words not in read:
@@ -2224,6 +2453,17 @@ def _refuse_a_main_queue_nobody_derives(manifest: Manifest) -> None:
             f"`ci: main_queue: {manifest.main_queue}` shapes the derived ci.yml, and the manifest declares "
             f"`{workflowgen.SECTION}: {KEY}:`: that file is the product's own, the kernel derives none, and the key "
             f"would do nothing. Take the key off and write the `concurrency:` in your ci.yml, or drop "
+            f"`{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
+
+
+def _refuse_a_trigger_nobody_derives(manifest: Manifest) -> None:
+    """si#1058: `ci: trigger:` shapes the derived ci.yml's `on:` and `concurrency:` and nothing else, so with
+    `workflows: ci:` declared it would do nothing: a DIAGNOSIS, as `ci: main_queue:` there is."""
+    if manifest.trigger:
+        raise ValueError(
+            f"`ci: trigger: {manifest.trigger}` shapes the derived ci.yml, and the manifest declares "
+            f"`{workflowgen.SECTION}: {KEY}:`: that file is the product's own, the kernel derives none, and the key "
+            f"would do nothing. Take the key off and write the `on:` in your ci.yml, or drop "
             f"`{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
 
 

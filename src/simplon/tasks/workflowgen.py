@@ -32,10 +32,11 @@ agile-cockpit's nightly workflow carries the same kind of thing (a measured 16m0
 replaced. So `note:` may be attached to a workflow, to a job and to a step, and it is emitted as a YAML
 comment block in that position. The prose moves next to the declaration it explains; none of it is lost.
 
-AND A WORKFLOW MAY DECLINE TO BE GENERATED. `handwritten:` states, in one line and with a reason, that a
-file is somebody's own work. It is not an escape hatch, it is the other half of the answer: some
-workflows really are hand-work, and the honest thing is to say so where the manifest can see it. What
-this buys is the thing si#40 actually asks for - a file in the workflows directory that NO entry names
+AND A WORKFLOW MAY DECLINE TO BE GENERATED. `exception:` without `jobs:` states, in one line and with a reason,
+that a file is somebody's own work (si#864 folded the older `handwritten:` into it; an entry that writes jobs
+or a trigger carries the same word, so every workflow the kernel does not derive is one counted Exception).
+It is not an escape hatch, it is the other half of the answer: some workflows really are hand-work, and the
+honest thing is to say so where the manifest can see it. What this buys is the thing si#40 actually asks for - a file in the workflows directory that NO entry names
 is reported and makes `--check` red. That is the case that has already cost this family of projects
 once: agile-cockpit ran three assertions against a `.gitlab-ci.yml` nothing executed any more, and
 nobody noticed, because an unmanaged file looks exactly like a managed one.
@@ -79,6 +80,14 @@ from simplon.tasks import handoff
 #: is told so rather than handed an empty report - "nothing declared" and "nothing wrong" are different
 #: answers, and this repository's recurring defect is exactly the pair that cannot be told apart.
 SECTION = "workflows"
+
+#: si#864: the one word an entry that writes its own workflow carries, with the reason no datum expresses it yet
+#: (spec 2026-11-22, section 6.3). Without jobs it declines to be generated: the file is the product's own.
+EXCEPTION_KEY = "exception"
+#: si#864: the word `exception:` replaced, refused by name rather than read as an alias.
+RETIRED_DECLINE = "handwritten"
+#: si#864: the keys a declining Exception (`exception:` without `jobs:` or `flow:`) may carry; any other is refused.
+_DECLINE_KEYS = frozenset({"path", EXCEPTION_KEY})
 
 #: Where GitHub looks. Not configurable: it is GitHub's path, not the product's, and a product that put
 #: its workflows elsewhere would have no workflows.
@@ -457,9 +466,10 @@ class Job:
 class Workflow:
     """One workflow file: what it is called, when it runs, and what it does.
 
-    `handwritten` is the declared decline (see the module docstring). A workflow that carries it has no
-    jobs and no trigger here - the file is somebody's own - and the string says WHY, because a decline
-    with no reason is indistinguishable from an oversight the day somebody reads it.
+    `exception` is the reason an entry writes its own workflow (si#864, see the module docstring); every entry
+    that writes jobs or a trigger carries one. One that writes no job is the declared decline: it has no jobs and
+    no trigger here - the file is somebody's own - and the string says WHY, because a decline with no reason is
+    indistinguishable from an oversight the day somebody reads it.
     """
 
     key: str
@@ -478,7 +488,7 @@ class Workflow:
     #: The machine `runner:` named for a derived job, kept so its disk steps and note reach the job (si#327).
     rollout_runner: "runners.Runner | None" = None
     jobs: tuple[Job, ...] = ()
-    handwritten: str = ""
+    exception: str = ""
     extras: Mapping[str, object] = field(default_factory=dict)
     #: si#490: the release aggregate's `<group> <name>`, when this workflow is its dispatch release; set by
     #: `releasepipeline.to_workflow` (si#862), never by `parse`.
@@ -494,7 +504,8 @@ class Workflow:
 
     @property
     def generated(self) -> bool:
-        return not self.handwritten
+        """False for the declined Exception alone: an Exception with jobs or stages is rendered as written."""
+        return not self.exception or bool(self.jobs or self.flow)
 
 
 class Drift(NamedTuple):
@@ -514,7 +525,7 @@ class Report(NamedTuple):
 
     agreed: tuple[str, ...]
     drifted: tuple[Drift, ...]
-    handwritten: tuple[str, ...]
+    declined: tuple[str, ...]
     unmanaged: tuple[str, ...]
     #: Declared hand-written, and there is no such file. THE MIRROR IMAGE of `unmanaged`: instead of a
     #: file nobody names, a name behind which no file stands - and it fails exactly the same way, by
@@ -529,7 +540,7 @@ class Report(NamedTuple):
         An UNMANAGED file counts against it. That is deliberate and it is the whole reason this bucket
         exists: a workflow nothing generates and nothing declares is the shape that already went wrong
         once, when three assertions ran against a CI file that had stopped executing months earlier.
-        Declaring it `handwritten:` costs one line and moves it into a bucket that says somebody knows -
+        Declaring it `exception:` costs one line and moves it into a bucket that says somebody knows -
         but only while the file it names exists, which is what `absent` holds. The declaration has to
         keep being true, or it is just a quieter way of not looking.
         """
@@ -564,6 +575,14 @@ def parse(data: Mapping[str, object]) -> tuple[Workflow, ...]:
     return tuple(out)
 
 
+def exceptions(workflows: Sequence[Workflow]) -> tuple[workflowschema.WorkflowException, ...]:
+    """si#864: every Exception among `workflows`, as the model's WorkflowException (spec section 6.3) - the
+    workflows the kernel does not derive, each with its reason. The count is what `support github workflows`
+    reports and `docs:workflows-census` measures over every reachable product."""
+    return tuple(workflowschema.WorkflowException(path=workflow.path, reason=workflow.exception)
+                 for workflow in workflows if workflow.exception)
+
+
 def _workflow(key: str, body: object) -> Workflow:
     where = f"workflow '{key}'"
     if not isinstance(body, Mapping):
@@ -572,22 +591,35 @@ def _workflow(key: str, body: object) -> Workflow:
     path = str(body.get("path") or f"{DIRECTORY}/{key}.yml")
     _check_path(path, where)
 
-    handwritten = str(body.get("handwritten") or "").strip()
-    if handwritten:
-        # A declined workflow must decline COMPLETELY. Carrying jobs beside the decline would leave two
-        # readings of one entry and no way to tell which the author meant.
-        stray = sorted(k for k in ("jobs", "note", "name") if body.get(k) is not None)
-        if _declared_trigger(body, where) is not None:
-            stray = sorted([*stray, "on"])
+    if RETIRED_DECLINE in body:
+        raise ValueError(
+            f"{where}: `{RETIRED_DECLINE}:` is retired (si#864): a workflow the kernel does not derive is an "
+            f"Exception, and every Exception says so with one word - write `{EXCEPTION_KEY}: \"<why no datum "
+            f"expresses this yet, with the ticket that will>\"` in its place")
+    exception = _exception(body, where)
+    if exception and body.get("jobs") is None and body.get(FLOW_KEY) is None:
+        # An Exception that writes no job declines to be generated: the file is the product's own. It must
+        # decline COMPLETELY. Any other key beside the decline - a name, a trigger, `permissions:`, a misspelt
+        # `jbos:` - would be read by nothing and dropped without a word (under `release` it would also switch the
+        # derived release.yml off), so every key but the decline's own is named.
+        stray = sorted("on" if k is True else str(k) for k in body if k not in _DECLINE_KEYS)
         if stray:
             raise ValueError(
-                f"{where}: `handwritten:` says this file is not generated, so it cannot also declare "
-                f"{', '.join(stray)} - remove the decline or remove the declaration")
-        return Workflow(key=key, path=path, handwritten=handwritten)
+                f"{where}: `{EXCEPTION_KEY}:` without `jobs:` says this file is the product's own and not "
+                f"generated, so it cannot also declare {', '.join(f'`{k}:`' for k in stray)}, which nothing would "
+                f"read - write the jobs (check the key's spelling), or remove the declaration")
+        return Workflow(key=key, path=path, exception=exception)
 
-    if "handwritten" in body:
-        # An EMPTY `handwritten:` is the case worth naming: it reads as a decline and behaves as none.
-        raise ValueError(f"{where}: `handwritten:` must say why this file is not generated, not be empty")
+    if not exception:
+        written = ["jobs"] if body.get("jobs") is not None else []
+        if _declared_trigger(body, where) is not None:
+            written.append("on")
+        if written:
+            raise ValueError(
+                f"{where}: writes {' and '.join(f'`{k}:`' for k in written)} and is no Exception (si#864): the "
+                f"kernel derives the workflows, and an entry may write its own only as a counted Exception. "
+                f"Say why no datum expresses it yet, with the ticket that will, in `{EXCEPTION_KEY}: \"<why>\"`, "
+                f"or take {' and '.join(f'`{k}:`' for k in written)} out so the kernel derives the file")
 
     trigger = _declared_trigger(body, where)
     declared_on = trigger is not None
@@ -620,7 +652,26 @@ def _workflow(key: str, body: object) -> Workflow:
                     jobs=tuple(_job(str(name), spec, where)
                                for name, spec in (jobs or {}).items()) if isinstance(jobs, Mapping)
                          else (),
-                    extras=_workflow_extras(body), declared_on=declared_on)
+                    extras=_workflow_extras(body), declared_on=declared_on, exception=exception)
+
+
+def _exception(body: Mapping[object, object], where: str) -> str:
+    """si#864: the entry's `exception:` reason, "" where it writes none.
+
+    An EMPTY one is refused, and one that is no string (`true`, a list) is refused as no sentence: it reads as an
+    Exception and says nothing about why, and the reason is the part that
+    decays - "this one is the product's own" is easy to keep believing after it stopped being true."""
+    if EXCEPTION_KEY not in body:
+        return ""
+    said = body.get(EXCEPTION_KEY)
+    if said is not None and not isinstance(said, str):
+        raise ValueError(f"{where}: `{EXCEPTION_KEY}:` must be a sentence saying why no datum expresses this "
+                         f"workflow yet, got {type(said).__name__}")
+    reason = (said or "").strip()
+    if not reason:
+        raise ValueError(f"{where}: `{EXCEPTION_KEY}:` must say why no datum expresses this workflow yet, in a "
+                         f"sentence, not be empty")
+    return reason
 
 
 #: The workflow-level keys this module reads itself. Everything else GitHub allows at that level -
@@ -776,7 +827,7 @@ def _stages(body: Mapping[object, object], where: str) -> "tuple[Stage, ...]":
     return tuple(stages)
 
 
-_OWN_WORKFLOW_KEYS = frozenset({"path", "handwritten", "name", "note", "on", "jobs", FLOW_KEY, "runs-on", "runs_on",
+_OWN_WORKFLOW_KEYS = frozenset({"path", EXCEPTION_KEY, "name", "note", "on", "jobs", FLOW_KEY, "runs-on", "runs_on",
                                 runners.KEY, True})
 
 
@@ -1723,8 +1774,8 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
     not arise.
     """
     if not workflow.generated:
-        raise ValueError(f"workflow '{workflow.key}' is declared hand-written "
-                         f"({workflow.handwritten}); there is nothing to render")
+        raise ValueError(f"workflow '{workflow.key}' is an Exception the kernel does not generate "
+                         f"({workflow.exception}); there is nothing to render")
 
     lines: list[str] = [f"# {line}".rstrip()
                         for line in (text.format(source=source, product=product) for text in _HEADER)]
@@ -2442,9 +2493,9 @@ def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path, *, manifest
             lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
             raise ValueError(
                 f"{workflow.path} exists and was not generated (it does not start with '{GENERATED_PREFIX}'), and "
-                f"the manifest does not declare `{SECTION}: {workflow.key}:` as `handwritten:`, so the kernel would "
-                f"derive this file over it. Keep it by declaring it under `{SECTION}: {workflow.key}:` as "
-                f"`handwritten: \"<why>\"`, or delete the file so the kernel derives it"
+                f"the manifest does not declare `{SECTION}: {workflow.key}:` as an `{EXCEPTION_KEY}:`, so the kernel "
+                f"would derive this file over it. Keep it by declaring it under `{SECTION}: {workflow.key}:` as "
+                f"`{EXCEPTION_KEY}: \"<why>\"`, or delete the file so the kernel derives it"
                 + (f". Before deleting it: {lost_sentence(lost, product)}" if lost is not None else ""))
 
 
@@ -2487,12 +2538,12 @@ def check(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
                           reports=reports)
     agreed: list[str] = []
     drifted: list[Drift] = []
-    handwritten: list[str] = []
+    declined: list[str] = []
     absent: list[str] = []
 
     for workflow in workflows:
         if not workflow.generated:
-            (handwritten if (root / workflow.path).exists() else absent).append(workflow.path)
+            (declined if (root / workflow.path).exists() else absent).append(workflow.path)
             continue
         text = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
                       reports=reports)
@@ -2506,7 +2557,7 @@ def check(workflows: Sequence[Workflow], root: Path, *, manifest: Manifest, prod
             fromfile=f"{workflow.path} (committed)", tofile=f"{source} (now)"))
         drifted.append(Drift(path=workflow.path, diff=diff))
 
-    return Report(agreed=tuple(agreed), drifted=tuple(drifted), handwritten=tuple(handwritten),
+    return Report(agreed=tuple(agreed), drifted=tuple(drifted), declined=tuple(declined),
                   unmanaged=unmanaged(workflows, root), absent=tuple(absent))
 
 
@@ -2516,8 +2567,8 @@ def unmanaged(workflows: Sequence[Workflow], root: Path) -> tuple[str, ...]:
     THE CHECK si#40 asks for, and the one nothing in this family of projects has had. A workflow that
     stopped being generated, a file left behind by a rename, a `.gitlab-ci.yml` that three assertions
     still ran against months after anything executed it: all of them look, from the directory, exactly
-    like a file somebody maintains. Naming it costs one manifest line - a declaration or a
-    `handwritten:` - and until somebody spends it, the file is reported.
+    like a file somebody maintains. Naming it costs one manifest line - an `exception:` - and until somebody
+    spends it, the file is reported.
 
     A missing directory yields nothing rather than raising: a product may legitimately declare only
     hand-written workflows it has not written yet, and that is not this function's complaint to make.
