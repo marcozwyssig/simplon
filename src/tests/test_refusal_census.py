@@ -908,6 +908,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1058: `ci: gate: synchronize:` that is no boolean. The string "false" is true to Python, so the gate would
     # run on the pushes it was written to stop.
     ("load", "_ci_gate", "`synchronize:` is `true`"): DIAGNOSIS,
+    # si#1058 review F2: `synchronize: false` with no `label:` - nothing could give a later head a run of the gate.
+    ("load", "_ci_gate", "with no `label:`: only opening and reopening"): DIAGNOSIS,
+    # si#1058 review F3: `synchronize:` on a gate whose file the product writes itself would shape nothing.
+    ("cipipeline", "_refuse_variants_in_owned_gates", "and its file is the product's own"): DIAGNOSIS,
     ("load", "_ci_prepare", "which is no command of this manifest"): DIAGNOSIS,
     # THE TWO EXPRESSION RULES, both the executor's call posted with Marco's si#860 decisions (he may
     # overrule): each refuses a leaf that could have been rendered, so each costs flexibility.

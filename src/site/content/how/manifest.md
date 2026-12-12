@@ -2029,12 +2029,19 @@ ci:
 
 - **`synchronize: false`** (si#1058) takes `synchronize` off the file's pull request events: a push to the
   pull request starts no run of the gate, for a gate so long (netctl's lab, ~100 minutes on a host that
-  holds two) that every fix push would queue another. Opening, reopening, the label and a dispatch still run
-  it. The new head has no verdict of the gate then, which is the point and is stated: add the label again
-  (remove it first) or dispatch the workflow, and a `labeled` event with the gate's label runs it whatever the
-  paths say, since no push ran it for that head. Under `merge: auto` the gate keeps the label rule and loses
-  `derived-gate-ran`: a pull request carrying the label waits for a run of the gate for its head, one without the
-  label merges on CI alone, as with a hand-written gate. Unwritten, or `true`, the gate runs on every push.
+  holds two) that every fix push would queue another. Opening, reopening, a label and a dispatch still run
+  it. The new head has no verdict of the gate then, which is the point and is stated. **Every pull request
+  event while the gate's label is on the pull request runs the gate**, whatever the paths say and whichever
+  label was just added, as netctl's lab.yml does: no push ran it for that head, and a skipped run would be a
+  green run of the gate for a head nothing verified. So a pushed head gets its run when any label is added,
+  the gate's label is added again, the pull request is reopened, or the workflow is dispatched. A gate
+  with `synchronize: false` must name a `label:`, and the load refuses one without: only opening and
+  reopening would run it, so nothing could give a later head a run. Under `merge: auto` the gate keeps the
+  label rule and loses `derived-gate-ran`: a pull request carrying the label waits for a run of the gate
+  for its head, one without the label merges on CI alone, as with a hand-written gate. The cost netctl also
+  pays: a pull request opened with the label and a matching path runs the gate twice, on `opened` and on
+  its `labeled` event. Unwritten, or `true`, the gate runs on every push. On a gate whose file the product
+  writes itself (`workflows: <stem>:`) the key is refused: it would shape nothing.
 - **`paths:`** are the `*`/`**` subset of GitHub's filter syntax (`on.pull_request.paths`): `**` crosses
   `/`, `*` does not, and every other character is itself. A glob that starts with `!` or holds `?`, `+`,
   `[` or `]` is refused at load: GitHub's syntax gives those a meaning the decide step does not implement,
@@ -2068,7 +2075,7 @@ ci:
   | `workflow_dispatch`, `schedule` | always |
   | `opened` | when a changed path matches |
   | `synchronize`, `reopened` | when a changed path matches, or the pull request carries the label |
-  | `labeled` | when the label just added is the gate's and no changed path matches (a match already ran on `opened` or `synchronize`); under `synchronize: false` whenever the label just added is the gate's |
+  | `labeled` | when the label just added is the gate's and no changed path matches (a match already ran on `opened` or `synchronize`); under `synchronize: false` every event with the gate's label on the pull request runs it |
 
   Every verdict writes a `why` to the log and the job summary. Removing the label and adding it again runs
   the gate again, on purpose, when no changed path matches; on a pull request whose paths match, re-run the

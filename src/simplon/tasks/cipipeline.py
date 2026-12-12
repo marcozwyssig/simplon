@@ -1018,8 +1018,10 @@ GATE_OPEN = f"needs.{DECIDE_JOB}.outputs.run == 'true'"
 #: `changed_files` count is asked for, and a list shorter than that count is taken as a match, since a truncated
 #: list cannot say "nothing matches". A file name is the author's, so the listing is logged between
 #: `::stop-commands::` and its token, where a name that reads as a workflow command is only text. `SYNCHRONIZE` is
-#: `false` for a gate with `synchronize: false` (si#1058), whose file hears no `synchronize`: its label then opens it
-#: on `labeled` whatever the paths say, since no push ran it for the head the label is added to.
+#: `false` for a gate with `synchronize: false` (si#1058), whose file hears no `synchronize`: then every pull request
+#: event while the gate's label is on the pull request opens it, whatever the paths say and whichever label was just
+#: added, since no push ran it for the head. A skipped run there would be a green run of the gate for a head nothing
+#: verified, and rule `gate-label-needs-run` would take it as the label's run (si#1058 review F1).
 GATE_DECIDE_SCRIPT = r"""set -euo pipefail
 decide() {
   why="$(printf '%s' "$2" | tr '\r\n' '  ')"
@@ -1069,6 +1071,9 @@ case "$EVENT" in
   pull_request) ;;
   *) echo "::error::the gate reads no '$EVENT' event"; exit 1 ;;
 esac
+if [ "$SYNCHRONIZE" = false ] && has_label; then
+  decide true "$ACTION, and the pull request carries the label $LABEL; the gate does not run on synchronize, so every event with its label on runs it"
+fi
 case "$ACTION" in
   opened)
     if [ -z "$PATTERN" ]; then decide false "opened, and the gate has no paths:; it opens on its label $LABEL"; fi
@@ -1084,9 +1089,6 @@ case "$ACTION" in
   labeled)
     if [ -z "$LABEL" ] || [ "$ADDED_LABEL" != "$LABEL" ]; then
       decide false "labeled $ADDED_LABEL, which is not the gate's label ${LABEL:-(the gate has none)}"
-    fi
-    if [ "$SYNCHRONIZE" = false ]; then
-      decide true "labeled $LABEL; the gate does not run on synchronize, so its label is how a new head gets a run"
     fi
     changed
     if [ -n "$matched" ]; then decide false "labeled $LABEL, and $matched, so opened or synchronize already ran it for this head"; fi
@@ -1123,9 +1125,10 @@ DECIDE_NOTE = (
 #: si#1058: what the decide note says of a gate with `synchronize: false`, after DECIDE_NOTE.
 DECIDE_NOTE_WITHOUT_SYNCHRONIZE = (
     "si#1058: the gate of `{words}` declares `synchronize: false`, so this file listens to no `synchronize`: a push to "
-    "the pull request starts no run of it, and the new head has no verdict of the gate until somebody adds its label "
-    "again or dispatches the workflow. A `labeled` event with the gate's label runs it whatever the paths say, since "
-    "no push ran it for the head the label is added to.")
+    "the pull request starts no run of it, and the new head has no verdict of the gate until a pull request event "
+    "arrives while the gate's label is on (adding any label, or the gate's label again, or reopening) or somebody "
+    "dispatches the workflow. Every pull request event with the gate's label on runs it, whatever the paths say, since "
+    "no push ran it for the head.")
 
 GATED_NOTE = (
     "si#861: the members of `{words}`, behind its gate: this job runs only when the decide job says so. It runs "
@@ -2225,10 +2228,17 @@ def _refuse_variants_in_owned_gates(owned: Sequence[GateRun], derived: Sequence[
     member also ends the derived runs, which read its keys; and a member of a `derived` gate as well runs in
     that gate's file, which reads them (final review).
     Not built, noted: the mirror case, an `after_all` member's key accepted where every file it ends is the
-    product's own."""
+    product's own. si#1058: the gate's own `synchronize:` is refused there too, for the same reason."""
     read = {member.words for run in derived for member in run.members}
     for run in owned:
         stem = _key_of(run.path)
+        if run.ci.gate is not None and run.ci.gate.synchronize is not None:
+            # si#1058 review F3: only a derived gate file reads `synchronize:`; the product's own file has its `on:`.
+            raise ValueError(
+                f"the gate of `{run.words}` declares `synchronize: {str(run.ci.gate.synchronize).lower()}`, and its "
+                f"file is the product's own {stem}.yml (`{workflowgen.SECTION}: {stem}:`): the kernel derives no such "
+                f"file, and the key would shape nothing in it. Take the key off and write the `on:` in {stem}.yml, or "
+                f"drop `{workflowgen.SECTION}: {stem}:` so the kernel derives {stem}.yml and reads it")
         for member in run.members:
             written = [key for key in _VARIANT_KEYS if getattr(member.spec.ci, key) not in ((), {}, None)]
             if written and not member.spec.after_all and member.words not in read:

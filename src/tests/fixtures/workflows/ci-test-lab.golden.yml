@@ -226,6 +226,9 @@ jobs:
             pull_request) ;;
             *) echo "::error::the gate reads no '$EVENT' event"; exit 1 ;;
           esac
+          if [ "$SYNCHRONIZE" = false ] && has_label; then
+            decide true "$ACTION, and the pull request carries the label $LABEL; the gate does not run on synchronize, so every event with its label on runs it"
+          fi
           case "$ACTION" in
             opened)
               if [ -z "$PATTERN" ]; then decide false "opened, and the gate has no paths:; it opens on its label $LABEL"; fi
@@ -241,9 +244,6 @@ jobs:
             labeled)
               if [ -z "$LABEL" ] || [ "$ADDED_LABEL" != "$LABEL" ]; then
                 decide false "labeled $ADDED_LABEL, which is not the gate's label ${LABEL:-(the gate has none)}"
-              fi
-              if [ "$SYNCHRONIZE" = false ]; then
-                decide true "labeled $LABEL; the gate does not run on synchronize, so its label is how a new head gets a run"
               fi
               changed
               if [ -n "$matched" ]; then decide false "labeled $LABEL, and $matched, so opened or synchronize already ran it for this head"; fi
