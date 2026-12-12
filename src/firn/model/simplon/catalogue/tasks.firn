@@ -368,6 +368,13 @@ test_failures typeOf simplon.pipeline.CatalogueTask {
     key = "filtered"
     help = "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones"
   }
+  // si#1052: the skip reason that makes a test NOT STARTED, for a product whose suite already writes its own
+  // (netctl's suite budget: `#1935: suite budget`). Pinned with `with:`; the kernel's `simplon: not started`
+  // when left out. A task parameter rather than a `suites:` key: only this task reads it.
+  params p_not_started typeOf simplon.pipeline.TaskParam {
+    key = "not_started"
+    help = "the skip reason that marks a test not started (default 'simplon: not started'); pin the product's own wording with `with:`"
+  }
 }
 test_accept typeOf simplon.pipeline.CatalogueTask {
   key = "test:accept"
@@ -2155,7 +2162,7 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
 release_check typeOf simplon.pipeline.CatalogueTask {
   key = "release:check"
   body = "simplon.tasks.release:check"
-  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml push run on the default branch for HEAD, no other version tag at HEAD, the tag free or at this commit on origin."
+  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml run on the default branch for HEAD, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
   unattended = true
   token = "github"
   permission actions typeOf simplon.pipeline.TaskPermission {

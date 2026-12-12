@@ -46,6 +46,7 @@ def _workflow(steps: str) -> str:
     return textwrap.dedent("""
     workflows:
       ci:
+        exception: "a test fixture"
         on: [push]
         jobs:
           ship:

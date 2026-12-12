@@ -40,6 +40,7 @@ ci:
 _DECLARED = """
 workflows:
   release:
+    exception: "a test fixture"
     on: [push]
     jobs:
       build:

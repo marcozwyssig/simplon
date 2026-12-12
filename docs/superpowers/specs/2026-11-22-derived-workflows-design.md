@@ -383,6 +383,14 @@ workflows:
   word fails loudly, so no silent alias.
 - The census (`tests/test_refusal_census.py`) counts every Exception in the reachable manifests, so
   the sum is visible on `with-what/rules.md`.
+- (built 2026-12-12, si#864) One word, two behaviours, told apart by the entry itself: `exception:` beside
+  `jobs:` (or `flow:`) renders the jobs as written; `exception:` without them declines the file, as
+  `handwritten:` did, and under `release` switches the derived release.yml off. `handwritten:` is refused by
+  name, no alias, no release of grace. An entry with neither jobs nor `on:` (simplon's `release`, shaping the
+  derived file) needs no `exception:`. "The census counts every Exception in the reachable manifests" is
+  `docs:workflows-census` (si#1022), whose dated data file `with-what/rules.md` reads the sum from; the refusal
+  census, which runs offline, counts the three refusals. `manifest migrate` does not rewrite the word: no
+  retirement since si#344 went through it, and the reachable cost was one line in biz-cockpit.
 - A product-written `on:` is part of an Exception, never a CI override (the "named exception" #794
   deferred here). Measured 2026-11-20: biz-cockpit's and swi's `on:` are the default or the double-run
   defect; firn's is the default minus dispatch. None needs the exception.

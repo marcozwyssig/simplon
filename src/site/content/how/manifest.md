@@ -1133,6 +1133,7 @@ The manifest has always been meant to have **two outputs**. It assembles the com
 ```yaml
 workflows:
   ci:
+    exception: "a push CI of our own until the lab gate is a datum (myctl#42)"
     note: |
       Every push and every pull request, and it is the SAME command a developer types.
     on: [push, pull_request]
@@ -1144,6 +1145,18 @@ workflows:
           - command: test all
           - command: build wheel
 ```
+
+**Every entry that writes `jobs:` or `on:` is an Exception, and says so** (si#864). The kernel derives the
+workflows from the command tree ([below](#a-product-with-no-workflows-ci)); a workflow it does not derive is
+written here only with `exception: "<why no datum expresses this yet, with the ticket that will>"`. Without
+it the entry is refused where the workflows are generated (`support github workflows`, and every
+derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
+kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
+`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable product,
+with the sum on [the rules page](../../with-what/rules/). An entry with `exception:` and no `jobs:` declines
+the file altogether: it is the product's own and is never written (the [file nobody owns](#--check-and-the-file-nobody-owns)).
+`handwritten:`, the word that declined a file before si#864, is refused by name: write `exception:` in its
+place.
 
 The line that matters is `command: test all`. It is not a string that happens to look like a command -
 it is **resolved against the command tree above** before anything is written, and what lands in the file
@@ -1290,7 +1303,9 @@ and `note:`; an entry with only those and no `jobs:` is fine, so `permissions: {
 reaches the `release` job. It is the one key the [switch rule](#a-product-with-no-workflows-ci) reads differently: declaring
 it does not switch the derived file off, because PyPI's Trusted Publishing is bound to the file name
 release.yml. A publish job no longer has to live in it: a publishing command in the release group, outside the
-aggregate, gets a derived job of its own (si#916), and simplon's entry carries only `name:` and `note:`. **`handwritten:`** under `release` does switch it off, and
+aggregate, gets a derived job of its own (si#916), and simplon's entry carries only `name:` and `note:`. Jobs
+added here make the entry an Exception, so it carries `exception:` (si#864). **`exception:` without `jobs:`**
+under `release` does switch it off, and
 a `ci:` key on the release aggregate is then refused, because nothing would read it. Without a release
 aggregate, `workflows: release:` is an ordinary declared workflow. Two release aggregates are refused (an
 expression rule): each would derive release.yml.
@@ -1623,7 +1638,7 @@ under `workflows:` is keyed `ci` (si#858). Declaring `workflows: ci:` is the swi
 product that declares its CI keeps exactly the file it renders today, and every other product gets the
 derived one beside whatever else it declares. A product with no `workflows:` section at all gets it too.
 `workflows: release:` is the one key read differently (si#862): beside a release aggregate it adds jobs to
-the derived release.yml, and only its `handwritten:` switches that file off.
+the derived release.yml, and only an `exception:` without `jobs:` switches that file off.
 The same rule holds for [the cadence files](#variant-keys-how-a-leaf-runs) (si#860): a declared key
 switches off the derived workflow of that key and no other, so `workflows: ci:` keeps `ci-nightly.yml`,
 and `workflows: ci-nightly:` keeps ci.yml. With `workflows: ci:` declared, a variant key on a leaf that
@@ -1847,6 +1862,31 @@ the one kept. Do not re-run the replaced run to release it: the re-run joins the
 the head's waiting run in turn. The cadence files keep their own groups. With `workflows: ci:` declared the
 kernel derives no ci.yml, and the key is refused there: it would shape nothing.
 
+**`ci: trigger:` says which events start ci.yml** (si#1058), in GitHub's event words, beside `main_queue:`:
+
+```yaml
+ci:
+  trigger: push   # pull_request (the default) | push
+```
+
+- **`pull_request`**, or no key: a pull request's events, a push to the default branch and a dispatch, as above.
+- **`push`**: a push to any branch and a dispatch, and no pull request event (netctl#935). A pull request's
+  head is verified once per push instead of twice, by the push run, whose checks GitHub shows on the pull
+  request when the branch is in this repository. What the push run does not do is build the merge result
+  (`refs/pull/<n>/merge`) or run for a pull request from a fork, whose pushes land in the fork. The runs a newer
+  one supersedes are then a branch's own, so a push to a branch other than the default one shares its ref's
+  group and cancels the run in progress, and a default-branch push or a dispatch takes its run id:
+
+  ```yaml
+  concurrency:
+    group: ci-${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && github.ref || github.run_id }}
+    cancel-in-progress: true
+  ```
+
+  Beside `main_queue: single` the group is that key's, and `cancel-in-progress:` reads the same branch-push
+  condition instead of `github.event_name == 'pull_request'`. The default branch is `main` here as in every
+  derived file. With `workflows: ci:` declared the key is refused, as `main_queue:` is.
+
 A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
@@ -1858,13 +1898,37 @@ leaf without `cadence:`, or declare `workflows: ci:` with a push CI of your own.
 
 **A ci.yml the kernel did not write is refused, not overwritten.** If `.github/workflows/ci.yml` exists
 without the generated header and nothing declares `workflows: ci:`, the run stops and names the file:
-keep it by declaring it as `handwritten: "<why>"`, or delete it and let the kernel derive it. Without the
+keep it by declaring it as `exception: "<why>"`, or delete it and let the kernel derive it. Without the
 refusal a kernel upgrade would replace a product's own CI silently, and `--check` would call the loss
 drift. This refusal is not counted in [the refusal census](../../with-what/rules/): it is decided by a
 file on disk, not by the manifest. A misspelt `workflows:` key cannot be told from a missing one, so a
 product whose ci.yml is already generated gets the derived file over it; that shows as a diff to review,
 and as drift under `--check`. The same refusal guards every cadence workflow below, and its way out is
-that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: { handwritten: "<why>" }`.
+that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: { exception: "<why>" }`.
+
+#### A derived release beside a ci.yml you keep
+
+(si#899) `workflows: ci: { exception: "<why>" }` switches off the derived ci.yml and nothing else: a
+ReleaseCommand still derives release.yml. Its gate is `release check`, which asks for a green run of the file
+`.github/workflows/ci.yml` on the default branch whose head is the commit, started by a push or by a dispatch,
+by that file name, whoever writes the file. A dispatch counts because an auto-merge workflow merges with the
+run's token, which starts no push run, and then dispatches ci.yml on the default branch (the derived one does,
+see [`merge:`](#merge---the-workflow-that-merges-a-green-pull-request)), so an auto-merged commit carries a
+dispatch run and no push run. A run of another commit never counts. So a ci.yml of your own has to keep that
+name and run for every commit on the default branch. A green dispatch run counts whatever its inputs were: if
+your own ci.yml takes `workflow_dispatch` inputs that narrow the run (skip the tests, say), drop them, or know
+that such a run makes the commit green for the release and for a publish workflow alike. The derived publish
+workflow asks the same question (`ci: { publish: }`, below). A gate's file (a lab on pull requests, derived or
+your own) is never asked: a gate decides pull requests, not releases. An image with no `path:` cannot be
+handed from the `artifacts` job to a promotion job, so a product whose build writes no archive of its image
+builds and pushes it inside the release aggregate (`depends_on: [release check, release tag, <build>,
+<package>, <publish>]`): `release check` runs before the tag is cut, every member after it runs after the tag,
+in the `release` job, a `publishes: true` member is skipped on a dry run, and a member that takes `tag` gets
+the version. The job has one token, with the scopes of every step in it (`contents: write` for `release tag`,
+`actions: read` for `release check`, and what the workflow adds); it reaches the `token: github` commands only
+(`release check`, `release tag` and your publishing command), never a build, a package or a `ci: prepare:`
+step. Its registry scope is the workflow's: write `workflows: release: { permissions: { contents: read,
+packages: write } }`, because only the catalogue's publishing tasks carry their scopes.
 
 #### Variant keys: how a leaf runs
 
@@ -1983,6 +2047,7 @@ request touches the paths or carries the label** (si#861). It is for the long ve
 pay for: netctl's containerlab lab, tens of minutes long, run when the lab's own files change or somebody
 asks. `gate:` sits on an aggregate only (a leaf is gated by wrapping it in one, `depends_on: [<leaf>]`), and
 the aggregate's `ci:` holds `gate:` with `cadence:`, `timeout_minutes:`, `env:` and `runner:` beside it, nothing else.
+The gate itself holds `paths:`, `label:` and `synchronize:`.
 
 ```yaml
 ci:
@@ -2001,6 +2066,29 @@ ci:
           runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }
 ```
 
+- **`synchronize: false`** (si#1058) takes `synchronize` off the file's pull request events: a push to the
+  pull request starts no run of the gate, for a gate so long (netctl's lab, ~100 minutes on a host that
+  holds two) that every fix push would queue another. Opening, reopening, a label and a dispatch still run
+  it. The new head has no verdict of the gate then, which is the point and is stated. **Every pull request
+  event while the gate's label is on the pull request runs the gate**, whatever the paths say and whichever
+  label was just added, as netctl's lab.yml does: no push ran it for that head, and a skipped run would be a
+  green run of the gate for a head nothing verified. So a pushed head gets its run when any label is added,
+  the gate's label is added again, the pull request is reopened, or the workflow is dispatched. Under
+  `merge: auto` the gate keeps the label rule and loses `derived-gate-ran`: a pull request carrying the label
+  waits for a run of the gate for its head, one without the label merges on CI alone, as with a hand-written
+  gate. Unwritten, or `true`, the gate runs on every push.
+
+  What it costs, and netctl pays the same: a pull request opened with the gate's label runs the gate twice,
+  on `opened` and on its `labeled` event, whatever its paths; and every further label added while the gate's
+  label is on starts another full run of the gate.
+
+  The gap it leaves: on a pull request *without* the label, the paths are read on `opened` and `reopened`
+  only. A push that brings the gate's paths starts nothing, and a label added afterwards that is not the
+  gate's decides false without reading the paths again, so that head merges on CI alone. netctl's lab.yml
+  reads the paths on every event it hears; here, add the gate's label, or reopen the pull request, to have
+  the paths read. A gate with `synchronize: false` and no `label:` is refused (an expression rule on
+  [the rules page](../../with-what/rules/)): with no label, nothing could give a later head a run. On a gate
+  whose file the product writes itself (`workflows: <stem>:`) the key is refused: it would shape nothing.
 - **`paths:`** are the `*`/`**` subset of GitHub's filter syntax (`on.pull_request.paths`): `**` crosses
   `/`, `*` does not, and every other character is itself. A glob that starts with `!` or holds `?`, `+`,
   `[` or `]` is refused at load: GitHub's syntax gives those a meaning the decide step does not implement,
@@ -2024,7 +2112,8 @@ ci:
   its workflow name is the same stem. The one switch of [`workflows:`](#a-product-with-no-workflows-ci)
   holds: a declared `workflows:` key equal to the stem switches off that gate's file and no other, and the
   members stay out of ci.yml, because the file you keep runs them. A pull request opens it on `opened`,
-  `reopened`, `synchronize` and `labeled`, and a dispatch runs it; a push to `main` never does.
+  `reopened`, `synchronize` (unless `synchronize: false`) and `labeled`, and a dispatch runs it; a push to
+  `main` never does.
 - **The decide job** runs first, on the product's `runner:`, with no checkout and no launcher, and gives
   one verdict per event from the event and the pull request's changed files, never from earlier runs:
 
@@ -2033,7 +2122,7 @@ ci:
   | `workflow_dispatch`, `schedule` | always |
   | `opened` | when a changed path matches |
   | `synchronize`, `reopened` | when a changed path matches, or the pull request carries the label |
-  | `labeled` | when the label just added is the gate's and no changed path matches (a match already ran on `opened` or `synchronize`) |
+  | `labeled` | when the label just added is the gate's and no changed path matches (a match already ran on `opened` or `synchronize`); under `synchronize: false` every event with the gate's label on the pull request runs it |
 
   Every verdict writes a `why` to the log and the job summary. Removing the label and adding it again runs
   the gate again, on purpose, when no changed path matches; on a pull request whose paths match, re-run the
@@ -2142,11 +2231,12 @@ ci:
 
 The kernel derives `publish.yml`, named after the aggregate, so several such aggregates get one file each:
 
-- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run of a push to `main`,
-  and check out the commit that run verified, not the head of `main`, which may have moved since.
+- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run on `main` started by a
+  push or a dispatch, the runs `release check` counts ([above](#a-derived-release-beside-a-ciyml-you-keep)), and
+  check out the commit that run verified, not the head of `main`, which may have moved since.
 - **`dispatch`** is `workflow_dispatch` with an optional `tag` input, which reaches the steps through
-  `env:` only. The `artifacts` job first asks GitHub for a green CI push run of the commit, and a failed
-  question is red.
+  `env:` only. The `artifacts` job first asks GitHub for a green CI run of the commit on `main` started by a
+  push or a dispatch, as `release check` does, and a failed question is red.
 - **The tag** is `sha-<7>` of the commit, or the dispatch's `tag`. A step checks it against what a registry
   takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
 - **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
@@ -2169,12 +2259,13 @@ second case is the reason the section exists: a workflow nothing generates and n
 from the directory, exactly like one somebody maintains - and it keeps running long after it stopped
 meaning anything.
 
-There are two ways to answer it, and the second is a real answer rather than an escape hatch:
+There are two ways to answer it: delete the file and let the kernel derive what it can, or declare it the
+product's own, which is a real answer rather than an escape hatch:
 
 ```yaml
 workflows:
   release:
-    handwritten: >-
+    exception: >-
       two-thirds prose and two multi-line shell scripts; declaring it would move that work
       rather than remove it
 ```
@@ -2207,7 +2298,7 @@ load time, naming `auto`.
 `ci-<words>.yml`, or declared), by their `name:`; the job runs for a completed run that succeeded and that no
 schedule started. Cadence workflows (nightly, manual, scheduled) are no triggers: their
 run says nothing about a pull request's commit. A hand-written CI or gate workflow, one declared under
-`workflows:` with `handwritten:`, is read from its file for its `name:` and `on:`, so a rename shows as drift
+`workflows:` with `exception:` and no `jobs:`, is read from its file for its `name:` and `on:`, so a rename shows as drift
 under `--check`.
 
 **There is no label trigger.** GitHub blocks `pull_request_target` by default in public repositories from
@@ -2240,12 +2331,17 @@ asked for a run unless the pull request carries its label.
 **Which file GitHub runs.** `workflow_run` fires only from the workflow file on the default branch, so the pull
 request that introduces `merge: auto` cannot merge itself.
 
+**What the merge leaves on the default branch.** The merge is pushed with the run's token, which starts no
+workflow, and ci.yml is then dispatched on the default branch, so a merged commit's CI verdict is a dispatch run.
+`release check` counts it as it counts a push run (si#899, see
+[a derived release beside a ci.yml you keep](#a-derived-release-beside-a-ciyml-you-keep)).
+
 **Keeping your own file.** The derived file is switched off by declaring the key:
 
 ```yaml
 workflows:
   auto-merge:
-    handwritten: "<why>"
+    exception: "<why>"
 ```
 
 A hand-written `.github/workflows/auto-merge.yml` that is not declared is refused, since the kernel would derive

@@ -49,6 +49,7 @@ carriers:
   haus: { portainer: { url_from: PORTAINER } }
 workflows:
   rollout:
+    exception: "a test fixture"
     on: { release: { types: [published] } }
     runner: { kind: github-ubuntu }
     flow:

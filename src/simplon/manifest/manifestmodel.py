@@ -258,6 +258,10 @@ class _Export:
         """`ci: main_queue:` (si#1075) as written, a word `load` has held to `MAIN_QUEUES`; nothing when unwritten."""
         return [f"main_queue = {_q(self.manifest.main_queue)}"] if self.manifest.main_queue else []
 
+    def trigger(self) -> list[str]:
+        """`ci: trigger:` (si#1058) as written, a word `load` has held to `TRIGGERS`; nothing when unwritten."""
+        return [f"trigger = {_q(self.manifest.trigger)}"] if self.manifest.trigger else []
+
     def prepare(self) -> list[str]:
         """`ci: prepare:` (si#992), one reference per command in the order written. `load` resolved every entry
         against the merged tree, so each names a group `name_groups` has already given a path."""
@@ -337,6 +341,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     body += run.environments(document)
     body += run.prepare()
     body += run.main_queue()
+    body += run.trigger()
     body += run.artifacts(document)
     body += run.sections(document, frozenset(kernel_sections))
     lines = [

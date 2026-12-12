@@ -4,11 +4,12 @@ WHAT IT IS (Marco, 2026-12-08, option A). An aggregate under `ci: release:` that
 declares `ci: { publish: [push, dispatch] }` gets a workflow file of its own, named after the aggregate
 (`release publish` -> publish.yml). Several may exist, one file each, so no rule has to keep them to one.
 
-- `push`: `workflow_run` on the CI workflow, completed. The jobs run only for a green run of a push to the
-  default branch, and check out the commit that run verified, not the branch's head, which may have moved.
+- `push`: `workflow_run` on the CI workflow, completed. The jobs run only for a green run on the default branch
+  started by a push or a dispatch (si#899: the auto-merge path, `CI_EVENTS`), and check out the commit that run
+  verified, not the branch's head, which may have moved.
 - `dispatch`: `workflow_dispatch` with an optional `tag` input, which reaches the steps through `env:` only
-  (si#488). The `artifacts` job first asks GitHub for a green CI push run of the commit on the default
-  branch: the CI half of `release:check`.
+  (si#488). The `artifacts` job first asks GitHub for a green CI run of the commit on the default branch,
+  started by a push or a dispatch (si#899, `CI_EVENTS`): the CI half of `release:check`.
 
 THE TAG. `sha-<7>` of the published commit (Marco: one spelling, no `tag:` key), or the dispatch's `tag`.
 A step of each job derives it, refusing what no registry takes, and every leaf that takes `tag` unpinned gets
@@ -34,6 +35,7 @@ import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from simplon.adapters.github import CI_EVENTS
 from simplon.manifest import runners, sources
 from simplon.manifest.load import Manifest, on_tag_alone
 from simplon.model import artifactschema, workflowschema
@@ -120,7 +122,7 @@ def refuse_declared(words: str, declared: Sequence[workflowgen.Workflow]) -> Non
     key = key_of(words)
     for entry in declared:
         if entry.key == key:
-            said = (f"is declared hand-written ({entry.handwritten})" if not entry.generated
+            said = (f"is an Exception the kernel does not generate ({entry.exception})" if not entry.generated
                     else "is declared there")
             raise ValueError(
                 f"aggregate '{words}' declares `ci: publish:`, so the kernel derives {key}.yml for it, and "
@@ -188,7 +190,10 @@ def derive(manifest: Manifest, data: Mapping[str, object], words: str, spec: Agg
              if DISPATCH in triggers else ()))
     ref = _SHA if PUSH in triggers else ""
     branch = workflowgen.DEFAULT_BRANCH
-    pushed = (f"github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' "
+    # si#899 (Marco, 2026-12-12): the events `release check` accepts (`CI_EVENTS`), so the kernel gives one answer to
+    # "is this commit green": a run of a push, or the dispatch an auto-merge leaves on the default branch.
+    events = " || ".join(f"github.event.workflow_run.event == '{event}'" for event in CI_EVENTS)
+    pushed = (f"github.event.workflow_run.conclusion == 'success' && ({events}) "
               f"&& github.event.workflow_run.head_branch == '{branch}'")
     condition = (pushed if triggers == (PUSH,) else
                  f"github.event_name == 'workflow_dispatch' || ({pushed})" if PUSH in triggers else "")
@@ -338,22 +343,33 @@ def _to_job(job: workflowschema.Job, words: str, model: workflowschema.Workflow,
 
 
 def _ci_green_script(workflow: str) -> str:
-    """The dispatch's check that the commit has a green CI push run on the default branch. The answer is a
-    count; a failed question, or an answer that is no count, is red and says so."""
+    """The dispatch's check that the commit has a green CI run on the default branch, started by one of
+    `CI_EVENTS` - the question `release check` asks (si#899). One count per event, since the API filters by one
+    event a query; each answer must be a count, and a failed question, or an answer that is no count, is red
+    and says so."""
     branch = workflowgen.DEFAULT_BRANCH
-    return (f'count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/{workflow}/runs?head_sha=$PUBLISH_SHA'
-            f'&event=push&status=success&branch={branch}" --jq .total_count)" || {{\n'
-            f'  echo "::error::could not ask GitHub for the {workflow} runs of $PUBLISH_SHA: no verdict, so nothing '
-            f'is published"\n'
-            f"  exit 1\n"
-            f"}}\n"
-            f'case "$count" in\n'
-            f"  ''|*[!0-9]*) echo \"::error::GitHub answered '$count' for the {workflow} runs of $PUBLISH_SHA, "
+    events = " ".join(CI_EVENTS)
+    said = " or ".join(CI_EVENTS)
+    return (f"total=0\n"
+            f"for event in {events}; do\n"
+            f'  count="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/{workflow}/runs?head_sha=$PUBLISH_SHA'
+            f'&event=$event&status=success&branch={branch}" --jq .total_count)" || {{\n'
+            f'    echo "::error::could not ask GitHub for the {workflow} runs of $PUBLISH_SHA: no verdict, so '
+            f'nothing is published"\n'
+            f"    exit 1\n"
+            f"  }}\n"
+            f'  case "$count" in\n'
+            f"    ''|*[!0-9]*) echo \"::error::GitHub answered '$count' for the {workflow} runs of $PUBLISH_SHA, "
             f'which is no count: no verdict"; exit 1 ;;\n'
-            f'  0) echo "::error::$PUBLISH_SHA has no green {workflow} run of a push to {branch}: push it to '
-            f'{branch}, let CI pass, then dispatch again"; exit 1 ;;\n'
-            f"esac\n"
-            f'echo "$PUBLISH_SHA has $count green {workflow} push run(s) on {branch}"\n')
+            f"  esac\n"
+            f"  total=$((total + count))\n"
+            f"done\n"
+            f'if [ "$total" -eq 0 ]; then\n'
+            f'  echo "::error::$PUBLISH_SHA has no green {workflow} run on {branch} started by a {said}: push it '
+            f'to {branch}, let CI pass, then dispatch again"\n'
+            f"  exit 1\n"
+            f"fi\n"
+            f'echo "$PUBLISH_SHA has $total green {workflow} run(s) on {branch}"\n')
 
 
 def _tagged(step: workflowschema.Step) -> workflowschema.Step:

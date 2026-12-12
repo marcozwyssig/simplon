@@ -324,11 +324,11 @@ def test_a_tag_leaf_beside_a_handwritten_release_shapes_nothing_the_kernel_deriv
     """A hand-written release.yml may run the leaf itself; the kernel cannot tell, so it says the key shapes nothing
     it derives rather than that the leaf runs nowhere (si#1098 review)."""
     # arrange
-    text = _with_arm64(_declared(FIRN)) + 'workflows:\n  release: { handwritten: "ours", path: .github/workflows/release.yml }\n'
+    text = _with_arm64(_declared(FIRN)) + 'workflows:\n  release: { exception: "ours", path: .github/workflows/release.yml }\n'
     loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
 
     # act / assert
-    with pytest.raises(ValueError, match=r"no release.yml is derived \(`workflows: release:` is `handwritten:`.*\), so "
+    with pytest.raises(ValueError, match=r"no release.yml is derived \(`workflows: release:` is an `exception:` without jobs.*\), so "
                                          r"the key shapes nothing the kernel derives") as refused:
         cipipeline.workflows(loaded, data, product="firn")
     assert "run nowhere" not in str(refused.value)
@@ -339,7 +339,7 @@ def test_a_tag_leaf_a_declared_release_job_runs_is_not_refused():
     the tag even where the `artifacts` job would also select it."""
     # arrange
     text = _with_arm64(_declared(FIRN)) + (
-        "workflows:\n  release:\n    jobs:\n      arm64:\n        runs-on: ubuntu-latest\n"
+        "workflows:\n  release:\n    exception: ours\n    jobs:\n      arm64:\n        runs-on: ubuntu-latest\n"
         "        steps:\n          - command: test builder-arm64\n")
     lsp = text.replace(
         "  test:\n    commands:\n",

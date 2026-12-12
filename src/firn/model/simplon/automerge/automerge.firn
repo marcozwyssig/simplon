@@ -173,7 +173,7 @@ auto typeOf simplon.automerge.MergePolicy {
   inputs derived_gates typeOf simplon.automerge.MergeInput {
     variable = "DERIVED_GATES"
     source = "derived_gates"
-    meaning = "the file of every gate workflow the kernel derives, space-separated, empty when none"
+    meaning = "the file of every gate workflow the kernel derives that runs on every push, space-separated, empty when none"
   }
   permissions contents typeOf simplon.automerge.MergePermission {
     scope = "contents"
@@ -232,7 +232,7 @@ auto typeOf simplon.automerge.MergePolicy {
   }
   rules derived_gate_ran typeOf simplon.automerge.MergeRule {
     key = "derived-gate-ran"
-    reason = "A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, so it keeps only the label rule below."
+    reason = "A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, and a derived gate with `synchronize: false` (si#1058) runs on no push, so each keeps only the label rule below."
     source = "si#874"
   }
   rules gate_label_needs_run typeOf simplon.automerge.MergeRule {

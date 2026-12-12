@@ -65,8 +65,8 @@ jobs:
   #   always has one, and none means no gate ever looked at this tree. That is a stacked parent
   #   after its child merged into it, whose head moved without a pull request event, so it waits
   #   for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A
-  #   hand-written gate may run on its label or a schedule only, so it keeps only the label rule
-  #   below.
+  #   hand-written gate may run on its label or a schedule only, and a derived gate with
+  #   `synchronize: false` (si#1058) runs on no push, so each keeps only the label rule below.
   # gate-label-needs-run (netctl#1788): A gate's label takes the role of netctl's needs-lab: a pull
   #   request carrying it with no run of that gate's workflow for the commit does not merge, and
   #   the dispatch command is named.
@@ -118,7 +118,7 @@ jobs:
           #   CI_WORKFLOW (required): the CI workflow's file, the one dispatched on the base after a merge
           #   TRIGGERS (required): every trigger workflow's file, CI first, space-separated
           #   GATES: one line of a gate's workflow file and its label per gate with a label, empty when none
-          #   DERIVED_GATES: the file of every gate workflow the kernel derives, space-separated, empty when none
+          #   DERIVED_GATES: the file of every gate workflow the kernel derives that runs on every push, space-separated, empty when none
           required=""
           required="$required GH_REPO"
           required="$required BRANCH"
@@ -246,7 +246,7 @@ jobs:
             exit 0
           fi
 
-          # derived-gate-ran (si#874): A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, so it keeps only the label rule below.
+          # derived-gate-ran (si#874): A gate workflow the kernel derives must have a run for the commit, schedule runs aside: its decide job runs on every pull request event, so a pull request always has one, and none means no gate ever looked at this tree. That is a stacked parent after its child merged into it, whose head moved without a pull request event, so it waits for a push or for the gate's workflow to be dispatched, and the dispatch command is named. A hand-written gate may run on its label or a schedule only, and a derived gate with `synchronize: false` (si#1058) runs on no push, so each keeps only the label rule below.
           for wf in $derived_gates; do
             if [ ! -s "$runs_dir/$wf" ]; then
               echo "No run of the gate workflow $wf for $SHA (schedule runs aside); not merging PR #$pr."

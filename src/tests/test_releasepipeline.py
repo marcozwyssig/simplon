@@ -182,6 +182,7 @@ def test_a_declared_release_entry_adds_its_jobs_after_the_derived_one():
     # arrange
     extra = """workflows:
   release:
+    exception: "a test fixture"
     permissions: { contents: read, id-token: write }
     jobs:
       extra:
@@ -239,7 +240,8 @@ def test_a_retired_key_is_refused_naming_its_new_place(key, body, said):
 
 def test_a_rollouts_machine_is_still_read_under_any_key():
     # act
-    (parsed,) = workflowgen.parse({"workflows": {"release": {"on": {"push": None}, "flow": [{"to": "prod"}],
+    (parsed,) = workflowgen.parse({"workflows": {"release": {"exception": "ours", "on": {"push": None},
+                                                             "flow": [{"to": "prod"}],
                                                              "runs-on": "ubuntu-latest"}}})
 
     # assert
@@ -294,7 +296,7 @@ def test_two_release_commands_are_refused_naming_both():
 def test_a_handwritten_release_derives_no_release_yml():
     """(f) `handwritten:` switches the derivation off."""
     # arrange
-    extra = 'workflows:\n  release: { handwritten: "ours" }\n'
+    extra = 'workflows:\n  release: { exception: "ours" }\n'
 
     # act
     release = _workflows(extra=extra)["release"]
@@ -305,17 +307,17 @@ def test_a_handwritten_release_derives_no_release_yml():
 
 def test_a_release_ci_key_beside_a_handwritten_release_is_refused():
     # arrange
-    extra = 'workflows:\n  release: { handwritten: "ours" }\n'
+    extra = 'workflows:\n  release: { exception: "ours" }\n'
 
     # act / assert
-    with pytest.raises(ValueError, match=r"'release all' declares `ci: runner:`.*`handwritten:`.*shape nothing"):
+    with pytest.raises(ValueError, match=r"'release all' declares `ci: runner:`.*`exception:`.*shape nothing"):
         _workflows(_with_ci(PRODUCT, "{ runner: github-ubuntu }"), extra)
 
 
 def test_without_a_release_command_a_release_entry_is_an_ordinary_workflow():
     # arrange
     product = "product: app\n"
-    extra = ("workflows:\n  release:\n    on: { push: { tags: ['v*'] } }\n"
+    extra = ("workflows:\n  release:\n    exception: ours\n    on: { push: { tags: ['v*'] } }\n"
              "    jobs: { a: { runs-on: x, steps: [{ run: y }] } }\n")
 
     # act
@@ -339,7 +341,7 @@ def test_what_the_release_derives_may_not_be_declared_beside_it(extra, complaint
 
     # act / assert
     with pytest.raises(ValueError, match=re.escape(complaint)):
-        _workflows(extra="workflows:\n  release:\n" + extra + jobs)
+        _workflows(extra="workflows:\n  release:\n    exception: ours\n" + extra + jobs)
 
 
 def test_a_release_command_whose_plan_does_not_start_with_the_check_is_refused_at_load():
@@ -406,6 +408,7 @@ website: { image: "hugomods/hugo:exts-0.148.2", pages: release, by: "build docs"
 #: Two jobs the product declares beside the release, as simplon's `publish` and `image` (D12, until #789).
 DECLARED = """workflows:
   release:
+    exception: "a test fixture"
     jobs:
       publish: { needs: release, runs-on: ubuntu-latest, steps: [{ run: echo publish }] }
       image: { needs: publish, runs-on: ubuntu-latest, steps: [{ run: echo image }] }
@@ -625,7 +628,7 @@ def test_the_notes_carry_si851s_lessons():
 @pytest.mark.parametrize("product, extra, said", [
     ("product: app\nwebsite: { image: \"hugomods/hugo:exts-0.148.2\", pages: release, by: \"support install\" }\n",
      "", "declares no ReleaseCommand"),
-    (WEB, 'workflows:\n  release: { handwritten: "ours" }\n', "is `handwritten:`"),
+    (WEB, 'workflows:\n  release: { exception: "ours" }\n', "is an `exception:` without jobs"),
     (WEB.replace('by: "build docs"', 'by: "build nothing"'), "", "names no command in group 'build'"),
     (WEB.replace('by: "build docs"', 'by: "publish docs"'), "", "names group 'publish', which this manifest"),
     (WEB.replace('by: "build docs"', 'by: "support ship"') + "support:\n  commands:\n    ship: { task: ship }\n",
@@ -769,11 +772,11 @@ def test_an_include_reaches_the_docs_job_of_release_yml_too():
 @pytest.mark.parametrize("product, extra, said", [
     (PUSH.replace('by: "build site" }', 'by: "build site", after: [publish] }'), "",
      "`after:` is retired (si#916)"),
-    (PUSH, 'workflows:\n  pages: { handwritten: "ours" }\n', "which switches the derived one off"),
+    (PUSH, 'workflows:\n  pages: { exception: "ours" }\n', "which switches the derived one off"),
     (PUSH.replace('by: "build site"', 'by: "build nothing"'), "", "names no command in group 'build'"),
     (PUSH.replace("pages: push", "pages: nightly"), "", "the values are `release`"),
     (PUSH.replace("ci:\n  build:\n", "support:\n").replace('by: "build site"', 'by: "support site"'),
-     'workflows:\n  other: { handwritten: "ours" }\n', "and the product has no CI workflow"),
+     'workflows:\n  other: { exception: "ours" }\n', "and the product has no CI workflow"),
 ], ids=["after", "declared", "no-such-command", "unknown-value", "no-ci"])
 def test_a_pages_push_switch_that_would_deploy_nothing_is_refused(product, extra, said):
     # act / assert
@@ -934,7 +937,7 @@ def test_a_handwritten_release_has_no_producers_on_tag():
                                                        "depends_on: [check, notes, ship, tag]")
     loaded = manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
     derived = yaml.safe_load(product)
-    handwritten = {**derived, "workflows": {"release": {"handwritten": "ours"}}}
+    handwritten = {**derived, "workflows": {"release": {"exception": "ours"}}}
 
     # act
     selected = [leaf.words for leaf in releasepipeline.producers_on_tag(loaded, derived)]
@@ -965,6 +968,7 @@ support:
     ship: { task: ship, consumes: { evidence: app-checked } }
 workflows:
   release:
+    exception: "a test fixture"
     jobs:
       ship: { needs: release, runs-on: ubuntu-latest, steps: [{ command: support ship }] }
 """
@@ -1038,6 +1042,7 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
     # arrange
     extra = """workflows:
   release:
+    exception: "a test fixture"
     jobs:
       artifacts: { needs: release, runs-on: ubuntu-latest, steps: [{ run: echo mine }] }
 """
@@ -1202,6 +1207,7 @@ support:
     ship: { task: ship, consumes: { evidence: app-checked } }
 workflows:
   release:
+    exception: "a test fixture"
     jobs:
       ship: { needs: release, runs-on: ubuntu-latest, steps: [{ derive: [test] }, { command: support ship }] }
 """
@@ -1260,6 +1266,7 @@ ci:
 #: A job declared beside the release, which the dispatch waits for.
 BESIDE = """workflows:
   release:
+    exception: a test fixture
     jobs:
       publish:
         needs: release
@@ -1345,10 +1352,10 @@ def test_the_dispatched_rollout_renders_with_the_dispatch_as_its_trigger():
      {"workflow_dispatch": {"inputs": {"why": {"type": "string"}}}}),
 ], ids=["list", "word", "mapping", "own-dispatch"])
 def test_a_rollouts_own_on_is_kept_and_the_dispatch_added(on, expected):
-    """A product-written `on:` still composes (the spec's section 6.3 refuses it only once the exception rule
-    ships, #864): what it wrote is kept, and the dispatch the release needs is added where it is missing."""
+    """A product-written `on:` still composes as an Exception (spec section 6.3, si#864): what it wrote is kept,
+    and the dispatch the release needs is added where it is missing."""
     # arrange
-    extra = ROLLOUT.replace("    flow:", f"    on: {on}\n    flow:")
+    extra = ROLLOUT.replace("    flow:", f"    exception: ours\n    on: {on}\n    flow:")
 
     # act
     rollout = _workflows(extra=extra)["rollout"]
@@ -1372,11 +1379,11 @@ def test_a_rollout_without_on_and_without_a_derived_release_is_refused():
 
 def test_a_rollout_without_on_beside_a_handwritten_release_is_refused():
     # arrange
-    text = PRODUCT + ROLLOUT.replace("workflows:\n", "workflows:\n  release: { handwritten: \"ours\" }\n")
+    text = PRODUCT + ROLLOUT.replace("workflows:\n", "workflows:\n  release: { exception: \"ours\" }\n")
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
     # act / assert
-    with pytest.raises(ValueError, match="declares no `on:` trigger.*handwritten"):
+    with pytest.raises(ValueError, match="declares no `on:` trigger.*exception"):
         cipipeline.workflows(loaded, yaml.safe_load(text), product="app")
 
 
@@ -1431,3 +1438,126 @@ def test_a_workflow_scope_never_lowers_a_scope_a_task_needs():
 
     # assert
     assert doc["jobs"]["release"]["permissions"] == {"actions": "write", "contents": "write"}
+
+
+# --- si#899: a derived release beside a ci.yml and a gate file the product keeps --------------------------------
+
+#: netctl's shape (si#899, measured on netctl main 6db62ed2): ci.yml and lab.yml stay hand-written as counted
+#: exceptions, and the release builds and publishes its images in the `release` job itself, with the run's token.
+#: `pinned_rc` takes `tag`, as netctl's package and publish would, so the kernel hands them the version.
+OWN_CI_AND_LAB = """
+product: app
+tasks:
+  web-layout: { impl: "simplon.test_impls:nullary", unattended: true }
+  setup: { impl: "simplon.test_impls:nullary", unattended: true }
+  package: { impl: "simplon.test_impls:pinned_rc", unattended: true }
+  publish: { impl: "simplon.test_impls:pinned_rc", unattended: true, publishes: true, token: github }
+artifacts:
+  app-tag: { kind: tag }
+  app-release: { kind: release }
+workflows:
+  ci: { exception: "the product's own push gate; the release reads it by its file name" }
+  lab: { exception: "the product's own lab gate on pull requests; not part of the release" }
+  release: { permissions: { contents: read, packages: write } }
+support:
+  commands:
+    install: { task: setup, override: true, help: "The product's own install." }
+ci:
+  prepare: [support install]
+  build:
+    commands:
+      web-layout: { task: web-layout, help: "The layout the web image copies." }
+  release:
+    commands:
+      check: { task: "release:check" }
+      tag: { task: "release:tag", produces: { tag: app-tag } }
+      package: { task: package, help: "Build the registry-tagged images." }
+      publish: { task: publish, help: "Push them." }
+      all:
+        depends_on: [release check, release tag, web-layout, package, publish]
+        passes: [tag]
+        produces: { release: app-release }
+        stop_on_failure: true
+        help: "The release."
+"""
+
+
+def test_a_release_is_derived_beside_a_ci_yml_and_a_gate_file_the_product_keeps():
+    """si#899: `workflows: ci:` and `workflows: lab:` as `exception:` switch off those two files and nothing else;
+    the ReleaseCommand still derives release.yml."""
+    # act
+    files = _workflows(OWN_CI_AND_LAB)
+
+    # assert
+    assert not files["ci"].generated and not files["lab"].generated
+    assert files["release"].derived and files["release"].release == "release all"
+
+
+def test_the_derived_release_waits_on_no_gate_file():
+    """si#899 (Marco, 2026-12-12): the lab proves the product without hardware on pull requests; the release does
+    not depend on it. Dispatch is its only trigger, one job builds and publishes, nothing waits on another
+    workflow and nothing names the gate's file."""
+    # arrange
+    text = OWN_CI_AND_LAB
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act
+    rendered = workflowgen.render(_workflows(text)["release"], manifest=loaded, product="app", source="app.yaml",
+                                  artifacts={})
+    doc = yaml.safe_load(rendered)
+
+    # assert
+    assert list(doc[True]) == ["workflow_dispatch"]
+    assert list(doc["jobs"]) == ["release"]
+    assert "needs" not in doc["jobs"]["release"]
+    assert "lab.yml" not in rendered and "workflow_run" not in rendered
+    # no step reaches another workflow: no reusable workflow, no `gh run`/`gh workflow`, no `--workflow`, no
+    # workflows API path, and no workflow file named in a script
+    steps = doc["jobs"]["release"]["steps"]
+    assert not any(str(step.get("uses", "")).startswith("./") for step in steps)
+    scripts = "\n".join(str(step.get("run", "")) for step in steps)
+    for reach in ("gh run", "gh workflow", "--workflow", "actions/workflows", "actions/runs", "workflow_dispatch"):
+        assert reach not in scripts, reach
+    assert not re.search(r"[\w.-]+\.ya?ml\b", scripts), re.findall(r"[\w.-]+\.ya?ml\b", scripts)
+
+
+def test_the_derived_release_checks_first_then_builds_and_publishes_with_the_version():
+    """si#899: `release check` runs before the cut; the build, the package and the publish run in the `release` job
+    after the tag, so nothing crosses a job boundary; the publish is skipped on a dry run and gets the run's token;
+    each leaf that takes `tag` is handed the version."""
+    # act
+    steps = _rendered(OWN_CI_AND_LAB)["jobs"]["release"]["steps"]
+
+    # assert
+    runs = [step["run"] for step in steps if str(step.get("run", "")).startswith("exec ./app.sh")]
+    assert runs == ["exec ./app.sh support install",
+                    'exec ./app.sh release check -- "$RELEASE_VERSION"',
+                    'exec ./app.sh release tag -- "$RELEASE_VERSION"',
+                    "exec ./app.sh build web-layout",
+                    'exec ./app.sh release package --tag "$RELEASE_VERSION"',
+                    'exec ./app.sh release publish --tag "$RELEASE_VERSION"']
+    cut = next(i for i, step in enumerate(steps) if step.get("name") == "Cut the tag in this checkout")
+    assert steps.index(next(s for s in steps if s.get("run") == runs[1])) < cut
+    assert all(steps.index(next(s for s in steps if s.get("run") == run)) > cut for run in runs[2:])
+    publish = next(step for step in steps if step.get("run") == runs[-1])
+    assert publish["if"] == "${{ !inputs.dry_run }}"
+
+
+def test_the_job_token_reaches_check_tag_and_publish_and_no_build_step():
+    """si#899 review F4: one job token (contents: write for the tag, packages: write from `workflows: release:
+    permissions:`, actions: read for the check) reaches the three `token: github` commands - `release check`,
+    `release tag`, `release publish` - and no other step: not the build, the package or the product's install."""
+    # act
+    job = _rendered(OWN_CI_AND_LAB)["jobs"]["release"]
+    steps = job["steps"]
+
+    # assert
+    tokened = sorted(step["run"] for step in steps if "GITHUB_TOKEN" in str(step.get("env", {})))
+    assert tokened == ['exec ./app.sh release check -- "$RELEASE_VERSION"',
+                       'exec ./app.sh release publish --tag "$RELEASE_VERSION"',
+                       'exec ./app.sh release tag -- "$RELEASE_VERSION"']
+    assert job["permissions"] == {"contents": "write", "packages": "write", "actions": "read"}
+    for words in ("support install", "build web-layout", "release package"):
+        (step,) = [s for s in steps if str(s.get("run", "")).startswith(f"exec ./app.sh {words}")]
+        assert "env" not in step and "secrets." not in str(step), words
+

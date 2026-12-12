@@ -41,6 +41,7 @@ ci:
 _JOBS = """
 workflows:
   ci:
+    exception: "a test fixture"
     on: [push]
     jobs:
       hosted:

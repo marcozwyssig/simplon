@@ -83,7 +83,39 @@ def test_a_publish_aggregate_derives_its_own_workflow_after_green_ci_and_by_disp
     assert doc["concurrency"] == {"group": "publish-publish", "cancel-in-progress": False}
     assert doc["jobs"]["artifacts"]["if"] == (
         "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && "
-        "github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')")
+        "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && "
+        "github.event.workflow_run.head_branch == 'main')")
+
+
+def _holds(condition: str, event_name: str, run: dict) -> bool:
+    """Evaluate a job's `if:` as GitHub would, for the few contexts it reads: `github.event_name` and
+    `github.event.workflow_run.<key>`. Strings and `==`, `&&`, `||` and parentheses only, which is all it writes."""
+    import re as _re
+    python = _re.sub(r"github\.event\.workflow_run\.(\w+)", lambda m: repr(run.get(m.group(1), "")), condition)
+    python = python.replace("github.event_name", repr(event_name)).replace("&&", " and ").replace("||", " or ")
+    assert _re.fullmatch(r"[\s()'\w.=-]*(?:\s(?:and|or)\s[\s()'\w.=-]*)*", python), python
+    return eval(python)  # noqa: S307 - built above from the rendered condition and literals only
+
+
+@pytest.mark.parametrize(("event", "branch", "conclusion", "runs"), [
+    ("push", "main", "success", True),
+    ("workflow_dispatch", "main", "success", True),       # si#899: the auto-merge path
+    ("schedule", "main", "success", False),
+    ("pull_request", "main", "success", False),
+    ("workflow_dispatch", "feature", "success", False),
+    ("push", "feature", "success", False),
+    ("workflow_dispatch", "main", "failure", False),
+])
+def test_a_green_ci_run_starts_the_publish_only_when_release_check_would_count_it(event, branch, conclusion, runs):
+    """si#899 (Marco, 2026-12-12): one answer to "is this commit green" - the `workflow_run` trigger accepts what
+    `release check` accepts (`github.CI_EVENTS`): a green ci.yml run on the default branch started by a push or a
+    dispatch, and nothing else."""
+    # act
+    condition = _rendered(_product("[push]"))["jobs"]["artifacts"]["if"]
+
+    # assert
+    assert _holds(condition, "workflow_run",
+                  {"event": event, "head_branch": branch, "conclusion": conclusion}) is runs
 
 
 def test_the_publish_cuts_no_release():
@@ -136,16 +168,101 @@ def test_every_job_checks_out_the_commit_ci_verified():
         assert checkout["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
 
 
-def test_a_dispatch_first_asks_for_a_green_ci_push_run():
+def _ci_check(steps: list) -> int:
+    return next(i for i, step in enumerate(steps) if "actions/workflows/ci.yml/runs" in str(step.get("run", "")))
+
+
+def test_a_dispatch_first_asks_for_a_green_ci_run():
     # act
     steps = _rendered(_product())["jobs"]["artifacts"]["steps"]
-    checked = next(i for i, step in enumerate(steps) if "actions/workflows/ci.yml/runs" in str(step.get("run", "")))
+    checked = _ci_check(steps)
     provisioned = next(i for i, step in enumerate(steps) if str(step.get("run", "")).endswith("app.sh help"))
 
     # assert
     assert steps[checked]["if"] == "github.event_name == 'workflow_dispatch'"
-    assert "event=push&status=success&branch=main" in steps[checked]["run"]
     assert checked < provisioned
+
+
+#: A stand-in `gh` for the dispatch's check: it answers `.total_count` of the green runs in `$FAKE_RUNS`
+#: (`sha event branch` per line) that match the query's head_sha, event and branch, as GitHub's runs API does, and
+#: logs every query it got.
+_FAKE_GH = """#!/usr/bin/env python3
+import os, sys, urllib.parse
+url = next(a for a in sys.argv[1:] if "actions/workflows" in a)
+query = dict(urllib.parse.parse_qsl(url.split("?", 1)[1]))
+open(os.environ["FAKE_LOG"], "a").write(url + "\\n")
+# a broken answer per event, `event=answer` per line; `fail` exits 1 as a refused `gh api` does
+broken = dict(line.split("=", 1) for line in os.environ.get("FAKE_BROKEN", "").splitlines() if line.strip())
+if query.get("event") in broken:
+    if broken[query["event"]] == "fail":
+        sys.exit("gh: HTTP 502")
+    print(broken[query["event"]])
+    sys.exit(0)
+runs = [line.split() for line in os.environ["FAKE_RUNS"].splitlines() if line.strip()]
+# a filter the query leaves out filters nothing, as on GitHub
+print(sum(1 for sha, event, branch in runs if query.get("status", "success") == "success"
+          and query.get("head_sha", sha) == sha and query.get("event", event) == event
+          and query.get("branch", branch) == branch))
+"""
+
+
+def _dispatch_check(tmp_path, runs: str, broken: str = ""):
+    """Run the dispatch's rendered CI check in bash against `_FAKE_GH`; (the finished process, the queries)."""
+    import subprocess
+    script = _rendered(_product())["jobs"]["artifacts"]["steps"]
+    script = script[_ci_check(script)]["run"]
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(_FAKE_GH)
+    gh.chmod(0o755)
+    log = tmp_path / "queries"
+    log.write_text("")
+    env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "PUBLISH_SHA": "abc1234", "GITHUB_REPOSITORY": "o/r",
+           "FAKE_RUNS": runs, "FAKE_LOG": str(log), "FAKE_BROKEN": broken}
+    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    return done, log.read_text().split()
+
+
+@pytest.mark.parametrize(("broken", "said"), [
+    ("push=null", "which is no count"),             # bash would read `null` as 0 and sum on
+    ("push=", "which is no count"),                 # an empty answer, the same
+    ("push=fail", "could not ask GitHub"),          # the question itself refused
+    ("workflow_dispatch=null", "which is no count"),
+    ("workflow_dispatch=fail", "could not ask GitHub"),
+])
+def test_a_dispatch_check_that_gets_no_count_is_red_even_beside_a_green_run(tmp_path, broken, said):
+    """si#899 review: with two answers summed, one broken answer must not hide behind the other's green run - a
+    `null`, an empty answer or a refused question is no verdict, and says so."""
+    # arrange: a green run of this commit under both events, so only the broken answer can turn it red
+    runs = "abc1234 push main\nabc1234 workflow_dispatch main"
+
+    # act
+    done, _ = _dispatch_check(tmp_path, runs, broken)
+
+    # assert
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert said in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(("runs", "published"), [
+    ("abc1234 push main", True),
+    ("abc1234 workflow_dispatch main", True),             # si#899: an auto-merged commit carries only this run
+    ("other99 push main\nother99 workflow_dispatch main", False),   # another commit's green runs
+    ("abc1234 workflow_dispatch feature\nabc1234 push feature", False),  # this commit, but not on main
+    ("abc1234 schedule main", False),
+    ("", False),
+])
+def test_a_dispatch_publishes_only_a_commit_release_check_would_count_green(tmp_path, runs, published):
+    """si#899 (Marco, 2026-12-12): the dispatch's check asks what `release check` asks - a green ci.yml run of THIS
+    commit on the default branch, started by a push or a dispatch - and is run here against a stand-in `gh` that
+    filters as GitHub does."""
+    # act
+    done, asked = _dispatch_check(tmp_path, runs)
+
+    # assert: the verdict first, then the questions that gave it
+    assert (done.returncode == 0) is published, done.stdout + done.stderr
+    assert len(asked) == 2 and all("head_sha=abc1234" in url and "branch=main" in url for url in asked)
+    assert sorted(url.split("event=")[1].split("&")[0] for url in asked) == ["push", "workflow_dispatch"]
 
 
 # --- the jobs -----------------------------------------------------------------------------------------------
@@ -213,16 +330,17 @@ def test_an_aggregate_that_plans_no_publishing_leaf_is_refused():
 
 def test_a_handwritten_workflow_of_the_same_name_is_refused():
     # arrange
-    text = _product(tail="workflows:\n  publish: { handwritten: \"our own\" }\n")
+    text = _product(tail="workflows:\n  publish: { exception: \"our own\" }\n")
 
     # act / assert
-    with pytest.raises(ValueError, match=r"is declared hand-written \(our own\) - one file has one owner"):
+    with pytest.raises(ValueError,
+                       match=r"is an Exception the kernel does not generate \(our own\) - one file has one owner"):
         _workflows(text)
 
 
 def test_a_generated_workflows_entry_of_the_same_name_is_refused():
     # arrange: a `workflows:` entry that is not hand-written still owns the file
-    text = _product(tail="workflows:\n  publish:\n    jobs:\n"
+    text = _product(tail="workflows:\n  publish:\n    exception: ours\n    jobs:\n"
                          "      j: { runs-on: ubuntu-latest, steps: [{ command: \"build image\" }] }\n")
 
     # act / assert
@@ -253,6 +371,7 @@ ci:
       publish: { depends_on: [cut], passes: [tag], ci: { publish: [dispatch] }, help: p }
 workflows:
   docs:
+    exception: "a test fixture"
     jobs:
       j: { runs-on: ubuntu-latest, steps: [{ command: "release cut" }] }
 """
