@@ -30,6 +30,8 @@ READ_TO_REFUSE = {
                                         "naming `ci: env:`, beside `gate:`",
     ("website", "after"): "si#862's `after:`, retired by si#916 (F10): `site.pages` refuses it naming the `published` "
                           "artefact the docs job waits for instead",
+    ("workflows", "*", "handwritten"): "si#864 folded `handwritten:` into `exception:`: `workflowgen._workflow` "
+                                       "refuses the retired word by name",
 }
 
 

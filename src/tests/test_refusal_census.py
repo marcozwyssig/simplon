@@ -1462,10 +1462,23 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # --- workflowgen: the `workflows:` section (simplon's own manifest declares one) -------------------
     ("workflowgen", "parse", "must be a non-empty mapping of workflow name"): DIAGNOSIS,
     ("workflowgen", "_workflow", "must be a mapping, not {type(body)"): DIAGNOSIS,
-    # An empty `handwritten:` would generate nothing and work. The kernel demands the SENTENCE, which is
-    # the same call as `missing help` on a command - and made in the same place, over a merged surface
-    # the kernel's own manifest goes through.
-    ("workflowgen", "_workflow", "`handwritten:` must say why"): EXPRESSION,
+    # An empty `exception:` (before si#864 an empty `handwritten:`) would generate nothing and work. The kernel
+    # demands the SENTENCE, which is the same call as `missing help` on a command - and made in the same place, over
+    # a merged surface the kernel's own manifest goes through.
+    ("workflowgen", "_exception", "must say why no datum expresses this workflow"): EXPRESSION,
+    # si#864, spec 2026-11-22 section 6.3: an entry that writes `jobs:` or `on:` must say `exception: "<why>"`. The
+    # refused entry would have rendered a working workflow, so EXPRESSION. Measured 2026-12-12 over the GitHub API,
+    # the ten reachable manifests: firn's `workflows: release:` (one job, seven steps) and secure-windows-images'
+    # `workflows: ci:` (one job, two steps, its own `on:`) are refused; biz-cockpit is refused by the retired word
+    # below; simplon's `handoff-canary` carries the exception in this change; the other six declare no
+    # `workflows:` section. The fix cost per product is one line, or the
+    # migration that derives the workflow instead (#892-#899). Reopens when a product needs a workflow-level key
+    # the kernel cannot derive and the Exception's reason cannot name a ticket.
+    ("workflowgen", "_workflow", "and is no Exception (si#864)"): EXPRESSION,
+    # si#864: `handwritten:` is folded into `exception:`; the retired word fails loudly rather than being read as an
+    # alias (CLAUDE.md). The refused manifest worked before, so EXPRESSION. Measured 2026-12-12: biz-cockpit's
+    # `workflows: publish:` is the one reachable entry that writes it; the fix is the one-word rename.
+    ("workflowgen", "_workflow", "is retired (si#864)"): EXPRESSION,
     # GitHub itself requires a runner: a file without one is not a workflow that runs differently, it is a
     # file that never runs. (The trigger's refusal moved to `releasepipeline.refuse_untriggered_rollouts`, si#786.)
     ("workflowgen", "_workflow", "`jobs:` must be a non-empty mapping"): DIAGNOSIS,
@@ -1651,7 +1664,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # EXPRESSION. Measured before it shipped over the reachable manifests: none declares two (simplon and firn one
     # each, the rest none). Reopens when a product needs two dispatch releases.
     ("releasepipeline", "_the_release", "more than one release aggregate"): EXPRESSION,
-    # si#862: with `workflows: release: { handwritten: }` no release.yml is derived, so a ReleaseCommand's `ci:` key
+    # si#862: with `workflows: release: { exception: }` and no jobs (si#864) no release.yml is derived, so a ReleaseCommand's `ci:` key
     # would shape nothing - `cipipeline._refuse_variants_nobody_derives`'s diagnosis, for the release.
     ("releasepipeline", "refuse_ci_where_handwritten", "so the kernel derives no release.yml"): DIAGNOSIS,
     # si#1064: a publishing command's `ci: { timeout_minutes: }` is the time limit of its promotion job; where none
@@ -1667,7 +1680,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while
     # the manifest says it runs on the tag; the key would shape nothing, as `refuse_promotion_limits_nobody_reads`'s.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "and nothing on the tag runs it"): DIAGNOSIS,
-    # si#1098 review: where no release.yml is derived (no ReleaseCommand, a `handwritten:` one) `cadence: tag` shapes
+    # si#1098 review: where no release.yml is derived (no ReleaseCommand, one declined by `exception:`) `cadence: tag` shapes
     # nothing the kernel derives - `refuse_promotion_limits_nobody_reads`' reading of a key there.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "so the key shapes nothing the kernel"): DIAGNOSIS,
     # si#1098 review (Marco, 2026-12-11): a publish run never runs a leaf on the tag alone, so what it consumes from
@@ -2108,7 +2121,11 @@ REACH: dict[tuple[str, str, str], str] = {
     ("nexusproxy", "declared", "content_probe_path' must be a CONTENT path"): REACH_MERGED,
     ("site", "_pinned_theme", "'theme' must pin a version"): REACH_MERGED,
     ("site", "_pinned_theme", "which is a query rather than a version"): REACH_MERGED,
-    ("workflowgen", "_workflow", "`handwritten:` must say why"): REACH_MERGED,
+    ("workflowgen", "_exception", "must say why no datum expresses this workflow"): REACH_MERGED,
+    # si#864: simplon's own `handoff-canary` writes jobs and carries the exception; `workflowgen.parse` reads the
+    # kernel's manifest as it reads a product's.
+    ("workflowgen", "_workflow", "and is no Exception (si#864)"): REACH_MERGED,
+    ("workflowgen", "_workflow", "is retired (si#864)"): REACH_MERGED,
     ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,
     ("maven", "repository_url", "is not GitHub's"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,

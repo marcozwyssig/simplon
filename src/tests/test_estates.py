@@ -280,6 +280,7 @@ cd:
 _WORKFLOWS = """
 workflows:
   ci:
+    exception: "a test fixture"
     on: [push]
     jobs:
       lab:

@@ -29,6 +29,7 @@ ci:
 
 workflows:
   ci:
+    exception: "a test fixture"
     on: [push]
     jobs:
       build:
@@ -39,7 +40,7 @@ workflows:
 
 _WITH_A_HAND_WRITTEN_ONE = _MANIFEST + """
   release:
-    handwritten: two shell scripts and a great deal of reasoning
+    exception: two shell scripts and a great deal of reasoning
 """
 
 
@@ -223,7 +224,7 @@ def test_the_complaint_says_both_ways_to_answer_it(product, capsys):
     # Assert
     out = capsys.readouterr().out
     assert "workflows:" in out
-    assert "handwritten:" in out
+    assert "exception:" in out
 
 
 def test_generating_also_reports_an_undeclared_file(product, capsys):
@@ -279,7 +280,7 @@ def test_a_hand_written_workflow_is_named_with_its_reason_on_every_run(product, 
 
     # Assert
     out = capsys.readouterr().out
-    assert "release.yml is declared hand-written" in out
+    assert "release.yml is an Exception, not generated" in out
     assert "two shell scripts" in out
 
 
@@ -363,7 +364,7 @@ def test_a_hand_written_declaration_whose_file_is_gone_returns_one(product, caps
     # Assert
     assert rc == 1
     said = _said(capsys)
-    assert "release.yml is declared hand-written and does not exist" in said
+    assert "release.yml is declared the product's own and does not exist" in said
     assert "restore it, or drop the entry" in said
 
 
@@ -395,4 +396,4 @@ def test_the_declaration_goes_green_once_the_file_is_back(product, capsys):
 
     # Assert
     assert rc == 0
-    assert "is declared hand-written: two shell scripts" in _said(capsys)
+    assert "is an Exception, not generated: two shell scripts" in _said(capsys)

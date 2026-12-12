@@ -72,8 +72,8 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 575 | nothing - the declaration had no working meaning |
-| expression rule | 71 | something it could otherwise have said |
-| **all load-time refusals** | **646** | |
+| expression rule | 73 | something it could otherwise have said |
+| **all load-time refusals** | **648** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -89,6 +89,23 @@ per push without a word; and the key is refused beside a declared `workflows: ci
 kernel derives.
 
 si#1026 added a diagnosis: an owner-wide `token: app` leaf whose `owner` is no GitHub login.
+
+si#864 added two expression rules and reworded a third. A `workflows:` entry that writes `jobs:` or `on:` must
+say `exception: "<why no datum expresses it yet>"`: the kernel derives the workflows, and what it does not derive
+is a counted Exception, never a quiet override. `handwritten:` is folded into that word and fails loudly by name.
+The empty `exception:` is refused as the empty `handwritten:` was. All three bind the kernel's own manifest, whose
+hand-off canary carries the first Exception. How many Exceptions the reachable products hold is measured, not
+typed:
+
+{{< exception-sum.inline >}}
+{{- $census := index site.Data "workflow-census" -}}
+{{- if not $census -}}
+  {{- errorf "with-what/rules: src/site/data/workflow-census.json is missing or empty - run `simplon support workflows-census`" -}}
+{{- end -}}
+<p><strong>{{ $census.counts.exception }}</strong> Exception(s) across {{ len $census.products }} reachable products,
+measured {{ $census.measured }} by <code>docs:workflows-census</code>; the table per product is on
+<a href="../workflows/">the workflows page</a>.</p>
+{{< /exception-sum.inline >}}
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
@@ -505,7 +522,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 63 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 65 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

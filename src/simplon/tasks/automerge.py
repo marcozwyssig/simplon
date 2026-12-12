@@ -51,7 +51,7 @@ Reader = Callable[[workflowgen.Workflow, str], Trigger]
 def _trigger(workflow: workflowgen.Workflow, role: str, read: Reader | None) -> Trigger:
     """A trigger workflow's `name:` and `on:`: the kernel's own for a generated one, its file's for a hand-written
     one, read now so `--check` sees a renamed workflow as drift."""
-    if not workflow.handwritten:
+    if workflow.generated:
         return Trigger(workflow.name, workflow.on)
     assert read is not None, "a hand-written trigger workflow is read from its file, and no reader was given"
     return read(workflow, role)

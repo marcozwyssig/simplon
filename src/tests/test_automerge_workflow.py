@@ -144,6 +144,7 @@ def test_rule_comments_come_from_the_policy():
 
 _OWN_CI = """workflows:
   ci:
+    exception: "a test fixture"
     path: .github/workflows/build.yml
     name: Build and test
     on: { pull_request: null, %s }
@@ -164,8 +165,8 @@ def test_ci_without_dispatch_is_refused():
         _workflows(_text(tail=_OWN_CI % "push: null"))
 
 
-_HANDWRITTEN_CI = "workflows:\n  ci: { handwritten: \"ours\" }\n"
-_HANDWRITTEN_LAB = "workflows:\n  ci-test-lab: { handwritten: \"ours\" }\n"
+_HANDWRITTEN_CI = "workflows:\n  ci: { exception: \"ours\" }\n"
+_HANDWRITTEN_LAB = "workflows:\n  ci-test-lab: { exception: \"ours\" }\n"
 
 
 def _own_file(root, name: str, text: str) -> None:
@@ -265,15 +266,15 @@ def test_condition_and_permissions_are_the_policys():
 
 def test_no_ci_workflow_is_refused():
     # Every push leaf is a gate member and another workflow is declared, so no ci.yml is derived and none declared.
-    text = _text(tail="workflows:\n  docs:\n    jobs:\n      d: { runs-on: ubuntu-latest, steps: [ { command: test system } ] }\n"
+    text = _text(tail="workflows:\n  docs:\n    exception: ours\n    jobs:\n      d: { runs-on: ubuntu-latest, steps: [ { command: test system } ] }\n"
                  ).replace("      unit: { task: ship, unattended: true }\n", "")
     with pytest.raises(ValueError, match=r"merge: auto.*no CI workflow.*nothing gates the merge"):
         _workflows(text)
 
 
 def test_declared_auto_merge_switches_it_off():
-    _, files = _workflows(_text(tail="workflows:\n  auto-merge: { handwritten: \"ours\" }\n"))
-    assert files[_PATH].handwritten == "ours"
+    _, files = _workflows(_text(tail="workflows:\n  auto-merge: { exception: \"ours\" }\n"))
+    assert files[_PATH].exception == "ours"
     assert not files[_PATH].derived
 
 
