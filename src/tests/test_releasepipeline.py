@@ -1449,6 +1449,7 @@ OWN_CI_AND_LAB = """
 product: app
 tasks:
   web-layout: { impl: "simplon.test_impls:nullary", unattended: true }
+  setup: { impl: "simplon.test_impls:nullary", unattended: true }
   package: { impl: "simplon.test_impls:pinned_rc", unattended: true }
   publish: { impl: "simplon.test_impls:pinned_rc", unattended: true, publishes: true, token: github }
 artifacts:
@@ -1457,7 +1458,12 @@ artifacts:
 workflows:
   ci: { exception: "the product's own push gate; the release reads it by its file name" }
   lab: { exception: "the product's own lab gate on pull requests; not part of the release" }
+  release: { permissions: { contents: read, packages: write } }
+support:
+  commands:
+    install: { task: setup, override: true, help: "The product's own install." }
 ci:
+  prepare: [support install]
   build:
     commands:
       web-layout: { task: web-layout, help: "The layout the web image copies." }
@@ -1505,6 +1511,14 @@ def test_the_derived_release_waits_on_no_gate_file():
     assert list(doc["jobs"]) == ["release"]
     assert "needs" not in doc["jobs"]["release"]
     assert "lab.yml" not in rendered and "workflow_run" not in rendered
+    # no step reaches another workflow: no reusable workflow, no `gh run`/`gh workflow`, no `--workflow`, no
+    # workflows API path, and no workflow file named in a script
+    steps = doc["jobs"]["release"]["steps"]
+    assert not any(str(step.get("uses", "")).startswith("./") for step in steps)
+    scripts = "\n".join(str(step.get("run", "")) for step in steps)
+    for reach in ("gh run", "gh workflow", "--workflow", "actions/workflows", "actions/runs", "workflow_dispatch"):
+        assert reach not in scripts, reach
+    assert not re.search(r"[\w.-]+\.ya?ml\b", scripts), re.findall(r"[\w.-]+\.ya?ml\b", scripts)
 
 
 def test_the_derived_release_checks_first_then_builds_and_publishes_with_the_version():
@@ -1516,31 +1530,34 @@ def test_the_derived_release_checks_first_then_builds_and_publishes_with_the_ver
 
     # assert
     runs = [step["run"] for step in steps if str(step.get("run", "")).startswith("exec ./app.sh")]
-    assert runs == ['exec ./app.sh release check -- "$RELEASE_VERSION"',
+    assert runs == ["exec ./app.sh support install",
+                    'exec ./app.sh release check -- "$RELEASE_VERSION"',
                     'exec ./app.sh release tag -- "$RELEASE_VERSION"',
                     "exec ./app.sh build web-layout",
                     'exec ./app.sh release package --tag "$RELEASE_VERSION"',
                     'exec ./app.sh release publish --tag "$RELEASE_VERSION"']
     cut = next(i for i, step in enumerate(steps) if step.get("name") == "Cut the tag in this checkout")
-    assert steps.index(next(s for s in steps if s.get("run") == runs[0])) < cut
+    assert steps.index(next(s for s in steps if s.get("run") == runs[1])) < cut
+    assert all(steps.index(next(s for s in steps if s.get("run") == run)) > cut for run in runs[2:])
     publish = next(step for step in steps if step.get("run") == runs[-1])
     assert publish["if"] == "${{ !inputs.dry_run }}"
-    assert publish["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
 
 
-def test_release_check_reads_the_ci_yml_push_runs_by_file_name_whoever_writes_the_file():
-    """si#899: the release's gate is the push run of the file `ci.yml` on the default branch, derived or the
-    product's own; `release check` asks for it without naming another workflow, so a gate file never decides."""
-    # arrange
-    import inspect
-
-    from simplon.adapters import github
-    from simplon.tasks import release
-
+def test_the_job_token_reaches_check_tag_and_publish_and_no_build_step():
+    """si#899 review F4: one job token (contents: write for the tag, packages: write from `workflows: release:
+    permissions:`, actions: read for the check) reaches the three `token: github` commands - `release check`,
+    `release tag`, `release publish` - and no other step: not the build, the package or the product's install."""
     # act
-    default = inspect.signature(github.main_ci_verdict).parameters["workflow"].default
-    source = inspect.getsource(release.check)
+    job = _rendered(OWN_CI_AND_LAB)["jobs"]["release"]
+    steps = job["steps"]
 
     # assert
-    assert default == "ci.yml"
-    assert "_ci_verdict(head, branch, origin=gitops.origin_url())" in source
+    tokened = sorted(step["run"] for step in steps if "GITHUB_TOKEN" in str(step.get("env", {})))
+    assert tokened == ['exec ./app.sh release check -- "$RELEASE_VERSION"',
+                       'exec ./app.sh release publish --tag "$RELEASE_VERSION"',
+                       'exec ./app.sh release tag -- "$RELEASE_VERSION"']
+    assert job["permissions"] == {"contents": "write", "packages": "write", "actions": "read"}
+    for words in ("support install", "build web-layout", "release package"):
+        (step,) = [s for s in steps if str(s.get("run", "")).startswith(f"exec ./app.sh {words}")]
+        assert "env" not in step and "secrets." not in str(step), words
+

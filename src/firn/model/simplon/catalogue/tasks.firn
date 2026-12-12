@@ -2162,7 +2162,7 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
 release_check typeOf simplon.pipeline.CatalogueTask {
   key = "release:check"
   body = "simplon.tasks.release:check"
-  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml push run on the default branch for HEAD, no other version tag at HEAD, the tag free or at this commit on origin."
+  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml run on the default branch for HEAD, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
   unattended = true
   token = "github"
   permission actions typeOf simplon.pipeline.TaskPermission {

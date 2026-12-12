@@ -153,13 +153,23 @@ class CiVerdict(NamedTuple):
     conclusion: str
 
 
+#: si#899 (Marco, 2026-12-12): the events whose runs of ci.yml on the default branch speak for a commit. `push` for a
+#: commit pushed by a person; `workflow_dispatch` for one merged by an auto-merge workflow, which merges with the run's
+#: token (that push starts no workflow) and then dispatches ci.yml on the base (si#874, netctl#964). Measured on
+#: netctl main: commits 8a98dade and 5ab5316a carry a green dispatch run and no push run.
+CI_EVENTS: tuple[str, ...] = ("push", "workflow_dispatch")
+
+
 def main_ci_verdict(sha: str, branch: str, workflow: str = "ci.yml", origin: str = "") -> CiVerdict:
-    """The verdict on `sha` from `workflow`'s push runs on `branch` (si#789). The runs list reports each run
-    with its NEWEST attempt's status and conclusion, so a re-run that went green replaces the red it reran.
-    A read that failed is Unanswered, never `none`: "could not ask" is not "no run"."""
+    """The verdict on `sha` from `workflow`'s runs on `branch` started by one of `CI_EVENTS` (si#789, si#899). Every
+    run asked for is one whose head is `sha`: a run of another commit never speaks for this one. The runs list
+    reports each run with its NEWEST attempt's status and conclusion, so a re-run that went green replaces the red
+    it reran. A read that failed is Unanswered, never `none`: "could not ask" is not "no run"."""
     repo = repository(origin)
+    runs = []
     try:
-        runs = list(repo.get_workflow(workflow).get_runs(head_sha=sha, branch=branch, event="push"))
+        for event in CI_EVENTS:
+            runs += list(repo.get_workflow(workflow).get_runs(head_sha=sha, branch=branch, event=event))
     except GithubException as refused:
         raise Unanswered(f"could not read the {workflow} runs for {sha}: {said(refused)}") from None
     except requests.exceptions.RequestException as unreachable:
