@@ -101,13 +101,27 @@ carriers:
 _FROZEN = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "firn", "netctl", "simplon", "swi")
 
 
+#: si#1122: firn's shape once it restores `release open-vsx` against a server of its own (the PR's firn.yaml lines):
+#: no frozen manifest writes `open_vsx:` yet, so the vsix publish's derivation is ruled on here.
+_VSIX = yaml.safe_load(f"""
+artifacts:
+  firn-vsix:
+    kind: vsix
+    path: build/firn.vsix
+    image: node:22.12.0@sha256:{"a" * 64}
+    extension: src/typescript/vscode
+    open_vsx: {{ url_from: OVSX_REGISTRY_URL, token_from: OVSX_PAT }}
+""")
+
+
 def _population() -> list[tuple[str, dict]]:
-    """Every document the census rules on: the frozen eight, this kernel's own manifest, and the two live
+    """Every document the census rules on: the frozen eight, this kernel's own manifest, and the live
     shapes. `yaml.safe_load` rather than the kernel's loader, because a frozen manifest is read as it was."""
     documents = [(name, yaml.safe_load(realmanifests.text(name))) for name in _FROZEN]
     own = Path(__file__).resolve().parents[2] / "simplon.yaml"
     documents.append(("simplon.yaml (this kernel)", yaml.safe_load(own.read_text(encoding="utf-8"))))
-    return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER)]
+    return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER),
+            ("firn's vsix on a server of its own (si#1122)", _VSIX)]
 
 
 # --- the census: every name has a role ---------------------------------------------------------------

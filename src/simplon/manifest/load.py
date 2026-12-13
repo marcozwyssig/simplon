@@ -35,7 +35,7 @@ from typing import Any, Callable, NamedTuple, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from simplon.manifest import artifactsection, launcherenv, merge, ports, runners, sources, yamlkeys
+from simplon.manifest import artifactsection, launcherenv, merge, ports, runners, sources, vsixregistry, yamlkeys
 from simplon.model import task, workflowschema
 from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiPublish, CiRelease, CiRunner, CiSection, CiVariant, Command,
                                     Deploy, EnvValue, ParamPresentation,
@@ -889,6 +889,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # keys, in the shapes the generated schema checks. A catalogue-less load checks against the same model.
     artifactsection.check(data, getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                           manifest_path or "the manifest")
+    # si#1122: every vsix entry's `open_vsx:` names one server, whether or not a command publishes it yet.
+    vsixregistry.check(data, manifest_path or "the manifest")
     # si#873: a `sources:` section the kernel cannot read (a scalar, an unknown key, `..` in a path, a path
     # twice) is refused here, before `support sources` or a workflow job meets it.
     declared_sources = sources.declared(data)

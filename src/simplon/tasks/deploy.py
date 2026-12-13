@@ -36,7 +36,7 @@ from pathlib import Path
 import typer
 
 from simplon.adapters import backend, devcontainer, estates, githubpackages, portainer
-from simplon.manifest import context, deployment, environments, launcherenv
+from simplon.manifest import context, deployment, environments, launcherenv, vsixregistry
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
 from simplon.tasks import carrier, devservers, dockercontainer, image, release
@@ -345,8 +345,10 @@ _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, vers
 #: THE TASKS WHOSE NAMES THE KERNEL DERIVES (si#810, si#812), each with the body it runs. Read off the
 #: catalogue's own body table rather than typed, so the coordinates are whatever `deploy:up`, `deploy:down`
 #: and `deploy:carrier` are bound to.
+#: si#1122 (Marco, 2026-12-13): `release:open-vsx` reads its vsix entry's `open_vsx:` names, derived the same way.
+_VSIX_PUBLISH = "simplon.tasks.vsix:publish"
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS)}
+                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
@@ -378,6 +380,8 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     body = READS.get(task)
     if body == _CARRIER:
         return carrier.variable_roles(dict(data))
+    if body == _VSIX_PUBLISH:
+        return vsixregistry.variable_roles(data)
     if body is None or environments.matrix_section(data)["environments"] is None:
         return {}
     deploying = body == _UP
