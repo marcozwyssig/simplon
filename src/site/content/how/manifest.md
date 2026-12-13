@@ -748,9 +748,16 @@ name in `build_args:` and yours wins; a Dockerfile that declares neither `ARG` i
 The two are missing, with a warning, only when there is no checkout to ask - an exported tarball - and
 your Dockerfile's own `ARG VERSION=dev` then stands rather than being overwritten with a placeholder.
 
+**A `--tag` that is a release version (`vX.Y.Z`) is the `VERSION`.** A release that builds and pushes the
+image before it cuts the tag would otherwise stamp the release before it, because `git describe` cannot
+name a tag that does not exist yet. The image gets what `describe` will answer once the tag is cut at this
+commit (`v1.3.0`, or `v1.3.0-dirty` from a dirty tree). Any other tag - `latest`, `sha-1a2b3c4` - leaves
+the derived `VERSION` alone, and a `build_args: VERSION:` still wins over both.
+
 {{< callout type="info" >}}
-A shallow CI clone has no tags, so `git describe` falls back to the short commit. If you want the
-release tag in the label, check out with `fetch-depth: 0`.
+A shallow CI clone has no tags, so `git describe` falls back to the short commit. For a build with no
+`--tag` or a tag that is not `vX.Y.Z`, check out with `fetch-depth: 0` if you want the release tag in the
+label; a `vX.Y.Z` `--tag` is stamped as it is and needs no tags in the clone.
 {{< /callout >}}
 
 **`SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK` and `SYSTEM_PACKAGES_BREW` are derived from
