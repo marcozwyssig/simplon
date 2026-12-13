@@ -1117,3 +1117,34 @@ def test_the_merge_does_not_listen_to_a_scheduled_aggregates_file():
     _, files = _lab_workflows(_nightly_text() + "merge: auto\n")
     merge = next(wf for path, wf in files.items() if path.endswith("auto-merge.yml"))
     assert "ci-test-lab" not in str(merge)
+
+
+def test_a_scheduled_aggregates_file_has_no_write_scope():
+    """si#1167 (Marco's second clarification): the nightly publishes nothing, so its token writes nothing."""
+    permissions = _nightly_doc()["permissions"]
+    assert permissions == {"contents": "read"}
+    assert "write" not in permissions.values()
+
+
+def test_a_publishing_member_of_a_scheduled_aggregate_is_refused():
+    """si#1167: only the release publishes; a nightly member whose task `publishes:` could do it with a secret of its
+    own, so it is refused by name, with the way out."""
+    text = _nightly_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
+        '  push: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, unattended: true }').replace(
+        "system: { task: ship, unattended: true }", "system: { task: push }")
+    with pytest.raises(ValueError, match=r"'test system' publishes, and it is a member of `test lab`, whose file "
+                                         r"ci-test-lab.yml runs the complete test on its cadence and publishes "
+                                         r"nothing - only the release publishes"):
+        _lab_workflows(text)
+
+
+def test_a_publishing_member_of_a_gate_is_not_refused_by_the_nightly_rule():
+    """The rule binds the nightly only: a gate is a verification a change asks for, and Marco ruled on the nightly."""
+    text = _lab_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
+        '  push: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, unattended: true }').replace(
+        "system: { task: ship, unattended: true }", "system: { task: push }")
+    _lab_workflows(text)

@@ -2125,6 +2125,10 @@ ci:
   the release aggregate's form; unwritten, the product's `runner:`.
 - **Members** obey the gate's rules: unattended, no `ci: skip:`, and no `cadence:` or matrix axis of their own,
   since the aggregate's file decides when and where they run. ci.yml names each under "Left out", with the file.
+- **It publishes nothing** (Marco, 2026-12-13): the file has one job and no publish or promotion job, and its
+  token is `contents: read` (with `packages: read` where a pinned image is pulled), never a write scope. Only
+  the release publishes. A member whose task `publishes:` is refused, naming the way out: it belongs to the
+  release under `ci release`.
 - **`merge: auto` does not listen to it**: its run says nothing about a pull request's commit, as a cadence
   file's does not.
 - **Unit and integration stay in ci.yml**: they are what a check-in is verified by. A level that needs a lab or

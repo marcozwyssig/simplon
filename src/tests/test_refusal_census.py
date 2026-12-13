@@ -1629,6 +1629,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # Marco's ruling on #1025 (option a): an aggregate with a matrix axis inside a gate would run its leaves in the
     # gated job and again, ungated, in its own matrix job.
     ("cipipeline", "_refuse_axis_in_gate", "so the gate would not decide when they run"): DIAGNOSIS,
+    # si#1167 (Marco, 2026-12-13): the nightly publishes nothing; a publishing member could, with a secret of its own.
+    ("cipipeline", "_refuse_publishing_member", "only the release publishes"): EXPRESSION,
     ("cipipeline", "_refuse_chain_crossings", "an artifact does not cross into a matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_crossings", "once per cell - one run hands an artifact over once"): DIAGNOSIS,
     ("cipipeline", "_refuse_chains_nobody_derives", "so the key would shape nothing and its members would run"):
@@ -2066,6 +2068,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
 REACH: dict[tuple[str, str, str], str] = {
+    # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
+    # catalogue's placements included.
+    ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,
     # si#1058: MERGED - `_ci_skip` is handed every placed command's spec, the catalogue's too, which is why the rule
     # sits there and not in `_ci_gate` (handed only the product's aggregates).
     ("load", "_ci_skip", "with no `label:`: only opening and"): REACH_MERGED,

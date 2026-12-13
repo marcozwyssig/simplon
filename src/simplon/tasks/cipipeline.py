@@ -321,6 +321,8 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
                 assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
                 _refuse_member(member, words, path, held)
+                if gated_ci.gate is None:
+                    _refuse_publishing_member(member, words, path)
                 members.setdefault(member.words, member)
             if all(member.spec.after_all for member in members.values()):
                 key = "gate" if gated_ci.gate is not None else "cadence"
@@ -390,6 +392,20 @@ def _refuse_member(member: Leaf, gate: str, path: str, held: str = "") -> None:
             raise ValueError(
                 f"{said}, and declares `ci: {key}:` - the gate's file decides when and where it runs. Take "
                 f"`ci: {key}:` off '{member.words}', or take it out of `{gate}`")
+
+
+def _refuse_publishing_member(member: Leaf, words: str, path: str) -> None:
+    """si#1167 (Marco, 2026-12-13, second clarification): the nightly runs the complete test and publishes nothing;
+    only the release publishes. Its file gets no write scope by construction (the derived token is `contents: read`,
+    with `packages: read` where a pin is pulled), but a member whose task `publishes:` could still publish with a
+    secret of its own (`env: pass:`, `token: app`), so it is refused. An EXPRESSION RULE: such a run could have
+    worked. What it costs, measured 2026-12-13 over the ten reachable manifests: nothing, since until si#1167 no
+    aggregate could hold `cadence:` alone. It reopens if Marco rules that a nightly may publish."""
+    if member.spec.publishes:
+        raise ValueError(
+            f"derived CI: '{member.words}' publishes, and it is a member of `{words}`, whose file "
+            f"{_key_of(path)}.yml runs the complete test on its cadence and publishes nothing - only the release "
+            f"publishes. Take '{member.words}' out of `{words}`; it belongs to the release under `ci release`")
 
 
 def _gated(runs: Sequence[GateRun]) -> dict[str, GateRun]:

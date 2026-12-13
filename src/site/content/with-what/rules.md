@@ -72,8 +72,8 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 586 | nothing - the declaration had no working meaning |
-| expression rule | 76 | something it could otherwise have said |
-| **all load-time refusals** | **662** | |
+| expression rule | 77 | something it could otherwise have said |
+| **all load-time refusals** | **663** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -252,7 +252,12 @@ si#1018 `routes:`) in place of `gate:`, si#1018 `env:` beside either, si#1049 `r
 other key does nothing. si#1167 struck the refusal of `cadence:` alone on an aggregate (with neither a gate nor
 an axis): it now derives the aggregate's own scheduled file, the nightly every product runs, and `runner:` stands
 beside it as beside a gate. What stays refused is `timeout_minutes:`, `env:` or `runner:` with none of the three,
-a diagnosis: no job of the aggregate's own exists for them to shape.
+a diagnosis: no job of the aggregate's own exists for them to shape. It added one **expression rule** (Marco's
+second clarification, 2026-12-13: the nightly publishes nothing, only the release does): a member of a scheduled
+aggregate whose task `publishes:` is refused. The file's token has no write scope by construction, but such a
+member could still publish with a secret of its own, so the run could have worked. It binds the kernel's
+catalogue too. What it costs: nothing, measured over the ten reachable manifests, since no aggregate could hold
+`cadence:` alone before. It reopens if a nightly is ruled to publish.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -545,7 +550,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 68 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 69 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
