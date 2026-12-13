@@ -254,16 +254,17 @@ an axis): it now derives the aggregate's own scheduled file, the nightly every p
 beside it as beside a gate. What stays refused is `timeout_minutes:`, `env:` or `runner:` with none of the three,
 a diagnosis: no job of the aggregate's own exists for them to shape. It added one **expression rule** (Marco's
 second clarification, 2026-12-13: the nightly publishes nothing, only the release does): a member of a scheduled
-aggregate whose task `publishes:` is refused. The file's token has no write scope by construction, but such a
-member could still write: a task that `publishes:`, a task the catalogue gives a write scope, or `token: app` bound
-to one repository (which mints `contents: write`). An owner-wide App token is read-only and stays allowed. Not
-enforced: `env: pass:` secrets a member is handed, whose reach the kernel cannot know. Measured 2026-12-13 over
-the ten reachable manifests, one member of an aggregate with a `ci:` passes secrets: asbundle's `install-plugins`
-(in `build cells`, `cadence: manual`) passes vendor download credentials, a read that a blanket refusal would
-forbid. The run could have worked.
-A further diagnosis refuses `cadence:` written with no value alone on an aggregate, which names no time to run. It binds the kernel's
+aggregate that could still write is refused. The file's token has no write scope by construction, but a member, or
+a `ci: prepare:` command, which runs as a step of the same job, could still write: a task that `publishes:`, a task
+the catalogue gives a write scope, or `token: app` bound to one repository (which mints `contents: write`). An
+owner-wide App token is read-only and stays allowed. Not enforced: `env: pass:` secrets a member is handed, whose
+reach the kernel cannot know. Measured 2026-12-13 over the ten reachable manifests, one member of an aggregate with
+a `ci:` passes secrets: asbundle's `install-plugins` (in `build cells`, `cadence: manual`) passes vendor download
+credentials, a read that a blanket refusal would forbid. The run could have worked. The rule binds the kernel's
 catalogue too. What it costs: nothing, measured over the ten reachable manifests, since no aggregate could hold
 `cadence:` alone before. It reopens if a nightly is ruled to publish.
+A further diagnosis refuses `cadence:` written with no value alone on an aggregate, which names no time to run.
+
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 

@@ -1181,6 +1181,24 @@ def test_a_member_with_a_repository_app_token_is_refused():
         _lab_workflows(text)
 
 
+def test_a_prepare_command_with_a_repository_app_token_is_refused():
+    """si#1167 re-review: a `ci: prepare:` command runs as a step of the nightly's job, so it may not write either.
+    Measured before the fix: it rendered an app-token step with permission-contents: write in ci-test-lab.yml."""
+    text = _nightly_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
+        '  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }').replace(
+        "    install: { task: \"support:install\" }\n",
+        "    install: { task: \"support:install\" }\n"
+        "    mint: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
+        "prepare: [support install]", "prepare: [support install, support mint]")
+    with pytest.raises(ValueError, match=r"'support mint' declares `token: app` for the repository "
+                                         r"marcozwyssig/homebrew-tap.*runs in the job of `test lab` as `ci: prepare:` "
+                                         r"`support mint`.*only the release publishes.*Take `support mint` out of "
+                                         r"`ci: prepare:`"):
+        _lab_workflows(text)
+
+
 def test_a_member_whose_task_needs_a_write_scope_is_refused():
     text = _nightly_text().replace("  test:\n    commands:\n      unit:",
                                    "  release:\n    commands:\n      stamp: { task: \"release:tag\" }\n"

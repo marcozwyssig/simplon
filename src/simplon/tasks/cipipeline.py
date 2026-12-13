@@ -324,6 +324,8 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
                 if gated_ci.gate is None:
                     _refuse_publishing_member(member, words, path)
                 members.setdefault(member.words, member)
+            if gated_ci.gate is None:
+                _refuse_writing_preparation(manifest, words, path)
             if all(member.spec.after_all for member in members.values()):
                 key = "gate" if gated_ci.gate is not None else "cadence"
                 raise ValueError(
@@ -394,7 +396,7 @@ def _refuse_member(member: Leaf, gate: str, path: str, held: str = "") -> None:
                 f"`ci: {key}:` off '{member.words}', or take it out of `{gate}`")
 
 
-def _refuse_publishing_member(member: Leaf, words: str, path: str) -> None:
+def _refuse_publishing_member(member: Leaf, words: str, path: str, prepare: str = "") -> None:
     """si#1167 (Marco, 2026-12-13, second clarification): the nightly runs the complete test and publishes nothing;
     only the release publishes. The file's own token writes nothing (`contents: read`, with `packages: read` where a
     pin is pulled), and its one job is no publish or promotion job. What a member could still write with is refused:
@@ -422,11 +424,28 @@ def _refuse_publishing_member(member: Leaf, words: str, path: str) -> None:
                f"contents: write")
     else:
         return
+    # si#1167 re-review: a `ci: prepare:` command runs as a step of the job too (`_install`); `prepare` is its words.
+    role = (f"it runs in the job of `{words}` as `ci: prepare:` `{prepare}`" if prepare
+            else f"it is a member of `{words}`")
+    way = (f"Take `{prepare}` out of `ci: prepare:`, or what writes out of it" if prepare
+           else f"Take '{member.words}' out of `{words}`")
     raise ValueError(
-        f"derived CI: '{member.words}' {why}, and it is a member of `{words}`, whose file "
+        f"derived CI: '{member.words}' {why}, and {role}, whose file "
         f"{_key_of(path)}.yml runs the complete test on its cadence and publishes nothing - only the release "
-        f"publishes. Take '{member.words}' out of `{words}`; a publishing step belongs to the release under "
-        f"`ci release`")
+        f"publishes. {way}; a publishing step belongs to the release under `ci release`")
+
+
+def _refuse_writing_preparation(manifest: Manifest, words: str, path: str) -> None:
+    """si#1167 re-review: every `ci: prepare:` command runs as a step of the scheduled aggregate's job (`_install`),
+    so its leaves are held to `_refuse_publishing_member` as the members are."""
+    for prepare in manifest.prepare:
+        found = next(((group, name) for group, specs in manifest.commands.items() for name in specs
+                      if _words(group, name) == prepare), None)
+        if found is None:
+            continue  # `load._ci_prepare` has refused a word the tree does not hold
+        for node in manifest.plan_tree_for(found[1], group=found[0]).leaves():
+            assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
+            _refuse_publishing_member(Leaf(node.path.replace(".", " "), node.spec), words, path, prepare)
 
 
 def _gated(runs: Sequence[GateRun]) -> dict[str, GateRun]:
