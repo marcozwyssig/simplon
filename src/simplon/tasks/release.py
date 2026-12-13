@@ -64,7 +64,7 @@ def check(tag: str) -> int:
 
     In order, because a later check's message would be about a state an earlier one already condemned:
     the `vX.Y.Z` spelling; origin fetched, and its default branch asked of it; the run started from that branch
-    (`GITHUB_REF`, skipped and said so when it is not set); origin's default branch carrying HEAD; a green `ci.yml` push run on that branch for HEAD (si#789: a
+    (`GITHUB_REF`, skipped and said so when it is not set); origin's default branch carrying HEAD; a green `ci.yml` run on that branch for HEAD, started by a push or a dispatch (si#789, si#899: a
     commit without one gets no public tag; a failed look is a refusal, not a pass); no OTHER version tag at HEAD, which
     `git describe` would stamp the build with; and the tag on origin free, or at this very commit.
 
@@ -115,7 +115,8 @@ def check(tag: str) -> int:
                   f"{unanswered}. Nothing was cut; start the release again once GitHub can be asked")
         return 1
     if verdict.state == "none":
-        log.error(f"no ci.yml push run exists on {branch} for {head}, so nothing says this commit is green. "
+        log.error(f"no ci.yml run started by a push or a dispatch exists on {branch} for {head}, so nothing says "
+                  f"this commit is green. "
                   f"Let CI run on {branch} for it, then start the release again")
         return 1
     if verdict.state == "running":

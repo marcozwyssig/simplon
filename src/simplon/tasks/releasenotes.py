@@ -305,13 +305,18 @@ def syncs_in(root: Path, start: str, end: str) -> set[str]:
     """
     # No `must_answer`: an empty range is a legitimate empty chain, and a chain read short can only leave a
     # sync reported as silent - a louder gate, never a quieter one.
+    #
+    # The range's own chain decides which merges are OFF it; the END's whole first-parent history decides
+    # what counts as the mainline brought in (si#1143). A lane that synced main while main stood exactly at
+    # the previous tag has `start` itself as the second parent, which `start..end` leaves out.
     span = f"{start}..{end}" if start else end
-    mainline = set(_git(root, "rev-list", "--first-parent", span).split())
+    chain = set(_git(root, "rev-list", "--first-parent", span).split())
+    mainline = set(_git(root, "rev-list", "--first-parent", end).split())
     found = set()
     for line in _git(root, "log", "--merges", "--format=%H %P", span).splitlines():
         sha, _, parents = line.partition(" ")
         rest = parents.split()
-        if sha not in mainline and len(rest) > 1 and rest[1] in mainline:
+        if sha not in chain and len(rest) > 1 and rest[1] in mainline:
             found.add(sha)
     return found
 

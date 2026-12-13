@@ -325,7 +325,7 @@ def test_check_refuses_a_commit_with_no_main_ci_run(lab, no_ref, monkeypatch, ca
     # assert
     out = _out(capsys)
     assert rc == 1
-    assert _sha(lab.work) in out and "no ci.yml push run exists on main" in out
+    assert _sha(lab.work) in out and "no ci.yml run started by a push or a dispatch exists on main" in out
 
 
 def test_check_refuses_a_red_main_run_naming_it(lab, no_ref, monkeypatch, capsys):
@@ -447,26 +447,78 @@ def _run(status, conclusion, n):
     return SimpleNamespace(status=status, conclusion=conclusion, html_url=f"https://github.com/o/r/actions/runs/{n}")
 
 
-def _repo_with(runs, seen=None):
+def _repo_with(runs, seen=None, by_event=None, files=None):
+    """A repository whose workflow answers `runs` for every query, or `by_event[event]` where given. `seen` collects
+    each query's keywords and `files` each workflow file asked for."""
     def get_runs(**kw):
         if seen is not None:
-            seen.update(kw)
-        return runs
-    return SimpleNamespace(get_workflow=lambda name: SimpleNamespace(get_runs=get_runs))
+            seen.append(kw)
+        return list(by_event.get(kw.get("event"), [])) if by_event is not None else runs
+
+    def get_workflow(name):
+        if files is not None:
+            files.append(name)
+        return SimpleNamespace(get_runs=get_runs)
+    return SimpleNamespace(get_workflow=get_workflow)
 
 
 def test_main_ci_verdict_newest_attempt_decides(monkeypatch):
     # arrange: the API lists a run once, with the conclusion of its newest attempt
-    seen = {}
     monkeypatch.setattr(github, "repository", lambda origin="": _repo_with(
-        [_run("completed", "failure", 1), _run("completed", "success", 2)], seen))
+        [], by_event={"push": [_run("completed", "failure", 1), _run("completed", "success", 2)]}))
 
     # act
     verdict = github.main_ci_verdict("abc", "main")
 
     # assert
     assert verdict.state == "green" and verdict.url.endswith("/2") and verdict.conclusion == "success"
-    assert seen == {"head_sha": "abc", "branch": "main", "event": "push"}
+
+
+def test_main_ci_verdict_asks_ci_yml_for_this_commit_by_push_and_by_dispatch_and_nothing_else(monkeypatch):
+    """si#899 (Marco, 2026-12-12): the runs of ci.yml on the branch whose head is the commit, started by a push or by
+    a dispatch (the auto-merge path, si#874) - those two events, that one file, that one commit, and nothing else."""
+    # arrange
+    seen, files = [], []
+    monkeypatch.setattr(github, "repository", lambda origin="": _repo_with([], seen, files=files))
+
+    # act
+    github.main_ci_verdict("abc", "main")
+
+    # assert
+    assert seen == [{"head_sha": "abc", "branch": "main", "event": "push"},
+                    {"head_sha": "abc", "branch": "main", "event": "workflow_dispatch"}]
+    assert set(files) == {"ci.yml"}
+
+
+def test_main_ci_verdict_a_dispatch_only_commit_is_green(monkeypatch):
+    """si#899: an auto-merged commit carries a dispatch run of ci.yml and no push run (netctl 8a98dade, 5ab5316a)."""
+    # arrange
+    monkeypatch.setattr(github, "repository", lambda origin="": _repo_with(
+        [], by_event={"workflow_dispatch": [_run("completed", "success", 7)]}))
+
+    # act
+    verdict = github.main_ci_verdict("abc", "main")
+
+    # assert
+    assert verdict.state == "green" and verdict.url.endswith("/7")
+
+
+def test_main_ci_verdict_a_green_run_of_another_commit_does_not_speak_for_this_one(monkeypatch):
+    """si#899: widening the events keeps the per-commit question - GitHub is asked for runs whose head is this
+    commit, so a green run of another sha, dispatched or pushed, is never among them."""
+    # arrange: the stand-in answers like GitHub: only runs whose head_sha matches the query
+    other = SimpleNamespace(status="completed", conclusion="success", html_url="https://x/runs/9", head_sha="other")
+
+    def get_runs(**kw):
+        return [run for run in [other] if run.head_sha == kw["head_sha"]]
+    monkeypatch.setattr(github, "repository", lambda origin="": SimpleNamespace(
+        get_workflow=lambda name: SimpleNamespace(get_runs=get_runs)))
+
+    # act
+    verdict = github.main_ci_verdict("abc", "main")
+
+    # assert
+    assert verdict.state == "none"
 
 
 def test_main_ci_verdict_states(monkeypatch):
@@ -491,3 +543,24 @@ def test_main_ci_verdict_a_failed_read_is_unanswered_not_none(monkeypatch):
     # act / assert
     with pytest.raises(github.Unanswered):
         github.main_ci_verdict("abc", "main")
+
+
+def test_check_asks_github_for_ci_yml_alone_by_push_and_dispatch_for_this_commit(lab, no_ref, monkeypatch):
+    """si#899: the release's gate is the file ci.yml, whoever writes it (derived, or the product's own declared as
+    an `exception:`), its runs on the default branch for this commit started by a push or a dispatch. Driven through
+    `release.check` and the real adapter, so a second workflow asked (a gate's lab.yml), another event or a dropped
+    event filter turns this red."""
+    # arrange
+    seen, files = [], []
+    monkeypatch.setattr(release, "_ci_verdict", github.main_ci_verdict)
+    monkeypatch.setattr(github, "repository", lambda origin="": _repo_with(
+        [], seen, by_event={"workflow_dispatch": [_run("completed", "success", 3)]}, files=files))
+
+    # act
+    rc = release.check("v1.2.3")
+
+    # assert
+    assert rc == 0
+    assert set(files) == {"ci.yml"}
+    assert seen == [{"head_sha": _sha(lab.work), "branch": "main", "event": event}
+                    for event in ("push", "workflow_dispatch")]
