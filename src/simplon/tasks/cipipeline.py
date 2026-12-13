@@ -2334,7 +2334,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 ids.append(leaf_ids[line])  # a Deploy prepares: every later leaf's gate waits for it
             elif spec.after_all:
                 modifiers["if"] = "always()"
-            elif not first:
+            elif not first or producers.get(line):
+                # si#1113: the first leaf may consume what a `before_all` leaf ahead of it produced, and that step's
+                # red is tolerated, so the default `success()` would not wait for it.
                 modifiers["if"] = gate(line)
             if step.timeout_minutes is not None:
                 modifiers["timeout-minutes"] = step.timeout_minutes

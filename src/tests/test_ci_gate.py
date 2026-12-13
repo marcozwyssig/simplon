@@ -1117,6 +1117,24 @@ def test_a_before_all_consumer_of_a_run_artifact_is_refused_naming_both():
     _lab_workflows(text.replace("before_all: true, ", ""))
 
 
+def test_the_first_leaf_waits_for_a_before_all_producer_whose_red_is_tolerated():
+    """Review of si#1113: `continue-on-error` makes the producer's conclusion success, so the first leaf's default
+    `success()` would run it on a missing file; it reads the producer's outcome instead."""
+    text = (_lab_text()
+            .replace('tasks:\n', 'tasks:\n'
+                     '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
+                     '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
+            .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
+            .replace("down: { task: ship, unattended: true }",
+                     "down: { task: make, unattended: true, before_all: true, produces: { target: bundle } }")
+            .replace("system: { task: ship, unattended: true }",
+                     "system: { task: take, unattended: true, consumes: { source: bundle } }")
+            .replace("depends_on: [down, up, seed, system,", "depends_on: [down, system, up, seed,"))
+    doc = _lab_doc(text)
+    early = next(step for step in _gated_steps(doc) if step.get("continue-on-error") is True and "run" in step)
+    assert f"steps.{early['id']}.outcome == 'success'" in _lab_step(doc, "test system")["if"]
+
+
 # --- si#1114: a gate's report upload carries the junit, the failure list and the logs --------------------------
 
 def _evidenced(failures: bool = True, logs: bool = True) -> str:
