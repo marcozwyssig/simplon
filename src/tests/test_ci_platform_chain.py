@@ -107,7 +107,7 @@ def test_an_unknown_platform_on_an_aggregate_has_the_leafs_message():
 @pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
 def test_a_leaf_key_beside_platforms_on_an_aggregate_is_refused(written):
     with pytest.raises(ValueError, match=r"aggregate 'build build' declares `ci: " + written.split(":")[0]
-                                         + r":`.*holds `gate:` or a matrix axis"):
+                                         + r":`.*holds `gate:`, a matrix axis"):
         _load(_text(_CELLS + ", " + written))
 
 
@@ -164,7 +164,8 @@ def test_the_members_leave_the_main_job_and_are_named_there():
     assert list(push["jobs"]) == ["ci"]
     runs = [step["run"] for step in _steps(push, "ci") if "run" in step]
     assert runs == ["exec ./demo.sh test unit"]
-    assert "`build fetch` - it runs in ci-manual.yml, in the matrix job of `build build`" in _comments(text)
+    # si#1169: `build` is the group-default namesake, which the CLI runs by the bare group token
+    assert "`build fetch` - it runs in ci-manual.yml, in the matrix job of `build`" in _comments(text)
 
 
 def test_stop_on_failure_makes_each_member_wait_for_the_one_before_it():
@@ -225,7 +226,7 @@ def test_the_job_carries_the_aggregates_timeout_and_cron_gate():
 def test_the_job_says_what_it_runs():
     _, text = _files(_text())[_MANUAL]
     said = _comments(text)
-    assert "si#993: the members of `build build` run here as the steps of one job" in said
+    assert "si#993: the members of `build` run here as the steps of one job" in said
 
 
 def test_the_model_carries_the_matrix_and_every_member():

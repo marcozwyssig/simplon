@@ -855,12 +855,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "but `ci:` on a command is a mapping"): DIAGNOSIS,
     ("load", "_ci_skip", "The keys this kernel reads under a command's `ci:` are"): DIAGNOSIS,
     # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis (decision F1), with `cadence:` and `timeout_minutes:`
-    # beside either. Any other key (a leaf's variant key, `skip:`) or a `cadence:` with neither shapes nothing on
-    # an aggregate, and so would one of `gate:` and `platforms:` together, since no derived workflow runs a gated
-    # matrix: diagnoses.
+    # beside either. Any other key (a leaf's variant key, `skip:`) or a `timeout_minutes:` or `env:` with neither
+    # shapes nothing on an aggregate, and so would one of `gate:` and `platforms:` together, since no derived
+    # workflow runs a gated matrix: diagnoses. si#1167 struck the refusal of `cadence:` alone: it is a scheduled
+    # aggregate now, the nightly, so the raise below refuses only the keys with no job of the aggregate's to shape.
     ("load", "_ci_skip", "a derived CI runs leaves, so declare any other key"): DIAGNOSIS,
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
-    ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
+    ("load", "_ci_skip", "without `gate:`, a matrix axis or `cadence:`, and an"): DIAGNOSIS,
+    # si#1167 review: `cadence:` with no value (YAML null) alone on an aggregate names no time to run: a diagnosis.
+    ("load", "_ci_skip", "declares `ci: cadence:` with no value, and a cadence alone"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
     # si#1049 (Marco, 2026-12-10, option 2): `ci: runner:` on an aggregate is its gated job's machine; with no gate,
     # beside an axis or alone, no derived job reads it.
@@ -1628,6 +1631,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # Marco's ruling on #1025 (option a): an aggregate with a matrix axis inside a gate would run its leaves in the
     # gated job and again, ungated, in its own matrix job.
     ("cipipeline", "_refuse_axis_in_gate", "so the gate would not decide when they run"): DIAGNOSIS,
+    # si#1167 (Marco, 2026-12-13): the nightly publishes nothing; a publishing member could, with a secret of its own.
+    ("cipipeline", "_refuse_publishing_member", "only the release publishes"): EXPRESSION,
     ("cipipeline", "_refuse_chain_crossings", "an artifact does not cross into a matrix job"): DIAGNOSIS,
     ("cipipeline", "_refuse_chain_crossings", "once per cell - one run hands an artifact over once"): DIAGNOSIS,
     ("cipipeline", "_refuse_chains_nobody_derives", "so the key would shape nothing and its members would run"):
@@ -2065,6 +2070,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
 REACH: dict[tuple[str, str, str], str] = {
+    # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
+    # catalogue's placements included.
+    ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,
     # si#1058: MERGED - `_ci_skip` is handed every placed command's spec, the catalogue's too, which is why the rule
     # sits there and not in `_ci_gate` (handed only the product's aggregates).
     ("load", "_ci_skip", "with no `label:`: only opening and"): REACH_MERGED,

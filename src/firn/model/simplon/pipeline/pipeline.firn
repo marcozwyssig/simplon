@@ -430,7 +430,8 @@ CiGate typeOf firn.core.Class extends firn.core.NamedResource {
 // An aggregate's `ci:` under `ci build` or `ci test`: its `gate` (si#861) or one matrix axis, `platforms`,
 // `python` (si#993) or `routes` (si#1018), never both, with the si#860 `cadence` and `timeout_minutes` beside
 // either, and `env` (si#1018) the literals of the one job it runs in, gated or matrix. `runner` (si#1049) is the
-// machine of a gate's gated job, beside `gate` only; its decide job stays on the product's machine.
+// machine of a gate's gated job; its decide job stays on the product's machine. si#1167: or `cadence` alone, a
+// scheduled aggregate whose one job runs on that cadence and never on a pull request, `runner` its machine too.
 CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property gate typeOf firn.core.Composition {
     range = simplon.pipeline.CiGate

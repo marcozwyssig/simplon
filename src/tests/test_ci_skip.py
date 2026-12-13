@@ -242,7 +242,8 @@ def test_a_tag_cadence_on_an_aggregate_is_no_cadence():
 
 
 def test_a_variant_key_on_an_aggregate_names_that_key():
-    with pytest.raises(ValueError, match="aggregate 'test all' declares `ci: cadence:` without `gate:`.*holds `gate:`"):
+    """si#1167: `cadence:` alone is a scheduled aggregate now, so the key named is one that shapes nothing alone."""
+    with pytest.raises(ValueError, match="aggregate 'test all' declares `ci: timeout_minutes:` without `gate:`.*holds `gate:`"):
         manifest.load(textwrap.dedent("""
             tasks:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
@@ -250,7 +251,7 @@ def test_a_variant_key_on_an_aggregate_names_that_key():
               test:
                 commands:
                   lab: { task: ship }
-                  all: { depends_on: [lab], help: "All.", ci: { cadence: nightly } }
+                  all: { depends_on: [lab], help: "All.", ci: { timeout_minutes: 5 } }
             """), catalogue=catalogue.load())
 
 

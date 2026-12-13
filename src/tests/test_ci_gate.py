@@ -60,13 +60,23 @@ def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
                            "      all: { depends_on: [lab], help: \"All.\", %s }\n")
 
 
-@pytest.mark.parametrize("written", ["cadence: nightly", "timeout_minutes: 5", "env: { A: b }"])
-def test_cadence_or_timeout_on_an_aggregate_without_a_gate_is_refused(written):
-    """si#1018: `env:` too - an aggregate without a gate has no job of its own its env could be."""
-    with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:` or a matrix axis.*holds `gate:` or "
-                                         r"a matrix axis \(`platforms:`, `python:`, `routes:`\), with `cadence:`, "
-                                         r"`timeout_minutes:` and `env:` beside either"):
+@pytest.mark.parametrize("written", ["timeout_minutes: 5", "env: { A: b }"])
+def test_timeout_or_env_on_an_aggregate_without_a_gate_an_axis_or_a_cadence_is_refused(written):
+    """si#1018: `env:` too - an aggregate without a gate has no job of its own its env could be. si#1167: a
+    `cadence:` alone gives it one, so only the keys with nothing to shape are refused."""
+    with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:`, a matrix axis or `cadence:`.*holds "
+                                         r"`gate:`, a matrix axis \(`platforms:`, `python:`, `routes:`\) or "
+                                         r"`cadence:`, with `timeout_minutes:` and `env:` beside any of them"):
         _loaded(f"ci: {{ {written} }}")
+
+
+def test_a_cadence_alone_on_an_aggregate_is_a_scheduled_aggregate():
+    """si#1167 (Marco, 2026-12-13): the nightly of every product is `ci: { cadence: nightly }` on an aggregate, with
+    `timeout_minutes:`, `env:` and `runner:` beside it; si#861/si#993 refused it without a gate or an axis."""
+    assert _gate("ci: { cadence: nightly }") == CiMatrix(cadence="nightly")
+    ci = _gate("ci: { cadence: \"5 3 * * MON\", timeout_minutes: 75, env: { A: b }, runner: github-ubuntu }")
+    assert ci == CiMatrix(cadence="5 3 * * MON", timeout_minutes=75, env={"A": "b"},
+                          runner=CiRunner(kind="github-ubuntu", labels=("ubuntu-latest",)))
 
 
 @pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
@@ -125,13 +135,19 @@ def test_a_gate_runner_written_with_no_value_is_refused_naming_the_way_out(blank
 
 
 @pytest.mark.parametrize("written", ["runner: github-ubuntu", "routes: [direct], runner: github-ubuntu",
-                                     "platforms: [linux], runner: github-ubuntu", "cadence: nightly, runner: github-ubuntu"])
+                                     "platforms: [linux], runner: github-ubuntu",
+                                     "platforms: [linux], cadence: nightly, runner: github-ubuntu"])
 def test_a_runner_on_an_aggregate_without_a_gate_is_refused(written):
     """si#1049: only a gate's file has a job of the aggregate's own on a machine the product does not name; a matrix
     job's cells run where their axis puts them, so `runner:` there would shape nothing."""
     with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: runner:` without `gate:`.*"
                                          r"would shape nothing"):
         _loaded(f"ci: {{ {written} }}")
+
+
+def test_a_runner_on_an_aggregate_without_a_gate_or_a_cadence_alone_names_both():
+    with pytest.raises(ValueError, match=r"the machine of its own job, a gate's or a scheduled aggregate's"):
+        _loaded("ci: { runner: github-ubuntu }")
 
 
 def test_a_gated_matrix_refusal_names_the_gates_machine_and_not_only_the_products():
@@ -1027,3 +1043,188 @@ def test_a_members_env_param_the_gate_does_not_set_is_guarded_on_the_runner():
     text = yaml.safe_load(_lab_rendered(_lab_with_env_param("NOPE")))
     runs = [str(step.get("run", "")) for job in text["jobs"].values() for step in job["steps"]]
     assert any(f'"${{NOPE?{workflowgen.UNSET_NOTE}}}"' in run for run in runs), runs
+
+
+# --- a scheduled aggregate's own file (si#1167) ------------------------------------------------------------
+
+#: The lab of `_LAB` with its gate taken off: `ci: { cadence: nightly }` alone, the nightly of every product.
+def _nightly_text(more: str = "timeout_minutes: 75") -> str:
+    return _lab_text(more=more).replace("          gate: { %s }\n" % _LAB_GATE, "          cadence: nightly\n")
+
+
+def _nightly_doc(more: str = "timeout_minutes: 75") -> dict:
+    import yaml
+    return yaml.safe_load(_lab_rendered(_nightly_text(more)))
+
+
+def test_a_scheduled_aggregate_derives_its_file_on_the_schedule_and_a_dispatch_alone():
+    assert "gate:" not in _nightly_text()
+    on = _nightly_doc()[True]  # YAML 1.1 reads the bare key `on` as a bool
+    assert on == {"schedule": [{"cron": "17 2 * * *"}], "workflow_dispatch": None}
+
+
+def test_a_scheduled_aggregates_job_has_no_decide_job_and_keeps_the_gated_jobs_shape():
+    doc = _nightly_doc()
+    assert list(doc["jobs"]) == ["test-lab"]
+    job = doc["jobs"]["test-lab"]
+    assert "needs" not in job and "if" not in job
+    assert job["timeout-minutes"] == 75
+    assert job["env"]["NETCTL_MGMT_SUBNET"] == "10.128.0.0/24"
+    assert job["concurrency"] == {"group": "ci-test-lab-${{ github.ref }}", "cancel-in-progress": False}
+    runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
+    assert runs == ["support ci-docker-preflight", "support ci-disk-preflight", "support install", "deploy down",
+                    "deploy up", "deploy seed", "test system", "test acceptance-dataplane", "test report",
+                    "support ci-disk-cleanup"]
+    # decision 6 holds here too: a Deploy member prepares, every later member waits for its success
+    system = _lab_step(doc, "test system")
+    assert all(f"steps.{_lab_step(doc, f'deploy {n}')['id']}.outcome == 'success'" in system["if"]
+               for n in ("down", "up", "seed"))
+
+
+def test_a_scheduled_aggregates_members_leave_ci_yml_naming_its_file():
+    import yaml
+    ci = yaml.safe_load(_lab_rendered(_nightly_text(), path=".github/workflows/ci.yml"))
+    runs = [step.get("run", "") for job in ci["jobs"].values() for step in job["steps"]]
+    assert "exec ./netctl.sh test unit" in runs and "exec ./netctl.sh test system" not in runs
+    assert "it runs in ci-test-lab.yml, with `test lab` (`cadence: nightly`)" in _lab_rendered(
+        _nightly_text(), path=".github/workflows/ci.yml")
+
+
+def test_a_scheduled_aggregates_runner_moves_its_job():
+    doc = _nightly_doc("runner: github-ubuntu")
+    assert doc["jobs"]["test-lab"]["runs-on"] == "ubuntu-latest"
+
+
+@pytest.mark.parametrize(("cadence", "on"), [
+    ("manual", {"workflow_dispatch": None}),
+    ('"5 3 * * MON"', {"schedule": [{"cron": "5 3 * * MON"}], "workflow_dispatch": None})])
+def test_a_scheduled_aggregates_other_cadences(cadence, on):
+    import yaml
+    text = _nightly_text().replace("cadence: nightly", f"cadence: {cadence}")
+    assert yaml.safe_load(_lab_rendered(text))[True] == on
+
+
+def test_a_scheduled_aggregates_member_with_a_cadence_of_its_own_is_refused():
+    text = _nightly_text().replace("system: { task: ship, unattended: true }",
+                                   "system: { task: ship, unattended: true, ci: { cadence: manual } }")
+    with pytest.raises(ValueError, match=r"'test system' is a member of `test lab` \(`cadence: nightly`\), so it "
+                                         r"runs in ci-test-lab.yml, and declares `ci: cadence:`"):
+        _lab_workflows(text)
+
+
+def test_the_merge_does_not_listen_to_a_scheduled_aggregates_file():
+    """si#1167: its run says nothing about a pull request's commit, as a cadence file's does not."""
+    _, files = _lab_workflows(_nightly_text() + "merge: auto\n")
+    merge = next(wf for path, wf in files.items() if path.endswith("auto-merge.yml"))
+    assert "ci-test-lab" not in str(merge)
+
+
+def _writes(doc: dict) -> list[str]:
+    """Every write a rendered file could make with a token: its `permissions:`, every job's, and every step's
+    `permission-*` input (an App token step's)."""
+    found = [f"workflow {k}" for k, v in (doc.get("permissions") or {}).items() if v == "write"]
+    for key, job in doc["jobs"].items():
+        found += [f"job {key} {k}" for k, v in (job.get("permissions") or {}).items() if v == "write"]
+        for step in job.get("steps", []):
+            found += [f"step {step.get('id') or step.get('name')} {k}" for k, v in (step.get("with") or {}).items()
+                      if k.startswith("permission-") and v == "write"]
+    return found
+
+
+def test_a_scheduled_aggregates_file_has_no_write_scope():
+    """si#1167 (Marco's second clarification): the nightly publishes nothing, so nothing in it writes."""
+    doc = _nightly_doc()
+    assert doc["permissions"] == {"contents": "read"}
+    assert _writes(doc) == []
+
+
+def _with_member(task_line: str, command: str) -> str:
+    """The nightly with `test system` replaced by `command`, its task `task_line` declared beside `ship`."""
+    return _nightly_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n  ' + task_line).replace(
+        "system: { task: ship, unattended: true }", "system: " + command)
+
+
+def test_a_cadence_written_with_no_value_is_refused_by_name():
+    """si#1167 review: `cadence:` with no value is YAML null; read as "" it bought a dispatch-only file and took the
+    members out of ci.yml without a word. A DIAGNOSIS: main refused it too, as a key with no gate or axis."""
+    for written in ("cadence:", "cadence: null", "cadence: ~"):
+        with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: cadence:` with no value.*"
+                                             r"`nightly`, `manual` or a five-field cron string"):
+            _loaded(f"ci: {{ {written} }}")
+    with pytest.raises(ValueError, match=r"`ci: cadence:` with no value"):
+        _lab_workflows(_nightly_text().replace("cadence: nightly", "cadence:"))
+
+
+def test_a_publishing_member_of_a_scheduled_aggregate_is_refused():
+    """si#1167: only the release publishes; a nightly member whose task `publishes:` could do it with a secret of its
+    own, so it is refused by name, with the way out."""
+    text = _nightly_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
+        '  push: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, unattended: true }').replace(
+        "system: { task: ship, unattended: true }", "system: { task: push }")
+    with pytest.raises(ValueError, match=r"'test system' publishes, and it is a member of `test lab`, whose file "
+                                         r"ci-test-lab.yml runs the complete test on its cadence and publishes "
+                                         r"nothing - only the release publishes"):
+        _lab_workflows(text)
+
+
+def test_a_member_with_a_repository_app_token_is_refused():
+    """si#1167 review: `token: app` bound to one repository mints contents: write from the App's secrets."""
+    text = _with_member('tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }',
+                        "{ task: tap, with: { repository: marcozwyssig/homebrew-tap } }")
+    with pytest.raises(ValueError, match=r"'test system' declares `token: app` for the repository "
+                                         r"marcozwyssig/homebrew-tap, which mints a token with contents: write, and "
+                                         r"it is a member of `test lab`.*only the release publishes"):
+        _lab_workflows(text)
+
+
+def test_a_prepare_command_with_a_repository_app_token_is_refused():
+    """si#1167 re-review: a `ci: prepare:` command runs as a step of the nightly's job, so it may not write either.
+    Measured before the fix: it rendered an app-token step with permission-contents: write in ci-test-lab.yml."""
+    text = _nightly_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
+        '  tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }').replace(
+        "    install: { task: \"support:install\" }\n",
+        "    install: { task: \"support:install\" }\n"
+        "    mint: { task: tap, with: { repository: marcozwyssig/homebrew-tap } }\n").replace(
+        "prepare: [support install]", "prepare: [support install, support mint]")
+    with pytest.raises(ValueError, match=r"'support mint' declares `token: app` for the repository "
+                                         r"marcozwyssig/homebrew-tap.*runs in the job of `test lab` as `ci: prepare:` "
+                                         r"`support mint`.*only the release publishes.*Take `support mint` out of "
+                                         r"`ci: prepare:`"):
+        _lab_workflows(text)
+
+
+def test_a_member_whose_task_needs_a_write_scope_is_refused():
+    text = _nightly_text().replace("  test:\n    commands:\n      unit:",
+                                   "  release:\n    commands:\n      stamp: { task: \"release:tag\" }\n"
+                                   "  test:\n    commands:\n      unit:", 1)
+    text = text.replace("depends_on: [down, up, seed, system,", "depends_on: [down, up, seed, stamp, system,")
+    with pytest.raises(ValueError, match=r"'release stamp' runs `release:tag`, which needs contents: write.*"
+                                         r"only the release publishes"):
+        _lab_workflows(text)
+
+
+def test_a_member_with_an_owner_wide_app_token_stays_and_writes_nothing():
+    """The owner-wide App token is read-only (si#1026), so it is allowed, and the rendered steps say so."""
+    import yaml
+    text = _with_member('census: { impl: "test_workflowgen_app_token:owner_wide", help: "Census.", token: app, '
+                        'unattended: true }', "{ task: census, with: { owner: marcozwyssig } }")
+    doc = yaml.safe_load(_lab_rendered(text))
+    minted = [step for step in _gated_steps(doc) if str(step.get("uses", "")).startswith("actions/create-github-app-token")]
+    assert minted and minted[0]["with"]["permission-contents"] == "read"
+    assert _writes(doc) == []
+
+
+def test_a_publishing_member_of_a_gate_is_not_refused_by_the_nightly_rule():
+    """The rule binds the nightly only: a gate is a verification a change asks for, and Marco ruled on the nightly."""
+    text = _lab_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n'
+        '  push: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, unattended: true }').replace(
+        "system: { task: ship, unattended: true }", "system: { task: push }")
+    _lab_workflows(text)

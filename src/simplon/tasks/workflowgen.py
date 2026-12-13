@@ -1780,7 +1780,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
     lines: list[str] = [f"# {line}".rstrip()
                         for line in (text.format(source=source, product=product) for text in _HEADER)]
     lines.append("")
-    lines += _comment(workflow.note, "")
+    lines += _comment(workflow.note, "", manifest)
     lines.append(f"name: {_scalar(workflow.name)}")
     lines.append("on:")
     lines += _dumped(workflow.on, "  ")
@@ -2031,7 +2031,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             steps.extend(_send(artifact, artifacts[artifact].path))
         pending = []
     lines = [""]
-    lines += _comment(job.note, "  ")
+    lines += _comment(job.note, "  ", manifest)
     lines.append(f"  {_scalar(job.name)}:")
     lines.append(f"    runs-on: {_scalar(job.runs_on)}")
     for key, value in _with_needs(job.extras, crossing.needs).items():
@@ -2043,18 +2043,18 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     # starts no container (`Job.reap`, si#874).
     if job.reap:
         reap = _reap_step(product)
-        lines += _comment(reap.note, "      ")
+        lines += _comment(reap.note, "      ", manifest)
         lines += _dumped_step(reap.verbatim or {}, "      ")
         # si#991: right after the reap, under the same condition and on the same jobs: a job that starts no
         # container checks nothing out either (the pages and auto-merge jobs), so nothing it does meets the litter.
         reclaim = _reclaim_step()
-        lines += _comment(reclaim.note, "      ")
+        lines += _comment(reclaim.note, "      ", manifest)
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest
         # and therefore arguable; a defaulted-away one would not be.
-        lines += _comment(CHECKOUT_NOTE, "      ")
+        lines += _comment(CHECKOUT_NOTE, "      ", manifest)
         lines.append(f"      - uses: {CHECKOUT_ACTION}")
         lines.append("        with:")
         lines.append(f"          fetch-depth: {FETCH_DEPTH}")
@@ -2062,7 +2062,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             lines.append(f"          ref: {_scalar(job.checkout_ref)}")
         # si#622 (si#507 for the release job first): no generated checkout persists the job's token. A job
         # that needs git to authenticate in a step of its own says `checkout: false` and writes its own.
-        lines += _comment(NO_PERSIST_NOTE, "          ")
+        lines += _comment(NO_PERSIST_NOTE, "          ", manifest)
         lines.append("          persist-credentials: false")
     if job.python:
         lines.append(f"      - uses: {SETUP_PYTHON_ACTION}")
@@ -2080,10 +2080,10 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     fetch, fetch_unplaced = (_sources_step(manifest, declared_sources) if job.checkout and not job.prepared
                              else (None, ""))
     if fetch_unplaced:
-        lines += _comment(fetch_unplaced, "      ")
+        lines += _comment(fetch_unplaced, "      ", manifest)
     preflight, cleanup, unplaced = _disk_steps(job, manifest) if not job.prepared else (None, None, "")
     if unplaced:
-        lines += _comment(unplaced, "      ")
+        lines += _comment(unplaced, "      ", manifest)
     if preflight is not None:
         steps.insert(0, preflight)
     if cleanup is not None:
@@ -2092,7 +2092,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     # placed only the disk pair keeps it.
     probe, probe_unplaced = _docker_step(job, manifest) if not job.prepared else (None, "")
     if probe_unplaced:
-        lines += _comment(probe_unplaced, "      ")
+        lines += _comment(probe_unplaced, "      ", manifest)
     if probe is not None:
         steps.insert(0, probe)
     # si#873: before even the probe (inserted last, so first), right after the checkout and setup-python.
@@ -2100,7 +2100,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         steps.insert(0, fetch)
 
     for index, step in enumerate(steps):
-        lines += _comment(step.note, "      ")
+        lines += _comment(step.note, "      ", manifest)
         if step.command:
             group, name = resolve_command(manifest, step.command,
                                           where=f"{where}, step {index + 1}")
@@ -2128,8 +2128,13 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                                      | _names(step.modifiers.get("env")), shell=shell)
             option = (estate or _CiEstate(None)).option(manifest, group, step,
                                                          where=f"{where}, step {index + 1}")
+            # si#1169: in the CLI's own words, not `group name` - a collapsed group's member is `build`, a
+            # group-default namesake its group's bare token. `--estate` stays right after the group path,
+            # where `cli.consume_estate` takes it off; a collapsed or default command ends on that path.
+            path, words = tuple(group.split(".")), manifest.cli_words(group, name)
+            head, tail = (path, f" {name}") if words == (*path, name) else (words, "")
             line = (f"{'exec ' if _execs(shell) else ''}"
-                    f"{job.entry or launcher(product)} {group.replace('.', ' ')}{option} {name}")
+                    f"{job.entry or launcher(product)} {' '.join(head)}{option}{tail}")
             body = {**step.modifiers, "run": line + parameters}
             lines += _dumped_step(body, "      ")
         else:
@@ -2265,10 +2270,45 @@ def _plain(value: object) -> object:
     return value
 
 
-def _comment(note: str, indent: str) -> list[str]:
-    """Prose as a YAML comment block. Blank lines are kept as bare `#`, so a paragraph break survives."""
+#: A backquoted span in a note, with the launcher (`./<product>.sh `, `exec` first or not) kept apart.
+_QUOTED = re.compile(r"`((?:exec )?\./\S+\.sh )?([^`]*)`")
+
+
+def _respelt(note: str, manifest: Manifest) -> str:
+    """`note` with every backquoted command spelt as the CLI types it (si#1169).
+
+    A note names a command by its step key, `group name` (`cipipeline._words`), and twenty-odd note writers
+    build that key into their prose. For two shapes the key is not what the CLI takes: a collapsed group's one
+    member is the top-level `build`, not `build build`, and a group-default namesake is its group's bare token
+    (`Manifest.cli_words`). Respelt in `_comment`, the one seam every YAML comment of a generated file passes,
+    rather than at each writer: a writer added later is covered without knowing. A `run:` block is never
+    touched - it is no comment, and a run line is spelt by the CLI's words where it is rendered.
+
+    A span is read as the LONGEST command key it starts with, the rest being arguments, so a deeper command
+    whose key begins with a respelt one (subgroup `build.build`'s `z` beside a collapsed `build build`) keeps
+    its own spelling. Only a span whose command is one of the two shapes changes."""
+    keys = {f"{group.replace('.', ' ')} {name}": " ".join(manifest.cli_words(group, name))
+            for group, members in manifest.commands.items() for name in members}
+    if all(key == words for key, words in keys.items()):
+        return note
+
+    def one(match: "re.Match[str]") -> str:
+        launcher, span = match.group(1) or "", " ".join(match.group(2).split())   # a wrapped span is one span
+        named = [key for key in keys if span == key or span.startswith(key + " ")]
+        if not named:
+            return match.group(0)
+        key = max(named, key=len)
+        return f"`{launcher}{keys[key]}{span[len(key):]}`" if keys[key] != key else match.group(0)
+
+    return _QUOTED.sub(one, note)
+
+
+def _comment(note: str, indent: str, manifest: Manifest) -> list[str]:
+    """Prose as a YAML comment block, its commands spelt as the CLI types them (`_respelt`). Blank lines are kept
+    as bare `#`, so a paragraph break survives."""
     if not note.strip():
         return []
+    note = _respelt(note, manifest)
     return [f"{indent}#{' ' + line if line.strip() else ''}".rstrip()
             for line in note.rstrip("\n").splitlines()]
 
