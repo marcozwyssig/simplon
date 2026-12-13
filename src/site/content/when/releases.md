@@ -571,9 +571,10 @@ kernel image carries no compose plugin, so on the container route the task refus
 ### Publishing a commit that is not a release (si#994)
 
 **`ci: { publish: [push, dispatch] }`** on an aggregate under `ci: release:` that names no release bundle
-derives a workflow named after it (`release publish` gives `publish.yml`). `push` runs after a green CI run of
-a push to the default branch and checks out that run's commit; `dispatch` takes an optional `tag` input and
-first asks GitHub for a green CI push run of the commit. The tag is `sha-<7>` or the input, read by each step
+derives a workflow named after it (`release publish` gives `publish.yml`). `push` runs after a green CI run on
+the default branch started by a push or a dispatch (an auto-merged commit carries only the dispatch, si#899) and
+checks out that run's commit; `dispatch` takes an optional `tag` input and first asks GitHub for such a run of
+the commit, the question `release check` asks. The tag is `sha-<7>` or the input, read by each step
 as `$PUBLISH_TAG`. An `artifacts` job builds what the publishing leaves consume, then one job per publishing
 leaf runs with `contents: read` and its catalogue scopes; nothing is cut. Refused: an unknown, empty or
 repeated trigger, another `ci:` key beside `publish:`, no CI workflow to wait for, no publishing leaf, a leaf
