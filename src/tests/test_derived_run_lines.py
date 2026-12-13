@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import textwrap
 from pathlib import Path
 
 import click
@@ -336,3 +337,60 @@ def test_the_line_and_the_cli_words_agree(text, tmp_path):
 
     # assert: `build` is spelt once, whichever shape put it there
     assert "build" in words and "build build" not in words
+
+
+def test_a_run_block_is_not_a_note_and_keeps_its_words():
+    # arrange: a product's own script, its shell comment and a heredoc line both starting with `#`
+    manifest = _load(_LEFT_OUT, "app")
+    declared = workflowgen.parse(yaml.safe_load(textwrap.dedent("""
+        workflows:
+          extra:
+            exception: "a test fixture"
+            on: [push]
+            jobs:
+              one:
+                runs-on: ubuntu-latest
+                steps:
+                  - run: |
+                      # `build build` is a shell comment
+                      echo "# `test test`" >> "$GITHUB_STEP_SUMMARY"
+                  - command: build other
+                    note: "runs after `build build`"
+        """)))[0]
+
+    # act
+    text = workflowgen.render(declared, manifest=manifest, product="app", source="app.yaml", artifacts={})
+
+    # assert: the script as written, the note respelt
+    script = next(step["run"] for step in yaml.safe_load(text)["jobs"]["one"]["steps"] if "shell comment" in str(step.get("run")))
+    assert script == '# `build build` is a shell comment\necho "# `test test`" >> "$GITHUB_STEP_SUMMARY"\n'
+    assert "      # runs after `build`" in text.splitlines()
+
+
+class _Deeper:
+    """A command tree no manifest can declare today - a product cannot add a subgroup, and the platform has
+    none named after its parent - with a collapsed `build build` beside subgroup `build.build`'s `z`. A stub of
+    the two things `_respelt` reads, so it holds the matching rule alone: the longest key wins."""
+
+    commands = {"build": {"build": None}, "build.build": {"z": None}}
+
+    @staticmethod
+    def cli_words(group: str, name: str) -> tuple[str, ...]:
+        return (name,) if (group, name) == ("build", "build") else (*group.split("."), name)
+
+
+def test_a_deeper_command_keeps_its_own_spelling():
+    # act
+    said = workflowgen._respelt("`build build z` and `build build` and `./app.sh build build --x`",
+                                _Deeper())  # type: ignore[arg-type]
+
+    # assert
+    assert said == "`build build z` and `build` and `./app.sh build --x`"
+
+
+def test_a_wrapped_span_is_respelt_as_one():
+    # arrange
+    manifest = _load(_LEFT_OUT, "app")
+
+    # act / assert
+    assert workflowgen._respelt("the matrix job of `build\nbuild`", manifest) == "the matrix job of `build`"
