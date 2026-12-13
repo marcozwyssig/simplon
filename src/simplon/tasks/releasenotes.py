@@ -113,6 +113,11 @@ _HEADING = re.compile(r"^## (\d+\.\d+\.\d+)\s*$", re.MULTILINE)
 _TICKET = re.compile(r"(?:si)?#(\d+)\b")
 _BRANCH = re.compile(r"\bsi(\d+)-")
 
+#: The two spellings of the kernel's own house, `si#N` and a `si<N>-` branch (si#1138). A missing number is
+#: asked for in the spelling the range itself used: a product whose subjects say `#199` is asked for `#199`,
+#: and `si#199` would name simplon's issue 199 in its notes. Nothing here knows which product it is.
+_HOUSE = re.compile(r"si#(\d+)\b|\bsi(\d+)-")
+
 #: The subject GitHub composes when a pull request is merged from its web interface (si#103). The number
 #: in it is the PULL REQUEST's, which is a statement about the vorgang and not about the work - and when
 #: the notes PR is merged that way it names ITSELF, which no notes could have anticipated. So this
@@ -526,14 +531,24 @@ def check() -> int:
         return 1
 
 
-def _spell(number: int, is_a_pull_request: bool) -> str:
-    """How a missing number is asked for, and the two spellings are not interchangeable (si#270).
+def house_spelled(root: Path, start: str, end: str) -> set[int]:
+    """The numbers some commit subject in `start..end` (merges and the work alike) spells `si#N` or `si<N>-`."""
+    lines = _git(root, "log", "--format=%s", f"{start}..{end}" if start else end).splitlines()
+    return {int(a or b) for line in lines for a, b in _HOUSE.findall(line)}
+
+
+def _spell(number: int, is_a_pull_request: bool, house: bool) -> str:
+    """How a missing number is asked for, and the spellings are not interchangeable (si#270, si#1138).
 
     `si#42` says *simplon issue 42*; `#42` says *whatever GitHub has under 42*. When the only place a
     merge names a number is the subject GitHub composed, that number is the pull request's, and asking
     for `si#42` is asking the author to write down a ticket that does not exist. They did, fourteen times.
+    A ticket is asked for as the range spelled it (`house_spelled`): `si#42` where a subject wrote `si#42`
+    or `si42-`, `#42` where it wrote `#42` - which every product but this kernel does.
     """
-    return f"#{number} (pull request)" if is_a_pull_request else f"si#{number}"
+    if is_a_pull_request:
+        return f"#{number} (pull request)"
+    return f"si#{number}" if house else f"#{number}"
 
 
 def _plural(count: int, noun: str) -> str:
@@ -659,6 +674,7 @@ def _assess(root: Path, spec: Declared) -> int:
         named = tickets_in(body_of[version])
         held = version >= spec.complete_from
         missing = sorted(merged - named) if held else []
+        house = house_spelled(root, start, end) if missing else set()
         ruled += len(merges)
         log.info(f"  {tag_of(version):<10} {start}..{end}  {_plural(len(merges), 'merge')}, "
                  f"{_plural(len(merged), 'ticket')}, "
@@ -674,7 +690,7 @@ def _assess(root: Path, spec: Declared) -> int:
             findings.append(
                 f"the {tag_of(version)} section names {len(merged) - len(missing)} of the {len(merged)} "
                 f"changes merged into {start}..{end}; missing: "
-                + ", ".join(_spell(number, number in vorgang) for number in missing)
+                + ", ".join(_spell(number, number in vorgang, number in house) for number in missing)
                 + (". A `#N` there is a PULL REQUEST and not a ticket - write it in that spelling, "
                    "because `si#N` would assert an issue of that number and there is none"
                    if vorgang & set(missing) else ""))
