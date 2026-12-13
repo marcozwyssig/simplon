@@ -44,8 +44,10 @@ def test_the_release_is_a_model_instance():
     assert isinstance(model, workflowschema.Workflow)
     (trigger,) = model.trigger
     inputs = {i.input_name: i for i in trigger.dispatch_input}
-    assert list(inputs) == ["version", "dry_run"]
+    assert list(inputs) == ["version", "dry_run", "commit"]
     assert (inputs["version"].input_type, inputs["version"].required) == ("string", True)
+    # si#1170: the commit the release is cut from, empty for the newest green one
+    assert (inputs["commit"].input_type, inputs["commit"].required) == ("string", False)
     assert (inputs["dry_run"].input_type, inputs["dry_run"].required,
             inputs["dry_run"].default_value) == ("boolean", True, "true")
     (job,) = [job for job in model.job if job.key == "release"]
@@ -112,7 +114,7 @@ def test_a_release_command_and_no_workflows_entry_derives_release_yml_on_the_pro
 
     # assert
     assert release.path == ".github/workflows/release.yml" and release.derived and release.release == "release all"
-    assert list(doc[True]["workflow_dispatch"]["inputs"]) == ["version", "dry_run"]
+    assert list(doc[True]["workflow_dispatch"]["inputs"]) == ["version", "dry_run", "commit"]
     assert list(doc["jobs"]) == ["release"]
     assert doc["jobs"]["release"]["runs-on"] == "ghr-9"
     assert doc["permissions"] == {"contents": "read"}
@@ -1510,10 +1512,13 @@ def test_the_derived_release_waits_on_no_gate_file():
     assert list(doc[True]) == ["workflow_dispatch"]
     assert list(doc["jobs"]) == ["release"]
     assert "needs" not in doc["jobs"]["release"]
-    assert "lab.yml" not in rendered and "workflow_run" not in rendered
+    assert "lab.yml" not in rendered and "workflow_run:" not in rendered
     # no step reaches another workflow: no reusable workflow, no `gh run`/`gh workflow`, no `--workflow`, no
-    # workflows API path, and no workflow file named in a script
-    steps = doc["jobs"]["release"]["steps"]
+    # workflows API path, and no workflow file named in a script - but the si#1170 commit step, which reads the
+    # green runs of ci.yml by that name, the question `release check` asks
+    (commit,) = [step for step in doc["jobs"]["release"]["steps"] if step.get("id") == "commit"]
+    assert set(re.findall(r"[\w.-]+\.ya?ml\b", commit["run"])) == {"ci.yml"}
+    steps = [step for step in doc["jobs"]["release"]["steps"] if step is not commit]
     assert not any(str(step.get("uses", "")).startswith("./") for step in steps)
     scripts = "\n".join(str(step.get("run", "")) for step in steps)
     for reach in ("gh run", "gh workflow", "--workflow", "actions/workflows", "actions/runs", "workflow_dispatch"):
@@ -1552,7 +1557,10 @@ def test_the_job_token_reaches_check_tag_and_publish_and_no_build_step():
     steps = job["steps"]
 
     # assert
-    tokened = sorted(step["run"] for step in steps if "GITHUB_TOKEN" in str(step.get("env", {})))
+    # si#1170: the commit step asks GitHub for the green ci.yml runs with the same token, as `gh`'s GH_TOKEN
+    assert [step["env"]["GH_TOKEN"] for step in steps if step.get("id") == "commit"] == ["${{ secrets.GITHUB_TOKEN }}"]
+    tokened = sorted(step["run"] for step in steps
+                     if "GITHUB_TOKEN" in str(step.get("env", {})) and step.get("id") != "commit")
     assert tokened == ['exec ./app.sh release check -- "$RELEASE_VERSION"',
                        'exec ./app.sh release publish --tag "$RELEASE_VERSION"',
                        'exec ./app.sh release tag -- "$RELEASE_VERSION"']

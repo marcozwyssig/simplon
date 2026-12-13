@@ -2175,7 +2175,7 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
 release_check typeOf simplon.pipeline.CatalogueTask {
   key = "release:check"
   body = "simplon.tasks.release:check"
-  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml run on the default branch for HEAD, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
+  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched, HEAD carried by the default branch (vX.Y.0, whose line branch release/vX.Y must not be elsewhere) or by release/vX.Y (a patch, si#1170), a green ci.yml run for HEAD on either, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
   unattended = true
   token = "github"
   permission actions typeOf simplon.pipeline.TaskPermission {
@@ -2204,7 +2204,7 @@ release_check typeOf simplon.pipeline.CatalogueTask {
 release_tag typeOf simplon.pipeline.CatalogueTask {
   key = "release:tag"
   body = "simplon.tasks.release:tag"
-  help = "Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`)."
+  help = "Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`); a vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same commit (si#1170)."
   unattended = true
   publishes = true
   token = "github"

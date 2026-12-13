@@ -53,7 +53,8 @@ def test_url_from_gates_the_promotion_job_on_the_release_job_s_verdict():
     assert job["if"] == "needs.release.outputs.OVSX_REGISTRY_URL == 'true'"
     assert "release" in job["needs"]
     assert doc["jobs"]["release"]["outputs"] == {
-        "OVSX_REGISTRY_URL": "${{ steps.pass-secrets-check.outputs.OVSX_REGISTRY_URL }}"}
+        "OVSX_REGISTRY_URL": "${{ steps.pass-secrets-check.outputs.OVSX_REGISTRY_URL }}",
+        "commit": "${{ steps.commit.outputs.commit }}"}   # si#1170
     check = _check(doc)
     assert check["id"] == "pass-secrets-check"
     assert check["env"]["HAS_OVSX_REGISTRY_URL"] == "${{ vars.OVSX_REGISTRY_URL != '' || secrets.OVSX_REGISTRY_URL != '' }}"
@@ -75,7 +76,8 @@ def test_url_from_reaches_the_rehearsal_and_the_real_run_and_the_token_only_the_
 def test_a_literal_url_gates_nothing_and_its_token_is_checked_always():
     doc = _release(_URL)
 
-    assert "if" not in doc["jobs"]["open-vsx"] and "outputs" not in doc["jobs"]["release"]
+    # si#1170: the release job's one output is then the commit it hands on
+    assert "if" not in doc["jobs"]["open-vsx"] and list(doc["jobs"]["release"]["outputs"]) == ["commit"]
     check = _check(doc)
     assert "id" not in check and not any(key.startswith("HAS_") for key in check["env"])
     assert '[ "$SET_ZW_OVSX_PAT" = true ] || missing="$missing ZW_OVSX_PAT"' in check["run"].splitlines()
@@ -85,7 +87,8 @@ def test_a_literal_url_gates_nothing_and_its_token_is_checked_always():
 def test_without_open_vsx_nothing_is_gated():
     doc = _release("")
 
-    assert "if" not in doc["jobs"]["open-vsx"] and "outputs" not in doc["jobs"]["release"]
+    # si#1170: the release job's one output is then the commit it hands on
+    assert "if" not in doc["jobs"]["open-vsx"] and list(doc["jobs"]["release"]["outputs"]) == ["commit"]
     assert "HAS_" not in str(_check(doc))
 
 

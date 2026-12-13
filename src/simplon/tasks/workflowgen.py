@@ -699,7 +699,11 @@ RELEASE_ENV = "RELEASE_VERSION"
 #: that declares `workflows:` is on `main`; cleon and agile-cockpit are on `master` and declare none. A
 #: product on another branch writes `on:` itself, and until it does its pushes to that branch run nothing.
 DEFAULT_BRANCH = "main"
-_CI_TRIGGER: Mapping[str, object] = {"pull_request": None, "push": {"branches": [DEFAULT_BRANCH]},
+#: si#1170: the branches a release line lives on, `release/vX.Y`. A push to one runs CI like a push to the default
+#: branch, because a patch release is cut from a commit of its line's branch and `release check` asks for the
+#: green ci.yml run of exactly that commit.
+RELEASE_LINES = "release/v*"
+_CI_TRIGGER: Mapping[str, object] = {"pull_request": None, "push": {"branches": [DEFAULT_BRANCH, RELEASE_LINES]},
                                      "workflow_dispatch": None}
 #: si#719: the workflow default when the product declares none - what a job needs to check the repository
 #: out, and nothing it could write with.

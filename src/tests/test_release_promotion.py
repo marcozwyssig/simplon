@@ -185,7 +185,7 @@ def test_a_promotion_whose_input_is_built_on_the_tag_needs_the_artifacts_job():
 
     # assert
     assert list(jobs) == ["release", "artifacts", "open-vsx"]
-    assert jobs["open-vsx"]["needs"] == "artifacts"
+    assert jobs["open-vsx"]["needs"] == ["release", "artifacts"]   # si#1170: `release` hands on the commit
     assert [leaf.words for leaf in releasepipeline.producers_on_tag(_load(text), yaml.safe_load(text))] == [
         "build extension", "test vsix"]
 

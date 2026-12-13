@@ -203,8 +203,11 @@ again with `dry_run` off. From a terminal:
 gh workflow run release.yml -f version=v0.1.13 -f dry_run=true
 ```
 
-The run is `release all`, the same aggregate a checkout runs: the release check,
-which refuses a commit without a green `ci.yml` run on `main`, then the notes,
+The run first fixes the commit it releases (si#1170): the optional input `commit`,
+else the newest commit on `main` with a green `ci.yml` run (on `release/vX.Y` for
+a patch), and every job checks out that commit, so a merge to `main` meanwhile
+changes nothing. Then it runs `release all`, the same aggregate a checkout runs:
+the release check, which refuses a commit without a green `ci.yml` run, then the notes,
 then `release tag`, which cuts and pushes the tag. The tests are not rerun: the
 green `main` run stands in for them, so a commit without green main CI gets no
 tag. On the tag, the `artifacts` job builds the wheel and the image and runs the

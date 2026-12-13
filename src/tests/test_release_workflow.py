@@ -151,8 +151,21 @@ def test_simplons_release_yml_is_derived():
     old["release"]["permissions"] = {**old["release"]["permissions"], "actions": "read"}
     # si#984: its scopes are its tasks' (check, notes, tag); none pushes a package, so `packages: write` is gone
     del old["release"]["permissions"]["packages"]
+    # si#1170: the release job fixes its commit before the launcher is provisioned, and hands it on as its output
+    old["release"] = {"runs-on": old["release"]["runs-on"],
+                      "outputs": {"commit": "${{ steps.commit.outputs.commit }}"},
+                      **{key: value for key, value in old["release"].items() if key != "runs-on"}}
+    provision = next(i for i, step in enumerate(old["release"]["steps"])
+                     if step.get("name") == "Provision the launcher before any step holds a token")
+    (commit,) = [step for step in jobs["release"]["steps"] if step.get("id") == "commit"]
+    old["release"]["steps"].insert(provision, commit)
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
+    # si#1170: `docs` checks out the commit the release job fixed, not the run's own
+    expected_docs["steps"] = [dict(step, **{"with": {"fetch-depth": 0, "ref": "${{ needs.release.outputs.commit }}",
+                                                     **{k: v for k, v in step["with"].items() if k != "fetch-depth"}}})
+                              if str(step.get("uses", "")).startswith("actions/checkout") else step
+                              for step in expected_docs["steps"]]
     assert len(expected_pages["steps"]) == len(old["pages"]["steps"]) - len(workflowgen.PRE_CHECKOUT_NAMES)
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
@@ -170,7 +183,7 @@ def test_the_release_is_started_from_the_button_and_by_nothing_else(workflow):
 
     # Assert
     assert set(trigger) == {"workflow_dispatch"}
-    assert set(trigger["workflow_dispatch"]["inputs"]) == {"version", "dry_run"}
+    assert set(trigger["workflow_dispatch"]["inputs"]) == {"version", "dry_run", "commit"}
 
 
 def test_a_release_that_changes_no_documentation_still_rebuilds_the_site(workflow):
