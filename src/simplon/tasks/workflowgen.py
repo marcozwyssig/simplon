@@ -71,7 +71,7 @@ import yaml
 
 from simplon.manifest import artifactsection, context, runners, signatures, sources
 from simplon.model import task, workflowschema
-from simplon.adapters import disk, docker, estates, tools
+from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import handoff
@@ -226,19 +226,33 @@ container is an orphan by definition; a container of another checkout or of a de
 same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
 
 Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
-look - no docker client yet, or a daemon `docker ps` cannot reach - which is a warning, because the job's
-own first docker step meets the same daemon and says why. An orphan that is still there after
+look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+because the job's own first docker step meets the same daemon and says why.
+
+si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
+last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
+si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
 `rm --force` fails the step: it would be writing into this job's checkout."""
 
 REAP_SCRIPT = """ws="${GITHUB_WORKSPACE:?}"
-if command -v docker >/dev/null 2>&1; then
-  d=docker
-elif [ -x "$ws/@BIN_DIR@/docker" ]; then
-  d="$ws/@BIN_DIR@/docker"
-else
-  echo "::warning::orphaned containers were NOT looked for: no docker on PATH and none at $ws/@BIN_DIR@/docker"
+if ! found="$(command -v docker)"; then
+  echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
   exit 0
 fi
+# si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
+# entry nor a linked directory brings the workspace back in.
+here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
+  echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
+  exit 0
+fi
+case "$dir/" in
+  "$here/"*|"$ws/"*)
+    echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
+    exit 0
+    ;;
+esac
+d="$dir/$(basename -- "$found")"
 err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
 if ! ids="$("$d" ps --all --quiet --no-trunc --filter @FILTER@ 2>"$err")"; then
   echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -348,8 +362,7 @@ def _reclaim_step() -> Step:
 def _reap_step(product: str) -> Step:
     """The step every generated job starts with (si#756), valued with the product its label names."""
     label = f"{docker.RUN_LABEL}={product}"
-    script = (REAP_SCRIPT.replace("@BIN_DIR@", tools.BIN_DIR)
-              .replace("@FILTER@", shlex.quote(f"label={label}"))
+    script = (REAP_SCRIPT.replace("@FILTER@", shlex.quote(f"label={label}"))
               .replace("@WAIT@", str(REAP_WAIT_SECONDS)))
     return Step(verbatim={"name": REAP_NAME, "if": REAP_CONDITION, "timeout-minutes": REAP_TIMEOUT_MINUTES,
                           "shell": "bash", "run": script + "\n"},
