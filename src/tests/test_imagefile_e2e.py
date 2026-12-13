@@ -388,13 +388,17 @@ def test_a_tag_the_registry_does_not_serve_is_refused(registered, capsys):
     assert "could not be read from the registry" in capsys.readouterr().err
 
 
-def test_a_single_manifest_is_refused_as_not_an_index(registered, capsys):
+def test_a_single_manifest_is_copied_for_its_own_platform_only(registered, capsys):
+    """si#1168: `release:image` publishes a one-platform image as one manifest; its config names the platform."""
     # act
-    rc = imagefile.extract(name="hello-image", file="hello-amd64", inside="/hello", tag="single")
+    copied = imagefile.extract(name="hello-image", file="hello-amd64", inside="/hello", tag="single")
+    refused = imagefile.extract(name="hello-image", file="hello-arm64", inside="/hello", tag="single")
 
     # assert
-    assert rc == 1
-    assert "not a multi-platform index" in capsys.readouterr().err
+    assert copied == 0
+    assert _machine(registered.root / "build/files/hello-linux-amd64") == ELF_MACHINE["linux/amd64"]
+    assert refused == 1
+    assert "is published as a single linux/amd64 manifest, not for linux/arm64" in capsys.readouterr().err
 
 
 def test_a_platform_the_index_does_not_carry_is_refused(registered, capsys):

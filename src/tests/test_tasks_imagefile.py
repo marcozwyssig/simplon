@@ -94,11 +94,27 @@ class _Cli:
         self.configs: list[str | None] = []
         self.copied = copied
         self.index: str | None = _INDEX_BOTH
+        # What a tag that serves a single manifest answers (si#1168): its config's platform, its descriptor.
+        self.config: str | None = '{"architecture": "arm64", "os": "linux", "rootfs": {}}'
+        self.descriptor: str | None = ('{"mediaType": "application/vnd.oci.image.manifest.v1+json", '
+                                       '"digest": "sha256:5eed", "size": 1}')
+        # The config the TAG serves once it has moved on after the descriptor was read; by digest, `config`.
+        self.moved_config: str | None = None
 
     def run(self, argv, **kwargs) -> Result:
         argv = list(argv)
         self.calls.append(argv)
         self.configs.append(os.environ.get("DOCKER_CONFIG"))
+        if argv[:3] == ["oras", "manifest", "fetch-config"]:
+            if self.config is None:
+                return Result(rc=1, out="", err="Error: failed to fetch the config: unauthorized")
+            if self.moved_config is not None and "@" not in argv[-1]:
+                return Result(rc=0, out=self.moved_config, err="")
+            return Result(rc=0, out=self.config, err="")
+        if argv[:3] == ["oras", "manifest", "fetch"] and "--descriptor" in argv:
+            if self.descriptor is None:
+                return Result(rc=1, out="", err="Error: failed to fetch the descriptor: unauthorized")
+            return Result(rc=0, out=self.descriptor, err="")
         if argv[:3] == ["oras", "manifest", "fetch"]:
             if self.index is None:
                 return Result(rc=1, out="", err="Error: ghcr.io/owner/firn:v9.9: not found")
@@ -407,7 +423,9 @@ def test_tag_refuses_an_index_without_the_platform(product, cli, registry, capsy
     assert _pulls(cli) == []
 
 
-def test_tag_refuses_a_single_manifest(product, cli, registry, capsys):
+def test_tag_pulls_a_single_manifest_whose_config_is_the_platform(product, cli, registry):
+    """si#1168: a one-platform `platforms:` image is published as a bare manifest, no index; its config says
+    which platform it is, and it is pulled by the digest the registry serves for the tag."""
     # arrange
     cli.index = _SINGLE_MANIFEST
 
@@ -415,9 +433,68 @@ def test_tag_refuses_a_single_manifest(product, cli, registry, capsys):
     rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0")
 
     # assert
+    assert rc == 0
+    config = str(Path(registry[0]) / "config.json")
+    reads = [c for c in cli.calls if c[:1] == ["oras"]]
+    assert reads[1:] == [["oras", "manifest", "fetch", "--registry-config", config, "--descriptor", PUBLISHED],
+                         ["oras", "manifest", "fetch-config", "--registry-config", config,
+                          "ghcr.io/owner/firn@sha256:5eed"]]
+    assert _pulls(cli) == [["docker", "pull", "ghcr.io/owner/firn@sha256:5eed"]]
+
+
+def test_tag_that_moves_between_reads_is_placed_and_pulled_by_one_digest(product, cli, registry):
+    """The tag is read once for its digest; the platform and the pull are that digest's, whatever the tag
+    serves by the time the config is read."""
+    # arrange: by now the tag serves an amd64 image; the digest read first is still the arm64 one
+    cli.index = _SINGLE_MANIFEST
+    cli.moved_config = '{"architecture": "amd64", "os": "linux"}'
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0")
+
+    # assert
+    assert rc == 0
+    assert _pulls(cli) == [["docker", "pull", "ghcr.io/owner/firn@sha256:5eed"]]
+
+
+def test_tag_refuses_a_single_manifest_of_another_platform(product, cli, registry, capsys):
+    # arrange
+    cli.index = _SINGLE_MANIFEST
+    cli.config = '{"architecture": "amd64", "os": "linux"}'
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0")
+
+    # assert
     err = capsys.readouterr().err
     assert rc == 1
-    assert PUBLISHED in err and "not a multi-platform index" in err
+    assert f"{PUBLISHED} is published as a single linux/amd64 manifest, not for linux/arm64" in err
+    assert _pulls(cli) == []
+
+
+@pytest.mark.parametrize("broken, said", [
+    ("config", "its config could not be read"),
+    ("descriptor", "its digest could not be read"),
+    ("unplatformed", "its config names no platform"),
+])
+def test_tag_refuses_a_single_manifest_it_cannot_place(product, cli, registry, capsys, broken, said):
+    """A failed read is not a platform: it never turns into a pull of whatever the tag serves."""
+    # arrange
+    cli.index = _SINGLE_MANIFEST
+    if broken == "config":
+        cli.config = None
+    if broken == "descriptor":
+        cli.descriptor = None
+    if broken == "unplatformed":
+        cli.config = '{"rootfs": {}}'
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0")
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert PUBLISHED in err and said in err
     assert _pulls(cli) == []
 
 
