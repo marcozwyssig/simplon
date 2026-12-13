@@ -47,9 +47,12 @@ class AggregateDecl(CommandDecl, Protocol):
 
 
 def aggregate_of(spec: CommandDecl) -> AggregateDecl | None:
-    """`spec` as an aggregate, or None for a leaf: the one place the kernel crosses from "a command" to
-    "an aggregate", so an aggregate's field is never asked of a leaf (si#400 4d)."""
-    return None if spec.is_leaf else cast(AggregateDecl, spec)
+    """`spec` as something that plans, or None for a leaf that plans nothing: the one place the kernel
+    crosses from "a command" to "an aggregate", so an aggregate's field is never asked of a plain leaf
+    (si#400 4d). Since si#1126 a leaf that declares `depends_on` plans too, and carries the same flags."""
+    if spec.is_leaf and not getattr(spec, "depends_on", ()):
+        return None
+    return cast(AggregateDecl, spec)
 
 
 class PlanNode(NamedTuple):
@@ -78,9 +81,9 @@ class PlanNode(NamedTuple):
     def leaves(self) -> tuple["PlanNode", ...]:
         """This node's executable leaves in POST-ORDER (every child's leaves before this node's own, so a
         dependency always precedes its dependant) - the execution plan itself. The order is STRUCTURAL: it
-        walks `children`, which is populated for every node regardless of `is_leaf`, rather than resting on
-        the v1 impl-XOR-depends_on lock that happens to keep a leaf childless today. `run_command` maps
-        these to Steps; the parity test pins their names against `plan_for`."""
+        walks `children`, which is populated for every node regardless of `is_leaf`. `run_command` maps
+        these to Steps; the parity test pins their names against `plan_for`. Since si#1126 a leaf may have
+        children (its own `depends_on`), and they come before it, as for an aggregate."""
         return (tuple(leaf for child in self.children for leaf in child.leaves())
                 + ((self,) if self.is_leaf else ()))
 

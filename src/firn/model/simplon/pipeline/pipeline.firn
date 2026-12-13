@@ -585,6 +585,30 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.Command {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
+  // si#1126: what the command plans BEFORE its own task, as an aggregate's `depends_on`, and the four flags
+  // that shape that plan. One word is then both a task and the chain that ends in it; run as a step of a
+  // plan, the command runs its task alone (`simplon.kernel.product.PLANNED`).
+  property depends_on typeOf firn.core.Association {
+    range = simplon.pipeline.Command
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+  }
+  property passes typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property stop_on_failure typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property parallel typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property keep_awake typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // What a test result is ABOUT is derived from what its producer consumes, never declared (spec C.3).

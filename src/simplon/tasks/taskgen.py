@@ -187,6 +187,13 @@ def render(manifest: Manifest, *, source: str, product: str,
         for name, spec in members.items():
             where = f"`{group} {name}`"
             func = funcs[(group, name)]
+            if isinstance(spec, TaskCommand) and spec.depends_on:
+                # si#1126: a leaf that plans binds at assembly, as `passes:` does - `_held_back` keeps its tree
+                # out of the selection, so reaching it here is a caller that selected it anyway.
+                raise ValueError(
+                    f"command '{group}.{name}' plans {', '.join(spec.depends_on)} before its task, which a "
+                    f"generated module does not bind - its dispatcher runs a body or a plan, not both. Leave "
+                    f"this group to `simplon.cli.assemble`, which binds it")
             if isinstance(spec, TaskCommand):
                 module, attribute = spec.impl.split(":", 1)
                 if module not in imports:
@@ -480,7 +487,8 @@ def selection(manifest: Manifest) -> Selection:
     with no manifest edit.
 
     HELD BACK is the one exception: a command whose body has a default with no literal form (`_held_back_by`,
-    netctl#1444), or an aggregate that `passes:` a value (it binds at assembly). One such command holds back
+    netctl#1444), an aggregate that `passes:` a value, or a leaf that plans (si#1126) - both bind at assembly.
+    One such command holds back
     its whole TOP-LEVEL tree - the first segment of its group path, `support` for `support.git` - and
     nothing outside it (re-review of si#1059, I1 and I2, decision Marco 2026-12-10). The tree, not the node:
     a group registers one sub-app, `render` pulls every ancestor of a selected group into the module, and
@@ -501,6 +509,13 @@ def selection(manifest: Manifest) -> Selection:
                 # `passes:` (si#433) binds at assembly: the generated dispatcher takes a name and a group only.
                 blocked.setdefault(tree, []).append(
                     f"{where} passes {', '.join(spec.passes)} to its leaves, which binds at assembly "
+                    f"(`simplon.cli.assemble`) and a generated module cannot render")
+                continue
+            if isinstance(spec, TaskCommand) and spec.depends_on:
+                # si#1126: a leaf that plans binds at assembly too: run as a plan's step it runs its body, typed
+                # it runs its plan, and the generated dispatcher does one or the other.
+                blocked.setdefault(tree, []).append(
+                    f"{where} plans {', '.join(spec.depends_on)} before its task, which binds at assembly "
                     f"(`simplon.cli.assemble`) and a generated module cannot render")
                 continue
             if not isinstance(spec, TaskCommand):

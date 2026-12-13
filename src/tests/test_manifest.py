@@ -589,9 +589,8 @@ support:
     assert mf.path_by_name("support tasks generate") == "support.tasks.generate"
 
 
-def test_load_rejects_a_command_that_both_instantiates_a_task_and_plans_others():
-    # arrange: the v1 lock, in the tree form's words - a command is an instance of a task XOR a plan over
-    # other commands
+def test_load_takes_a_command_that_both_instantiates_a_task_and_plans_others():
+    # arrange: si#1126 lifted the v1 lock - a leaf may plan its dependencies before its own task
     text = ("""
 tasks:
   fmt: { impl: "m:f", help: "x" }
@@ -604,9 +603,12 @@ ci:
       fix: { task: "fix", depends_on: ["fmt"] }
 """)
 
-    # act / assert
-    with pytest.raises(ValueError, match="command 'code fix' declares both `task:` and `depends_on:`"):
-        manifest.load(text)
+    # act
+    spec = manifest.load(text).commands["code"]["fix"]
+
+    # assert: the leaf it was, carrying the plan
+    assert isinstance(spec, command.TaskCommand)
+    assert (spec.task, spec.depends_on) == ("fix", ("fmt",))
 
 
 def test_load_still_rejects_a_command_with_neither_a_task_nor_depends_on():

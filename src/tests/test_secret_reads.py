@@ -349,6 +349,8 @@ PLAIN: dict[str, str] = {
     "DELIVERY_ENVIRONMENT": "the selected environment's name",
     "DELIVERY_ESTATES_HOST": _PATH,
     "DELIVERY_ESTATES_MOUNT": _PATH,
+    "DELIVERY_PLANNED": "si#1126: the command words a plan marks a planning leaf's step with; never a secret",
+    "DELIVERY_PLAN_DEPTH": "si#1126: how many plans deep a process runs, a count; never a secret",
     "DELIVERY_HOST_ROOT": _PATH,
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,

@@ -663,6 +663,12 @@ def _command(path: str, where: str) -> Callable[[], int]:
     if not isinstance(spec, TaskCommand):
         raise ValueError(f"{where}: '{path}' plans other commands and runs no body of its own, so there "
                          f"is no single rc for a gate to report - name one of the commands it plans")
+    if spec.depends_on:
+        # si#1126: a leaf that plans runs its plan when it is typed; called here, in process, it would run its
+        # body without what it plans - a rc about a different thing than the command a person runs.
+        raise ValueError(f"{where}: '{path}' plans {', '.join(spec.depends_on)} before its own task, and a gate "
+                         f"calls a body in this process without its plan - name one of the commands it plans, "
+                         f"or the command alone that runs its task")
     body = task.body_of(spec, where=f"{where} ('{path}')")
     pinned = dict(spec.with_ or {})
     if _runs_gates(body):
