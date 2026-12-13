@@ -1,8 +1,8 @@
 """A command's `env: pass:` - the variables a product passes by name to ONE command's toolchain (si#467, si#492).
 
 THE GAP. On the container route the launcher forwards a fixed set into the kernel's container -
-`DELIVERY_*`, `CI`, `NO_COLOR`, `TERM`, `TZ`, `GITHUB_TOKEN`, `GH_TOKEN` and `<PRODUCT>_*` - and nothing
-else, on purpose: forwarding an unbounded environment is how a secret reaches a place nobody looked. A
+`DELIVERY_*`, `<PRODUCT>_*` and the fixed names in `FORWARDED_ROLES` (a CI runner's handful, `gh`'s two
+tokens, and since si#1156 the runner's own `GITHUB_*` names a kernel task reads) - and nothing else, on purpose: forwarding an unbounded environment is how a secret reaches a place nobody looked. A
 third-party tool that reads its secret under its own fixed name could therefore not be reached. firn's
 `release publish-extension` needs `VSCE_PAT`, the name `vsce` reads, and ran only on the venv route
 (firn#1041).
@@ -104,9 +104,34 @@ EXPORTED = "DELIVERY_ENV_PASS"
 #: `launch.cmd.j2` by `simplon init`: si#225 added `GH_TOKEN` to the `.sh` list by hand and the `.cmd` copy
 #: stayed one name short (si#479).
 #: Each with its role (si#833): `gh`'s two tokens are secret, the rest are plain.
+#:
+#: THE RUNNER'S OWN NAMES A KERNEL TASK READS cross too (si#1156), all plain: GitHub sets them in every job
+#: and none carries a credential. Without them the container route read them unset where the venv route
+#: read them set - `release:tag` took an Actions run for one started by hand and skipped its branch check,
+#: `secrets.register` wrote no `::add-mask::`, `docker_login` lost `GITHUB_ACTOR`. Named one by one, never
+#: `GITHUB_*`: a workflow may put any secret under a `GITHUB_` name of its own, and a runner's
+#: `ACTIONS_*` tokens stay on the host. A runner name the kernel reads and does not forward is in
+#: `HELD_BACK` with its reason; `test_launch_container_env` holds every one the kernel reads to one or the
+#: other.
 FORWARDED_ROLES = {"CI": secrets.PLAIN, "NO_COLOR": secrets.PLAIN, "TERM": secrets.PLAIN, "TZ": secrets.PLAIN,
-                   "GITHUB_TOKEN": secrets.SECRET, "GH_TOKEN": secrets.SECRET}
+                   "GITHUB_TOKEN": secrets.SECRET, "GH_TOKEN": secrets.SECRET,
+                   "GITHUB_ACTIONS": secrets.PLAIN, "GITHUB_ACTOR": secrets.PLAIN, "GITHUB_API_URL": secrets.PLAIN,
+                   "GITHUB_REF": secrets.PLAIN, "GITHUB_REPOSITORY": secrets.PLAIN,
+                   "GITHUB_RUN_ID": secrets.PLAIN, "GITHUB_SERVER_URL": secrets.PLAIN}
 FORWARDED = tuple(FORWARDED_ROLES)
+
+#: The `GITHUB_*`/`RUNNER_*` names a kernel task reads that the launchers do NOT forward, and why (si#1156).
+#: On the container route they are unset, so the reader's own unset branch runs.
+HELD_BACK = {
+    "GITHUB_PATH": "a file under the runner's temp directory, outside the mounted tree: the kernel's "
+                   "container cannot write it",
+    "GITHUB_STEP_SUMMARY": "a file under the runner's temp directory, outside the mounted tree: the kernel's "
+                           "container cannot write it",
+    "RUNNER_TOOL_CACHE": "a host directory; the launcher derives its own cache mounts from it "
+                         "(DELIVERY_DIST_CACHE, DELIVERY_DIR_CACHE) and hands the kernel those",
+    "GITHUB_USERNAME": "not a runner's name but a person's, read after GITHUB_ACTOR; it crosses through a "
+                       "command's `env: pass:` like any other name of the caller's",
+}
 
 #: The namespace the launcher's own parameters live in (`LAUNCH_PRODUCT`, `LAUNCH_ORCH_DIR`, ...).
 LAUNCHER_PREFIX = "LAUNCH_"

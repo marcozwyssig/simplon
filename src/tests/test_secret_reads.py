@@ -331,7 +331,6 @@ def _reads() -> tuple[_Read, ...]:
 _SWITCH = "a switch the kernel or its launcher sets"
 _PATH = "a path"
 _DOCKER = "docker's own client setting: a socket address, a context name or a config directory"
-_ACTIONS = "set by GitHub Actions: an identifier, a URL or a ref, never a credential"
 _LAUNCHER = "the launcher's own parameter, set by the kernel's rendered launcher: a path, a name or a pin"
 
 #: Every name the kernel reads DIRECTLY out of its environment that is not a credential, and what it holds.
@@ -360,13 +359,6 @@ PLAIN: dict[str, str] = {
     "DOCKER_CONFIG": _DOCKER,
     "DOCKER_CONTEXT": _DOCKER,
     "DOCKER_HOST": _DOCKER,
-    "GITHUB_ACTIONS": _ACTIONS,
-    "GITHUB_ACTOR": _ACTIONS,
-    "GITHUB_API_URL": _ACTIONS,
-    "GITHUB_REF": _ACTIONS,
-    "GITHUB_REPOSITORY": _ACTIONS,
-    "GITHUB_SERVER_URL": _ACTIONS,
-    "GITHUB_RUN_ID": "set by GitHub Actions: the run's number, named in the pin commit's message (si#916)",
     "GITHUB_PATH": "set by GitHub Actions: the path of the file a step appends directories to for the job's later "
                    "steps' PATH (si#1141)",
     "GITHUB_STEP_SUMMARY": "set by GitHub Actions: the path of the step summary file the list is appended to",

@@ -1221,6 +1221,11 @@ exists to prevent: `environment:` and `needs:` are a **job's**, `defaults:` and 
 **workflow's**. Neither list is enumerated in the kernel - the keys are simply passed through, because a
 kernel that policed GitHub's schema would be wrong the week GitHub extends it.
 
+**An `env:` at any of the three levels reaches the runner, not necessarily the kernel.** On the container
+route only `<PRODUCT>_*`, a command's `env: pass:` and the fixed names cross into the kernel's container,
+so a plain name a task body reads must carry your prefix
+([which names cross](#a-commands-env-pass---the-variables-that-cross-to-its-toolchain), si#1156).
+
 A **step** is the exception, and deliberately: it has exactly one body, so a key that is neither a
 modifier nor a body is refused rather than carried. Two bodies - `command:` beside `uses:` or `run:` -
 are refused for the same reason.
@@ -2539,8 +2544,10 @@ correctly spelled `layout:` is refused.
 ### A command's `env: pass:` - the variables that cross to its toolchain
 
 On the container route the launcher forwards a fixed set of variables into the kernel's container and
-nothing else: `DELIVERY_*`, `CI`, `NO_COLOR`, `TERM`, `TZ`, `GITHUB_TOKEN`, `GH_TOKEN` and your product's own
-`<PRODUCT>_*`. That is deliberate - forwarding the whole environment is how a secret reaches a place
+nothing else: `DELIVERY_*`, `CI`, `NO_COLOR`, `TERM`, `TZ`, `GITHUB_TOKEN`, `GH_TOKEN`, the runner's own
+names a kernel task reads (`GITHUB_ACTIONS`, `GITHUB_ACTOR`, `GITHUB_API_URL`, `GITHUB_REF`,
+`GITHUB_REPOSITORY`, `GITHUB_RUN_ID`, `GITHUB_SERVER_URL`, si#1156) and your product's own `<PRODUCT>_*`.
+The list is `launcherenv.FORWARDED_ROLES`. That is deliberate - forwarding the whole environment is how a secret reaches a place
 nobody looked - and it leaves out a tool that reads its secret under its own fixed name. Name those on
 the command that needs them (si#492):
 
@@ -2553,6 +2560,16 @@ ci:
         env: { pass: [VSCE_PAT] }
         with: { image: ..., argv: [...] }
 ```
+
+**A name a workflow's `env:` sets is not on that list** (si#1156). `workflows: <wf>: env:`, a job's or a
+step's `env:` set the variable on the runner, and on the venv route the kernel inherits it; on the
+container route it stops at the launcher unless it is in your `<PRODUCT>_*` namespace or a command's
+`env: pass:` names it. So spell what your own task body reads with your prefix (`NETCTL_DOCKER_REGISTRY`,
+not `DOCKER_REGISTRY`), and use `env: pass:` for a name a third-party tool reads under its own spelling.
+A `params:` value `{ env: NAME }` is not affected: it is expanded on the runner, before the launcher. Of
+GitHub's own names only those listed above cross; the rest (`GITHUB_SHA`, `GITHUB_EVENT_PATH`, the
+runner's `ACTIONS_*` tokens, ...) stay on the host. `GITHUB_STEP_SUMMARY` and `GITHUB_PATH` stay too: they
+name files outside the mounted tree, so on the container route a task writes no step summary.
 
 **Each name reaches that command's toolchain and no other command's.** The command's `toolchain:run` line
 gets `-e VSCE_PAT`, on either route; a command that does not declare the name never sees it, so a token

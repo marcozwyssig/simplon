@@ -11,8 +11,8 @@ token cannot see, a misspelled one and a wrong API host alike - the same status 
 that answered 200.
 
 WHERE THE REPOSITORY AND THE API ARE, decided by Marco on 2026-10-17. `GITHUB_REPOSITORY` and
-`GITHUB_API_URL`, which Actions sets for every job, win when they are set. The container route's launcher
-forwards neither (only the tokens), so otherwise both are read off origin's URL: the path names the
+`GITHUB_API_URL`, which Actions sets for every job, win when they are set; the launcher forwards both on
+the container route too (si#1156). Otherwise both are read off origin's URL: the path names the
 repository, and a `github.com` host means `https://api.github.com`.
 
 THE TOKEN GOES TO GITHUB AND NOWHERE ELSE - `githubpackages`' own rule, and the reason the origin route
@@ -84,10 +84,8 @@ def where(origin: str = "") -> tuple[str, str]:
             f"no GitHub repository to ask: GITHUB_REPOSITORY and GITHUB_API_URL are "
             f"{'set' if name else 'not set'} / {'set' if api else 'not set'}, and origin is "
             f"{'not a github.com URL' if origin else 'not set'} - a GitHub Enterprise is named by "
-            f"GITHUB_API_URL, never read off a remote. The Release workflow sets both; by hand, export them. On "
-            f"the container route the launcher forwards neither, so declare "
-            f"`env: {{ pass: [GITHUB_REPOSITORY, GITHUB_API_URL] }}` on the command that asks (si#492) to "
-            f"carry them in")
+            f"GITHUB_API_URL, never read off a remote. The Release workflow sets both; by hand, export them - "
+            f"the launcher forwards both on the container route too (si#1156)")
     return name or located[0], api or located[1]
 
 

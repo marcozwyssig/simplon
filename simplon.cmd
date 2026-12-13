@@ -183,7 +183,7 @@ rem speaks. The venv route inherits the caller's whole environment and this one 
 rem set is named rather than left to be discovered.
 for /f "usebackq tokens=1 delims==" %%N in (`set DELIVERY_ 2^>nul`) do call :forward %%N
 for /f "usebackq tokens=1 delims==" %%N in (`set SIMPLON_ 2^>nul`) do call :forward %%N
-for %%N in (CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN) do call :forward %%N
+for %%N in (CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL) do call :forward %%N
 for %%N in (%LAUNCH_ESTATES_VAR%) do call :forward %%N
 rem A COMMAND'S PASSED NAMES GO ON THE KERNEL'S LINE ALONE (si#757), collected apart in DOCKER_PASS: the
 rem install below resolves third-party packages, and a token one command declares has no business there.
