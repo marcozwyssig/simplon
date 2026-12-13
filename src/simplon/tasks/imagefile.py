@@ -267,10 +267,14 @@ def published_reference(cfg: image.Image, tag: str, platform: str) -> str | None
         return None
     manifests = image.index_manifests(fetched.out)
     if manifests is None:
-        log.error(f"{ref} is published as a single manifest, not a multi-platform index, so it has no "
-                  f"{platform} manifest to pull by digest; publish it from an image entry with "
-                  f"`platforms:` (`release:image`)")
-        return None
+        manifests = _single_manifest(ref, platform)
+        if manifests is None:
+            return None
+        if image.missing_platforms([platform], manifests):
+            log.error(f"{ref} is published as a single {', '.join(manifests)} manifest, not for {platform}, so "
+                      f"there is nothing to copy for {platform}; copy for {', '.join(manifests)}, or publish "
+                      f"{ref} for {platform} (`release:image`)")
+            return None
     if image.missing_platforms([platform], manifests):
         log.error(f"{ref} is published without {platform}: its index carries "
                   f"{', '.join(sorted(manifests)) or 'no platform at all'}. Publish {ref} for {platform} "
@@ -279,6 +283,42 @@ def published_reference(cfg: image.Image, tag: str, platform: str) -> str | None
     digest = manifests.get(platform) or next((digest for found, digest in sorted(manifests.items())
                                               if found.startswith(platform + "/")), "")
     return f"{cfg.registry.rstrip('/')}/{cfg.repository.strip('/')}@{digest}"
+
+
+def _single_manifest(ref: str, platform: str) -> dict[str, str] | None:
+    """{platform: digest} of the bare manifest `ref` serves, or None after saying why (si#1168).
+
+    `release:image` publishes a one-platform `platforms:` image as the manifest buildx wrote, with no index
+    around it; its platform is in its config, its digest in the descriptor the registry serves for the tag.
+    A read that fails is never a platform."""
+    def unread(what: str, said: str) -> None:
+        log.error(f"{ref} is published as a single manifest, and {what}, so nothing was pulled for {platform}"
+                  + (f": {said.strip()}" if said.strip() else ""))
+
+    config = str(docker_config_file())
+    read = run(["oras", "manifest", "fetch-config", "--registry-config", config, ref],
+               timeout=limits.ORAS, terminal=False)
+    try:
+        document = json.loads(read.out) if read.ok else None
+    except ValueError:
+        document = None
+    if not isinstance(document, dict):
+        unread("its config could not be read", read.err or read.out)
+        return None
+    parts = [str(document.get(key) or "") for key in ("os", "architecture", "variant")]
+    if not all(parts[:2]):
+        unread("its config names no platform", "")
+        return None
+    described = run(["oras", "manifest", "fetch", "--registry-config", config, "--descriptor", ref],
+                    timeout=limits.ORAS, terminal=False)
+    try:
+        digest = json.loads(described.out).get("digest") if described.ok else None
+    except (ValueError, AttributeError):
+        digest = None
+    if not isinstance(digest, str) or not digest:
+        unread("its digest could not be read", described.err or described.out)
+        return None
+    return {"/".join(part for part in parts if part): digest}
 
 
 def _built_reference(cfg: image.Image, name: str, platform: str, root: Path) -> str | None:
