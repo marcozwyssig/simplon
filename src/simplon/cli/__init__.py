@@ -23,7 +23,7 @@ import inspect
 import contextlib
 import os
 import sys
-from typing import (Any, Callable, Collection, Iterable, Mapping, NamedTuple, Protocol, Sequence, TypedDict,
+from typing import (Any, Callable, Collection, Iterable, Mapping, Protocol, Sequence, TypedDict,
                     cast)
 
 import click
@@ -43,7 +43,7 @@ from simplon.kernel.product import StepFactoryContext, planned_step, run_command
 from simplon.kernel.steps import NO_TUI_ENV, Pipeline
 from simplon.kernel.provenance import provenance_line
 from simplon.tasks import testrun
-from simplon.tasks.taskgen import _docstring
+from simplon.tasks.taskgen import Receiver, _docstring, passed_options, planning_receivers, receivers
 
 # The passthrough context settings: a passthrough command forwards unrecognised trailing args to its
 # underlying tool (e.g. accept -> pytest). The manifest declares the intent (passthrough_args); this maps
@@ -407,25 +407,18 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
     catalogue's `release:tag` line.
 
     What it `passes:` is its OWN parameter, handed to the leaves it plans that take it unpinned (`receivers`, as
-    for an aggregate); its own step gets back every value the command line was given (`_replayed`), so the step
+    for an aggregate); its own step gets back every value the command line was given (`replayed`), so the step
     is the line that was typed."""
     word = mf.word_for(group, name)
     words = f"{group} {name}".replace(".", " ")     # what `run_command` marks its step with: the plan node's path
-    own = set(inspect.signature(leaf).parameters)
-    foreign = [passed for passed in spec.passes if passed not in own]
-    if foreign:
-        raise ManifestRefused(
-            f"{group} {name}: passes {', '.join(f'`{p}`' for p in foreign)}, which its own task does not take on "
-            f"its command line - a leaf that plans hands on its own parameters, so there is no value to pass")
-    takers = receivers(mf, group, name, spec, exclude=word) if spec.passes else {}
+    takers = planning_receivers(mf, group, name, spec, set(inspect.signature(leaf).parameters))
 
     @functools.wraps(leaf)
     def _planning(*args: object, **kwargs: object) -> None:
-        if planned_step(words):
-            log.info(f"{words}: a step of a plan, so it runs its task alone - its dependencies ran before it")
+        if runs_as_step(words):
             leaf(*args, **kwargs)
             return
-        leaf_args = {**leaf_arguments(takers, kwargs), word: _replayed()}
+        leaf_args = {**leaf_arguments(takers, kwargs), word: replayed()}
         keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`
         raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
             name, mf, step_context, group=group, leaf_args=leaf_args)))
@@ -433,7 +426,27 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
     return _planning
 
 
-def _replayed() -> tuple[str, ...]:
+def runs_as_step(words: str) -> bool:
+    """Whether the leaf that plans named by `words` runs here as a step of a plan (`planned_step`), said out loud
+    when it does - the one decision both CLI mechanisms take for such a leaf (si#1126, si#1155)."""
+    if not planned_step(words):
+        return False
+    log.info(f"{words}: a step of a plan, so it runs its task alone - its dependencies ran before it")
+    return True
+
+
+def takes_leaf_args(dispatcher: object) -> bool:
+    """Whether an aggregate dispatcher a product hands a generated module (`register(aggregate=...)`) accepts the
+    `leaf_args` keyword `run_command` takes (si#1155) - asked by a module whose commands hand arguments to their
+    plan, so a dispatcher that would drop them is refused at registration, not at the leaf that missed them."""
+    try:
+        params = inspect.signature(cast(Callable[..., object], dispatcher)).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "leaf_args" or p.kind is p.VAR_KEYWORD for p in params)
+
+
+def replayed() -> tuple[str, ...]:
     """The current command's arguments as a command line that gives the same values: every option the caller
     SET (a default is left for the step to take itself), then `--` and the positionals (`signatures.command_line`)."""
     context = click.get_current_context()
@@ -459,58 +472,6 @@ def _replayed() -> tuple[str, ...]:
     return signatures.command_line(options, positionals)
 
 
-class Receiver(NamedTuple):
-    """One planned leaf that takes a value its aggregate passes (si#433), and how ITS command line spells it."""
-    leaf: str
-    positional: bool
-    flag: str
-    required: bool
-    help: str | None
-
-
-def receivers(mf: manifest.Manifest, group: str, name: str,
-              spec: AggregateCommand | TaskCommand, *, exclude: str = "") -> dict[str, list[Receiver]]:
-    """For each parameter aggregate `group name` passes (si#433): the planned leaves that take it
-    UNPINNED, in plan order, each with the form ITS OWN command line gives that parameter.
-
-    The form is the leaf's, not the aggregate's, because the value lands on the leaf's command line:
-    `release:tag`'s `tag` is required and so a POSITIONAL, `release:notes`' has a default and so is
-    `--tag`. It is decided by `signatures.shape`, the one decision both CLI mechanisms already share.
-
-    Refuses, naming the aggregate: a passed name no planned leaf takes unpinned (the declaration would
-    reach nobody - the failure `passes:` exists to end), a FLAG (a value with no text form to hand on),
-    and a body whose default is a Typer object (its spelling lives in that object, not in the manifest).
-    """
-    where = f"{group} {name}"
-    tree = mf.plan_tree_for(name, group=group)
-    out: dict[str, list[Receiver]] = {passed: [] for passed in spec.passes}
-    for leaf in tree.leaves():
-        if leaf.name == exclude:      # si#1126: a leaf that plans is handed its own values whole
-            continue
-        leaf_spec = cast(TaskCommand, leaf.spec)
-        params = signatures.bindable(manifest.resolve_impl(leaf_spec))
-        for param in params:
-            if param.name not in out or param.name in (leaf_spec.with_ or {}):
-                continue
-            if param.annotation in (bool, "bool") or isinstance(param.default, bool):
-                raise ManifestRefused(f"{where}: passes `{param.name}`, which `{leaf.path}` takes as a flag - "
-                                      f"`passes:` hands on a value, and a flag has none to hand")
-            if isinstance(param.default, (typer.models.OptionInfo, typer.models.ArgumentInfo)):
-                raise ManifestRefused(f"{where}: passes `{param.name}`, whose spelling `{leaf.path}` declares in "
-                                      f"a Typer default - declare it under the command's `params:` instead")
-            presentation = (leaf_spec.params or {}).get(param.name)
-            form = signatures.shape(param.name, required=param.required, presentation=presentation)
-            positional = signatures.positional(param, presentation)
-            flag = form.decls[0] if form.decls else f"--{param.name.replace('_', '-')}"
-            out[param.name].append(Receiver(leaf.name, positional, flag, param.required,
-                                            getattr(presentation, "help", None)))
-    for passed, takers in out.items():
-        if not takers:
-            raise ManifestRefused(f"{where}: passes `{passed}`, but no leaf it plans takes it unpinned - "
-                                  f"planned are {', '.join(leaf.path for leaf in tree.leaves())}")
-    return out
-
-
 def leaf_arguments(takers: Mapping[str, list[Receiver]],
                    values: Mapping[str, object]) -> dict[str, tuple[str, ...]]:
     """The arguments each leaf's command line gets for `values` (si#433): options as `--flag=value`,
@@ -533,24 +494,15 @@ def leaf_arguments(takers: Mapping[str, list[Receiver]],
 
 def _passing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: AggregateCommand,
                        step_context: StepFactoryContext) -> Callable[..., object]:
-    """An aggregate's callback with one OPTION per name it `passes:` (si#433), handed on to its leaves.
-
-    Required where any receiving leaf requires it: `release all` without `--tag` is refused by the
-    command line before a leaf runs, rather than stopping at its first leaf with "which release?". Where
-    every receiver has a default the option defaults to None, and None is handed to nobody - each leaf
-    then keeps its own default rather than one the aggregate invented.
-    """
+    """An aggregate's callback with one OPTION per name it `passes:` (si#433), handed on to its leaves; which
+    options, and whether each is required, is `taskgen.passed_options`, which the generated module renders too."""
     takers = receivers(mf, group, name, spec)
-    params = []
-    for passed, receivers_of in takers.items():
-        required = any(t.required for t in receivers_of)
-        shown = next((t.help for t in receivers_of if t.help), None) or \
-            f"Handed to {', '.join(t.leaf for t in receivers_of)}."
-        params.append(inspect.Parameter(
-            passed, inspect.Parameter.KEYWORD_ONLY,
-            default=typer.Option(... if required else None, f"--{passed.replace('_', '-')}", help=shown,
-                                 show_default=not required),
-            annotation=str if required else (str | None)))
+    params = [inspect.Parameter(
+        option.name, inspect.Parameter.KEYWORD_ONLY,
+        default=typer.Option(... if option.required else None, f"--{option.name.replace('_', '-')}",
+                             help=option.help, show_default=not option.required),
+        annotation=str if option.required else (str | None))
+        for option in passed_options(takers)]
 
     def _aggregate(**values: object) -> None:
         keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`

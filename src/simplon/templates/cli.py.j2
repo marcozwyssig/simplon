@@ -25,6 +25,9 @@ from simplon.tasks import deploy as _deploy
 {% if uses_sources %}
 from simplon.tasks import sources as _sources
 {% endif %}
+{% if uses_plan_args %}
+from simplon import cli as _cli
+{% endif %}
 
 
 def _rc(value: int | None) -> int:
@@ -57,12 +60,27 @@ def _plan(name: str, group: str) -> int:
         raise RuntimeError(f"`{group} {name}` is an aggregate and no dispatcher is bound - "
                            f"call register(app, aggregate=...) before invoking it")
     return _aggregate(name, group=group)
+{% if uses_plan_args %}
+
+
+def _plan_with(name: str, group: str, leaf_args: dict) -> int:
+    """Run a plan whose leaves are handed arguments (`passes:`, a leaf that plans): `leaf_args` maps a planned
+    leaf's word to what its command line is given, and reaches `run_command` through the dispatcher."""
+    if _aggregate is None:
+        raise RuntimeError(f"`{group} {name}` runs a plan and no dispatcher is bound - "
+                           f"call register(app, aggregate=...) before invoking it")
+    return _aggregate(name, group=group, leaf_args=leaf_args)
+{% endif %}
 {% endif %}
 {% for t in tasks %}
 
 
 def {{ t.func }}({{ t.signature }}) -> None:
     {{ t.help_repr }}
+{% if t.words %}
+    if _cli.runs_as_step({{ t.words }}):
+        raise typer.Exit({{ t.step }})
+{% endif %}
     raise typer.Exit({{ t.call }})
 {% endfor %}
 
