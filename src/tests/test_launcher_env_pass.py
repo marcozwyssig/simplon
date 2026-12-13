@@ -183,6 +183,8 @@ def _kernel(root, env):
                                   str(ROOT / "src")])
     return subprocess.run([sys.executable, "-m", "orchestrator", "--help"], cwd=root, capture_output=True,
                           text=True, env={**_env_without("DELIVERY_ENV_PASS", "DELIVERY_ROUTE"),
+                                          # a launcher of this kernel's: its fixed names agree (si#1156)
+                                          launcherenv.FORWARDED_EXPORTED: " ".join(launcherenv.FORWARDED),
                                           "PYTHONPATH": pythonpath, **env})
 
 
@@ -385,3 +387,53 @@ def test_the_refused_names_are_read_off_the_launchers_and_not_typed_here():
     for name in ("DELIVERY_ROUTE", "DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", "DELIVERY_ENV_PASS",
                  "PYTHONPATH", "PYTHONUSERBASE", "HOME", "LAUNCH_PRODUCT", "LAUNCH_IMAGE_PIN"):
         assert name in sets
+
+
+# --- si#1156: the fixed names are fingerprinted too ----------------------------------------------------
+
+
+def _current(names: str = "A") -> dict[str, str]:
+    """The environment a launcher rendered by this kernel hands the kernel's container."""
+    return {"DELIVERY_ENV_PASS": names, launcherenv.FORWARDED_EXPORTED: " ".join(launcherenv.FORWARDED)}
+
+
+def test_a_launcher_rendered_with_the_current_fixed_names_is_not_stale():
+    # act / assert
+    assert launcherenv.stale_launcher(("A",), _current(), "./x.sh") is None
+
+
+def test_a_launcher_from_before_the_fixed_names_were_exported_is_stale_and_says_which_it_drops():
+    """si#1156. A launcher rendered before the runner's GITHUB_* names joined the fixed list forwards the
+    same `env: pass:` union and still drops them; without this, `release:tag` read an Actions run as one
+    started by hand and nothing said the launcher was the cause."""
+    # act
+    said = launcherenv.stale_launcher(("A",), {"DELIVERY_ENV_PASS": "A"}, "./x.sh")
+
+    # assert
+    assert said is not None
+    assert "GITHUB_REF" in said and "GITHUB_ACTOR" in said
+    assert launcherenv.FIX in said
+
+
+def test_a_launcher_whose_fixed_names_differ_names_what_it_still_forwards():
+    # arrange
+    environ = {**_current(), launcherenv.FORWARDED_EXPORTED: " ".join((*launcherenv.FORWARDED, "RETIRED_NAME"))}
+
+    # act
+    said = launcherenv.stale_launcher(("A",), environ, "./x.sh")
+
+    # assert
+    assert said is not None and "RETIRED_NAME" in said
+
+
+def test_both_rendered_launchers_export_the_fixed_names_they_forward():
+    """The fingerprint is rendered from the same placeholder the forwarding is, in both templates."""
+    from simplon.cli import bootstrap
+    expected = " ".join(launcherenv.FORWARDED)
+    for template in ("launch.sh.j2", "launch.cmd.j2"):
+        # act
+        text = bootstrap._render_launcher("foo-ctl", template, "deploy/orchestrator")
+
+        # assert
+        assert f'-e "{launcherenv.FORWARDED_EXPORTED}={expected}"' in text, template
+    assert launcherenv.FORWARDED_EXPORTED in launcherenv.launcher_sets()

@@ -1,8 +1,8 @@
 """A command's `env: pass:` - the variables a product passes by name to ONE command's toolchain (si#467, si#492).
 
 THE GAP. On the container route the launcher forwards a fixed set into the kernel's container -
-`DELIVERY_*`, `CI`, `NO_COLOR`, `TERM`, `TZ`, `GITHUB_TOKEN`, `GH_TOKEN` and `<PRODUCT>_*` - and nothing
-else, on purpose: forwarding an unbounded environment is how a secret reaches a place nobody looked. A
+`DELIVERY_*`, `<PRODUCT>_*` and the fixed names in `FORWARDED_ROLES` (a CI runner's handful, `gh`'s two
+tokens, and since si#1156 the runner's own `GITHUB_*` names a kernel task reads) - and nothing else, on purpose: forwarding an unbounded environment is how a secret reaches a place nobody looked. A
 third-party tool that reads its secret under its own fixed name could therefore not be reached. firn's
 `release publish-extension` needs `VSCE_PAT`, the name `vsce` reads, and ran only on the venv route
 (firn#1041).
@@ -104,9 +104,39 @@ EXPORTED = "DELIVERY_ENV_PASS"
 #: `launch.cmd.j2` by `simplon init`: si#225 added `GH_TOKEN` to the `.sh` list by hand and the `.cmd` copy
 #: stayed one name short (si#479).
 #: Each with its role (si#833): `gh`'s two tokens are secret, the rest are plain.
+#:
+#: THE RUNNER'S OWN NAMES A KERNEL TASK READS cross too (si#1156), all plain: GitHub sets them in every job
+#: and none carries a credential. Without them the container route read them unset where the venv route
+#: read them set - `release:tag` took an Actions run for one started by hand and skipped its branch check,
+#: `secrets.register` wrote no `::add-mask::`, `docker_login` lost `GITHUB_ACTOR`. Named one by one, never
+#: `GITHUB_*`: a workflow may put any secret under a `GITHUB_` name of its own, and a runner's
+#: `ACTIONS_*` tokens stay on the host. A runner name the kernel reads and does not forward is in
+#: `HELD_BACK` with its reason; `test_launch_container_env` holds every one the kernel reads to one or the
+#: other.
 FORWARDED_ROLES = {"CI": secrets.PLAIN, "NO_COLOR": secrets.PLAIN, "TERM": secrets.PLAIN, "TZ": secrets.PLAIN,
-                   "GITHUB_TOKEN": secrets.SECRET, "GH_TOKEN": secrets.SECRET}
+                   "GITHUB_TOKEN": secrets.SECRET, "GH_TOKEN": secrets.SECRET,
+                   "GITHUB_ACTIONS": secrets.PLAIN, "GITHUB_ACTOR": secrets.PLAIN, "GITHUB_API_URL": secrets.PLAIN,
+                   "GITHUB_REF": secrets.PLAIN, "GITHUB_REPOSITORY": secrets.PLAIN,
+                   "GITHUB_RUN_ID": secrets.PLAIN, "GITHUB_SERVER_URL": secrets.PLAIN}
 FORWARDED = tuple(FORWARDED_ROLES)
+
+#: The variable the launcher exports the FIXED list it was rendered with through (si#1156), beside
+#: `EXPORTED`. The stale check used to compare only the `env: pass:` union, so a launcher rendered before
+#: a name joined `FORWARDED_ROLES` agreed with the manifest and still dropped that name, unseen.
+FORWARDED_EXPORTED = "DELIVERY_FORWARDED"
+
+#: The `GITHUB_*`/`RUNNER_*` names a kernel task reads that the launchers do NOT forward, and why (si#1156).
+#: On the container route they are unset, so the reader's own unset branch runs.
+HELD_BACK = {
+    "GITHUB_PATH": "a file under the runner's temp directory, outside the mounted tree: the kernel's "
+                   "container cannot write it",
+    "GITHUB_STEP_SUMMARY": "a file under the runner's temp directory, outside the mounted tree: the kernel's "
+                           "container cannot write it",
+    "RUNNER_TOOL_CACHE": "a host directory; the launcher derives its own cache mounts from it "
+                         "(DELIVERY_DIST_CACHE, DELIVERY_DIR_CACHE) and hands the kernel those",
+    "GITHUB_USERNAME": "not a runner's name but a person's, read after GITHUB_ACTOR; it crosses through a "
+                       "command's `env: pass:` like any other name of the caller's",
+}
 
 #: The namespace the launcher's own parameters live in (`LAUNCH_PRODUCT`, `LAUNCH_ORCH_DIR`, ...).
 LAUNCHER_PREFIX = "LAUNCH_"
@@ -382,12 +412,19 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
     or None when they agree.
 
     Asked on the container route only - the caller decides that - because only there does a launcher stand
-    between the host's environment and the kernel. A launcher from before si#467 exports nothing, which
-    reads as the empty list: a product that declares nothing is not refused for running one.
+    between the host's environment and the kernel. A launcher from before si#467 exports no `env: pass:`
+    list, which reads as the empty one.
+
+    THE FIXED NAMES ARE COMPARED TOO (si#1156): the launcher exports the `FORWARDED` list it was rendered
+    with as `FORWARDED_EXPORTED`, and one rendered before that export reads as forwarding none of them - so a
+    launcher from before a name joined `FORWARDED_ROLES` is told it is stale instead of dropping the name.
     """
     rendered = tuple(environ.get(EXPORTED, "").split())
     missing = [n for n in declared_names if n not in rendered]
     extra = [n for n in rendered if n not in declared_names]
+    fixed = tuple(environ.get(FORWARDED_EXPORTED, "").split())
+    missing += [n for n in FORWARDED if n not in fixed and n not in missing]
+    extra += [n for n in fixed if n not in FORWARDED and n not in extra]
     if not missing and not extra:
         return None
     said = []
@@ -395,9 +432,10 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
         said.append(f"does not forward {', '.join(missing)}")
     if extra:
         said.append(f"still forwards {', '.join(extra)}")
-    return (f"{launcher} was rendered for different names than the manifest declares (the commands' `env: "
-            f"pass:` lists, and what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
-            f"carriers and environments): it {' and '.join(said)}. A variable it does not forward would "
+    return (f"{launcher} was rendered for different names than this kernel forwards (the commands' `env: "
+            f"pass:` lists, what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
+            f"carriers and environments, and the fixed names every launcher forwards): it "
+            f"{' and '.join(said)}. A variable it does not forward would "
             f"arrive here unset, which looks exactly like one the host never set. Re-render the launchers "
             f"at the product root with `{FIX}` and run again. (Only the container route checks this: the "
             f"venv route has no container and inherits the whole environment.)")

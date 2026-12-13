@@ -69,10 +69,7 @@ def declared(document: Mapping[str, object]) -> tuple[Source, ...]:
 
 
 def variable_roles(document: Mapping[str, object]) -> dict[str, str]:
-    """The names `support sources` reads, each with its role: every declared `secret:` is secret, and
-    `GITHUB_ACTIONS` (read only to refuse an empty secret under Actions) is plain, so "true" is never masked.
-    Empty when no source declares a secret."""
-    roles = {source.secret: secrets.SECRET for source in declared(document) if source.secret}
-    if roles:
-        roles[secrets.ACTIONS_ENV] = secrets.PLAIN
-    return roles
+    """The names `support sources` reads, each with its role: every declared `secret:` is secret. Empty when
+    no source declares a secret. `GITHUB_ACTIONS`, which it reads to refuse an empty secret under Actions, is
+    no longer derived here: every launcher forwards it, plain, since si#1156 (`launcherenv.FORWARDED_ROLES`)."""
+    return {source.secret: secrets.SECRET for source in declared(document) if source.secret}
