@@ -98,6 +98,12 @@ MOUNT_ROOT_ENV = "DELIVERY_MOUNT_ROOT"
 CACHE_MOUNT_ENV = "DELIVERY_DIR_CACHE"
 CACHE_HOST_ENV = "DELIVERY_DIR_CACHE_HOST"
 
+#: THE THIRD (si#883): the operator's estate directory, which `cd: estates: env_var:` names and which lives in
+#: a repository of its own, outside the tree. The launcher mounts it read-only and declares both sides here,
+#: so a product task can hand the estate file to a container of its own. Absent on the venv route.
+ESTATES_MOUNT_ENV = "DELIVERY_ESTATES_MOUNT"
+ESTATES_HOST_ENV = "DELIVERY_ESTATES_HOST"
+
 #: The files a container runtime writes into its own filesystem. Docker's is `/.dockerenv` (measured
 #: present in the kernel image); podman and the other OCI runtimes write `/run/.containerenv`. Neither is
 #: a promise, which is why they are only consulted to sharpen a REFUSAL - a missing marker never turns a
@@ -130,9 +136,13 @@ def translate(path: str | Path) -> str:
     byte-identical rather than merely equivalent.
     """
     given = str(path)
-    cached = _cache_side(given)
-    if cached:
-        return cached
+    # The extra mounts before the tree's, each read by its own name so every read stays a named one.
+    for mapped in (_mapped_side(given, CACHE_HOST_ENV, os.environ.get(CACHE_HOST_ENV, ""),
+                                CACHE_MOUNT_ENV, os.environ.get(CACHE_MOUNT_ENV, "")),
+                   _mapped_side(given, ESTATES_HOST_ENV, os.environ.get(ESTATES_HOST_ENV, ""),
+                                ESTATES_MOUNT_ENV, os.environ.get(ESTATES_MOUNT_ENV, ""))):
+        if mapped:
+            return mapped
     host, mount = declared_mount()
     if not host and not mount:
         if in_a_container():
@@ -180,17 +190,16 @@ def translate(path: str | Path) -> str:
     return str(Path(host).joinpath(*inside.parts))
 
 
-def _cache_side(given: str) -> str:
-    """`given` on the host side of the cache mount (si#865), or "" when no cache mapping is declared or
-    `given` is not under it. Only the HOST half turns the mapping on: on the venv route the container
-    half is the cache root a person named, and there is nothing to map."""
-    host = os.environ.get(CACHE_HOST_ENV, "").strip()
+def _mapped_side(given: str, host_env: str, host: str, mount_env: str, mount: str) -> str:
+    """`given` on the host side of one extra mount (the cache's, si#865; the estates', si#883), or "" when
+    that mapping is not declared or `given` is not under it. Only the HOST half turns the mapping on: on
+    the venv route the container half is the directory a person named, and there is nothing to map."""
+    host, mount = host.strip(), mount.strip()
     if not host:
         return ""
-    mount = os.environ.get(CACHE_MOUNT_ENV, "").strip()
     if not mount:
-        log.die(f"a bind mount is two paths and only one is declared ({CACHE_HOST_ENV}='{host}', "
-                f"{CACHE_MOUNT_ENV}=''). Half a mapping cannot be applied to {given}")
+        log.die(f"a bind mount is two paths and only one is declared ({host_env}='{host}', "
+                f"{mount_env}=''). Half a mapping cannot be applied to {given}")
     try:
         inside = Path(os.path.normpath(given)).relative_to(mount)
     except ValueError:

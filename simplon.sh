@@ -44,6 +44,9 @@ export LAUNCH_ORCH_DIR LAUNCH_IMAGE_PIN
 # stays unset there. The kernel compares this list with the manifest on that route and refuses when they
 # differ: after editing the list, re-render with `simplon init --dir . --launchers-only`.
 LAUNCH_ENV_PASS=""
+# THE VARIABLE NAMING THE OPERATOR'S ESTATE DIRECTORY, `cd: estates: env_var:` (si#883), written here for the
+# same reason; empty when the manifest names none. The container route mounts the directory it names.
+LAUNCH_ESTATES_VAR=""
 
 VENV="$LAUNCH_ORCH_DIR/.venv"
 REQ="$LAUNCH_ORCH_DIR/requirements.txt"
@@ -252,13 +255,15 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then DIST_CACHE="$RUNNER_TOOL_CACHE/simplon/dist"
         else DIST_CACHE="${XDG_CACHE_HOME:-${HOME:-}/.cache}/simplon/dist"; fi
     fi
+    # A relative root is under $ROOT, `./` first so `cd` never reads `-` as OLDPWD or `-P` as an option.
+    case "$DIST_CACHE" in /*|off) ;; *) DIST_CACHE="./$DIST_CACHE" ;; esac
     if [ "$DIST_CACHE" = off ]; then
         DOCKER_RUN+=(-e DELIVERY_DIST_CACHE=off)
     elif [[ "$DIST_CACHE" == *:* ]]; then
         printf '%s: the download cache %s contains a colon, which docker -v splits on; it is not mounted and the cache is off for this run.\n' \
             "$LAUNCH_PRODUCT" "$DIST_CACHE" >&2
         DOCKER_RUN+=(-e DELIVERY_DIST_CACHE=off)
-    elif mkdir -p "$DIST_CACHE" 2>/dev/null && DIST_CACHE="$(cd "$DIST_CACHE" && pwd)"; then
+    elif mkdir -p "$DIST_CACHE" 2>/dev/null && DIST_CACHE="$(CDPATH= cd -- "$DIST_CACHE" && pwd)"; then
         DOCKER_RUN+=(-v "$DIST_CACHE:/cache/dist" -e DELIVERY_DIST_CACHE=/cache/dist)
     else
         printf '%s: the download cache %s could not be created; it is not mounted and the cache is off for this run.\n' \
@@ -277,16 +282,42 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then DIR_CACHE="$RUNNER_TOOL_CACHE/simplon/caches"
         else DIR_CACHE="${XDG_CACHE_HOME:-${HOME:-}/.cache}/simplon/caches"; fi
     fi
+    case "$DIR_CACHE" in /*) ;; *) DIR_CACHE="./$DIR_CACHE" ;; esac   # as the download cache above
     if [[ "$DIR_CACHE" == *:* ]]; then
         printf '%s: the directory cache root %s contains a colon, which docker -v splits on; it is not mounted.\n' \
             "$LAUNCH_PRODUCT" "$DIR_CACHE" >&2
     # Made under umask 077 (si#1069 review): the kernel refuses a group-writable root, and under the
     # caller's umask 002 the levels made here came out 0775. Levels that were already there keep theirs.
-    elif (umask 077 && mkdir -p "$DIR_CACHE") 2>/dev/null && DIR_CACHE="$(cd "$DIR_CACHE" && pwd)"; then
+    elif (umask 077 && mkdir -p "$DIR_CACHE") 2>/dev/null && DIR_CACHE="$(CDPATH= cd -- "$DIR_CACHE" && pwd)"; then
         DOCKER_RUN+=(-v "$DIR_CACHE:/cache/dirs" -e DELIVERY_DIR_CACHE=/cache/dirs -e "DELIVERY_DIR_CACHE_HOST=$DIR_CACHE")
     else
         printf '%s: the directory cache root %s could not be created; it is not mounted.\n' \
             "$LAUNCH_PRODUCT" "$DIR_CACHE" >&2
+    fi
+    # THE OPERATOR'S ESTATE DIRECTORY, MOUNTED WHEN IT IS NAMED (si#883). It lives in a repository of its own,
+    # outside the tree, and the kernel fetches nothing (si#883 a), so without a mount the kernel inside reads
+    # a path that is not there - measured with the 0.60.0 image: an estate file present on the host was
+    # reported "not a file". Read-only, at a fixed path, both sides declared as for the caches, and the
+    # variable set to the container side so the kernel resolves against what it can see. A value that is
+    # not a directory here, or holds a colon `-v` would split on, crosses as it was said and is not mounted:
+    # the kernel then refuses it by name instead of reading on. A RELATIVE value is read against the
+    # product root ($ROOT, where this file `cd`s first), not the caller's directory, as the kernel reads it
+    # on the venv route. It is prefixed `./` and `cd` gets `--` and no CDPATH, because `cd` would otherwise
+    # take `-P`/`-L` as options, `-` as the previous directory and search CDPATH (measured: `-P` mounted
+    # $HOME, `-` the caller's directory with a newline in the path).
+    if [ -n "$LAUNCH_ESTATES_VAR" ] && [ -n "${!LAUNCH_ESTATES_VAR:-}" ]; then
+        ESTATES_DIR=""
+        ESTATES_SAID="${!LAUNCH_ESTATES_VAR}"
+        case "$ESTATES_SAID" in /*) ;; *) ESTATES_SAID="./$ESTATES_SAID" ;; esac
+        if [[ "$ESTATES_SAID" != *:* ]]; then
+            ESTATES_DIR="$(CDPATH= cd -- "$ESTATES_SAID" 2>/dev/null && pwd)" || ESTATES_DIR=""
+        fi
+        if [ -n "$ESTATES_DIR" ]; then
+            DOCKER_RUN+=(-v "$ESTATES_DIR:/estates:ro" -e "$LAUNCH_ESTATES_VAR=/estates"
+                         -e DELIVERY_ESTATES_MOUNT=/estates -e "DELIVERY_ESTATES_HOST=$ESTATES_DIR")
+        else
+            DOCKER_RUN+=(-e "$LAUNCH_ESTATES_VAR")
+        fi
     fi
     # WHICH VARIABLES CROSS. The venv route inherits the caller's whole environment and this one inherits
     # nothing, so the difference has to be named rather than left to be discovered. Two namespaces plus
@@ -310,7 +341,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_PASS=()
     while read -r _name; do
         case "$_name" in
-            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            "$LAUNCH_ESTATES_VAR") ;;   # set above, mounted or as it was said
             DELIVERY_*|CI|NO_COLOR|TERM|TZ|GITHUB_TOKEN|GH_TOKEN) DOCKER_RUN+=(-e "$_name") ;;
             "$ENV_PREFIX"_*) DOCKER_RUN+=(-e "$_name") ;;
             *) case " $LAUNCH_ENV_PASS " in *" $_name "*) DOCKER_PASS+=(-e "$_name") ;; esac ;;
