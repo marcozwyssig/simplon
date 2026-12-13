@@ -2018,6 +2018,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("estates", "_spec", "must be a file path"): DIAGNOSIS,
     # si#883: the launcher renders the name into its container route (`${!name}`) to mount the directory
     ("estates", "_spec", "which is not an environment variable name"): DIAGNOSIS,
+    # si#883 review: the mount would replace a variable the launcher sets on the kernel's container
+    ("estates", "_spec", "which the launcher sets on the kernel's"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's

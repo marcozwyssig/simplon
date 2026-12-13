@@ -22,7 +22,9 @@ cd:
 WHERE A RELATIVE PATH POINTS. An operator's estate lives in a private repository of its own, which the
 kernel never fetches (si#883 a); the operator checks it out and names the directory in `env_var`. With the
 variable unset the directory is the product's root, which is where a product's own estates (the lab) live.
-One base for every entry, so a name means one file whoever runs it with the same directory.
+One base for every entry, so a name means one file whoever runs it with the same directory. A RELATIVE value
+of the variable is read against the product root too, not the caller's directory: the launcher `cd`s there
+before anything runs, on both routes.
 
 ON THE CONTAINER ROUTE THAT DIRECTORY IS OUTSIDE THE ONE MOUNT, and `simplon.adapters.hostpath` names that
 as the trigger for a mount of its own. The launcher is rendered with the variable's name (`launchers`
@@ -103,6 +105,11 @@ def _spec(document: Mapping[str, object]) -> EstateSpec:
         raise ValueError(f"{where} '{SAID}: env_var' is {env_var!r}, which is not an environment variable "
                          f"name - a letter or `_`, then letters, digits and `_`; the launcher renders it "
                          f"into its container route to mount the directory it names")
+    if env_var and not launcherenv.forwardable(env_var):
+        # The launcher's own names (`launcherenv.launcher_sets`, `LAUNCH_*`): set to the mount, `HOME` would
+        # become a read-only /estates and `DELIVERY_ROUTE` would lose `inside` (si#883 review).
+        raise ValueError(f"{where} '{SAID}: env_var' is {env_var}, which the launcher sets on the kernel's "
+                         f"container itself; the mount would replace it there. Name a variable of its own")
     paths = data.get("paths")
     if not isinstance(paths, Mapping) or not paths:
         raise ValueError(f"{where} '{SAID}: paths' must map at least one estate name to its file, got {paths!r}")
@@ -150,7 +157,8 @@ def resolve(name: str, spec: EstateSpec, root: Path, environ: Mapping[str, str])
             f"estate '{name}' is not declared; '{SAID}: paths' declares: {', '.join(sorted(spec.paths))}")
     directory = environ.get(spec.env_var, "").strip() if spec.env_var else ""
     mounted_from = environ.get(hostpath.ESTATES_HOST_ENV, "").strip()
-    if directory and not mounted_from and environ.get(hostpath.HOST_ROOT_ENV, "").strip():
+    absolute = Path(spec.paths[name]).is_absolute()
+    if directory and not absolute and not mounted_from and environ.get(hostpath.HOST_ROOT_ENV, "").strip():
         # The container route (the launcher declared the tree's mount) with the operator's directory left
         # out of it: reading on would report a file that is there on the host as missing.
         raise context.TaskRefused(

@@ -66,6 +66,10 @@ def test_the_section_reads_its_keys():
     ({"env_var": "E", "paths": {"lab": ""}}, "'cd: estates: paths: lab' must be a file path"),
     ({"env_var": "MY-ESTATES", "paths": {"lab": "x"}}, "'cd: estates: env_var' is 'MY-ESTATES', which is not"),
     ({"env_var": 'E"; rm -rf /', "paths": {"lab": "x"}}, "which is not an environment variable name"),
+    ({"env_var": "HOME", "paths": {"lab": "x"}}, "'cd: estates: env_var' is HOME, which the launcher sets"),
+    ({"env_var": "PYTHONPATH", "paths": {"lab": "x"}}, "which the launcher sets on the kernel's container"),
+    ({"env_var": "DELIVERY_ROUTE", "paths": {"lab": "x"}}, "which the launcher sets on the kernel's container"),
+    ({"env_var": "LAUNCH_ROOT", "paths": {"lab": "x"}}, "which the launcher sets on the kernel's container"),
 ])
 def test_a_declared_section_that_cannot_resolve_an_estate_is_refused_by_name(section, fragment):
     with pytest.raises(ValueError, match=fragment):
@@ -175,6 +179,16 @@ def test_on_the_container_route_a_directory_the_launcher_did_not_mount_is_refuse
     assert f"SAMPLE_ESTATES={operator} names the operator's directory" in said
     assert "did not mount it" in said and "--launchers-only" in said and "DELIVERY_ROUTE=venv" in said
     assert "not a file" not in said
+
+
+def test_on_the_container_route_an_absolute_entry_is_read_whatever_the_operator_directory(tmp_path):
+    # arrange: the entry names its file outright, so the unmounted directory is never consulted
+    there = _file(tmp_path, "elsewhere/x.yml")
+    spec = estates.declared(_cd({"env_var": "E", "paths": {"x": str(there)}}))
+    environ = {**_CONTAINER_ROUTE, "E": "/home/op/estate-repo"}
+
+    # act / assert
+    assert estates.resolve("x", spec, tmp_path, environ) == there.resolve()
 
 
 def test_on_the_container_route_a_mounted_directory_is_read_from_its_container_side(tmp_path):

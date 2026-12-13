@@ -116,3 +116,48 @@ def test_a_manifest_naming_no_variable_renders_none_and_mounts_nothing(tmp_path,
     # assert: the scaffold's own launcher and one rendered from a section without `env_var:` say nothing
     assert 'LAUNCH_ESTATES_VAR=""' in (root / "democtl.sh").read_text(encoding="utf-8")
     assert f":{MOUNT}" not in done.docker[-1]
+
+
+@pytest.mark.parametrize("value", ["-P", "-L", "-"])
+def test_a_value_cd_would_read_as_an_option_is_a_directory_under_the_root(tmp_path, value):
+    # arrange: unprefixed, `cd -P` went to $HOME and `cd -` to the caller's directory (si#883 review)
+    root = _with_estates(tmp_path, "OPERATOR_ESTATES")
+    (root / value).mkdir()
+
+    # act
+    done = _run(root, "support", "doctor", env={"OPERATOR_ESTATES": value})
+
+    # assert
+    assert done.returncode == 0, done.stderr
+    assert f" -v {root / value}:{MOUNT}:ro " in f" {done.docker[-1]} "
+
+
+def test_a_relative_value_is_not_searched_for_on_cdpath(tmp_path):
+    # arrange: a directory of the same name elsewhere, on CDPATH, and none under the root
+    root = _with_estates(tmp_path, "OPERATOR_ESTATES")
+    decoy = tmp_path / "decoy"
+    (decoy / "ops").mkdir(parents=True)
+
+    # act
+    done = _run(root, "support", "doctor", env={"OPERATOR_ESTATES": "ops", "CDPATH": str(decoy)})
+
+    # assert: nothing to mount under the root, so nothing mounted, and the decoy least of all
+    last = done.docker[-1]
+    assert str(decoy) not in last and f":{MOUNT}" not in last
+
+
+def test_the_cache_roots_are_not_searched_for_on_cdpath(tmp_path):
+    # arrange: the two cache blocks predate si#883 and used the same bare `cd`
+    root = _product(tmp_path / "p")
+    decoy = tmp_path / "decoy"
+    (decoy / "dist").mkdir(parents=True)
+    (decoy / "dirs").mkdir(parents=True)
+
+    # act: relative cache roots, run from the root, with a decoy of the same names on CDPATH
+    done = _run(root, "support", "doctor",
+                env={"DELIVERY_DIST_CACHE": "dist", "DELIVERY_DIR_CACHE": "dirs", "CDPATH": str(decoy)})
+
+    # assert
+    last = done.docker[-1]
+    assert str(decoy) not in last
+    assert f"-v {root / 'dist'}:/cache/dist" in last and f"-v {root / 'dirs'}:/cache/dirs" in last

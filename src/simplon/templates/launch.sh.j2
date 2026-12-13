@@ -261,7 +261,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         printf '%s: the download cache %s contains a colon, which docker -v splits on; it is not mounted and the cache is off for this run.\n' \
             "$LAUNCH_PRODUCT" "$DIST_CACHE" >&2
         DOCKER_RUN+=(-e DELIVERY_DIST_CACHE=off)
-    elif mkdir -p "$DIST_CACHE" 2>/dev/null && DIST_CACHE="$(cd "$DIST_CACHE" && pwd)"; then
+    elif mkdir -p "$DIST_CACHE" 2>/dev/null && DIST_CACHE="$(CDPATH= cd -- "$DIST_CACHE" && pwd)"; then
         DOCKER_RUN+=(-v "$DIST_CACHE:/cache/dist" -e DELIVERY_DIST_CACHE=/cache/dist)
     else
         printf '%s: the download cache %s could not be created; it is not mounted and the cache is off for this run.\n' \
@@ -285,7 +285,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
             "$LAUNCH_PRODUCT" "$DIR_CACHE" >&2
     # Made under umask 077 (si#1069 review): the kernel refuses a group-writable root, and under the
     # caller's umask 002 the levels made here came out 0775. Levels that were already there keep theirs.
-    elif (umask 077 && mkdir -p "$DIR_CACHE") 2>/dev/null && DIR_CACHE="$(cd "$DIR_CACHE" && pwd)"; then
+    elif (umask 077 && mkdir -p "$DIR_CACHE") 2>/dev/null && DIR_CACHE="$(CDPATH= cd -- "$DIR_CACHE" && pwd)"; then
         DOCKER_RUN+=(-v "$DIR_CACHE:/cache/dirs" -e DELIVERY_DIR_CACHE=/cache/dirs -e "DELIVERY_DIR_CACHE_HOST=$DIR_CACHE")
     else
         printf '%s: the directory cache root %s could not be created; it is not mounted.\n' \
@@ -297,11 +297,17 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # reported "not a file". Read-only, at a fixed path, both sides declared as for the caches, and the
     # variable set to the container side so the kernel resolves against what it can see. A value that is
     # not a directory here, or holds a colon `-v` would split on, crosses as it was said and is not mounted:
-    # the kernel then refuses it by name instead of reading on.
+    # the kernel then refuses it by name instead of reading on. A RELATIVE value is read against the
+    # product root ($ROOT, where this file `cd`s first), not the caller's directory, as the kernel reads it
+    # on the venv route. It is prefixed `./` and `cd` gets `--` and no CDPATH, because `cd` would otherwise
+    # take `-P`/`-L` as options, `-` as the previous directory and search CDPATH (measured: `-P` mounted
+    # $HOME, `-` the caller's directory with a newline in the path).
     if [ -n "$LAUNCH_ESTATES_VAR" ] && [ -n "${!LAUNCH_ESTATES_VAR:-}" ]; then
         ESTATES_DIR=""
-        if [[ "${!LAUNCH_ESTATES_VAR}" != *:* ]]; then
-            ESTATES_DIR="$(cd "${!LAUNCH_ESTATES_VAR}" 2>/dev/null && pwd)" || ESTATES_DIR=""
+        ESTATES_SAID="${!LAUNCH_ESTATES_VAR}"
+        case "$ESTATES_SAID" in /*) ;; *) ESTATES_SAID="./$ESTATES_SAID" ;; esac
+        if [[ "$ESTATES_SAID" != *:* ]]; then
+            ESTATES_DIR="$(CDPATH= cd -- "$ESTATES_SAID" 2>/dev/null && pwd)" || ESTATES_DIR=""
         fi
         if [ -n "$ESTATES_DIR" ]; then
             DOCKER_RUN+=(-v "$ESTATES_DIR:/estates:ro" -e "$LAUNCH_ESTATES_VAR=/estates"
