@@ -936,26 +936,35 @@ def test_a_longer_version_is_no_near_miss(tmp_path, capsys, monkeypatch):
     assert "starts with it" not in captured.out + captured.err
 
 
-@pytest.mark.parametrize("case", ["parent", "absolute", "page", "manifest", "symlinked-build"])
+@pytest.mark.parametrize("case", ["parent", "absolute", "symlinked-build", "symlink", "hardlinked-page",
+                                  "manifest", "tracked", "git-dir"])
 def test_a_refusal_removes_no_file_the_kernel_did_not_write(tmp_path, monkeypatch, case):
-    """The stale-notes removal reaches only a file inside the root that is neither the page nor the
-    manifest: a `path:` of `../x`, an absolute one, the page, the manifest, or a symlinked build/ leading
-    out of the root must survive a refused tag."""
+    """The stale-notes removal keeps every file that may be something other than stale notes, and each case
+    is caught by exactly one of its reasons: outside the root (`../x`, an absolute path, a symlinked build/),
+    a symbolic link (never followed), the page or the manifest by inode, a file git tracks, `.git/`."""
     # arrange
     root = _page_product(tmp_path, monkeypatch)
     outside = tmp_path / "victim.txt"
     outside.write_text("not yours\n", encoding="utf-8")
+    (root / "README").write_text("read me\n", encoding="utf-8")
+    (root / "build").mkdir()
     path, victim = {
         "parent": ("../victim.txt", outside),
         "absolute": (str(outside), outside),
-        "page": ("notes.md", root / "notes.md"),
+        "symlinked-build": ("out/victim.txt", outside),
+        "symlink": ("build/notes.md", root / "README"),
+        "hardlinked-page": ("build/page.md", root / "notes.md"),
         "manifest": ("sample.yaml", root / "sample.yaml"),
-        "symlinked-build": ("build/victim.txt", outside),
+        "tracked": ("work.txt", root / "work.txt"),
+        "git-dir": (".git/description", root / ".git" / "description"),
     }[case]
     if case == "symlinked-build":
-        (root / "build").symlink_to(tmp_path, target_is_directory=True)
-    manifest = THREE_KEYS + f"artifacts:\n  notes: {{ kind: release-notes, path: '{path}' }}\n"
-    _manifest(monkeypatch, root, manifest)
+        (root / "out").symlink_to(tmp_path, target_is_directory=True)
+    if case == "symlink":
+        (root / "build" / "notes.md").symlink_to(root / "README")
+    if case == "hardlinked-page":
+        (root / "build" / "page.md").hardlink_to(root / "notes.md")
+    _manifest(monkeypatch, root, THREE_KEYS + f"artifacts:\n  notes: {{ kind: release-notes, path: '{path}' }}\n")
     before = victim.read_text(encoding="utf-8")
 
     # act
@@ -964,3 +973,6 @@ def test_a_refusal_removes_no_file_the_kernel_did_not_write(tmp_path, monkeypatc
     # assert
     assert rc == 1
     assert victim.read_text(encoding="utf-8") == before
+    assert (root / path).exists() or Path(path).is_absolute() and Path(path).exists()
+    if case == "symlink":
+        assert (root / "build" / "notes.md").is_symlink()

@@ -1100,6 +1100,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "check", "declare it there with its"): DIAGNOSIS,
     ("ports", "check", "and the kinds that refine it"): DIAGNOSIS,
     ("ports", "check", "and no command produces it"): DIAGNOSIS,
+    # si#1137: a `release:notes` command producing into the file `releases: page:` names. The task overwrites
+    # its artifact, so the page's hand-written sections are replaced by one release's notes, every earlier
+    # release loses its section, and `test:release-notes` refuses the page: no working product. Narrowed to
+    # what `release:notes` PRODUCES - an artifact nobody writes at that path harms nothing. Measured
+    # 2026-12-13 over the ten reachable manifests (live): none refused.
+    ("ports", "check_notes_not_at_page", "is the page `releases: page:` names"): DIAGNOSIS,
     ("ports", "_check_plan", "plans two producers of"): DIAGNOSIS,
     ("ports", "_check_plan", "first in `depends_on`"): DIAGNOSIS,
     # si#419: measured on the runner - a consumer in one branch of a fan starts with the producer in another,
@@ -1429,12 +1435,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifactsection", "check", "which the catalogue does not declare; the kinds are"): DIAGNOSIS,
     # An entry with no `kind:` at all: its own sentence, so the reader is not told "`kind: None`".
     ("artifactsection", "check", "declares no `kind:`; every entry names one"): DIAGNOSIS,
-    # si#1137: a `release-notes` entry whose `path:` IS the `releases: page:`. `release:notes` overwrites its
-    # artifact, so the page's hand-written sections are replaced by one release's notes and every earlier
-    # release loses its section - which `test:release-notes` then refuses. No working product; measured
-    # 2026-12-13 over the ten reachable manifests (live): none refused (two carry a notes entry, both at
-    # build/release/notes.md).
-    ("artifactsection", "check", "the page `releases: page:` names"): DIAGNOSIS,
     # `entry` is the use-time half, reached from `tasks.image.declared`: the entry is a mapping, of a kind the
     # kernel knows, and of the kind the task reads or one that refines it. A wrong kind is a manifest whose
     # task would read keys the entry does not have - nothing built, nothing published.

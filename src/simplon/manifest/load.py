@@ -1042,6 +1042,9 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
+    releases = data.get("releases")
+    ports.check_notes_not_at_page(loaded, artifactsection.declared(data),
+                                  releases.get("page") if isinstance(releases, Mapping) else None)
     return loaded
 
 

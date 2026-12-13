@@ -10,6 +10,7 @@ loader writes the binding into the command's `with:`. A port without one is chec
 """
 from __future__ import annotations
 
+import posixpath
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -366,6 +367,27 @@ def _bound(spec: Command | None, side: str) -> Mapping[str, tuple[str, ...]]:
     if not isinstance(spec, TaskCommand):
         return {}
     return spec.produces if side == "produces" else spec.consumes
+
+
+def check_notes_not_at_page(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],
+                            page: object) -> None:
+    """si#1137: no `release:notes` command produces into the file `releases: page:` names. The task overwrites
+    its artifact's file, and with `source: page` it reads the page, so the hand-written sections would be
+    replaced by one release's notes - which `test:release-notes` then refuses for every earlier release."""
+    if not isinstance(page, str) or not page.strip():
+        return
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, TaskCommand) or spec.task != "release:notes":
+                continue
+            for artifact in (a for names in spec.produces.values() for a in names):
+                path = declared[artifact].path if artifact in declared else ""
+                if path and posixpath.normpath(path) == posixpath.normpath(page.strip()):
+                    raise ValueError(
+                        f"command '{group} {name}' writes the release notes to '{artifact}', whose `path: {path}` "
+                        f"is the page `releases: page:` names: `release:notes` overwrites that file, so the "
+                        f"hand-written notes would be replaced by what is written from them. Give the artifact a "
+                        f"path of its own, e.g. build/release/notes.md")
 
 
 def producers(manifest: "Manifest", artifact: str) -> tuple[tuple[str, str], ...]:

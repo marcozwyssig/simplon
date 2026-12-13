@@ -1057,9 +1057,10 @@ missing or empty section is red and writes nothing, naming the page and the head
 the gate above cannot make before the tag, because it rules on a version only once the tag exists: place
 the leaf first in a release aggregate and an undocumented version stops before anything is built. It reads
 no GitHub, so a dry run runs it too. A refusal also removes notes an earlier run left at the artifact's
-path, so another version's notes never stand in for this one's - but only a file inside the product root
-that is neither the page nor the manifest; anything else is left and named. A `release-notes` artifact
-whose `path:` is the page itself is refused at load: the task would overwrite the notes it reads. The heading is exactly `## X.Y.Z`, as
+path, so another version's notes never stand in for this one's. It keeps, and names, anything that may be
+more than stale notes: a symbolic link (never followed), a file outside the product root or under `.git/`,
+the page or the manifest (the same file, hard links included), and any file git tracks. A `release:notes`
+command that writes to the page itself is refused at load: it would overwrite the notes it reads. The heading is exactly `## X.Y.Z`, as
 for the gate: `## 0.6.0 - 2026-12-12` is no section, and the refusal names such a line when it finds one.
 
 **`source: page` reads the whole `releases:` section**, `from:` and `complete_from:` included, although

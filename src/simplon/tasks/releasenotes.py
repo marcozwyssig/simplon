@@ -61,6 +61,7 @@ tests do. What a failure means here (it raises) stays here, in `_git`.
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -796,22 +797,36 @@ SOURCES = ("merges", "page")
 
 
 def _remove_stale(ctx: context.ProductContext, target: Path, path: str, spec: Declared | None, tag: str) -> None:
-    """Remove the notes an earlier run left at `path`, and nothing else.
+    """Remove the file at the notes path, unless it may be something other than stale notes.
 
-    Only a file that resolves inside the product root (a symlinked directory on the way is followed) and is
-    neither the releases page nor the manifest: `path:` is the product's string, and `../x`, an absolute
-    path or the page itself would otherwise turn a refused tag into a deleted file the kernel never wrote.
+    `path:` is the product's string, so a refused tag must not become a deleted file the kernel never wrote.
+    Kept, and named: a symbolic link (never followed - `build/notes.md -> README` must not cost the README),
+    a file outside the product root or under `.git/`, the releases page or the manifest (compared by device
+    and inode, so case-insensitive file systems and hard links count), and any file git tracks. A git that
+    cannot answer is a reason to keep, never a "not tracked".
     """
-    resolved = target.resolve()
-    if not resolved.is_file():
+    if not target.is_symlink() and not target.is_file():
         return
-    keep = {ctx.manifest_path.resolve()} | ({spec.page.resolve()} if spec is not None else set())
-    if not resolved.is_relative_to(ctx.root.resolve()) or resolved in keep:
-        log.warn(f"left {path} in place: it resolves to {resolved}, which is outside the product root, the "
-                 f"releases page or the manifest, so this task does not remove it; it is not the notes of {tag}")
+    root = ctx.root.resolve()
+    where = target.parent.resolve() / target.name
+    keep = [ctx.manifest_path] + ([spec.page] if spec is not None else [])
+    reason = ""
+    if target.is_symlink():
+        reason = "it is a symbolic link, which this task never follows"
+    elif not where.is_relative_to(root) or ".git" in where.relative_to(root).parts:
+        reason = f"it is {where}, outside the product root or under .git"
+    elif any(other.exists() and os.path.samefile(target, other) for other in keep):
+        reason = "it is the releases page or the manifest"
+    else:
+        tracked = gitops.git(ctx.root, "ls-files", "--error-unmatch", "--", str(where.relative_to(root)))
+        if tracked.rc != 1:
+            reason = ("git tracks it" if tracked.ok
+                      else f"git could not say whether it tracks it (rc={tracked.rc})")
+    if reason:
+        log.warn(f"left {path} in place: {reason}; it is not the notes of {tag}")
         return
-    resolved.unlink()
-    log.info(f"removed {path}, which an earlier run wrote: they are not the notes of {tag}")
+    target.unlink()
+    log.info(f"removed {path}, the file at the notes path: it is not the notes of {tag}")
 
 
 def write(name: str = "", tag: str = "", source: str = "merges") -> int:

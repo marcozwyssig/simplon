@@ -28,7 +28,6 @@ are HANDED and give `entry` the SECTION; the census walks them from that hand-of
 """
 from __future__ import annotations
 
-import posixpath
 from collections.abc import Mapping
 from typing import NamedTuple, TypeVar
 
@@ -116,16 +115,6 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
             raise ValueError(f"{where} declares `kind: {kind}`, which the catalogue does not declare; the "
                              f"kinds are: {', '.join(kinds)}")
         _validated(kind, body, where)
-        # si#1137: `release:notes` overwrites its artifact's file, and with `source: page` it reads the page
-        # it would overwrite, so a notes artifact AT the page destroys the notes it is written from.
-        releases = document.get("releases")
-        page = releases.get("page") if isinstance(releases, Mapping) else None
-        if (accepts(kinds, "release-notes", kind) and isinstance(page, str) and page.strip()
-                and posixpath.normpath(str(body.get("path", ""))) == posixpath.normpath(page.strip())):
-            raise ValueError(f"{where} has `path: {body.get('path')}`, the page `releases: page:` names: "
-                             f"`release:notes` overwrites that file, so the hand-written notes would be "
-                             f"replaced by what is written from them. Give the artifact a path of its own, "
-                             f"e.g. build/release/notes.md")
 
 
 class Declared(NamedTuple):
