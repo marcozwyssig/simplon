@@ -1056,7 +1056,14 @@ its `release-notes` artifact instead, which `release:github-draft` then takes as
 missing or empty section is red and writes nothing, naming the page and the heading. That is the check
 the gate above cannot make before the tag, because it rules on a version only once the tag exists: place
 the leaf first in a release aggregate and an undocumented version stops before anything is built. It reads
-no GitHub, so a dry run runs it too.
+no GitHub, so a dry run runs it too. A refusal also removes notes an earlier run left at the artifact's
+path, so another version's notes never stand in for this one's. The heading is exactly `## X.Y.Z`, as
+for the gate: `## 0.6.0 - 2026-12-12` is no section, and the refusal names such a line when it finds one.
+
+**`source: page` reads the whole `releases:` section**, `from:` and `complete_from:` included, although
+it uses only `page:`. The section is read by the gate's reader, and a product that keeps its notes on a
+page has the gate to declare them for anyway; without the two floors the leaf is red with the gate's
+sentence naming them.
 
 ```yaml
 ci:

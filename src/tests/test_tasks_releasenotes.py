@@ -881,15 +881,56 @@ def test_a_source_the_task_does_not_know_is_refused_naming_both(tmp_path, monkey
         releasenotes.write("notes", "v0.5.0", source="changelog")
 
 
-def test_a_refused_tag_leaves_no_notes_an_earlier_run_wrote_for_another(tmp_path, monkeypatch):
-    """Stale notes for v0.5.0 must not stand in for v0.6.0's: the refusal removes them."""
+@pytest.mark.parametrize("page, manifest, tag", [
+    (SECTIONED, PAGE_NOTES, "v0.6.0"),                                                         # no section
+    (SECTIONED.replace("## 0.5.0", "## 0.6.0\n\n## 0.5.0"), PAGE_NOTES, "v0.6.0"),           # empty section
+    (SECTIONED, PAGE_NOTES, "nightly"),                                                        # no vX.Y.Z
+    (SECTIONED, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n",
+     "v0.5.0"),                                                                                # no releases:
+])
+def test_every_refusal_removes_notes_an_earlier_run_left(tmp_path, monkeypatch, page, manifest, tag):
+    """An old notes file must not stand in for this tag's: a later `release:github-draft` would take it."""
     # arrange
-    root = _page_product(tmp_path, monkeypatch)
-    assert releasenotes.write("notes", "v0.5.0", source="page") == 0
+    root = _page_product(tmp_path, monkeypatch, page)
+    _manifest(monkeypatch, root, manifest)
+    planted = root / "build" / "release" / "notes.md"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("the notes of another release\n", encoding="utf-8")
+
+    # act
+    rc = releasenotes.write("notes", tag, source="page")
+
+    # assert
+    assert rc == 1
+    assert not planted.exists()
+
+
+def test_a_heading_with_text_after_the_version_is_named_as_the_near_miss(tmp_path, capsys, monkeypatch):
+    """`## 0.6.0 - 2026-12-12` is no section, as for the gate; the refusal says which line nearly was."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch, SECTIONED.replace("## 0.5.0", "## 0.6.0 - 2026-12-12\n\n- a thing.\n\n## 0.5.0"))
 
     # act
     rc = releasenotes.write("notes", "v0.6.0", source="page")
 
     # assert
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
     assert rc == 1
+    assert "has no section `## 0.6.0`" in said
+    assert "The line '## 0.6.0 - 2026-12-12' starts with it but carries more text" in said
     assert not (root / "build" / "release" / "notes.md").exists()
+
+
+def test_a_longer_version_is_no_near_miss(tmp_path, capsys, monkeypatch):
+    """`## 0.6.01` and `## 0.6.0.1` are other numbers, not this heading with text after it."""
+    # arrange
+    _page_product(tmp_path, monkeypatch, SECTIONED.replace("## 0.5.0", "## 0.6.01\n\n## 0.6.0.1\n\n## 0.5.0"))
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "starts with it" not in captured.out + captured.err

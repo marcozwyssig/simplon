@@ -768,8 +768,14 @@ def page_section(spec: Declared, tag: str) -> str | None:
     heading = f"## {spell(version)}"
     found = sections(body)
     if version not in found:
+        # A heading with text after the version (`## 0.1.0 - 2026-12-12`) is no section to the gate either,
+        # so it is none here; but it is the likeliest reason for this red, so it is named.
+        near = re.search(rf"^{re.escape(heading)}(?![\d.]).*\S.*$", body, re.MULTILINE)
         log.error(f"{spec.page} has no section `{heading}` for {tag}: write it, under that heading, before "
-                  f"the release; nothing was written")
+                  f"the release; nothing was written"
+                  + (f". The line '{near.group(0).strip()}' starts with it but carries more text: a section "
+                     f"heading is exactly `{heading}`, the spelling `test:release-notes` reads too"
+                     if near else ""))
         return None
     text = found[version].strip()
     if not text:
