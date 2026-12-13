@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import difflib
 import inspect
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import Callable, NamedTuple, cast
+
+import typer
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
@@ -27,7 +29,8 @@ from simplon.manifest import sources as declared_sources
 from simplon.model import task
 from simplon.tasks import deploy, testrun
 from simplon.model.command import AggregateCommand, TaskCommand
-from simplon.manifest.load import Manifest
+from simplon.manifest.context import ManifestRefused
+from simplon.manifest.load import Manifest, resolve_impl
 from simplon.model.task import resolve_ref
 
 _TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
@@ -138,6 +141,99 @@ def _kwargs(spec) -> str:
     return "".join(", " + kw for kw in out)
 
 
+class Receiver(NamedTuple):
+    """One planned leaf that takes a value its aggregate passes (si#433), and how ITS command line spells it."""
+    leaf: str
+    positional: bool
+    flag: str
+    required: bool
+    help: str | None
+
+
+def receivers(mf: Manifest, group: str, name: str,
+              spec: AggregateCommand | TaskCommand, *, exclude: str = "") -> dict[str, list[Receiver]]:
+    """For each parameter aggregate `group name` passes (si#433): the planned leaves that take it
+    UNPINNED, in plan order, each with the form ITS OWN command line gives that parameter.
+
+    The form is the leaf's, not the aggregate's, because the value lands on the leaf's command line:
+    `release:tag`'s `tag` is required and so a POSITIONAL, `release:notes`' has a default and so is
+    `--tag`. It is decided by `signatures.shape`, the one decision both CLI mechanisms already share.
+
+    Here rather than in `simplon.cli` since si#1155: the generated module binds `passes:` too, and it is rendered
+    from these receivers, so both mechanisms hand a value on to the same leaves in the same form.
+
+    Refuses, naming the aggregate: a passed name no planned leaf takes unpinned (the declaration would
+    reach nobody - the failure `passes:` exists to end), a FLAG (a value with no text form to hand on),
+    and a body whose default is a Typer object (its spelling lives in that object, not in the manifest).
+    """
+    where = f"{group} {name}"
+    tree = mf.plan_tree_for(name, group=group)
+    out: dict[str, list[Receiver]] = {passed: [] for passed in spec.passes}
+    for leaf in tree.leaves():
+        if leaf.name == exclude:      # si#1126: a leaf that plans is handed its own values whole
+            continue
+        leaf_spec = cast(TaskCommand, leaf.spec)
+        params = signatures.bindable(resolve_impl(leaf_spec))
+        for param in params:
+            if param.name not in out or param.name in (leaf_spec.with_ or {}):
+                continue
+            if param.annotation in (bool, "bool") or isinstance(param.default, bool):
+                raise ManifestRefused(f"{where}: passes `{param.name}`, which `{leaf.path}` takes as a flag - "
+                                      f"`passes:` hands on a value, and a flag has none to hand")
+            if isinstance(param.default, (typer.models.OptionInfo, typer.models.ArgumentInfo)):
+                raise ManifestRefused(f"{where}: passes `{param.name}`, whose spelling `{leaf.path}` declares in "
+                                      f"a Typer default - declare it under the command's `params:` instead")
+            presentation = (leaf_spec.params or {}).get(param.name)
+            form = signatures.shape(param.name, required=param.required, presentation=presentation)
+            positional = signatures.positional(param, presentation)
+            flag = form.decls[0] if form.decls else f"--{param.name.replace('_', '-')}"
+            out[param.name].append(Receiver(leaf.name, positional, flag, param.required,
+                                            getattr(presentation, "help", None)))
+    for passed, takers in out.items():
+        if not takers:
+            raise ManifestRefused(f"{where}: passes `{passed}`, but no leaf it plans takes it unpinned - "
+                                  f"planned are {', '.join(leaf.path for leaf in tree.leaves())}")
+    return out
+
+
+class Passed(NamedTuple):
+    """One option an aggregate that `passes:` takes on its own command line (si#433): its name, whether the
+    command line requires it, and its help."""
+    name: str
+    required: bool
+    help: str
+
+
+def passed_options(takers: Mapping[str, list[Receiver]]) -> list[Passed]:
+    """The options of an aggregate that `passes:` (si#433), decided once for both CLI mechanisms (si#1155).
+
+    Required where any receiving leaf requires it: `release all` without `--tag` is refused by the command line
+    before a leaf runs, rather than stopping at its first leaf with "which release?". Where every receiver has a
+    default the option defaults to None, and None is handed to nobody - each leaf then keeps its own default
+    rather than one the aggregate invented.
+    """
+    return [Passed(passed, any(t.required for t in receivers_of),
+                   next((t.help for t in receivers_of if t.help), None)
+                   or f"Handed to {', '.join(t.leaf for t in receivers_of)}.")
+            for passed, receivers_of in takers.items()]
+
+
+def planning_receivers(mf: Manifest, group: str, name: str, spec: TaskCommand,
+                       own: Collection[str]) -> dict[str, list[Receiver]]:
+    """What a leaf that plans (si#1126) hands on: for each name it `passes:`, the leaves of its plan that take it.
+
+    What it passes is its OWN parameter - `own`, the names on its command line - so a name its task does not take
+    there is refused: there is no value to pass. The leaf itself is excluded, because it is handed its own values
+    whole (`simplon.cli.replayed`).
+    """
+    foreign = [passed for passed in spec.passes if passed not in own]
+    if foreign:
+        raise ManifestRefused(
+            f"{group} {name}: passes {', '.join(f'`{p}`' for p in foreign)}, which its own task does not take on "
+            f"its command line - a leaf that plans hands on its own parameters, so there is no value to pass")
+    return receivers(mf, group, name, spec, exclude=mf.word_for(group, name)) if spec.passes else {}
+
+
 def render(manifest: Manifest, *, source: str, product: str,
            groups: frozenset[str] | None = None) -> str:
     """The generated module's text for this manifest. Deterministic: same manifest, same bytes.
@@ -178,6 +274,7 @@ def render(manifest: Manifest, *, source: str, product: str,
     uses_env_pass = passes_any
     uses_derived = False
     uses_sources = False
+    uses_plan_args = False
 
     # Every function first, so the module reads as a list of what a task IS before how it is wired.
     funcs = _function_names(manifest)
@@ -187,13 +284,6 @@ def render(manifest: Manifest, *, source: str, product: str,
         for name, spec in members.items():
             where = f"`{group} {name}`"
             func = funcs[(group, name)]
-            if isinstance(spec, TaskCommand) and spec.depends_on:
-                # si#1126: a leaf that plans binds at assembly, as `passes:` does - `_held_back` keeps its tree
-                # out of the selection, so reaching it here is a caller that selected it anyway.
-                raise ValueError(
-                    f"command '{group}.{name}' plans {', '.join(spec.depends_on)} before its task, which a "
-                    f"generated module does not bind - its dispatcher runs a body or a plan, not both. Leave "
-                    f"this group to `simplon.cli.assemble`, which binds it")
             if isinstance(spec, TaskCommand):
                 module, attribute = spec.impl.split(":", 1)
                 if module not in imports:
@@ -244,37 +334,55 @@ def render(manifest: Manifest, *, source: str, product: str,
                         uses_sources = True
                         keep = f"{keep} + _sources.variables_kept({spec.task!r})"
                     wrapped = f"_launcherenv.confined({keep}, lambda: {wrapped})"
+                if spec.depends_on:
+                    # si#1126/si#1155: a leaf that plans runs its task alone as a plan's step - `wrapped` - and its
+                    # plan when typed, handing on what it `passes:` and its own line to its own step, as
+                    # `simplon.cli._planning_leaf` does: the same receivers, the same mark, the same replay.
+                    has_aggregate = uses_plan_args = True
+                    takers = planning_receivers(manifest, group, name, spec,
+                                                [p.name for p in params if not p.pinned])
+                    handed = f"**{_handed(takers)}, " if takers else ""
+                    own_line = f"{manifest.word_for(group, name)!r}: _cli.replayed()"
+                    plan = f"_plan_with({name!r}, {group!r}, {{{handed}{own_line}}})"
+                    if passes_any:
+                        plan, derived, sourced = _confined_plan(manifest, name, group, plan)
+                        uses_derived, uses_sources = uses_derived or derived, uses_sources or sourced
+                    tasks.append({"func": func, "help_repr": repr(_docstring(spec, impl_body)),
+                                  "signature": _signature(params, takes_context=takes_ctx),
+                                  "words": repr(f"{group} {name}".replace(".", " ")), "step": wrapped,
+                                  "call": plan})
+                    continue
                 tasks.append({"func": func, "help_repr": repr(_docstring(spec, impl_body)),
                               "signature": _signature(params, takes_context=takes_ctx),
-                              "call": wrapped})
+                              "words": None, "step": None, "call": wrapped})
             else:
                 # An impl-less AGGREGATE has no body to wrap: it expands through its dependency plan,
                 # which the product dispatches. Skipping it would delete a real, invocable command
                 # (`netctl build`, `netctl test all`) from the surface.
                 #
-                # `passes:` (si#433) is NOT rendered: the dispatcher takes a name and a group, so there is
-                # nowhere to hand a value on, and dropping the key would build an aggregate that runs its
-                # leaves without what it was declared to pass them - which is the failure the key ends.
-                if isinstance(spec, AggregateCommand) and spec.passes:
-                    raise ValueError(
-                        f"command '{group}.{name}' passes {', '.join(spec.passes)} to its leaves, which a "
-                        f"generated module cannot render - its dispatcher takes a command name only. "
-                        f"Leave this group to `simplon.cli.assemble`, which binds `passes:`")
-                has_aggregate = True
+                # `passes:` (si#433, si#1155): one option per passed name, decided as `simplon.cli` decides it
+                # (`passed_options`), handed on through the dispatcher's `leaf_args`.
+                signature = ""
                 call = f"_plan({name!r}, {group!r})"
+                if isinstance(spec, AggregateCommand) and spec.passes:
+                    uses_plan_args = True
+                    takers = receivers(manifest, group, name, spec)
+                    signature = ", ".join(_passed_decl(option) for option in passed_options(takers))
+                    call = f"_plan_with({name!r}, {group!r}, {_handed(takers)})"
+                has_aggregate = True
                 if passes_any:
-                    tree = manifest.plan_tree_for(name, group=group)
-                    keep = repr(launcherenv.of_plan(tree))
-                    derived = tuple(t for t in launcherenv.tasks_of_plan(tree) if t in deploy.READS)
-                    if derived:
-                        uses_derived = True
-                        keep = f"{keep} + _deploy.variables_kept({', '.join(map(repr, derived))})"
-                    if declared_sources.TASK in launcherenv.tasks_of_plan(tree):
-                        uses_sources = True
-                        keep = f"{keep} + _sources.variables_kept({declared_sources.TASK!r})"
-                    call = f"_launcherenv.confined({keep}, lambda: {call})"
-                tasks.append({"func": func, "help_repr": repr(spec.help), "signature": "", "call": call})
+                    call, derived, sourced = _confined_plan(manifest, name, group, call)
+                    uses_derived, uses_sources = uses_derived or derived, uses_sources or sourced
+                tasks.append({"func": func, "help_repr": repr(spec.help), "signature": signature,
+                              "words": None, "step": None, "call": call})
 
+    if uses_plan_args:
+        # si#1155: these commands hand arguments to their plan, and a dispatcher that cannot take them would run
+        # the leaves without them - refused here, before any command runs.
+        body.append("if aggregate is not None and not _cli.takes_leaf_args(aggregate):")
+        body.append('    raise ValueError("this manifest declares commands that hand arguments to their plan '
+                    '(`passes:`, a leaf that plans); register(aggregate=...) must take a `leaf_args` keyword '
+                    'and hand it to run_command(..., leaf_args=leaf_args)")')
     if has_aggregate:
         body.append("if aggregate is None:")
         body.append('    raise ValueError("this manifest declares impl-less aggregates; '
@@ -359,7 +467,39 @@ def render(manifest: Manifest, *, source: str, product: str,
                                                 tasks=tasks, body=body, covered=covered,
                                                 has_aggregate=has_aggregate, uses_results=uses_results, uses_bound=uses_bound,
                                                 uses_env_pass=uses_env_pass, uses_derived=uses_derived,
-                                                uses_sources=uses_sources)
+                                                uses_sources=uses_sources, uses_plan_args=uses_plan_args)
+
+
+def _confined_plan(manifest: Manifest, name: str, group: str, call: str) -> tuple[str, bool, bool]:
+    """`call`, a plan's dispatch, confined to what its leaves keep of the launcher's list (si#757): every planned
+    leaf's `env: pass:`, what the kernel derives for a planned `deploy:up` (si#810) and for `support:sources`
+    (si#873). With whether the module needs `_deploy` and `_sources` for it."""
+    tree = manifest.plan_tree_for(name, group=group)
+    keep = repr(launcherenv.of_plan(tree))
+    derived = tuple(t for t in launcherenv.tasks_of_plan(tree) if t in deploy.READS)
+    if derived:
+        keep = f"{keep} + _deploy.variables_kept({', '.join(map(repr, derived))})"
+    sourced = declared_sources.TASK in launcherenv.tasks_of_plan(tree)
+    if sourced:
+        keep = f"{keep} + _sources.variables_kept({declared_sources.TASK!r})"
+    return f"_launcherenv.confined({keep}, lambda: {call})", bool(derived), sourced
+
+
+def _handed(takers: Mapping[str, list[Receiver]]) -> str:
+    """The source that computes, from the command's own parameters, what each planned leaf is handed (si#1155):
+    `simplon.cli.leaf_arguments` over the receivers this render found, as the reflective assembly calls it."""
+    found = ", ".join(f"{passed!r}: [{', '.join(f'_cli.{taker!r}' for taker in takers_of)}]"
+                      for passed, takers_of in takers.items())
+    values = ", ".join(f"{passed!r}: {passed}" for passed in takers)
+    return f"_cli.leaf_arguments({{{found}}}, {{{values}}})"
+
+
+def _passed_decl(option: Passed) -> str:
+    """One option of an aggregate that `passes:`, as source - the twin of `simplon.cli._passing_aggregate`'s."""
+    flag = f"--{option.name.replace('_', '-')}"
+    if option.required:
+        return f'{option.name}: str = typer.Option(..., "{flag}", help={option.help!r}, show_default=False)'
+    return f'{option.name}: str | None = typer.Option(None, "{flag}", help={option.help!r}, show_default=True)'
 
 
 def _selected(manifest: Manifest, groups: frozenset[str] | None) -> frozenset[str]:
@@ -487,8 +627,8 @@ def selection(manifest: Manifest) -> Selection:
     with no manifest edit.
 
     HELD BACK is the one exception: a command whose body has a default with no literal form (`_held_back_by`,
-    netctl#1444), an aggregate that `passes:` a value, or a leaf that plans (si#1126) - both bind at assembly.
-    One such command holds back
+    netctl#1444). An aggregate that `passes:` a value and a leaf that plans (si#1126) were held back too until
+    si#1155 rendered them. One such command holds back
     its whole TOP-LEVEL tree - the first segment of its group path, `support` for `support.git` - and
     nothing outside it (re-review of si#1059, I1 and I2, decision Marco 2026-12-10). The tree, not the node:
     a group registers one sub-app, `render` pulls every ancestor of a selected group into the module, and
@@ -505,19 +645,6 @@ def selection(manifest: Manifest) -> Selection:
         for name, spec in members.items():
             where = f"`{group.replace('.', ' ')} {name}`"
             tree = group.split(".", 1)[0]
-            if isinstance(spec, AggregateCommand) and spec.passes:
-                # `passes:` (si#433) binds at assembly: the generated dispatcher takes a name and a group only.
-                blocked.setdefault(tree, []).append(
-                    f"{where} passes {', '.join(spec.passes)} to its leaves, which binds at assembly "
-                    f"(`simplon.cli.assemble`) and a generated module cannot render")
-                continue
-            if isinstance(spec, TaskCommand) and spec.depends_on:
-                # si#1126: a leaf that plans binds at assembly too: run as a plan's step it runs its body, typed
-                # it runs its plan, and the generated dispatcher does one or the other.
-                blocked.setdefault(tree, []).append(
-                    f"{where} plans {', '.join(spec.depends_on)} before its task, which binds at assembly "
-                    f"(`simplon.cli.assemble`) and a generated module cannot render")
-                continue
             if not isinstance(spec, TaskCommand):
                 continue
             # A ValueError is not caught: each one already names the command (`where`) and its cause, and is

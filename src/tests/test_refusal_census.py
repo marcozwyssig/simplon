@@ -1786,17 +1786,22 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # with no Python literal (or a YAML-typed date, which needs an import the module lacks), give source that
     # does not run. Two commands rendering one function shadow each other silently. A parameter pinned by
     # `with:` and described in `params:` has no command line for the description: rendered nowhere. A group
-    # selection naming an undeclared group generates nothing for it, and a `passes:` aggregate's dispatcher
-    # in a generated module takes a command name only, so the values passed would be dropped.
+    # selection naming an undeclared group generates nothing for it.
     ("signatures", "identifier", "does not yield a legal Python identifier"): DIAGNOSIS,
     ("signatures", "literal", "cannot be written into generated source"): DIAGNOSIS,
     ("signatures", "literal", "has no literal form in Python source"): DIAGNOSIS,
     ("taskgen", "_function_names", "so one would silently shadow the other"): DIAGNOSIS,
     ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
     ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
-    ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
-    # si#1126: a leaf that plans binds at assembly; `held_back` keeps its tree out, so this is a caller that selected it.
-    ("taskgen", "render", "which a generated module does not bind"): DIAGNOSIS,
+    # si#1155: the generated module renders `passes:` and a leaf that plans, so the two refusals that sent them to
+    # `simplon.cli.assemble` are gone, and what the assembly refuses of `passes:` is reached here as well. Each is
+    # a diagnosis: a passed name no planned leaf takes unpinned, or one a leaf that plans does not take itself,
+    # would be handed to nobody; a flag has no value to hand on; a Typer default holds the spelling the hand-off
+    # needs where the manifest cannot see it.
+    ("taskgen", "receivers", "no leaf it plans takes it unpinned"): DIAGNOSIS,
+    ("taskgen", "receivers", "a flag has none to hand"): DIAGNOSIS,
+    ("taskgen", "receivers", "declares in a Typer default"): DIAGNOSIS,
+    ("taskgen", "planning_receivers", "which its own task does not take on its command line"): DIAGNOSIS,
     # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
     # a top-level group would put two registrations on one root word; Click keeps one and drops the other
     # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
@@ -3240,15 +3245,16 @@ def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
     # arrange: neither seam alone reaches them, which is why the third starting point exists
     seams = {site[:2] for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))}
     assert ("handoff", "plan") not in seams
-    assert ("taskgen", "render") not in seams
+    assert ("taskgen", "receivers") not in seams
 
     # act
     population = {site[:2] for site in _all_refusals()}
 
-    # assert: the hand-off, the workflow rendering and the task-module rendering are counted
+    # assert: the hand-off, the workflow rendering and the task-module rendering are counted - si#1155 took the
+    # two refusals `taskgen.render` raised itself away, and what it reaches of `passes:` stands for it here
     assert ("handoff", "plan") in population
     assert ("workflowgen", "render") in population
-    assert ("taskgen", "render") in population
+    assert ("taskgen", "receivers") in population
 
 
 def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk():

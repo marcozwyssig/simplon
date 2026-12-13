@@ -7,6 +7,8 @@ was written; asserting on the assembled Click tree says what Click made of it, a
 netctl's cli_surface golden compares. AAA throughout."""
 import dataclasses
 import importlib.util
+import os
+import sys
 import textwrap
 
 import click
@@ -14,6 +16,7 @@ import pytest
 import typer
 from click.testing import CliRunner
 from typer.main import get_command
+from typer.testing import CliRunner as TyperRunner
 
 from simplon.model import command
 from simplon.manifest import catalogue as catalogue_mod
@@ -211,9 +214,9 @@ ci:
 
 
 
-def test_an_aggregate_that_passes_a_value_is_refused_rather_than_rendered_without_it():
-    # arrange: the generated dispatcher takes a name and a group (si#433). Rendering the aggregate anyway
-    # would run its leaves without the value it declares it passes them
+def test_an_aggregate_that_passes_a_value_no_leaf_takes_is_refused_naming_it():
+    # arrange: si#1155 renders `passes:`, and a name no planned leaf takes would be handed to nobody - the
+    # diagnosis `simplon.cli.assemble` gives, now reached when the module is generated too
     m = _load("""
 tasks:
   seed: { impl: "simplon.test_impls:seed", help: "Seed the lab." }
@@ -226,8 +229,180 @@ ci:
 """)
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'build.build' passes tag to its leaves"):
+    with pytest.raises(ValueError, match=r"build build: passes `tag`, but no leaf it plans takes it unpinned"):
         taskgen.render(m, source="demo.yaml", product="sample")
+
+
+# --- si#1155: `passes:` and a leaf that plans, rendered as `simplon.cli.assemble` binds them ----------------
+
+_PASSING = """
+product: demo
+tasks:
+  notes: { impl: "si1155_impls:notes", help: "Write the notes." }
+  push: { impl: "si1155_impls:push", help: "Push the image." }
+  other: { impl: "si1155_impls:other", help: "Takes no tag." }
+  cut: { impl: "si1155_impls:cut", help: "Cut the tag." }
+ci:
+  test:
+    commands:
+      unit: { task: "other" }
+  release:
+    commands:
+      notes: { task: "notes", with: { name: "kernel-notes" }, params: { tag: { help: "the version to write" } } }
+      push: { task: "push", params: { tag: { help: "the image version", short: "-t" } } }
+      other: { task: "other" }
+      cut: { task: "cut", depends_on: [push, other], passes: [tag], stop_on_failure: true }
+      all: { help: "Release.", depends_on: [notes, push, other, cut], passes: [tag], stop_on_failure: true }
+"""
+
+
+def _si1155_impls():
+    import types
+
+    mod = types.ModuleType("si1155_impls")
+
+    def notes(name: str = "", tag: str = "") -> int:
+        return 0
+
+    def push(tag: str = "") -> int:
+        return 0
+
+    def other() -> int:
+        return 0
+
+    def cut(tag: str, dry_run: bool = False) -> int:
+        mod.CUT.append((tag, dry_run))
+        return 0
+
+    mod.CUT = []
+    for fn in (notes, push, other, cut):
+        setattr(mod, fn.__name__, fn)
+    return mod
+
+
+@pytest.fixture
+def both(monkeypatch, tmp_path):
+    """One manifest bound by both CLI mechanisms, each with a step factory that records what it was handed."""
+    from simplon import cli
+    from simplon.kernel import product
+    from simplon.kernel.steps import Outcome, Step, run_headless
+
+    monkeypatch.setattr(product, "dispatch", run_headless)
+    monkeypatch.delenv(product.PLANNED, raising=False)
+    monkeypatch.delenv(product.PLAN_DEPTH, raising=False)
+    impls = _si1155_impls()
+    monkeypatch.setitem(sys.modules, "si1155_impls", impls)
+    m = _load(_PASSING)
+    built: dict[str, list[tuple[str, tuple[str, ...]]]] = {"assembled": [], "generated": []}
+
+    def context(key):
+        def step_factory(cmd: str, args: tuple[str, ...] = ()) -> Step:
+            built[key].append((cmd, tuple(args)))
+            return Step(label=cmd, action=lambda: Outcome(rc=0, output=""))
+        return product.StepFactoryContext("demo", step_factory)
+
+    assembled = typer.Typer(add_completion=False, no_args_is_help=True)
+    cli.assemble(assembled, m, product="demo", step_context=context("assembled"))
+    generated = typer.Typer(add_completion=False, no_args_is_help=True)
+    gen_context = context("generated")
+    _module(m, tmp_path, product="demo").register(
+        generated, aggregate=lambda name, group, leaf_args=None: product.run_command(
+            name, m, gen_context, group=group, leaf_args=leaf_args))
+    return {"assembled": assembled, "generated": generated}, built, impls
+
+
+def _shape(app, *path):
+    """What a person sees of one command: its help and every parameter's spelling, requiredness, default, help."""
+    node = get_command(app)
+    for name in path:
+        node = node.get_command(click.Context(node), name)
+    return (node.help, [(p.name, tuple(p.opts), tuple(getattr(p, "secondary_opts", ())), p.required, p.default,
+                         getattr(p, "help", None), type(p).__name__) for p in node.params])
+
+
+@pytest.mark.parametrize("path", [("release", "all"), ("release", "cut"), ("release", "push")])
+def test_both_mechanisms_give_a_passing_command_the_same_help_and_parameters(both, path):
+    # arrange
+    apps, _, _ = both
+
+    # act / assert
+    assert _shape(apps["generated"], *path) == _shape(apps["assembled"], *path)
+
+
+def test_the_generated_module_takes_release_into_its_selection(both):
+    # arrange / act
+    chosen = taskgen.selection(_load(_PASSING))
+
+    # assert: nothing is held back by `passes:` or by a leaf that plans any more
+    assert chosen.groups == frozenset({"test", "release"})
+    assert chosen.held_back == {}
+
+
+@pytest.mark.parametrize("argv", [["release", "all", "--tag", "v1.4.0"], ["release", "all", "--tag=-x"],
+                                  ["release", "cut", "v1.4.0"], ["release", "cut", "--dry-run", "v1.4.0"],
+                                  ["release", "all"], ["release", "cut"]])
+def test_both_mechanisms_plan_the_same_steps_with_the_same_arguments(both, argv):
+    # arrange
+    apps, built, _ = both
+
+    # act
+    results = {key: TyperRunner().invoke(app, argv) for key, app in apps.items()}
+
+    # assert: the same exit code and the same steps, each handed the same command line - the passed value in
+    # the leaf's own form, and a leaf that plans handed its own line back whole
+    assert results["generated"].exit_code == results["assembled"].exit_code, results["generated"].output
+    assert built["generated"] == built["assembled"]
+    # and the comparison is about something: a run either refused on its command line or built its plan
+    assert (results["assembled"].exit_code == 2) == (built["assembled"] == []), results["assembled"].output
+
+
+def test_the_generated_module_hands_the_passed_value_in_each_leafs_form(both):
+    # arrange: one run spelled out, so the equivalence above cannot be two mechanisms agreeing on nothing
+    apps, built, _ = both
+
+    # act
+    result = TyperRunner().invoke(apps["generated"], ["release", "cut", "v1.4.0"])
+
+    # assert: `push` gets `-t`'s long form as an option, `other` nothing, and the leaf its own line back
+    assert result.exit_code == 0, result.output
+    assert built["generated"] == [("push", ("--tag=v1.4.0",)), ("other", ()), ("cut", ("--", "v1.4.0"))]
+
+
+def test_a_leaf_that_plans_run_as_its_plans_step_runs_its_task_alone_in_the_generated_module(both, monkeypatch):
+    # arrange: the mark a plan sets on the leaf's own step names its command words
+    from simplon.kernel import product
+
+    apps, built, impls = both
+    monkeypatch.setenv(product.PLANNED, "release cut")
+
+    # act
+    result = TyperRunner().invoke(apps["generated"], ["release", "cut", "v1.4.0"])
+
+    # assert: no plan, the body ran, and the mark was taken out so nothing it starts inherits it
+    assert result.exit_code == 0, result.output
+    assert built["generated"] == [] and impls.CUT == [("v1.4.0", False)]
+    assert product.PLANNED not in os.environ
+
+
+def test_a_generated_module_refuses_a_dispatcher_that_cannot_take_leaf_args(tmp_path, monkeypatch):
+    # arrange: the dispatcher a product wrote before si#1155 takes a name and a group only - bound, it would run
+    # `release all`'s leaves without the tag it was given
+    monkeypatch.setitem(sys.modules, "si1155_impls", _si1155_impls())
+    module = _module(_load(_PASSING), tmp_path)
+
+    # act / assert
+    with pytest.raises(ValueError, match="must take a `leaf_args` keyword"):
+        module.register(typer.Typer(add_completion=False), aggregate=lambda name, group: 0)
+
+
+def test_a_module_without_passing_commands_renders_as_before():
+    # arrange / act: the plan-argument plumbing is rendered only where a command hands arguments on, so every
+    # other product's committed module keeps its bytes
+    text = taskgen.render(_load(), source="demo.yaml", product="sample")
+
+    # assert
+    assert "_plan_with" not in text and "_cli" not in text
+
 
 # --- the drift gate ----------------------------------------------------------------------------------
 
@@ -1452,34 +1627,6 @@ def test_a_blocked_subgroup_leaves_a_separate_top_level_tree_generated(legacy_bo
     # assert
     assert chosen.groups == frozenset({"test"})
     assert set(chosen.held_back) == {"support.git", "support.claude"}
-
-
-def test_an_aggregate_that_passes_a_value_holds_its_tree_back_rather_than_failing_the_render(tmp_path):
-    # arrange: re-review I2 - `passes:` binds at assembly, so the group cannot go into the module; selecting
-    # it made `render` refuse with a way out the derivation no longer offers
-    m = _load("""
-tasks:
-  tagit: { impl: "simplon.test_impls:nullary", help: "Tag it." }
-  unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
-
-ci:
-  test:
-    commands:
-      unit: { task: "unit" }
-  release:
-    commands:
-      all: { depends_on: ["tagit"], help: "Release.", passes: [tag] }
-      tagit: { task: "tagit" }
-""")
-
-    # act
-    chosen = taskgen.selection(m)
-    taskgen.write(m, tmp_path / "_generated_cli.py", source="demo.yaml", product="sample", groups=chosen.groups)
-
-    # assert: written without it, and named with the reason
-    assert chosen.groups == frozenset({"test"})
-    assert "`release all` passes tag" in chosen.held_back["release"][0]
-    assert "binds at assembly" in chosen.held_back["release"][0]
 
 
 def test_a_body_module_that_fails_to_import_with_another_error_names_the_command(tmp_path, monkeypatch):
