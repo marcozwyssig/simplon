@@ -84,9 +84,11 @@ def test_gate_dies_not_bootstraps_off_linux_even_with_the_flag(monkeypatch):
     monkeypatch.setattr(docker.log, "die", _boom)
     monkeypatch.setattr(docker, "_fetch_static_cli", lambda dest: _boom("fetched"))
 
-    # act / assert
-    with pytest.raises(SystemExit, match="missing required tool: docker"):
+    # act / assert: and the way out is not the flag it already set (si#1141)
+    with pytest.raises(SystemExit, match="missing required tool: docker") as died:
         docker.ensure_docker()
+    assert "on Linux only and this host is Darwin" in str(died.value)
+    assert f"set {docker.DOCKER_BOOTSTRAP_ENV}=1" not in str(died.value)
 
 
 def test_bootstrap_fetches_the_cli_prepends_path_and_probes_the_daemon(monkeypatch, tmp_path):
@@ -274,6 +276,51 @@ def test_the_engine_install_puts_the_invoking_user_in_the_docker_group(monkeypat
     # assert: the group exists and the caller is in it, both under the same privilege the install used
     assert ["sudo", "-n", "groupadd", "-f", "docker"] in calls
     assert ["sudo", "-n", "usermod", "-aG", "docker", "runner"] in calls
+
+
+def test_a_failed_engine_install_script_is_said_and_starts_nothing(monkeypatch, capsys):
+    # arrange (si#1141): the pinned script runs and fails - no apt mirror, an unsupported distribution. Its
+    # rc used to be dropped, and the run then ended on "no daemon reachable" without saying where it broke.
+    from simplon.kernel.run import Result as R
+    calls = []
+
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        return R(rc=100 if argv[0] == "sh" else 0, out="", err="")
+
+    monkeypatch.setattr(docker, "run", fake_run)
+    _serve_engine_script(monkeypatch)
+
+    # act
+    docker._install_engine([])
+
+    # assert: said with its rc, and no service start or group change after it
+    captured = capsys.readouterr()
+    assert "install script failed (rc 100;" in captured.out + captured.err
+    assert [argv[0] for argv in calls] == ["sh"]
+
+
+def test_an_engine_that_installs_but_does_not_start_is_said(monkeypatch, capsys):
+    # arrange (si#1141): a host without systemd, as a container is - measured in a debian container
+    from simplon.kernel.run import Result as R
+
+    def fake_run(argv, **kw):
+        if argv[:1] == ["systemctl"]:
+            return R(rc=1, out="", err="System has not been booted with systemd as init system (PID 1).")
+        return R(rc=0, out="", err="")
+
+    monkeypatch.setattr(docker, "run", fake_run)
+    monkeypatch.setattr(docker, "_invoking_user", lambda: "root")
+    _serve_engine_script(monkeypatch)
+
+    # act
+    docker._install_engine([])
+
+    # assert
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert "`systemctl enable --now docker` failed (rc 1)" in out
+    assert "not been booted with systemd" in out
 
 
 def test_the_engine_install_does_not_put_root_in_the_docker_group(monkeypatch):

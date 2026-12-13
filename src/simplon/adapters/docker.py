@@ -194,14 +194,27 @@ def _join_docker_group(pfx: list) -> None:
 def _install_engine(pfx: list) -> None:
     """Install the docker ENGINE via Docker's pinned install script (#488; si#668 pinned it and stopped
     piping it into a shell), enable+start the service, and establish the group
-    membership that makes the socket reachable afterwards (si#87). Needs root/sudo."""
+    membership that makes the socket reachable afterwards (si#87). Needs root/sudo.
+
+    A STEP THAT FAILS IS SAID, not swallowed (si#1141). The caller falls back to the static client when no
+    `docker` came out of this, and the daemon question after it is answered by a probe; without these
+    warnings the run would end on "no daemon reachable" and never say that the install script or the
+    service start was where it went wrong."""
     log.info("docker missing; installing the engine with Docker's pinned install script "
              "(root/sudo available)")
     try:
-        run_engine_installer(sudo=bool(pfx))
+        installed = run_engine_installer(sudo=bool(pfx))
     except fetch.DownloadError as exc:
         log.die(f"docker bootstrap: {exc} Nothing was run.")
-    run([*pfx, "systemctl", "enable", "--now", "docker"])
+    if not installed.ok:
+        log.warn(f"docker bootstrap: Docker's install script failed (rc {installed.rc}; its output is above), "
+                 "so the engine is not installed")
+        return
+    started = run([*pfx, "systemctl", "enable", "--now", "docker"])
+    if not started.ok:
+        log.warn(f"docker bootstrap: the engine is installed, but `systemctl enable --now docker` failed "
+                 f"(rc {started.rc}): {(started.err or started.out or '').strip() or 'no output'}. A host "
+                 "without systemd (a container) has to start dockerd itself")
     _join_docker_group(pfx)
 
 
@@ -234,24 +247,53 @@ def _grant_socket_access(pfx: list) -> None:
         run([*pfx, "chmod", "666", str(sock)])
 
 
+def bootstrap_here() -> bool:
+    """True iff the bootstrap may act on this host: the flag is set and the host is Linux, the one system
+    the engine install script and the static client are for."""
+    return bootstrap_enabled() and platform.system() == "Linux"
+
+
+def way_out() -> str:
+    """The way out for a host with no docker and no bootstrap to bring it: the flag unset, or set on a host the
+    bootstrap does not serve (si#1141: the flag's own advice must not be given to a host that set it)."""
+    name = context.current().name
+    if bootstrap_enabled():
+        return (f"{DOCKER_BOOTSTRAP_ENV}=1 is set, but {name} provisions docker itself on Linux only and this "
+                f"host is {platform.system()}: install docker, or Colima on macOS")
+    return (f"./{name}.sh install provisions it; on a CI runner set {DOCKER_BOOTSTRAP_ENV}=1 to let {name} "
+            "provision docker itself")
+
+
 def ensure_docker() -> None:
     """The gate every docker-consuming command calls instead of a bare which() check. Without the
     bootstrap flag: no-op when docker is on PATH, die naming the fixes otherwise (unchanged for dev
     hosts - on macOS the daemon may legitimately come up later via colima). With
-    DELIVERY_DOCKER_BOOTSTRAP=1 on Linux the gate makes docker WORK end to end (#477/#488): install the
-    engine when root/sudo is available, else fetch the static CLI; then verify the daemon and
-    self-fix what privileges allow (start the service, grant socket access)."""
-    bootstrap = bootstrap_enabled() and platform.system() == "Linux"
+    DELIVERY_DOCKER_BOOTSTRAP=1 on Linux the gate makes docker WORK end to end (#477/#488): `provision`,
+    and die with the socket's state when no daemon answers after it."""
+    bootstrap = bootstrap_here()
     if shutil.which("docker") and not bootstrap:
         return
+    if not bootstrap:
+        log.die(f"missing required tool: docker ({way_out()})")
+    if not provision():
+        log.die(unreachable())
+
+
+def provision() -> bool:
+    """The bootstrap half of the gate (DELIVERY_DOCKER_BOOTSTRAP=1 on Linux; the caller asks `bootstrap_here`):
+    install the engine when root/sudo is available, else fetch the static CLI; then verify the daemon and
+    self-fix what privileges allow (start the service, grant socket access).
+
+    True when a daemon answers, False when a client is there and no daemon answers even after the self-fix:
+    that half is left to the caller, because `support:ci-docker-preflight` (si#1141) reports it with more
+    facts than `unreachable` has. A host where no client could be had at all dies here, naming why."""
     if not shutil.which("docker"):
-        if not bootstrap:
-            name = context.current().name
-            log.die(f"missing required tool: docker (./{name}.sh install provisions it; on a CI "
-                    f"runner set {DOCKER_BOOTSTRAP_ENV}=1 to let {name} provision docker itself)")
         pfx = _sudo_prefix()
         if pfx is not None:
             _install_engine(pfx)
+        else:
+            log.info("docker bootstrap: no root and no passwordless sudo here, so the engine cannot be "
+                     "installed; the static client is all this host can be given")
         if not shutil.which("docker"):
             # Unprivileged (or the engine install failed): the static CLIENT still enables the
             # docker-outside-of-docker shape where a daemon socket is provided by the host.
@@ -261,18 +303,16 @@ def ensure_docker() -> None:
             tools.prepend_to_path(cli.parent)
         if shutil.which("docker") is None:
             log.die("docker bootstrap failed: no usable docker CLI after engine install / static fetch")
-    # Bootstrap mode verifies the daemon end to end and self-fixes what privileges allow.
     if _daemon_reachable():
-        return
+        return True
     pfx = _sudo_prefix()
     if pfx is not None:
         run([*pfx, "systemctl", "enable", "--now", "docker"])
         sock = _socket_path()
         if sock is not None and sock.exists() and not os.access(sock, os.W_OK):
             _grant_socket_access(pfx)
-        if _daemon_reachable():
-            return
-    log.die(unreachable())
+        return _daemon_reachable()
+    return False
 
 
 def unreachable() -> str:

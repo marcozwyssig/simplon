@@ -7,6 +7,18 @@ what is tested. The socket is a real file under tmp_path named through DOCKER_HO
 are read by a real `stat`. What the stub cannot show is a real daemon refusing a real socket: that is
 `test_the_probe_runs_a_real_container_on_this_host` for the green half, and the PR's reproduction for the
 red half (the kernel image, `--user` and a `--group-add` that does not match). AAA throughout.
+
+THE BOOTSTRAP HALF (si#1141) stages only what a unit test cannot do: the download (a stub client lands where
+the static one would; `fetch.download` raising for no network) and the privilege (`_sudo_prefix`). What it
+was measured against instead is a Debian 13 container with no docker, standing in for a self-hosted runner,
+through `./simplon.sh support ci-docker-preflight` with DELIVERY_DOCKER_BOOTSTRAP=1 (si#1141's PR): origin/main
+red with "no `docker` on PATH"; root without the socket installs the engine with the pinned script, warns that
+`systemctl enable --now docker` failed (no systemd in a container), and is red naming the socket NOT MOUNTED;
+uid 65534 fetches the static client and is red the same way; with `--network none` root is red naming the
+install script's download and uid 65534 the static bundle's; with the host's socket mounted both ran the probe
+container and were green. LIMITS: an install script that exits non-zero and a host that is not Linux were
+staged here, not run; an engine that installs AND starts (a VM with systemd) was not measured, and in a
+container the engine never starts, so there the daemon is still the host's socket.
 """
 from __future__ import annotations
 
@@ -17,6 +29,7 @@ import pytest
 from conftest import docker_is_usable
 from dockerstub import docker_on_path
 from simplon.adapters import docker
+from simplon.manifest import context
 from simplon.tasks import dockerpreflight
 
 #: What the daemon answered on ghr-8 on 2026-11-11 (run 42979640016), verbatim.
@@ -24,10 +37,14 @@ _DENIED = "permission denied while trying to connect to the docker API at unix:/
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
+def _clean_env(monkeypatch, tmp_path):
+    # The way out a refusal names is branded from the product's context, as a launcher registers it.
+    monkeypatch.setattr(context, "_current", context.ProductContext("netctl", tmp_path, tmp_path / "netctl.yaml"))
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
+    # A CI runner of a bootstrap kind sets it in the job's env; a test that wants it says so (si#1141).
+    monkeypatch.delenv(docker.DOCKER_BOOTSTRAP_ENV, raising=False)
 
 
 def _out(capsys) -> str:
@@ -150,7 +167,100 @@ def test_no_docker_on_path_is_red(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PATH", str(tmp_path))
 
     assert dockerpreflight.ci_preflight() == 1
-    assert "no `docker` on PATH" in _out(capsys)
+    out = _out(capsys)
+    assert "no `docker` on PATH" in out
+    assert f"set {docker.DOCKER_BOOTSTRAP_ENV}=1" in out
+
+
+def _bootstrapping(tmp_path, monkeypatch, *, system: str = "Linux"):
+    """The flag a bootstrap runner kind sets, on `system`, with no docker anywhere on PATH, no root and no sudo:
+    the static-client path, with the tool dir under tmp_path. Returns that dir."""
+    monkeypatch.setenv(docker.DOCKER_BOOTSTRAP_ENV, "1")
+    monkeypatch.setattr(docker.platform, "system", lambda: system)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(docker, "_sudo_prefix", lambda: None)
+    bindir = tmp_path / "tools"
+    monkeypatch.setattr(docker, "tools_bin", lambda: bindir)
+    return bindir
+
+
+def test_with_the_bootstrap_flag_a_runner_without_docker_gets_one_and_the_probe_runs_it(
+        tmp_path, monkeypatch, capsys):
+    # arrange (si#1141, measured by cleon-firn on ghr-9): the runner kind sets the flag and has no docker. The
+    # fetch is staged - a real executable that records its argv lands where the static client would - and the
+    # rest is the real gate and the real probe.
+    bindir = _bootstrapping(tmp_path, monkeypatch)
+    asked = tmp_path / "argv"
+
+    def fetched(dest):
+        docker_on_path(tmp_path, f'echo "$@" >> {asked}\nexit 0\n').joinpath("docker").rename(dest)
+
+    bindir.mkdir()
+    monkeypatch.setattr(docker, "_fetch_static_cli", fetched)
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert: the client was provisioned, the daemon asked, and green came from the container probe
+    assert rc == 0, _out(capsys)
+    calls = [line.split() for line in asked.read_text().splitlines()]
+    assert calls[0] == ["version"]
+    assert calls[-1] == ["run", "--rm", "--network", "none", dockerpreflight.PROBE_IMAGE, "true"]
+
+
+def test_a_bootstrap_that_cannot_download_is_red_naming_the_download_not_a_missing_docker(
+        tmp_path, monkeypatch, capsys):
+    # arrange: no root, no sudo, and no network - the static client cannot be fetched
+    _bootstrapping(tmp_path, monkeypatch)
+    monkeypatch.setattr(docker.platform, "machine", lambda: "x86_64")
+
+    def offline(url, dest, **kw):
+        raise docker.fetch.DownloadError(f"could not reach {url}: [Errno -3] Temporary failure in name resolution")
+
+    monkeypatch.setattr(docker.fetch, "download", offline)
+
+    # act
+    with pytest.raises(SystemExit) as died:
+        dockerpreflight.ci_preflight()
+
+    # assert: red, saying why the engine was not installed and why the client was not fetched
+    out = _out(capsys)
+    assert died.value.code == 1
+    assert "no root and no passwordless sudo" in out
+    assert "docker bootstrap: could not reach https://download.docker.com/" in out
+    assert "Temporary failure in name resolution" in out
+    assert "no `docker` on PATH" not in out
+
+
+def test_a_bootstrapped_client_with_no_daemon_gets_the_probes_report_not_the_gates(tmp_path, monkeypatch, capsys):
+    # arrange: the client is there (the static path, no root), and the daemon refuses: the bootstrap cannot
+    # self-fix without privilege, so it hands over, and the probe's report names the socket
+    _bootstrapping(tmp_path, monkeypatch)
+    _refusing_docker(tmp_path, monkeypatch)
+    monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/absent.sock")
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert _DENIED in out and "NOT MOUNTED" in out
+
+
+def test_the_bootstrap_flag_off_linux_is_red_naming_the_host_not_the_flag(tmp_path, monkeypatch, capsys):
+    # arrange: the flag is set on a host the bootstrap does not serve - telling it to set the flag is no way out
+    _bootstrapping(tmp_path, monkeypatch, system="Darwin")
+    monkeypatch.setattr(docker, "_fetch_static_cli", lambda dest: pytest.fail("fetched off Linux"))
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "on Linux only and this host is Darwin" in out
+    assert f"set {docker.DOCKER_BOOTSTRAP_ENV}=1" not in out
 
 
 def test_a_probe_that_hangs_is_red_with_a_verdict(tmp_path, monkeypatch, capsys):
