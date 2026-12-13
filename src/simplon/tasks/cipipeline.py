@@ -1642,6 +1642,34 @@ def registry_pins(manifest: Manifest) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
+def _host_folded(image: str) -> str:
+    """`image` with its host lowercased, the one part of a reference `registry_pins` matches case-blind."""
+    host, _, rest = image.partition("/")
+    return f"{host.lower()}/{rest}"
+
+
+def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
+    """`registry_pins` less the images a leaf of `job` builds itself (si#1153): what the job pulls and does not
+    make, so ghcr.io is asked only for what some earlier job or release published.
+
+    The job builds what its leaves and the leaves of the `ci: prepare:` commands its install steps run (firn's
+    `build toolchain`) build. Such a leaf builds an image when it binds an `image` output port (`build:image`) to
+    an artifact whose reference the manifest spells out: `with: tag:` else the entry's `tag:`. A build whose tag is
+    derived at run time (VERSION) names no reference here, so a pin of that repository is still asked for, as is a
+    pin in a job that pulls the image without building it: 404 there is a real missing image."""
+    installs = dict(zip(_installs(len(manifest.prepare)), manifest.prepare))
+    prepared = {installs[step.kernel_step] for step in job.step if step.kernel_step in installs}
+    specs = [*(step.command for step in job.step),
+             *(node.spec for group, members in manifest.commands.items() for name in members
+               if _words(group, name) in prepared for node in manifest.plan_tree_for(name, group=group).leaves())]
+    built = {_host_folded(reference) for spec in specs if isinstance(spec, TaskCommand)
+             for port in spec.ports if port.direction == "output" and port.accepts == "image"
+             for artifact in spec.produces.get(port.name, ())
+             if (reference := artifactsection.image_reference(
+                 data, artifact, tag if isinstance(tag := spec.with_.get("tag"), str) else ""))}
+    return tuple(pin for pin in registry_pins(manifest) if _host_folded(pin) not in built)
+
+
 def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
     """The login step (`REGISTRY_LOGIN_SCRIPT`) for `pins`, a preparation step every later leaf waits for."""
     return workflowgen.Step(note=REGISTRY_LOGIN_NOTE, verbatim={
@@ -1650,17 +1678,18 @@ def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
         "run": REGISTRY_LOGIN_SCRIPT})
 
 
-def _logged_in(derivation: Derivation, manifest: Manifest) -> Derivation:
-    """`derivation` with the registry login first in every job that runs the product (si#1130), and the workflow's
-    token given `packages: read` beside the kernel's default `contents: read`, where the manifest pins an image on
-    `REGISTRY_HOST`; unchanged where it pins none. A gate's decide job and the merge job run no product command and
+def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, object]) -> Derivation:
+    """`derivation` with the registry login first in every job that runs the product (si#1130) and pulls an image
+    the manifest pins on `REGISTRY_HOST` that it does not build itself (`job_pins`, si#1153), and the workflow's
+    token given `packages: read` beside the kernel's default `contents: read` where any job does; unchanged where
+    none does. A gate's decide job and the merge job run no product command and
     are left as they are. A route job's container cell then points DOCKER_CONFIG at its empty directory (si#1018),
     since its host docker pulls only the public kernel image."""
-    if not registry_pins(manifest):
-        return derivation
     login = workflowschema.Step(kernel_step=REGISTRY_LOGIN)
-    jobs = tuple(job if job.gate is not None or job.merge is not None else
+    jobs = tuple(job if job.gate is not None or job.merge is not None or not job_pins(manifest, data, job) else
                  dataclasses.replace(job, step=(login, *job.step)) for job in derivation.model.job)
+    if all(new is old for new, old in zip(jobs, derivation.model.job)):
+        return derivation
     scopes = derivation.model.permission or tuple(
         workflowschema.Permission(scope=scope, access=access)
         for scope, access in workflowgen._WORKFLOW_DEFAULT_PERMISSIONS.items())
@@ -2136,7 +2165,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             steps.append(workflowgen.emulation_step(emulates, step_id=PREPARE["emulation"])._replace(
                 note=EMULATION_NOTE))
         elif step.kernel_step == REGISTRY_LOGIN:
-            steps.append(_registry_login_step(registry_pins(manifest)))
+            steps.append(_registry_login_step(job_pins(manifest, data, job)))
         elif _prepare_id(step.kernel_step):
             prepared = kernel[step.kernel_step]
             steps.append(prepared._replace(modifiers={"id": _prepare_id(step.kernel_step), **prepared.modifiers}))
@@ -2316,7 +2345,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     derivations += _cadence_derivations(manifest, data, own)
     derivations += [derive_gate(manifest, data, run) for run in derived_gates]
     # si#1130: every one of them runs the product, so each logs in where the manifest pins an image on ghcr.io.
-    derivations = [_logged_in(derivation, manifest) for derivation in derivations]
+    derivations = [_logged_in(derivation, manifest, data) for derivation in derivations]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
     # si#995: `website: pages: push` derives pages.yml, unless the product declares `workflows: pages:` itself.
     from simplon.tasks import releasepipeline  # it builds on this module's runner and trigger readers

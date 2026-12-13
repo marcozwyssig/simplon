@@ -148,6 +148,22 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
+def image_reference(document: Mapping[str, object], name: str, tag: str = "") -> str:
+    """`<registry>/<repository>:<tag>` of the `artifacts:` entry `name`, `tag` else the entry's own `tag:` - the
+    joining `image.reference` builds under - or "" when the manifest does not say it: no such entry, no registry
+    or repository, or no constant tag (the build then derives VERSION at run time, si#1153)."""
+    section = document.get(SECTION)
+    body = section.get(name) if isinstance(section, Mapping) else None
+    if not isinstance(body, Mapping):
+        return ""
+    registry, repository, own = body.get("registry"), body.get("repository"), body.get("tag")
+    tag = tag or (own if isinstance(own, str) else "")
+    if not (isinstance(registry, str) and registry and isinstance(repository, str) and repository and tag):
+        return ""
+    from simplon.adapters import githubpackages  # the one joining; the loader imports this module, not adapters
+    return githubpackages.reference(registry, repository, tag)
+
+
 def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source: str, coordinate: str,
           *, param: str = "name", port: str = "") -> Entry:
     """The entry `name`, validated as the generated model of its kind - `wanted`'s kind or one that refines
