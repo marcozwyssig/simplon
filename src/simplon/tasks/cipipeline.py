@@ -20,6 +20,7 @@ from collections.abc import Collection, Mapping, Sequence, Set
 from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.kernel import log
+from simplon.kernel.plan import aggregate_of
 from simplon.kernel.product import PLANNED
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
@@ -1431,7 +1432,7 @@ def leaf_env(leaf: TaskCommand, words: str, where: str) -> tuple[workflowschema.
     token = ((workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
              if leaf.token == "github" else ())
     # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its task alone there.
-    planned = ((workflowschema.RunnerEnv(env_name=PLANNED, env_value="1"),) if leaf.depends_on else ())
+    planned = ((workflowschema.RunnerEnv(env_name=PLANNED, env_value=words),) if leaf.depends_on else ())
     return token + planned + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
                          for name, value in passed_secrets(leaf, words, where).items())
 
@@ -1951,10 +1952,11 @@ def _stopping(manifest: Manifest) -> list[set[str]]:
     """The plan leaves, by command words, of every `stop_on_failure: true` aggregate under `ci build` or `ci test`
     (si#1013). Locally a red leaf skips the rest of the OUTERMOST flagged aggregate it sits in
     (`steps.abort_after`, netctl#1317), so two leaves sharing any flagged aggregate are bound: the later one does
-    not run after the earlier one went red. An aggregate elsewhere plans no derived job's leaves."""
+    not run after the earlier one went red. An aggregate elsewhere plans no derived job's leaves. A leaf that plans
+    (si#1126) binds its plan as an aggregate does, so `plan.aggregate_of` asks, not the class."""
     return [{node.path.replace(".", " ") for node in manifest.plan_tree_for(name, group=group).leaves()}
             for group in _ci_groups(manifest) for name, spec in manifest.commands[group].items()
-            if isinstance(spec, AggregateCommand) and spec.stop_on_failure]
+            if (aggregate := aggregate_of(spec)) is not None and aggregate.stop_on_failure]
 
 
 def _stops(leaves: Sequence[Leaf], stopping: Sequence[Set[str]]) -> dict[str, list[str]]:

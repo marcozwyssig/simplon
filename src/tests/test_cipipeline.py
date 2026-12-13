@@ -438,6 +438,27 @@ def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing()
     assert _step(doc, "build compile")["if"] == "${{ !cancelled() }}"
 
 
+def test_a_leaf_that_plans_chains_its_plan_in_ci_as_the_aggregate_it_folds():
+    """si#1126: `package` with `depends_on:` and `stop_on_failure:` beside its task is the fold of the `chain`
+    aggregate over the same three, so the derived job gates each step exactly as it does for the aggregate."""
+    folded = """
+        ci:
+          build:
+            commands:
+              fetch: { task: ship, unattended: true }
+              compile: { task: ship, unattended: true }
+              package: { task: ship, unattended: true, depends_on: [fetch, compile], stop_on_failure: true }
+          test:
+            commands:
+              unit: { task: ship, unattended: true }
+        """
+
+    def gates(doc: dict) -> dict[str, tuple[str | None, str | None]]:
+        return {words: (_step(doc, words).get("if"), _step(doc, words).get("id")) for words in _runs(doc)}
+
+    assert gates(_rendered(folded)[0]) == gates(_rendered(_CHAIN % ", stop_on_failure: true")[0])
+
+
 def test_a_stop_on_failure_member_that_also_consumes_waits_for_both_once():
     body = """
         ci:

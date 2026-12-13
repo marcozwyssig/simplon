@@ -9,6 +9,7 @@ path was a child-side guard, and these tests hold it - through the real plan run
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -61,6 +62,27 @@ cli.assemble(app, mf, product="demo", step_context=product.StepFactoryContext.fo
 app()
 '''
 
+#: A product whose step factory starts each step under `env -u DELIVERY_PLANNED`: the shape a factory that scrubs
+#: the environment has, so a leaf that plans loses its mark in its own step and plans again.
+_SCRUBBING_CLI = '''
+import os, sys
+import typer
+from simplon import cli
+from simplon.kernel import product
+from simplon.kernel.steps import argv_step
+from simplon.manifest import load as manifest
+
+mf = manifest.load(open(os.environ["PLAN_MANIFEST"], encoding="utf-8").read())
+
+def factory(cmd, args=()):
+    return argv_step(cmd, ["env", "-u", product.PLANNED, sys.executable, "-u", "-m", "plan_scrub",
+                           *mf.argv_for(cmd), *args], command=mf.path_by_name(cmd) or cmd)
+
+app = typer.Typer(add_completion=False, no_args_is_help=True)
+cli.assemble(app, mf, product="demo", step_context=product.StepFactoryContext(product="demo", step_factory=factory))
+app()
+'''
+
 _MANIFEST = """
 product: demo
 tasks:
@@ -91,16 +113,17 @@ ci:
 def _product(tmp_path: Path, text: str = _MANIFEST) -> tuple[Path, dict[str, str]]:
     (tmp_path / "plan_impls.py").write_text(_IMPLS, encoding="utf-8")
     (tmp_path / "plan_cli.py").write_text(_CLI, encoding="utf-8")
+    (tmp_path / "plan_scrub.py").write_text(_SCRUBBING_CLI, encoding="utf-8")
     (tmp_path / "demo.yaml").write_text(text, encoding="utf-8")
     log = tmp_path / "plan.log"
-    env = {k: v for k, v in os.environ.items() if k != product.PLANNED}
+    env = {k: v for k, v in os.environ.items() if k not in (product.PLANNED, product.PLAN_DEPTH)}
     env.update({"PYTHONPATH": f"{tmp_path}{os.pathsep}{SRC}", "PLAN_LOG": str(log),
                 "PLAN_MANIFEST": str(tmp_path / "demo.yaml"), "SIMPLON_NO_TUI": "1"})
     return log, env
 
 
-def _run(tmp_path: Path, env: dict[str, str], *argv: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-m", "plan_cli", *argv], cwd=tmp_path, env=env,
+def _run(tmp_path: Path, env: dict[str, str], *argv: str, module: str = "plan_cli") -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", module, *argv], cwd=tmp_path, env=env,
                           capture_output=True, text=True, timeout=120)
 
 
@@ -122,15 +145,60 @@ def test_a_leaf_that_plans_runs_its_dependencies_once_and_then_its_own_task(tmp_
 
 
 def test_a_leaf_run_as_a_plans_step_runs_its_task_alone(tmp_path):
-    # arrange: what a plan's step, or a derived workflow's, hands the process
+    # arrange: what a plan's step, or a derived workflow's, hands the process - the mark naming this command
     log, env = _product(tmp_path)
 
     # act
-    done = _run(tmp_path, {**env, product.PLANNED: "1"}, "release", "tag", "v1.3.0")
+    done = _run(tmp_path, {**env, product.PLANNED: "release tag"}, "release", "tag", "v1.3.0")
 
-    # assert: no dependency ran, and the body did not inherit the mark
+    # assert: no dependency ran, the body did not inherit the mark, and the run says why it ran alone
     assert done.returncode == 0, done.stdout + done.stderr
     assert _lines(log) == ["cut v1.3.0 mark=-"]
+    assert "release tag: a step of a plan, so it runs its task alone" in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("stray", ["1", "0", "", "true"])
+def test_a_stray_mark_runs_the_plan_and_says_it_was_ignored(stray, tmp_path):
+    # arrange: a value exported in a shell, not one a plan set on this command's step
+    log, env = _product(tmp_path)
+
+    # act
+    done = _run(tmp_path, {**env, product.PLANNED: stray}, "release", "tag", "v1.3.0")
+
+    # assert: the whole plan, as if nothing were exported, and the run names what it ignored
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _lines(log) == ["build", "push v1.3.0", "check", "cut v1.3.0 mark=-"]
+    assert f"{product.PLANNED}={stray!r} names another command" in done.stdout + done.stderr
+
+
+def test_a_mark_leaked_from_another_commands_step_is_not_this_commands(tmp_path):
+    # arrange: a grandchild of `release image`'s step that inherited that step's mark and runs `release tag`
+    log, env = _product(tmp_path)
+
+    # act
+    done = _run(tmp_path, {**env, product.PLANNED: "release image"}, "release", "tag", "v1.3.0")
+
+    # assert: `release tag` plans, and no process it starts reads the mark it took out
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _lines(log) == ["build", "push v1.3.0", "check", "cut v1.3.0 mark=-"]
+
+
+def test_a_step_factory_that_drops_the_mark_is_refused_and_not_left_to_recurse(tmp_path):
+    # arrange: every step starts under `env -u DELIVERY_PLANNED`, so `release image` plans itself again in its step
+    log, env = _product(tmp_path)
+
+    # act: from the top, and from one plan below the bound, so the refusal is the step's own and not cut from
+    # the tail of six nested step reports (a CI run shows fewer lines of a failed step)
+    deep = _run(tmp_path, env, "release", "tag", "v1.3.0", module="plan_scrub")
+    near = _run(tmp_path, {**env, product.PLAN_DEPTH: str(product.PLAN_DEPTH_MAX - 1)},
+                "release", "tag", "v1.3.0", module="plan_scrub")
+
+    # assert: red and bounded both times, with the reason; the tag was never cut
+    assert deep.returncode != 0 and near.returncode != 0
+    said = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", near.stdout + near.stderr).split())   # a CI run colours it
+    assert f"inside one another (more than {product.PLAN_DEPTH_MAX})" in said
+    assert "every DELIVERY_* name kept" in said
+    assert not any(line.startswith("cut") for line in _lines(log))
 
 
 def test_a_failed_dependency_leaves_the_leafs_own_task_unrun(tmp_path):
@@ -173,26 +241,68 @@ def test_the_plan_of_a_leaf_that_plans_ends_in_the_leaf():
     assert mf.commands["release"]["tag"].task == "cut"
 
 
-def test_the_plan_mark_is_put_back_as_it_was(monkeypatch):
+def test_the_plan_depth_is_put_back_as_it_was(monkeypatch):
     # arrange
-    monkeypatch.delenv(product.PLANNED, raising=False)
+    monkeypatch.setenv(product.PLAN_DEPTH, "2")
 
     # act
-    with product._steps_are_planned():
-        inside = os.environ.get(product.PLANNED)
-    after = os.environ.get(product.PLANNED)
+    with product._one_plan_deeper("release tag"):
+        inside = os.environ.get(product.PLAN_DEPTH)
+    after = os.environ.get(product.PLAN_DEPTH)
 
     # assert
-    assert (inside, after) == ("1", None)
+    assert (inside, after) == ("3", "2")
 
 
-def test_reading_the_mark_takes_it_out():
+def test_a_plan_past_the_depth_bound_is_refused(monkeypatch):
     # arrange
-    environ = {product.PLANNED: "1"}
+    monkeypatch.setenv(product.PLAN_DEPTH, str(product.PLAN_DEPTH_MAX))
+
+    # act
+    with pytest.raises(ValueError) as refused, product._one_plan_deeper("release tag"):
+        pass
+
+    # assert
+    assert "a plan running itself" in str(refused.value)
+    assert os.environ[product.PLAN_DEPTH] == str(product.PLAN_DEPTH_MAX)
+
+
+def test_reading_the_mark_takes_it_out_and_counts_only_for_its_own_command():
+    # arrange
+    environ = {product.PLANNED: "release tag"}
+    other = {product.PLANNED: "release tag"}
 
     # act / assert
-    assert product.planned_step(environ) is True
-    assert product.planned_step(environ) is False
+    assert product.planned_step("release tag", environ) is True
+    assert product.planned_step("release tag", environ) is False
+    assert product.planned_step("release image", other) is False
+    assert other == {}
+
+
+def test_a_plans_mark_goes_only_into_the_step_it_names(tmp_path):
+    # arrange: two threads stand for two steps of a fan; only one of them is marked
+    import threading
+
+    from simplon.kernel import run
+
+    seen: dict[str, str] = {}
+
+    def step(name: str, marked: bool) -> None:
+        argv = [sys.executable, "-c", f"import os; print(os.environ.get('{product.PLANNED}', '-'))"]
+        with run.step_environment({product.PLANNED: name} if marked else {}):
+            run.run_stream(argv, lambda line: seen.__setitem__(name, line.strip()))
+
+    # act
+    threads = [threading.Thread(target=step, args=("release tag", True)),
+               threading.Thread(target=step, args=("build image", False))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # assert
+    assert seen == {"release tag": "release tag", "build image": "-"}
+    assert product.PLANNED not in os.environ
 
 
 def test_a_derived_step_of_a_leaf_that_plans_runs_it_alone_and_no_other_step_is_marked():
@@ -202,12 +312,13 @@ def test_a_derived_step_of_a_leaf_that_plans_runs_it_alone_and_no_other_step_is_
     mf = manifest.load(_MANIFEST)
 
     # act
-    marked = {words: any(env.env_name == product.PLANNED for env in cipipeline.leaf_env(spec, words, "ci.yml"))
+    marked = {words: [env.env_value for env in cipipeline.leaf_env(spec, words, "ci.yml")
+                      if env.env_name == product.PLANNED]
               for words, spec in (("release tag", mf.commands["release"]["tag"]),
                                   ("build image", mf.commands["build"]["image"]))}
 
-    # assert
-    assert marked == {"release tag": True, "build image": False}
+    # assert: the mark names the command the step runs, as the CLI asks it to
+    assert marked == {"release tag": ["release tag"], "build image": []}
 
 
 def test_a_workflow_step_naming_a_leaf_that_plans_runs_its_plan():

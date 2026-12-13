@@ -410,6 +410,7 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
     for an aggregate); its own step gets back every value the command line was given (`_replayed`), so the step
     is the line that was typed."""
     word = mf.word_for(group, name)
+    words = f"{group} {name}".replace(".", " ")     # what `run_command` marks its step with: the plan node's path
     own = set(inspect.signature(leaf).parameters)
     foreign = [passed for passed in spec.passes if passed not in own]
     if foreign:
@@ -420,7 +421,8 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
 
     @functools.wraps(leaf)
     def _planning(*args: object, **kwargs: object) -> None:
-        if planned_step():
+        if planned_step(words):
+            log.info(f"{words}: a step of a plan, so it runs its task alone - its dependencies ran before it")
             leaf(*args, **kwargs)
             return
         leaf_args = {**leaf_arguments(takers, kwargs), word: _replayed()}
