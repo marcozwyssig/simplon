@@ -267,7 +267,7 @@ def published_reference(cfg: image.Image, tag: str, platform: str) -> str | None
         return None
     manifests = image.index_manifests(fetched.out)
     if manifests is None:
-        manifests = _single_manifest(ref, platform)
+        manifests = _single_manifest(cfg, ref, platform)
         if manifests is None:
             return None
         if image.missing_platforms([platform], manifests):
@@ -282,21 +282,31 @@ def published_reference(cfg: image.Image, tag: str, platform: str) -> str | None
         return None
     digest = manifests.get(platform) or next((digest for found, digest in sorted(manifests.items())
                                               if found.startswith(platform + "/")), "")
-    return f"{cfg.registry.rstrip('/')}/{cfg.repository.strip('/')}@{digest}"
+    return _by_digest(cfg, digest)
 
 
-def _single_manifest(ref: str, platform: str) -> dict[str, str] | None:
+def _single_manifest(cfg: image.Image, ref: str, platform: str) -> dict[str, str] | None:
     """{platform: digest} of the bare manifest `ref` serves, or None after saying why (si#1168).
 
     `release:image` publishes a one-platform `platforms:` image as the manifest buildx wrote, with no index
-    around it; its platform is in its config, its digest in the descriptor the registry serves for the tag.
-    A read that fails is never a platform."""
+    around it; its platform is in its config. The tag is read ONCE, for the digest it serves, and the config
+    is read by that digest, so a tag that moves in between cannot lend one image's platform to another's
+    pull. A read that fails is never a platform."""
     def unread(what: str, said: str) -> None:
         log.error(f"{ref} is published as a single manifest, and {what}, so nothing was pulled for {platform}"
                   + (f": {said.strip()}" if said.strip() else ""))
 
     config = str(docker_config_file())
-    read = run(["oras", "manifest", "fetch-config", "--registry-config", config, ref],
+    described = run(["oras", "manifest", "fetch", "--registry-config", config, "--descriptor", ref],
+                    timeout=limits.ORAS, terminal=False)
+    try:
+        digest = json.loads(described.out).get("digest") if described.ok else None
+    except (ValueError, AttributeError):
+        digest = None
+    if not isinstance(digest, str) or not digest:
+        unread("its digest could not be read", described.err or described.out)
+        return None
+    read = run(["oras", "manifest", "fetch-config", "--registry-config", config, _by_digest(cfg, digest)],
                timeout=limits.ORAS, terminal=False)
     try:
         document = json.loads(read.out) if read.ok else None
@@ -309,16 +319,11 @@ def _single_manifest(ref: str, platform: str) -> dict[str, str] | None:
     if not all(parts[:2]):
         unread("its config names no platform", "")
         return None
-    described = run(["oras", "manifest", "fetch", "--registry-config", config, "--descriptor", ref],
-                    timeout=limits.ORAS, terminal=False)
-    try:
-        digest = json.loads(described.out).get("digest") if described.ok else None
-    except (ValueError, AttributeError):
-        digest = None
-    if not isinstance(digest, str) or not digest:
-        unread("its digest could not be read", described.err or described.out)
-        return None
     return {"/".join(part for part in parts if part): digest}
+
+
+def _by_digest(cfg: image.Image, digest: str) -> str:
+    return f"{cfg.registry.rstrip('/')}/{cfg.repository.strip('/')}@{digest}"
 
 
 def _built_reference(cfg: image.Image, name: str, platform: str, root: Path) -> str | None:

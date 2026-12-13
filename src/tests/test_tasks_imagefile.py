@@ -98,6 +98,8 @@ class _Cli:
         self.config: str | None = '{"architecture": "arm64", "os": "linux", "rootfs": {}}'
         self.descriptor: str | None = ('{"mediaType": "application/vnd.oci.image.manifest.v1+json", '
                                        '"digest": "sha256:5eed", "size": 1}')
+        # The config the TAG serves once it has moved on after the descriptor was read; by digest, `config`.
+        self.moved_config: str | None = None
 
     def run(self, argv, **kwargs) -> Result:
         argv = list(argv)
@@ -106,6 +108,8 @@ class _Cli:
         if argv[:3] == ["oras", "manifest", "fetch-config"]:
             if self.config is None:
                 return Result(rc=1, out="", err="Error: failed to fetch the config: unauthorized")
+            if self.moved_config is not None and "@" not in argv[-1]:
+                return Result(rc=0, out=self.moved_config, err="")
             return Result(rc=0, out=self.config, err="")
         if argv[:3] == ["oras", "manifest", "fetch"] and "--descriptor" in argv:
             if self.descriptor is None:
@@ -431,8 +435,25 @@ def test_tag_pulls_a_single_manifest_whose_config_is_the_platform(product, cli, 
     # assert
     assert rc == 0
     config = str(Path(registry[0]) / "config.json")
-    assert ["oras", "manifest", "fetch-config", "--registry-config", config, PUBLISHED] in cli.calls
-    assert ["oras", "manifest", "fetch", "--registry-config", config, "--descriptor", PUBLISHED] in cli.calls
+    reads = [c for c in cli.calls if c[:1] == ["oras"]]
+    assert reads[1:] == [["oras", "manifest", "fetch", "--registry-config", config, "--descriptor", PUBLISHED],
+                         ["oras", "manifest", "fetch-config", "--registry-config", config,
+                          "ghcr.io/owner/firn@sha256:5eed"]]
+    assert _pulls(cli) == [["docker", "pull", "ghcr.io/owner/firn@sha256:5eed"]]
+
+
+def test_tag_that_moves_between_reads_is_placed_and_pulled_by_one_digest(product, cli, registry):
+    """The tag is read once for its digest; the platform and the pull are that digest's, whatever the tag
+    serves by the time the config is read."""
+    # arrange: by now the tag serves an amd64 image; the digest read first is still the arm64 one
+    cli.index = _SINGLE_MANIFEST
+    cli.moved_config = '{"architecture": "amd64", "os": "linux"}'
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0")
+
+    # assert
+    assert rc == 0
     assert _pulls(cli) == [["docker", "pull", "ghcr.io/owner/firn@sha256:5eed"]]
 
 
