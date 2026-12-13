@@ -2218,10 +2218,6 @@ release_tag typeOf simplon.pipeline.CatalogueTask {
     help = "the tag to cut, exactly as it will exist (e.g. v1.4.0)"
     metavar = "TAG"
   }
-  params p_repository typeOf simplon.pipeline.TaskParam {
-    key = "repository"
-    help = "with `token: app`, this repository as <owner>/<repo>: the GitHub App token that pushes the tag is minted for it (si#1170)"
-  }
   input release_notes typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_notes
   }

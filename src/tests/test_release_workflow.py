@@ -29,7 +29,7 @@ import pytest
 import yaml
 
 from simplon.tasks import site as site_task
-from simplon.tasks import workflowgen, workflows
+from simplon.tasks import releasepipeline, workflowgen, workflows
 
 from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
@@ -159,6 +159,14 @@ def test_simplons_release_yml_is_derived():
                      if step.get("name") == "Provision the launcher before any step holds a token")
     (commit,) = [step for step in jobs["release"]["steps"] if step.get("id") == "commit"]
     old["release"]["steps"].insert(provision, commit)
+    # si#1170 decision 8: whether the App's secrets are there is asked before the commit, the token minted right
+    # before `release tag`, and handed to it as GH_APP_TOKEN
+    new = jobs["release"]["steps"]
+    asks = [step for step in new if step.get("id") in (releasepipeline.APP_PREFIX_ID, releasepipeline.APP_ID)]
+    old["release"]["steps"][provision:provision] = asks
+    at = next(i for i, step in enumerate(old["release"]["steps"]) if "simplon.sh release tag" in str(step.get("run", "")))
+    old["release"]["steps"][at] = next(step for step in new if "simplon.sh release tag" in str(step.get("run", "")))
+    old["release"]["steps"].insert(at, next(step for step in new if step.get("id") == releasepipeline.APP_TOKEN_ID))
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own

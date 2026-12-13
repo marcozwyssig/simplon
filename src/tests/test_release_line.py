@@ -700,7 +700,7 @@ def test_the_provision_note_says_the_commit_step_holds_the_token_before_it():
     assert len([job for job in jobs.values() if any(s.get("id") == "commit" for s in job["steps"])]) == 1
 
 
-# --- decision 8 (Marco, 2026-12-13): a GitHub App token with `workflows` cuts the tag and the line's branch -------
+# --- decision 8 (Marco, 2026-12-13): a GitHub App token with `workflows` cuts the tag, the kernel's default ----------
 
 APP_PRODUCT = """
 product: app
@@ -713,7 +713,7 @@ ci:
     commands:
       check: { task: "release:check" }
       notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag }TOKEN }
+      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
       all:
         depends_on: [check, notes, tag]
         passes: [tag]
@@ -721,16 +721,15 @@ ci:
         stop_on_failure: true
         help: "The release."
 """
-APP = ", token: app, with: { repository: owner/my-app.x }"
 
 
-def _app_release(token: str) -> dict:
+def _app_release() -> dict:
     from simplon.manifest import catalogue as catalogue_mod
     from simplon.manifest import load as manifest_mod
     from simplon.tasks import cipipeline
-    text = APP_PRODUCT.replace("TOKEN", token)
-    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
-    (release_wf,) = [w for w in cipipeline.workflows(loaded, yaml.safe_load(text), product="app") if w.key == "release"]
+    loaded = manifest_mod.load(APP_PRODUCT, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    (release_wf,) = [w for w in cipipeline.workflows(loaded, yaml.safe_load(APP_PRODUCT), product="app")
+                     if w.key == "release"]
     return yaml.safe_load(workflowgen.render(release_wf, manifest=loaded, product="app", source="app.yaml",
                                              artifacts={}))
 
@@ -739,44 +738,105 @@ def _steps(doc: dict) -> list[dict]:
     return doc["jobs"]["release"]["steps"]
 
 
-def test_a_release_tag_with_token_app_is_minted_a_token_with_workflows_write_right_before_it():
-    # act
-    steps = _steps(_app_release(APP))
+def _by_id(steps: list[dict], ident: str) -> dict:
+    (step,) = [s for s in steps if s.get("id") == ident]
+    return step
 
-    # assert: the `token: app` path's own step, asking contents AND workflows, then the tag with its token
+
+def test_a_release_that_declares_nothing_mints_the_app_token_right_before_release_tag():
+    """Marco: the kernel's default, no manifest key - APP_PRODUCT says nothing about a token."""
+    # act
+    steps = _steps(_app_release())
+
+    # assert: the token step, asking contents AND workflows, with the secrets the repository's name gives
     at = next(i for i, s in enumerate(steps) if "./app.sh release tag" in str(s.get("run", "")))
     mint = steps[at - 1]
-    assert mint["uses"] == workflowgen.APP_TOKEN_ACTION
-    assert mint["with"]["client-id"] == "${{ secrets.MY_APP_X_CLIENT_ID }}"
-    assert mint["with"]["private-key"] == "${{ secrets.MY_APP_X_APP_KEY }}"
+    assert mint["id"] == releasepipeline.APP_TOKEN_ID and mint["uses"] == workflowgen.APP_TOKEN_ACTION
+    assert mint["with"]["client-id"] == "${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}"
+    assert mint["with"]["private-key"] == "${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}"
     assert (mint["with"]["permission-contents"], mint["with"]["permission-workflows"]) == ("write", "write")
-    assert steps[at]["env"][workflowgen.APP_TOKEN_ENV] == f"${{{{ steps.{mint['id']}.outputs.token }}}}"
-    # and the secrets are checked before anything is cut
-    check = next(s for s in steps if s.get("name") == workflowgen.APP_SECRETS_CHECK_NAME)
-    assert set(check["env"]) == {"SET_MY_APP_X_CLIENT_ID", "SET_MY_APP_X_APP_KEY"}
-    assert steps.index(check) < at
+    assert mint["if"] == "${{ steps.app.outputs.token == 'app' && !inputs.dry_run }}"
+    assert steps[at]["env"][workflowgen.APP_TOKEN_ENV] == "${{ steps.app-token-tag.outputs.token }}"
+    # and whether the secrets are there is asked before the commit is even chosen
+    names = [s.get("id") for s in steps]
+    assert names.index(releasepipeline.APP_PREFIX_ID) < names.index(releasepipeline.APP_ID) < names.index("commit")
+    assert _by_id(steps, "commit")["env"][releasepipeline.TAG_TOKEN_ENV] == "${{ steps.app.outputs.token }}"
+
+
+def test_a_failed_mint_is_red_never_a_silent_fall_back_to_the_runs_token():
+    """A present but broken secret: the mint step fails, and nothing lets the job go on to push with GITHUB_TOKEN."""
+    # act
+    steps = _steps(_app_release())
+
+    # assert
+    mint = _by_id(steps, releasepipeline.APP_TOKEN_ID)
+    at = steps.index(mint)
+    assert "continue-on-error" not in mint
+    assert not any(word in str(steps[at + 1].get("if", "")) for word in ("always()", "failure()", "!cancelled()"))
+
+
+def test_simplons_own_release_yml_mints_for_release_tag_too():
+    # act
+    steps = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
+
+    # assert
+    assert _by_id(steps, releasepipeline.APP_TOKEN_ID)["with"]["permission-workflows"] == "write"
 
 
 def test_another_token_app_leaf_is_still_minted_contents_alone():
     """The tap's token writes a formula; `workflows` is the cut's alone."""
     # act
     doc = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
-    mints = [s for job in doc["jobs"].values() for s in job["steps"] if s.get("uses") == workflowgen.APP_TOKEN_ACTION]
+    mints = [s for job in doc["jobs"].values() for s in job["steps"]
+             if s.get("uses") == workflowgen.APP_TOKEN_ACTION and s.get("id") != releasepipeline.APP_TOKEN_ID]
 
     # assert
     assert mints and all("permission-workflows" not in s["with"] for s in mints)
 
 
-@pytest.mark.parametrize("token, said", [(APP, "app"), ("", "github")])
-def test_the_commit_step_is_told_which_token_cuts_the_tag(token, said):
+def _ask(client: bool, key: bool, tmp_path: Path) -> tuple[subprocess.CompletedProcess, str]:
+    step = _by_id(yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["release"]["steps"],
+                  releasepipeline.APP_ID)
+    output = tmp_path / "out"
+    output.write_text("")
+    env = {**os.environ, "PREFIX": "SIMPLON", "GITHUB_OUTPUT": str(output),
+           "SET_CLIENT_ID": str(client).lower(), "SET_APP_KEY": str(key).lower()}
+    done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], env=env,
+                          capture_output=True, text=True)
+    return done, output.read_text()
+
+
+@pytest.mark.parametrize("client, key, token", [(True, True, "app"), (False, False, "github")])
+def test_both_secrets_mean_the_app_and_neither_means_the_runs_token(tmp_path, client, key, token):
     # act
-    (step,) = [s for s in _steps(_app_release(token)) if s.get("id") == releasepipeline.COMMIT_OUTPUT]
+    done, output = _ask(client, key, tmp_path)
 
     # assert
-    assert step["env"][releasepipeline.TAG_TOKEN_ENV] == said
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert output == f"token={token}\n"
 
 
-def test_without_an_app_the_workflow_refusal_names_the_secrets_that_are_the_way_out(lab, runner):
+@pytest.mark.parametrize("client, key", [(True, False), (False, True)])
+def test_one_secret_alone_is_a_broken_setup_and_red(tmp_path, client, key):
+    # act
+    done, output = _ask(client, key, tmp_path)
+
+    # assert
+    assert done.returncode == 1
+    assert "SIMPLON_CLIENT_ID and SIMPLON_APP_KEY" in done.stdout
+    assert output == ""
+
+
+def test_the_apps_secret_presence_reaches_the_step_as_true_or_false_never_the_value():
+    # act
+    step = _by_id(yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["release"]["steps"],
+                  releasepipeline.APP_ID)
+
+    # assert
+    assert all(value.endswith("!= '' }}") for name, value in step["env"].items() if name.startswith("SET_"))
+
+
+def test_without_an_app_the_workflow_refusal_names_the_secrets_and_the_permissions(lab, runner):
     # arrange: C green; D changes a workflow and has no run yet
     _commit(lab.work, "C")
     _git(lab.work, "push", "-q", "origin", "main")
@@ -785,13 +845,14 @@ def test_without_an_app_the_workflow_refusal_names_the_secrets_that_are_the_way_
     runner.green[("main", "push")] = [green]
 
     # act
-    done = runner.run("v1.0.0", GITHUB_REPOSITORY="owner/my-app.x")
+    done = runner.run("v1.0.0", GITHUB_REPOSITORY="owner/my-app.x", **{releasepipeline.TAG_TOKEN_ENV: "github"})
 
-    # assert: the names `token: app` would mint from for this repository - the kernel's own rule, not a copy
+    # assert: the names the App step asks for in this repository - the kernel's own rule, not a copy
     client, key = workflowgen._app_secrets("owner", "my-app.x")
     assert done.returncode == 1
     assert f"{client} and {key}" in done.stdout
-    assert "token: app" in done.stdout and "workflows" in done.stdout
+    assert "Contents and Workflows read and write" in done.stdout and "nothing in the manifest" in done.stdout
+    assert "token: app" not in done.stdout
     assert runner.chosen() == ""
 
 
@@ -853,25 +914,14 @@ def test_release_tag_pushes_with_the_app_token_when_its_step_holds_one(lab, caps
     assert seen == [expected]
 
 
-def test_release_tag_refuses_an_app_minted_for_another_repository(lab, capsys, monkeypatch):
-    # arrange
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/product")
-
-    # act
-    rc = release.tag("v1.0.0", repository="owner/elsewhere")
-
-    # assert
-    out = _out(capsys)
-    assert rc == 1
-    assert "owner/elsewhere" in out and "owner/product" in out
-    assert lab.remote_tags() == {}
-
-
 @pytest.mark.parametrize("repository", ["owner/my-app.x", "owner/owner.github.io", "owner/Simplon", "o/a_b-9"])
 def test_the_commit_steps_secret_names_are_the_kernels_own_rule(repository):
     """The refusal names the secrets in shell; `workflowgen.secret_prefix` is the rule `token: app` mints by."""
     # arrange
-    (line,) = [line.strip() for line in _commit_step()["run"].splitlines() if line.strip().startswith("prefix=")]
+    steps = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
+    lines = {line.strip() for step in (_commit_step(), _by_id(steps, releasepipeline.APP_PREFIX_ID))
+             for line in step["run"].splitlines() if line.strip().startswith("prefix=")}
+    (line,) = lines
 
     # act
     said = subprocess.run(["bash", "-c", f'{line}\nprintf %s "$prefix"'], env={**os.environ, "GITHUB_REPOSITORY":

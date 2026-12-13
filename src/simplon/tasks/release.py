@@ -221,21 +221,16 @@ def check(tag: str) -> int:
     return 0
 
 
-def tag(tag: str, repository: str = "") -> int:
+def tag(tag: str) -> int:
     """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version (`_tag`).
 
-    si#1170 decision 8 (Marco, 2026-12-13): a product whose `release tag` declares `token: app` and binds
-    `repository` to its own repository has the workflow mint a GitHub App token with `workflows` write for it
-    (`workflowgen.WORKFLOWS_TASKS`), and every origin call here, the push above all, carries that token instead of
-    the run's GITHUB_TOKEN: GitHub refuses the run's token every tag and branch at a commit whose workflows differ
-    from the default branch's. Without one (`token: github`, or a run by hand) nothing changes.
+    si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing declared): where the repository holds the
+    secrets <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY, the derived release job mints a GitHub App token with
+    `workflows` write right before this step and hands it over as GH_APP_TOKEN (`releasepipeline.APP_NOTE`), and
+    every origin call here, the push above all, carries it instead of the run's GITHUB_TOKEN: GitHub refuses the
+    run's token every tag and branch at a commit whose workflows differ from the default branch's. Without the
+    secrets (or in a run by hand) GH_APP_TOKEN is empty and nothing changes.
     """
-    here = os.environ.get("GITHUB_REPOSITORY", "")
-    if repository and here and repository != here:
-        log.error(f"{tag.strip()} was NOT cut: `release tag` binds `repository: {repository}`, so its GitHub App "
-                  f"token is minted for {repository}, and this run releases {here} - the push would be refused. "
-                  f"Bind `with: {{ repository: {here} }}` (si#1170)")
-        return 1
     with gitops.authenticated(secrets.read(workflowgen.APP_TOKEN_ENV).strip()):
         return _tag(tag)
 

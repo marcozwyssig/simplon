@@ -455,30 +455,19 @@ out is a GitHub App, below; the refusal names it, with this repository's secret 
 
 ### A GitHub App cuts the tag (one-time setup)
 
-Decided by Marco on 2026-12-13 (si#1170, decision 8): the tag and `release/vX.Y` may be pushed by a GitHub App
-token that has the `workflows` permission. It comes through the kernel's one `token: app` path, the same one the
-Homebrew tap uses. Nothing new is invented for it:
+Decided by Marco on 2026-12-13 (si#1170, decision 8): the tag and `release/vX.Y` are pushed by a GitHub App
+token with the `workflows` permission wherever the repository holds the App's two secrets. **This is the kernel's
+default, and the manifest declares nothing.** Every derived release job that cuts a tag:
 
-```yaml
-ci:
-  release:
-    commands:
-      tag:
-        task: "release:tag"
-        token: app
-        with: { repository: <owner>/<repo> }   # this repository, the one being released
-```
-
-With that line, the derived release job:
-
-- mints a token for `<owner>/<repo>` with `contents: write` and `workflows: write`, in the step right before
-  `release tag` (`workflows` is added for `release:tag` alone; the tap's token keeps `contents`);
-- checks before anything is cut that both secrets are set;
+- asks first, before the commit is chosen, whether `<PREFIX>_CLIENT_ID` and `<PREFIX>_APP_KEY` are set. The
+  step receives `true` or `false`, never the value. Both set: the App cuts the tag. Neither set: the run's
+  `GITHUB_TOKEN` does, as before. One without the other is a broken setup, and the run is red right there;
+- mints the token right before `release tag`, for this repository only, with `contents: write` and
+  `workflows: write`. `workflows` is asked for here alone; the Homebrew tap's token keeps `contents`. A mint
+  that fails (a wrong key, an App not installed) is red. The push never falls back to `GITHUB_TOKEN` behind a
+  broken secret;
 - lets the commit step pass a commit whose workflows differ from the default branch's, said as a notice;
 - has `release tag` do its fetch and its atomic push with that token instead of `GITHUB_TOKEN`.
-
-`release tag` refuses a `repository` that is not the run's own, because a token minted for another repository
-cannot push here.
 
 The setup, done once:
 
@@ -486,17 +475,18 @@ The setup, done once:
    **Contents: Read and write** and **Workflows: Read and write**. Changing an App's permissions needs each
    installation to accept them.
 2. **Its installation.** Install the App on each repository that releases with it, for example
-   `marcozwyssig/simplon`. The token is minted for that one repository only.
-3. **Two secrets in each such repository** (Settings, Secrets and variables, Actions). Their names follow the
-   `token: app` rule: the repository's name, with every character outside `A-Za-z0-9` written as `_`, in upper
-   case (`workflowgen.secret_prefix`):
+   `marcozwyssig/simplon`.
+3. **Two secrets in each such repository** (Settings, Secrets and variables, Actions). The names follow the rule
+   `token: app` uses for its secrets: the repository's name, with every character outside `A-Za-z0-9` written as
+   `_`, in upper case (`workflowgen.secret_prefix`):
    - `<PREFIX>_CLIENT_ID`: the App's client id;
    - `<PREFIX>_APP_KEY`: a private key of the App (the `.pem` file's content).
 
    For `marcozwyssig/simplon` these are `SIMPLON_CLIENT_ID` and `SIMPLON_APP_KEY`.
-4. **The manifest line above**, then `./simplon.sh support github workflows`.
 
-Without the App nothing changes: the run's token tags, and a commit whose workflows differ is refused up front.
+Nothing in the manifest, and no regeneration: the next release finds the secrets. Without them nothing changes:
+the run's token tags, and a commit whose workflows differ is refused up front by a message that names this
+repository's two secrets and the App's permissions.
 
 {{< callout type="warning" >}}
 **What a patch of an older line publishes is not yet decided.** The publish jobs do not ask whether the

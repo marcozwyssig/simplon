@@ -172,6 +172,35 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing in the manifest): `release tag`
+      # pushes the tag and release/vX.Y with a GitHub App token where this repository holds the secrets
+      # <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY (PREFIX: the repository's name, as `token: app` names its secrets),
+      # because GitHub refuses the run's token every tag and branch at a commit whose workflows differ from the
+      # default branch's. Both absent: the run's GITHUB_TOKEN, as before - an absent App is absent, never faked. One
+      # of the two alone is a broken setup, and red here. `secrets.X != ''` hands this step true or false, never the
+      # value; it runs on a dry run too.
+      - name: Name the GitHub App secrets of this repository
+        id: app-prefix
+        run: |
+          prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+      - name: Ask whether a GitHub App cuts the tag
+        id: app
+        env:
+          PREFIX: ${{ steps.app-prefix.outputs.prefix }}
+          SET_CLIENT_ID: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] != '' }}
+          SET_APP_KEY: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] != '' }}
+        run: |
+          if [ "$SET_CLIENT_ID" = true ] && [ "$SET_APP_KEY" = true ]; then
+            echo "token=app" >> "$GITHUB_OUTPUT"
+            echo "${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY are set: release tag pushes with the GitHub App token"
+          elif [ "$SET_CLIENT_ID" != true ] && [ "$SET_APP_KEY" != true ]; then
+            echo "token=github" >> "$GITHUB_OUTPUT"
+            echo "no ${PREFIX}_CLIENT_ID and no ${PREFIX}_APP_KEY: release tag pushes with the run's GITHUB_TOKEN (si#1170)"
+          else
+            echo "::error::only one of ${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY is set in this repository's Actions secrets, so the GitHub App that cuts the tag can mint no token - store both (the App's client id and a private key), or remove both to release with the run's GITHUB_TOKEN (si#1170)"
+            exit 1
+          fi
       # si#1170: the release is cut from ONE commit, fixed here before anything else runs, and the
       # default branch's tip is never asked again. The dispatch's `commit:` names it; else it is the commit origin's
       # tag of this version already names (a re-run finishes that release); else the newest commit, on the branch's
@@ -182,16 +211,16 @@ jobs:
       # commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
       # `release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
       # .github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
-      # commit (measured for si#1170), so the release could never be tagged - unless `release tag` declares `token: app`,
-      # whose GitHub App token has `workflows` (decision 8): then it is said as a notice. A skipped newer commit without a
-      # green run is said as a warning.
+      # commit (measured for si#1170), so the release could never be tagged - unless the repository holds the GitHub
+      # App's secrets, whose token has `workflows` (decision 8, `APP_NOTE`): then it is said as a notice. A skipped newer
+      # commit without a green run is said as a warning.
       - name: Fix the commit the release is cut from, and check it out
         id: commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_COMMIT: ${{ inputs.commit }}
           RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_TAG_TOKEN: github
+          RELEASE_TAG_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
@@ -254,7 +283,7 @@ jobs:
             echo "::notice::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed); \`release tag\` pushes with its GitHub App token, which has \`workflows\` (si#1170)"
           elif [ -n "$changed" ]; then
             prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
-            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a GitHub App cut it: declare \`token: app\` and \`with: { repository: $GITHUB_REPOSITORY }\` on \`release tag\`, install an App with contents and workflows write on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and ${prefix}_APP_KEY (how/releasing.md)"
+            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a GitHub App cut it: install an App with Contents and Workflows read and write on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and ${prefix}_APP_KEY; nothing in the manifest (how/releasing.md)"
             exit 1
           fi
           git checkout --quiet --detach "$sha"
@@ -302,9 +331,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./app.sh release publish --tag "$RELEASE_VERSION"
+      # si#1170 decision 8: the App token for `release tag`, for this repository alone, with contents: write
+      # and workflows: write - only here; the tap's token keeps contents. It runs only when both secrets are set, and a
+      # failed mint is red: the push never falls back to the run's token behind a broken secret.
+      - id: app-token-tag
+        if: ${{ steps.app.outputs.token == 'app' && !inputs.dry_run }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}
+          private-key: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
       - if: ${{ !inputs.dry_run }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_APP_TOKEN: ${{ steps.app-token-tag.outputs.token }}
         run: exec ./app.sh release tag -- "$RELEASE_VERSION"
       - if: ${{ !inputs.dry_run }}
         env:
