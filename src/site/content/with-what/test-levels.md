@@ -23,7 +23,9 @@ A **level** is one entry under `suites: gates:`, and this chapter is what the ke
 
 Beside `gates:` the section takes `reports:` (where the whole report tree lives, default
 `tests/reports`), `filtered_results:` (default `allure-results-filtered`, see [Exploratory runs are
-quarantined](#exploratory-runs-are-quarantined)), `precondition:` and `report:`.
+quarantined](#exploratory-runs-are-quarantined)), `precondition:`, `report:` and `logs:` - the directory a
+run leaves its logs in (netctl's `test/reports/logs`), which a derived gate's report upload archives with
+the report (si#1114). The kernel writes no logs itself yet, so the product that does says where.
 
 Three questions this chapter answers, if one of them is yours:
 
@@ -800,7 +802,20 @@ Each gate gets one of:
   `results_from:`, or one whose results are in another format (a TRX). Not red, even when every gate is
   one: nothing is missing, and the overall line says NOT READ rather than PASSED.
 
-**It is red only on NO VERDICT.** A failure alone exits 0: the
+**One check run per gate** ([simplon#1112](https://github.com/marcozwyssig/simplon/issues/1112)). Where its
+step is handed the commit to report on in `DELIVERY_CHECK_RUN_SHA` - a derived workflow's step is, with the
+pull request's head commit - the same reading also writes one completed check run per gate through
+GitHub's Checks API, named after the gate (`system`, `acceptance-dataplane`), with the run's own
+`GITHUB_TOKEN`: the catalogue gives the task `token: github` and `checks: write`, and the derived job that
+runs it, and no other, carries that scope. PASSED is `success`, FAILED `failure` with the gate's lines of
+the list, INCOMPLETE `failure` as well: tests were not started, and GitHub counts a `neutral` check as passing
+where the check is required. A gate with NO VERDICT or NOT READ gets no check run, and the log says
+why: a check run for a suite that never ran would be a verdict without a subject, and the
+third-party reporter this replaces published exactly that, green. A check run GitHub refuses (a token
+without the scope, a fork's pull request) is red: the verdict did not reach the pull request. Without the
+variable - a workstation, a hand-written workflow - nothing is asked of GitHub, and the log says that too.
+
+**It is red only on NO VERDICT** (and on a check run that could not be written). A failure alone exits 0: the
 gate's own step is already red for it. A missing report is what nothing else in the run says, and a list
 that printed nothing for it would read as "0 failures". The catalogue marks it `after_all`, so a derived
 job runs it last and `if: always()`, beside the report step. It has no cutoff: on a workstation, a report

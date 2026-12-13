@@ -358,6 +358,7 @@ class _CommandSpecModel(BaseModel):
     unattended: bool | None = None
     publishes: bool = False
     after_all: bool = False
+    before_all: bool = False
     token: str = ""
     task: str = ""
     produces: dict[str, tuple[str, ...]] = Field(default_factory=dict)
@@ -432,6 +433,19 @@ class _CommandSpecModel(BaseModel):
             raise ValueError(
                 f"'after_all' is true or false, got '{value}'. It says whether this command waits for every "
                 f"other leaf of its CI job and runs whatever they did")
+        return value
+
+    @field_validator("before_all", mode="before")
+    @classmethod
+    def _strict_before_all(cls, value: object) -> bool:
+        # si#1113: strict for `_strict_after_all`'s reason. A quoted "false" that coerced would run a teardown at the
+        # start of every job, where it destroys what the job is about to use.
+        if value is None:
+            return False
+        if not isinstance(value, bool):
+            raise ValueError(
+                f"'before_all' is true or false, got '{value}'. It says whether a derived CI job also runs this "
+                f"command first, ahead of every other leaf, with its red tolerated")
         return value
 
     @field_validator("token", mode="before")
@@ -1778,7 +1792,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=spec.publishes, after_all=spec.after_all, token=spec.token, env_pass=env_pass,
+                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, token=spec.token, env_pass=env_pass,
                 ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,

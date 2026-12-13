@@ -18,6 +18,9 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
+    POST  /repos/o/n/check-runs              create a check run (si#1112): 201 with the body, an `id` and an
+                                             `html_url`, kept in `state["check_runs"]`; 422 without `name` or
+                                             `head_sha`, as GitHub answers a body missing a required field
     GET   /repos/o/n/contents/<path>?ref=<r> a file (base64 `content`, blob `sha`), or a JSON list when
                                              `path` is a directory of stored paths; `r` is a branch
                                              (default `main`) or a commit sha a PUT answered; 404 for a
@@ -64,7 +67,8 @@ def state(**overrides: Any) -> dict:
     fresh: dict[str, Any] = {"repo": {"full_name": REPO}, "releases": [], "fail": {}, "requests": [],
                              "auth": [], "keep_draft": False,
                              "files": {}, "branches": {"main"}, "commits": {}, "race": None,
-                             "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real"}
+                             "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real",
+                             "check_runs": []}
     fresh.update(overrides)
     return fresh
 
@@ -175,6 +179,15 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             elif method == "PUT" and rest.startswith("/contents/"):
                 assert isinstance(body, dict)
                 self._contents_put(unquote(rest[len("/contents/"):]), body)
+            elif method == "POST" and rest == "/check-runs":
+                assert isinstance(body, dict)
+                if not body.get("name") or not body.get("head_sha"):
+                    self._send(422, {"message": "Invalid request.", "errors": ["name and head_sha are required"]})
+                    return
+                made = {**body, "id": len(shared["check_runs"]) + 1,
+                        "html_url": f"https://github.example/{REPO}/runs/{len(shared['check_runs']) + 1}"}
+                shared["check_runs"].append(made)
+                self._send(201, made)
             elif method == "POST" and rest.startswith("/branches/") and rest.endswith("/rename"):
                 assert isinstance(body, dict)
                 self._rename(unquote(rest[len("/branches/"):-len("/rename")]), body["new_name"])

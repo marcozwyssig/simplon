@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 588 | nothing - the declaration had no working meaning |
+| diagnosis | 590 | nothing - the declaration had no working meaning |
 | expression rule | 76 | something it could otherwise have said |
-| **all load-time refusals** | **664** | |
+| **all load-time refusals** | **666** | |
 
 si#1155 moved two diagnoses and counted four. The generated task module renders `passes:` and a leaf that plans
 now, so its two refusals that sent such a command to the reflective assembly are gone; what the assembly refuses

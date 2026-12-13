@@ -26,6 +26,7 @@ from simplon.kernel.product import PLANNED
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
+from simplon.model import artifactschema
 from simplon.model import automerge as merge_policy
 from simplon.model import workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
@@ -875,10 +876,41 @@ def _nothing_to_run(manifest: Manifest, selection: Selection, path: str) -> str:
 
 
 def _runs(selection: Selection) -> list[Leaf]:
-    """The leaves the main job runs in order: every one but the `after_all` ones and, since si#860, the ones with
-    `ci: platforms:` (or since si#1018 `ci: routes:`), which run only in their cells (decision 6). None of them
-    means no main job."""
-    return [leaf for leaf in selection.leaves if not leaf.spec.after_all and not _replaced(leaf)]
+    """The leaves the main job runs in order: every one but the `after_all` and, since si#1113, the `before_all`
+    ones and, since si#860, the ones with `ci: platforms:` (or since si#1018 `ci: routes:`), which run only in their
+    cells (decision 6). None of them means no main job."""
+    return [leaf for leaf in selection.leaves
+            if not leaf.spec.after_all and not leaf.spec.before_all and not _replaced(leaf)]
+
+
+def _firsts(selection: Selection) -> list[Leaf]:
+    """The `before_all` leaves (si#1113), in their own order: run after the preparation and ahead of every other leaf,
+    their red tolerated. One that is `after_all` too runs again at the end, `if: always()` - netctl's `down`, a
+    pre-clean and a teardown from one command."""
+    return [leaf for leaf in selection.leaves if leaf.spec.before_all and not _replaced(leaf)]
+
+
+def _lasts(selection: Selection) -> list[Leaf]:
+    """The `after_all` leaves, in their own order, then (si#1113) those that are `before_all` too: a command that runs
+    at both ends brackets the job, so it tears down after the other `after_all` leaves (the report, the failure list,
+    collecting the logs) have read what it destroys."""
+    last = [leaf for leaf in selection.leaves if leaf.spec.after_all and not _replaced(leaf)]
+    return [*(leaf for leaf in last if not leaf.spec.before_all), *(leaf for leaf in last if leaf.spec.before_all)]
+
+
+def _refuse_consumers_moved_first(first: Sequence[Leaf], selection: Selection) -> None:
+    """A `before_all` leaf runs ahead of every other leaf, so one that consumes what another leaf of the run produces
+    would run before its producer and fail on a missing file - tolerated, so nothing would even say so. Refused,
+    naming both: the mirror of `_refuse_producers_moved_last`, a DIAGNOSIS."""
+    for early in first:
+        for artifact in handoff._bound(early.spec.consumes):
+            for leaf in selection.leaves:
+                if leaf.words != early.words and artifact in handoff._bound(leaf.spec.produces):
+                    raise ValueError(
+                        f"derived CI: '{early.words}' consumes '{artifact}', which '{leaf.words}' produces, and "
+                        f"'{early.words}' runs ahead of all the other leaves (`before_all`), so before its "
+                        f"producer - the run would fail on a missing file, and the failure is tolerated. Take "
+                        f"`before_all` off '{early.words}', or give '{artifact}' a `registry:` it is fetched from")
 
 
 def _replaced(leaf: Leaf) -> bool:
@@ -948,6 +980,29 @@ def _reports(data: Mapping[str, object]) -> str:
         raise ValueError(
             f"derived CI: the report upload after `{workflowgen.REPORT_TASK}` archives `suites: reports:`, "
             f"and it cannot be read: {missing}") from missing
+
+
+#: The task that writes the failure list (si#679) and, since si#1112, one check run per suite.
+FAILURES_TASK = "test:failures"
+
+
+def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, ...]:
+    """What a gate's evidence upload carries beside the HTML's (si#1114), each path one the manifest already names:
+    every pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:` directory
+    (the reach `test:failures` reads, si#679), the failure list where the job runs `test:failures`, and the
+    `suites: logs:` directory where the manifest names one. A file the run did not leave is a warning of that upload
+    and not an error - `test:failures` says NO VERDICT for its suite; the HTML keeps its own upload, where a missing
+    report is red (`workflowgen.evidence_upload`)."""
+    from simplon.tasks import junitsummary, testrun  # lazy, as `workflowgen.report_dir`: only an archive needs them
+    cfg = testrun.declared(data)
+    reports = cfg.reports.rstrip("/")
+    paths = [*(f"{reports}/{gate.junit}" for gate in cfg.gates if gate.suite),
+             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from)]
+    if any(leaf.spec.task == FAILURES_TASK for leaf in leaves):
+        paths.append(f"{reports}/{junitsummary.OUT}")
+    if cfg.logs:
+        paths.append(f"{cfg.logs.rstrip('/')}/")
+    return tuple(dict.fromkeys(paths))
 
 
 def derive(manifest: Manifest, data: Mapping[str, object]) -> Derivation:
@@ -1336,14 +1391,21 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
     `own_machine` (si#1049): the job runs on a machine its gate names rather than the product's, so the product
     runner's `python:`, which describes that machine, is not its pin (si#997's rule for a release on its own)."""
     runs = _runs(selection)
-    last = [leaf for leaf in selection.leaves if leaf.spec.after_all and not _replaced(leaf)]
+    first = _firsts(selection)
+    last = _lasts(selection)
     if not runs:
         raise ValueError(_nothing_to_run(manifest, selection, path))
     _refuse_producers_moved_last(runs, last)
+    _refuse_consumers_moved_first(first, selection)
     kind = workflowschema.RUNNER_KINDS[runner.kind]
     steps = [workflowschema.Step(kernel_step=name)
              for name in (SOURCES, DOCKER_PREFLIGHT, DISK_PREFLIGHT, *_install_steps(kernel)) if name in kernel]
-    steps += [workflowschema.Step(kernel_step=EMULATION)] if _emulates((*runs, *last)) and kind.can_emulate else []
+    steps += ([workflowschema.Step(kernel_step=EMULATION)]
+              if _emulates((*first, *runs, *last)) and kind.can_emulate else [])
+    # si#1113: the `before_all` leaves first, each tolerated; one that is `after_all` too is in `last` again.
+    steps += [dataclasses.replace(_leaf_step(leaf, f"derived workflow '{path}'",
+                                             timeout_minutes=leaf.spec.ci.timeout_minutes), tolerated=True)
+              for leaf in first]
     # si#860 decision 4: in a job other leaves share, the limit is the leaf's own step's.
     # si#1017: a `token: github` leaf's token and its `env: pass:` secrets, in its own step only (`_leaf_step`).
     steps += [_leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes)
@@ -1353,7 +1415,12 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
         steps.append(workflowschema.Step(kernel_step=REPORT_UPLOAD))
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
-    return workflowschema.Job(key=key, step=tuple(steps), condition=condition,
+    # si#1112: the token scopes the catalogue gives the job's tasks (`artifactschema.PERMISSIONS`, si#916), on this
+    # job alone - `test:failures`' `checks: write` reaches no other job of the file.
+    needs = tuple(workflowschema.Permission(scope=scope, access=access)
+                  for task in dict.fromkeys(leaf.spec.task for leaf in (*first, *runs, *last))
+                  for scope, access in artifactschema.PERMISSIONS.get(task, {}).items())
+    return workflowschema.Job(key=key, step=tuple(steps), condition=condition, permission=needs,
                               runner=workflowschema.Runner(kind=kind, labels=labels,
                                                            python="" if own_machine else python_of(data)))
 
@@ -1434,7 +1501,12 @@ def leaf_env(leaf: TaskCommand, words: str, where: str) -> tuple[workflowschema.
              if leaf.token == "github" else ())
     # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its task alone there.
     planned = ((workflowschema.RunnerEnv(env_name=PLANNED, env_value=words),) if leaf.depends_on else ())
-    return token + planned + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
+    # si#1112: `test:failures` writes its check runs on the commit it is handed, the pull request's head.
+    from simplon.tasks import junitsummary  # lazy, as in `_evidence`: it imports the GitHub client
+    checked = ((workflowschema.RunnerEnv(env_name=junitsummary.CHECK_SHA_ENV,
+                                         env_value=junitsummary.CHECK_SHA_EXPRESSION),)
+               if leaf.task == FAILURES_TASK else ())
+    return token + planned + checked + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
                          for name, value in passed_secrets(leaf, words, where).items())
 
 
@@ -1987,6 +2059,32 @@ def _producers(leaves: Sequence[Leaf]) -> dict[str, list[str]]:
     return out
 
 
+#: si#1113: what the first step of a `before_all` leaf says.
+BEFORE_ALL_NOTE = (
+    "si#1113: `{words}` is `before_all`, so it runs here, ahead of every other leaf, and its red is tolerated "
+    "(`continue-on-error`): a pre-clean that finds nothing to clean, or a half-gone deployment, must not stop the "
+    "run. The next step says a red one in the run's annotations; nothing waits for its success.")
+#: The name of the step that says a tolerated `before_all` red, and what it says.
+TOLERATED_NAME = "Say that {words} failed ahead of the run (tolerated)"
+TOLERATED_SCRIPT = r"""echo "::warning title=$WORDS failed ahead of the run::$WORDS ran first (before_all) and failed; the run went on, as its red is tolerated. Its log is in the step above."
+{
+  echo "### \`$WORDS\` failed ahead of the run"
+  echo ""
+  echo "It is \`before_all\`: its red is tolerated, so the leaves after it ran."
+} >> "$GITHUB_STEP_SUMMARY"
+"""
+
+
+def _tolerated_step(words: str, ident: str) -> workflowgen.Step:
+    """The step after a `before_all` leaf's first step (si#1113): only when that step failed, it says so as a run
+    annotation and in the job summary. `continue-on-error` alone would leave the red inside a step list a green run
+    gives nobody a reason to open - a tolerated failure nobody can see is the same defect wearing the opposite sign
+    (netctl#1894). `outcome` is the step's result before the tolerance; `conclusion` would read `success`."""
+    return workflowgen.Step(verbatim={
+        "name": TOLERATED_NAME.format(words=words), "if": f"steps.{ident}.outcome == 'failure'", "shell": "bash",
+        "env": {"WORDS": words}, "run": TOLERATED_SCRIPT})
+
+
 #: si#1013: what a job says where a `stop_on_failure` aggregate binds some of its leaves.
 STOP_NOTE = ("si#1013: {members} each wait for the success of the member before them in a `stop_on_failure: "
              "true` aggregate, so a red member skips the rest of its aggregate here as it does in a local run.")
@@ -2009,7 +2107,8 @@ def _stops(leaves: Sequence[Leaf], stopping: Sequence[Set[str]]) -> dict[str, li
     success of the one before it, so waiting for the nearest one waits for them all. An `after_all` leaf is in no
     chain: it runs last and always, as a report must."""
     out: dict[str, list[str]] = {}
-    ordered = [leaf.words for leaf in leaves if not leaf.spec.after_all]
+    # si#1113: nor is a `before_all` leaf - it runs first and its red is tolerated, so nothing waits for it.
+    ordered = [leaf.words for leaf in leaves if not leaf.spec.after_all and not leaf.spec.before_all]
     for at, words in enumerate(ordered):
         for members in stopping:
             if words in members:
@@ -2041,6 +2140,11 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     the launchers a platform cell's matrix rows carry.
     """
     key = derivation.model.title
+    # The least-privilege workflow default the release already gets (si#719): with no block, every job gets the
+    # repository's default token scopes, which can include write. A model that names its scopes (si#874) gets
+    # those instead.
+    permissions = ({p.scope: p.access for p in derivation.model.permission} if derivation.model.permission
+                   else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
     mains = {job.condition for job in derivation.model.job if job.matrix is None}
     orphans: set[str] = set()
     jobs = []
@@ -2057,7 +2161,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
             continue
         chain = next((run for run in derivation.chains if _chain_key(run) == job.key), None)
         jobs.append(_to_job(job, derivation.selection, manifest, data, key, product, orphan=orphan,
-                            run=derivation.gate, chain=chain))
+                            run=derivation.gate, chain=chain, workflow_permissions=permissions))
     # GitHub keeps one pending run per concurrency group and a newer pending run replaces it, so ci-scheduled.yml
     # keys its group on the schedule that fired: one cron's waiting run never displaces another's, and a dispatch
     # queues in a group of its own (si#860 final review).
@@ -2094,11 +2198,6 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         # does nothing could displace one that would merge. The merge job carries its own group, per head commit
         # (`_merge_job`); runs for different commits race only to `--match-head-commit`.
         queued = {}
-    # The least-privilege workflow default the release already gets (si#719): with no block, every job gets the
-    # repository's default token scopes, which can include write. A model that names its scopes (si#874) gets
-    # those instead.
-    permissions = ({p.scope: p.access for p in derivation.model.permission} if derivation.model.permission
-                   else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
     extras = {"permissions": permissions, **queued, **workflowgen._workflow_extras({})}
     return workflowgen.Workflow(key=key, path=derivation.model.path, name=key, on=_on(derivation.model.trigger),
                                 jobs=tuple(jobs), extras=extras, derived=True,
@@ -2137,7 +2236,7 @@ def _input(given: workflowschema.DispatchInput) -> dict[str, object]:
 
 def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, data: Mapping[str, object],
             key: str, product: str, *, orphan: bool = False, run: GateRun | None = None,
-            chain: ChainRun | None = None) -> workflowgen.Job:
+            chain: ChainRun | None = None, workflow_permissions: Mapping[str, str] | None = None) -> workflowgen.Job:
     """One model job as the renderer's job, its conditions written as `to_workflow` describes.
 
     si#861 decision 6: in a gated job, a `Deploy` member (a command of an env-first group: netctl's `down`, `up`,
@@ -2164,8 +2263,12 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     # si#1013: a member of a `stop_on_failure` aggregate waits for the member before it, as the plan runner skips it.
     stops = _stops(leaves, _stopping(manifest))
     # si#861 decision 6, in a gated job only: the loader's `Deploy` is the command of an env-first group.
-    deploys = {leaf.words for leaf in leaves if job.needs and isinstance(leaf.spec, Deploy) and not leaf.spec.after_all}
-    leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.words in deploys),
+    deploys = {leaf.words for leaf in leaves if job.needs and isinstance(leaf.spec, Deploy) and not leaf.spec.after_all
+               and not leaf.spec.before_all}
+    # si#1113: a `before_all` leaf's first step carries an id, which the step saying its tolerated red reads; a
+    # consumer of what it produces waits for that step, since it is the one that runs ahead of the consumer.
+    leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.spec.before_all),
+                                             *(leaf.words for leaf in leaves if leaf.words in deploys),
                                              *(maker for makers in producers.values() for maker in makers),
                                              *(member for members in stops.values() for member in members)])))
 
@@ -2194,6 +2297,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
             named = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
             steps.append(workflowgen.report_upload(_reports(data), named))
+            # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
+            # upload of its own so the HTML stays required on its own.
+            also = _evidence(data, leaves) if run is not None else ()
+            if also:
+                steps.append(workflowgen.evidence_upload(named, also))
         elif step.kernel_step == ARCH_CHECK:
             steps.append(workflowgen.Step(note=ARCH_CHECK_NOTE, verbatim={
                 "name": ARCH_CHECK_NAME, **({"id": PREPARE["arch"]} if chain is not None else {}), "shell": "bash",
@@ -2209,12 +2317,30 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             spec = step.command
             assert isinstance(spec, TaskCommand)
             line = words[id(spec)]
-            modifiers: dict[str, object] = {"id": leaf_ids[line]} if line in leaf_ids else {}
+            params = {param.param_name: EnvValue(param.param_env) if param.param_env
+                      else param.param_value for param in step.params}
+            if step.tolerated:
+                # si#1113: ahead of every other leaf, its red tolerated and said; `first` stays as it is, so the
+                # leaves after it read exactly as they would without it.
+                early: dict[str, object] = {"id": leaf_ids[line], "continue-on-error": True}
+                if step.timeout_minutes is not None:
+                    early["timeout-minutes"] = step.timeout_minutes
+                if step.env:
+                    early["env"] = {env.env_name: env.env_value for env in step.env}
+                steps.append(workflowgen.Step(command=line, modifiers=early, params=params,
+                                              note=textwrap.fill(BEFORE_ALL_NOTE.format(words=line), width=95)))
+                steps.append(_tolerated_step(line, leaf_ids[line]))
+                continue
+            # A `before_all` leaf's id is its first step's; its second step (`after_all` too) carries none.
+            modifiers: dict[str, object] = ({"id": leaf_ids[line]} if line in leaf_ids and not spec.before_all
+                                            else {})
             if line in deploys:
                 ids.append(leaf_ids[line])  # a Deploy prepares: every later leaf's gate waits for it
             elif spec.after_all:
                 modifiers["if"] = "always()"
-            elif not first:
+            elif not first or producers.get(line):
+                # si#1113: the first leaf may consume what a `before_all` leaf ahead of it produced, and that step's
+                # red is tolerated, so the default `success()` would not wait for it.
                 modifiers["if"] = gate(line)
             if step.timeout_minutes is not None:
                 modifiers["timeout-minutes"] = step.timeout_minutes
@@ -2226,8 +2352,6 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             # si#863: the model step's params go through a declared step's `params:` path, so `_parameters`
             # checks and renders them (positional or option, quoted, `{ env: }` against what the job sets) as it
             # would for a step the product wrote.
-            params = {param.param_name: EnvValue(param.param_env) if param.param_env
-                      else param.param_value for param in step.params}
             steps.append(workflowgen.Step(command=line, modifiers=modifiers, params=params))
     labels = job.runner.labels
     gated: dict[str, object] = {"if": job.condition} if job.condition else {}
@@ -2244,6 +2368,13 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                 "cancel-in-progress": False}
     if job.env:
         gated["env"] = {env.env_name: env.env_value for env in job.env}
+    if job.permission:
+        # si#1112: a job-level block replaces the workflow's, so it starts from the workflow's scopes (a `packages:
+        # read` si#1130 added included) and raises those its tasks need.
+        from simplon.tasks import releasepipeline  # it builds on this module; `_raised` is the one raising rule
+        gated["permissions"] = releasepipeline._raised(
+            dict(workflow_permissions or workflowgen._WORKFLOW_DEFAULT_PERMISSIONS),
+            *({p.scope: p.access} for p in job.permission))
     where = f"derived workflow '{key}', job '{job.key}'"
     gap = ""
     if emulates and not job.runner.kind.can_emulate:

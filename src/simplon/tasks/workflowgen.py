@@ -1649,6 +1649,18 @@ def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
                                    "if-no-files-found": "error", "retention-days": 90}})
 
 
+def evidence_upload(name: str, paths: "Sequence[str]") -> Step:
+    """si#1114: the second upload of a derived gate's file, after `report_upload`: the other files the run's
+    declarations say it left (the junit, the failure list, the logs), one path per line, as `<name>-evidence`.
+    Its own step, so the HTML stays required on its own (review of #1179): one upload over both would go green on a
+    run that rendered no report as long as a junit was there. A file of these that is missing is a warning here, not
+    a red: `test:failures` already says NO VERDICT for a missing junit. A failed upload stays red (Marco 2026-12-12):
+    a lost report is a missing verdict."""
+    return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
+                          "with": {"name": f"{name}-evidence", "path": "\n".join(paths) + "\n",
+                                   "if-no-files-found": "warn", "retention-days": 90}})
+
+
 def report_dir(data: Mapping[str, object]) -> str:
     """The `suites: reports:` directory of a manifest's raw data - what `render`'s `reports=` takes."""
     from simplon.tasks import testrun  # lazy: the archive is the only reason a workflow needs the test kernel
