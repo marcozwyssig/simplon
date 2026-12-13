@@ -233,9 +233,10 @@ PACKAGES = frozenset({"tasks"})
 #: `secrets` (si#833) is INTERNAL until a product asks for it: a product's credential reaches it through
 #: `adapters.credentials`, which is promised and reads its password half through it.
 #: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
+#: `vsixregistry` (si#1122) reads a vsix entry's `open_vsx:` for the load and that task; a product writes the key.
 INTERNAL = frozenset({
     "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.uvtool", "cli.bootstrap",
-    "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "model.automerge", "model.workflowschema",
+    "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.vsixregistry", "model.automerge", "model.workflowschema",
     "manifest.signatures", "manifest.taskkeys", "manifest.yamlkeys", "manifest.yamllines", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",
 })

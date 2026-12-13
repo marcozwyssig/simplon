@@ -146,6 +146,9 @@ manifest typeOf simplon.architecture.Component {
   module m_manifest_sources typeOf simplon.architecture.Module {
     path = "manifest.sources"
   }
+  module m_manifest_vsixregistry typeOf simplon.architecture.Module {
+    path = "manifest.vsixregistry"
+  }
   module m_manifest_manifestmodel typeOf simplon.architecture.Module {
     path = "manifest.manifestmodel"
   }

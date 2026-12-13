@@ -124,6 +124,14 @@ vsix typeOf simplon.pipeline.ArtifactKind {
     key = "beside"
     shape = "texts"
   }
+  // si#1122 (Marco, 2026-12-12): the Open VSX server `release:open-vsx` publishes to, one per release. Without
+  // it, open-vsx.org with OVSX_PAT. With it, `{ url_from: <variable or secret> }` or `{ url: <https URL> }`,
+  // and `token_from:` the secret its token is read from. Read by `simplon.tasks.vsix.registry_of`, which
+  // refuses any other key; not `registry:`, which says an artifact is fetched from there, not built.
+  field f_open_vsx typeOf simplon.pipeline.ArtifactField {
+    key = "open_vsx"
+    shape = "table"
+  }
 }
 site typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.directory
