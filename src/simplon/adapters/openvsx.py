@@ -14,6 +14,8 @@ registry would publish on a network blip. So only a 404 on the metadata URL is A
 a timeout, any other status, malformed JSON, a missing `files.sha256` and a digest file that is no
 digest are all UNKNOWN, with a reason naming the URL and what came back. `lookup` never raises.
 
+THE REGISTRY is open-vsx.org unless the caller names another (si#1122: a `kind: vsix` entry's `open_vsx:`).
+
 SCHEMES. Every URL fetched (the registry, the `files.sha256` URL the registry's JSON names, and every
 redirect hop) must be https, or http to a loopback host (127.0.0.1, ::1, localhost) so the tests can run
 against a real local server. This is the rule of `simplon.adapters.fetch`, which records an
@@ -62,11 +64,19 @@ def _unknown(reason: str) -> Lookup:
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
-def _check_scheme(url: str) -> None:
+def scheme_fault(url: str) -> str:
+    """Why `url` may not be fetched here, or "" when it may: https, or http to a loopback host. si#1122: the one
+    rule for every URL this module fetches and for the registry a manifest or a variable names."""
     parts = urlsplit(url)
     if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK):
-        return
-    raise urllib.error.URLError(f"{url} needs https (http only to a loopback host)")
+        return "" if parts.hostname else f"{url} names no host"
+    return f"{url} needs https (http only to a loopback host)"
+
+
+def _check_scheme(url: str) -> None:
+    fault = scheme_fault(url)
+    if fault:
+        raise urllib.error.URLError(fault)
 
 
 class _SchemeRedirects(urllib.request.HTTPRedirectHandler):

@@ -49,7 +49,7 @@ from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import CiRelease, EnvValue, ReleaseCommand, TaskCommand
-from simplon.tasks import cipipeline, site, workflowgen
+from simplon.tasks import cipipeline, site, vsix, workflowgen
 from simplon.tasks.docs_site import DocsSite
 
 if TYPE_CHECKING:
@@ -265,6 +265,17 @@ would stop there after the tag and whatever published before it (si#574's lesson
 `secrets.X != ''` hands this step true or false, never the value; it runs on a dry run too.
 Checked here: {needs}."""
 
+#: si#1122 (Marco, 2026-12-12): added to `PASS_SECRETS_NOTE` where a promotion publishes to the registry a
+#: repository variable or secret names (`open_vsx: { url_from: }`), and the sentence the skip says, as a
+#: `::notice::` and in the run's summary, so a skipped publish never reads as one that ran.
+REGISTRY_GATE_NOTE = ("si#1122: {words} publishes to the registry {variable} names, a repository variable or "
+                      "secret. Unset or empty, the job '{job}' is skipped and {token} is not checked; this step "
+                      "says so and hands the verdict to that job's `if:` as the output {variable}.")
+REGISTRY_SKIPPED = ("{variable} is not set in this repository's Actions variables or secrets, so '{words}' has "
+                    "no registry to publish to: the job '{job}' is skipped and {token} is not checked (si#1122)")
+REGISTRY_SKIPPED_SUMMARY = ("- **{job}**: skipped, nothing published - {variable} names no registry in this "
+                            "repository")
+
 #: si#916 (Marco, 2026-12-08): added to `PASS_SECRETS_NOTE` where a promotion job's command passes a secret.
 PROMOTED_SECRETS_NOTE = ("si#916: {words} runs in a promotion job of its own, after the tag; its secrets are "
                          "checked here, so a missing one stops the release before the tag is cut.")
@@ -469,6 +480,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     # si#916 (Marco, 2026-12-08): a promotion's secrets are checked here, before the cut, so a missing one stops
     # the release before the tag rather than in the promotion job after it.
     passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
+                         or registry_of(leaf.spec, data) != vsix.OPEN_VSX
                          for leaf in _promotions(manifest, (words, spec), entry))
     for line, leaf in leaves:
         if leaf.unattended is not True:
@@ -477,7 +489,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                 f"{str(leaf.unattended).lower() if leaf.unattended is not None else '(nothing)'}`, and a "
                 f"release member that is skipped would release past it; declare `unattended: true` or "
                 f"take it out of '{words}'")
-        step = _leaf_step(leaf, line, where)
+        step = _with_registry(_leaf_step(leaf, line, where), registry_of(leaf, data))
         passes_secrets = passes_secrets or _passes_secrets(step)
         steps.append(step)
         if leaf.task == "release:notes" and not notes:
@@ -570,6 +582,54 @@ def _passes_secrets(step: workflowschema.Step) -> bool:
     """True when the step reads a secret through `env: pass:` (the run's GITHUB_TOKEN is not one)."""
     return any(env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name)
                for env in step.env)
+
+
+def registry_of(leaf: TaskCommand, data: Mapping[str, object]) -> vsix.Registry:
+    """si#1122: the registry a `release:open-vsx` leaf publishes to, read off the `kind: vsix` entry it consumes
+    (`vsix.registry_of`); `vsix.OPEN_VSX` for any other leaf, and for one that binds no declared vsix (the
+    hand-off refuses that elsewhere)."""
+    if leaf.task != vsix.PUBLISH_COORDINATE:
+        return vsix.OPEN_VSX
+    bound = leaf.consumes.get(vsix.PUBLISH_PORT, ())
+    pinned = leaf.with_.get("name")
+    name = bound[0] if bound else pinned if isinstance(pinned, str) else ""
+    return vsix.registry_declared(data, name)
+
+
+def registry_variable(variable: str) -> str:
+    """si#1122: the expression a derived step reads the registry's URL through - the repository variable of that
+    name, else the secret, so the product may keep it as either."""
+    return f"${{{{ vars.{variable} || secrets.{variable} }}}}"
+
+
+def _with_registry(step: workflowschema.Step, registry: vsix.Registry, *, secret: bool = True) -> workflowschema.Step:
+    """si#1122: `step` with what its registry reads from the run: `url_from:`'s variable (never a secret the check
+    asks for: unset, the job is skipped) and, unless `secret` is False (a rehearsal holds none), `token_from:`'s
+    secret, which the `release` job checks. The step unchanged for open-vsx.org, which reads `env: pass:` alone."""
+    if registry == vsix.OPEN_VSX:
+        return step
+    env = [each for each in step.env if each.env_name != registry.url_from or not registry.url_from]
+    if registry.url_from:
+        env.append(workflowschema.RunnerEnv(env_name=registry.url_from, env_value=registry_variable(registry.url_from)))
+    if secret and not any(each.env_name == registry.token for each in env):
+        env.append(workflowschema.RunnerEnv(env_name=registry.token, env_value=_SECRET.format(name=registry.token)))
+    return replace(step, env=tuple(env))
+
+
+def gates(manifest: Manifest, data: Mapping[str, object]) -> dict[str, tuple[str, str, str]]:
+    """si#1122: the promotion jobs skipped while a variable is unset - job key -> (the variable, the command words,
+    the token not checked then) - for each promotion whose registry is `url_from:`. {} where none is."""
+    found = _derived_release(manifest, data)
+    if found is None:
+        return {}
+    return {_job_key(leaf): (registry.url_from, leaf.words, registry.token)
+            for leaf in _promotions(manifest, *found)
+            for registry in (registry_of(leaf.spec, data),) if registry.url_from}
+
+
+def _gate_condition(variable: str) -> str:
+    """si#1122: a gated promotion job's `if:`, the `release` job's verdict on the variable."""
+    return f"needs.{workflowgen.RELEASE_JOB}.outputs.{variable} == 'true'"
 
 
 def _declared_steps(manifest: Manifest, entry: workflowgen.Workflow | None
@@ -1158,7 +1218,9 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
             rehearsal, real = _branch_params(each.spec, {p.name for p in signatures.bindable(
                 task.body_of(each.spec, where=f"{where}, '{each.words}'"))})
             _refuse_unbound_on_tag(each, replace(ran, params=(*ran.params, *real, *rehearsal)), where)
-            steps += _branched(ran, each.spec, where, each.words)
+            registry = registry_of(each.spec, data)
+            steps += [_with_registry(branch, registry, secret=branch.condition != _DRY_RUN)
+                      for branch in _branched(ran, each.spec, where, each.words)]
         upload = UPLOADS.get(leaf.spec.task)
         if upload:
             steps.append(workflowschema.Step(kernel_step=upload, condition=_NOT_DRY_RUN, params=(
@@ -1167,8 +1229,9 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         consumed = [artifact for each in runs for names in each.spec.consumes.values() for artifact in names
                     if artifact not in mine]
         needs = list({job.key: job for artifact in consumed for job in made.get(artifact, ())}.values())
-        if not needs:
-            needs = [release]
+        gate = registry_of(leaf.spec, data).url_from
+        if not needs or (gate and release not in needs):
+            needs = [release, *needs]
         environment = ENVIRONMENTS.get(leaf.spec.task)
         job = workflowschema.Job(
             key=key, runner=release.runner, needs=tuple(needs),
@@ -1179,7 +1242,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                                             *(artifactschema.PERMISSIONS.get(each.spec.task, {}) for each in runs))),
             environment=(workflowschema.DeployEnvironment(environment_name=environment)
                          if environment else None),
-            env=(_VERSION_ENV,))
+            env=(_VERSION_ENV,), condition=_gate_condition(gate) if gate else "")
         jobs.append(job)
         for artifact in mine:
             made.setdefault(artifact, []).append(job)
@@ -1416,7 +1479,8 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     # website or `artifacts` job is derived, a promotion may bear that name (`_promotion_jobs`).
     promotions = {_job_key(leaf) for leaf in _promotions(manifest, (words, spec), entry)}
     promoted = tuple(job for job in model.job[1:] if job.key in promotions)
-    release = _to_job(model.job[0], manifest, data, spec, product=product, checked=promoted)
+    release = _to_job(model.job[0], manifest, data, spec, product=product, checked=promoted,
+                      gated=gates(manifest, data))
     rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions)
             for job in model.job[1:]]
     fixed = [job for job in rest if job.name not in promotions]
@@ -1441,28 +1505,38 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
 
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand | None, *,
-            product: str, checked: Sequence[workflowschema.Job] = (), promotion: bool = False) -> workflowgen.Job:
+            product: str, checked: Sequence[workflowschema.Job] = (), promotion: bool = False,
+            gated: Mapping[str, tuple[str, str, str]] | None = None) -> workflowgen.Job:
     """One model job as the renderer's job. The kernel steps are written here, and the command steps carry the
     model's `if:`, `env:` and `id:` in the order GitHub's own documentation writes them. The machine is the
     model's runner: its labels, and the kind's own `env:` beside the job's. `spec` is the release aggregate
     `to_workflow` derived from, whose `ci: emulates:` the emulation step registers. The secrets check also
     covers the command steps of the `checked` jobs (si#916: the promotions, checked in `release`). `promotion`
-    says the job is one of those, whatever its name."""
+    says the job is one of those, whatever its name. `gated` (si#1122, `gates`) are the checked jobs skipped while
+    a variable is unset: what only they need is checked only while it is set, and the job's outputs carry each
+    variable's verdict to their `if:`."""
+    gated = gated or {}
     reporting = any(step.kernel_step == REPORT for step in job.step)
     # The test archive is the release job's alone (si#509); `docs` and `pages` ask nothing of it.
     archive, unarchived = (workflowgen._release_archive(manifest, workflowgen.report_dir(data) if reporting else "")
                            if job.key == workflowgen.RELEASE_JOB else ((), ""))
     needed: dict[str, list[str]] = {}
-    for step in (*job.step, *(step for other in checked for step in other.step)):
+    # si#1122: the variables each secret waits for; "" where a step that always runs needs it.
+    waits: dict[str, set[str]] = {}
+    for owner, step in (*((job.key, step) for step in job.step),
+                        *((other.key, step) for other in checked for step in other.step)):
         if step.command is not None:
             for env in step.env:
                 if env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name):
                     needed.setdefault(env.env_name, []).append(step.command_words)
+                    waits.setdefault(env.env_name, set()).add(gated[owner][0] if owner in gated else "")
+    skips = {key: gate for key, gate in gated.items() if any(other.key == key for other in checked)}
     steps: list[workflowgen.Step] = []
     for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
-                step.command_words for other in checked for step in other.step if step.command is not None)))
+                step.command_words for other in checked for step in other.step if step.command is not None),
+                waits=waits, skips=skips))
         elif step.kernel_step == EMULATION:
             steps.append(workflowgen.emulation_step(spec.ci.emulates if spec is not None else ())._replace(note=(
                 f"si#570: the release aggregate's `ci: {workflowgen.EMULATES_KEY}:`, registered before anything in "
@@ -1541,6 +1615,9 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["needs"] = needs[0] if len(needs) == 1 else needs
     if job.condition:
         extras["if"] = job.condition
+    if any(step.kernel_step == PASS_SECRETS_CHECK for step in job.step) and skips:
+        extras["outputs"] = {variable: f"${{{{ steps.{PASS_SECRETS_CHECK}.outputs.{variable} }}}}"
+                             for variable in dict.fromkeys(gate[0] for gate in skips.values())}
     if job.environment is not None:
         extras["environment"] = ({"name": job.environment.environment_name, "url": job.environment.url}
                                  if job.environment.url else job.environment.environment_name)
@@ -1593,27 +1670,64 @@ def _docs_note(job: workflowschema.Job) -> str:
                                    break_on_hyphens=False))
 
 
-def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str] = ()) -> workflowgen.Step:
+def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str] = (), *,
+                        waits: Mapping[str, Set[str]] | None = None,
+                        skips: Mapping[str, tuple[str, str, str]] | None = None) -> workflowgen.Step:
     """si#836: the release job's step that is red when a secret an `env: pass:` leaf is handed is not set,
     naming each missing one. si#574's shape: true/false, never the value. `later` are the command words of the
-    promotion jobs' steps (si#916), whose secrets are checked here too; the note says so where one passes any."""
+    promotion jobs' steps (si#916), whose secrets are checked here too; the note says so where one passes any.
+
+    si#1122: `skips` are the promotion jobs skipped while a variable is unset (`gates`), and `waits` the
+    variables each secret waits for ("" for a step that always runs). A secret only skipped jobs need is checked
+    while one of their variables is set; for each that is not, the step says the job is skipped, as a notice and
+    in the run's summary, and writes the verdict to its outputs for the job's `if:`. Without `skips` the step is
+    what it was."""
+    skips = skips or {}
+    waits = waits or {}
     names = list(needed)
     leaves = list(dict.fromkeys(words for words_of in needed.values() for words in words_of))
-    script = ['missing=""',
-              *(f'[ "$SET_{name}" = true ] || missing="$missing {name}"' for name in names),
+    variables = list(dict.fromkeys(gate[0] for gate in skips.values()))
+
+    def check(name: str) -> str:
+        line = f'[ "$SET_{name}" = true ] || missing="$missing {name}"'
+        wanted = waits.get(name, {""})
+        if "" in wanted or not wanted:
+            return line + (f'; checked="$checked {name}"' if skips else "")
+        tests = " || ".join('[ "$HAS_' + variable + '" = true ]' for variable in sorted(wanted))
+        return f'if {tests}; then {line}; checked="$checked {name}"; fi'
+
+    skipped: list[str] = []
+    for variable in variables:
+        for job, (_, words, token) in ((k, g) for k, g in skips.items() if g[0] == variable):
+            said = {"variable": variable, "words": words, "job": job, "token": token}
+            skipped += [f'if [ "$HAS_{variable}" != true ]; then',
+                        f'  echo "::notice::{REGISTRY_SKIPPED.format(**said)}"',
+                        f'  echo "{REGISTRY_SKIPPED_SUMMARY.format(**said)}" >> "$GITHUB_STEP_SUMMARY"',
+                        "fi"]
+        skipped.append(f'echo "{variable}=$HAS_{variable}" >> "$GITHUB_OUTPUT"')
+    script = [*skipped,
+              'missing=""', *(['checked=""'] if skips else []),
+              *(check(name) for name in names),
               'if [ -n "$missing" ]; then',
               f'  echo "::error::not set in this repository\'s Actions secrets:$missing - the release job hands '
               f'each to the step whose command passes it in env: pass: ({", ".join(leaves)}), si#836; store '
               f'them under Settings, Secrets and variables, Actions before releasing"',
               "  exit 1",
               "fi",
-              f'echo "set: {" ".join(names)}"']
+              # si#1122: a secret a skipped job alone needs was not checked, so it is not reported set
+              'echo "set:$checked"' if skips else f'echo "set: {" ".join(names)}"']
     needs = "; ".join(f"'{words}' passes {', '.join(n for n in names if words in needed[n])}" for words in leaves)
-    return workflowgen.Step(verbatim={"name": PASS_SECRETS_CHECK_NAME,
-                                      "env": {f"SET_{name}": f"${{{{ secrets.{name} != '' }}}}" for name in names},
+    env = {f"SET_{name}": f"${{{{ secrets.{name} != '' }}}}" for name in names}
+    env.update({f"HAS_{variable}": f"${{{{ vars.{variable} != '' || secrets.{variable} != '' }}}}"
+                for variable in variables})
+    gated = "".join("\n" + "\n".join(textwrap.wrap(REGISTRY_GATE_NOTE.format(
+        words=f"'{words}'", variable=variable, job=job, token=token), 104, break_on_hyphens=False))
+        for job, (variable, words, token) in skips.items())
+    return workflowgen.Step(verbatim={**({"id": PASS_SECRETS_CHECK} if skips else {}),
+                                      "name": PASS_SECRETS_CHECK_NAME, "env": env,
                                       "run": "\n".join(script) + "\n"},
                             note=PASS_SECRETS_NOTE.format(needs=needs) + _promoted_secrets_note(
-                                [words for words in leaves if words in later]))
+                                [words for words in leaves if words in later]) + gated)
 
 
 def _promoted_secrets_note(promoted: Sequence[str]) -> str:

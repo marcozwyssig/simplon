@@ -18,13 +18,16 @@ problem in it. An earlier record is removed first, so a refusal never leaves yes
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from xml.etree import ElementTree
 
 from simplon.adapters import checksum, docker, openvsx
@@ -43,6 +46,8 @@ ENTRY = artifactschema.VsixEntry
 CHECK_COORDINATE = "test:vsix"
 PACK_COORDINATE = "build:vsix-pack"
 PUBLISH_COORDINATE = "release:open-vsx"
+#: si#1122: the port of `release:open-vsx` that binds the entry its registry is read from.
+PUBLISH_PORT = "vsix"
 
 #: Where the product root is mounted in the toolchain container: `toolchain.declared`'s own default, so the
 #: line `build:vsix-pack` runs is the line `toolchain:run` runs and `--out` is a path under the same mount.
@@ -408,6 +413,112 @@ def pack(name: str = "", tag: str = "") -> int:
 #: and only on the publish line: the publish's `npm ci --ignore-scripts` gets no secret.
 TOKEN_VAR = "OVSX_PAT"
 
+#: si#1122 (Marco, 2026-12-12): the `kind: vsix` key that names the Open VSX server a release publishes to, one
+#: per release, and the keys it takes. Without it: open-vsx.org with OVSX_PAT, as before.
+REGISTRY_KEY = "open_vsx"
+URL, URL_FROM, TOKEN_FROM = "url", "url_from", "token_from"
+
+#: A variable or secret name, as GitHub and a POSIX shell both take one.
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class Registry(NamedTuple):
+    """Where `release:open-vsx` publishes: a literal `url`, or the variable `url_from` the URL is read from at run
+    time, and the secret `token` the publish token is read from. Exactly one of `url` and `url_from` is set."""
+
+    url: str
+    url_from: str
+    token: str
+
+
+#: The registry of an entry without `open_vsx:`: open-vsx.org, its token OVSX_PAT, and no `--registryUrl`.
+OPEN_VSX = Registry(openvsx.REGISTRY, "", TOKEN_VAR)
+
+
+def registry_of(spec: artifactschema.VsixEntry, where: str) -> Registry:
+    """The registry the entry `spec` publishes to, or a refusal naming the key (si#1122).
+
+    `open_vsx: { url_from: <variable or secret> }` reads the URL when the publish runs, so a release can name a
+    server per repository and leave it unset where it publishes nowhere: the derived promotion job is skipped
+    then (`simplon.tasks.releasepipeline`), and the body refuses rather than publishing to open-vsx.org.
+    `open_vsx: { url: <URL> }` names it in the file. Either way `token_from:` names the secret its token is read
+    from: the server is not open-vsx.org, so OVSX_PAT, open-vsx.org's token, is not handed to it by default.
+
+    The URL is held to the read-back's rule (`openvsx.scheme_fault`): https, or http to a loopback host."""
+    table = spec.open_vsx
+    if table is None:
+        return OPEN_VSX
+    shown = f"{where}: `{REGISTRY_KEY}:`"
+    unknown = sorted(set(table) - {URL, URL_FROM, TOKEN_FROM})
+    if unknown:
+        raise ValueError(f"{shown} takes `{URL}:` or `{URL_FROM}:`, and `{TOKEN_FROM}:`; "
+                         f"{', '.join(f'`{key}:`' for key in unknown)} is none of them")
+    url, url_from, token = (str(table.get(key) or "").strip() for key in (URL, URL_FROM, TOKEN_FROM))
+    if url and url_from:
+        raise ValueError(f"{shown} names the server twice, as `{URL}:` and as `{URL_FROM}:`, and a release "
+                         f"publishes to one; keep one of them")
+    if not url and not url_from:
+        raise ValueError(f"{shown} names no server: give `{URL_FROM}:` the repository variable or secret the URL is "
+                         f"read from, or `{URL}:` the URL, or take `{REGISTRY_KEY}:` out to publish to open-vsx.org")
+    for key, name in ((URL_FROM, url_from), (TOKEN_FROM, token)):
+        if name and not _VARIABLE.fullmatch(name):
+            raise ValueError(f"{shown} `{key}: {name}` is no variable name (letters, digits and `_`, not starting "
+                             f"with a digit): it names the variable, never its value")
+    if not token:
+        raise ValueError(f"{shown} names a server and no `{TOKEN_FROM}:`, the secret its publish token is read "
+                         f"from; {TOKEN_VAR} is open-vsx.org's and is not handed to another server")
+    if url and (fault := openvsx.scheme_fault(url)):
+        raise ValueError(f"{shown} `{URL}:` {fault}")
+    return Registry(url, url_from, token)
+
+
+def registry_declared(document: Mapping[str, Any], name: str) -> Registry:
+    """`registry_of` the `kind: vsix` entry `name` in the manifest `document`, as a derived release reads it before
+    any body runs; `OPEN_VSX` where `name` declares no vsix (the hand-off refuses that elsewhere)."""
+    section = document.get(SECTION)
+    body = section.get(name) if isinstance(section, Mapping) else None
+    if not isinstance(body, Mapping) or body.get("kind") != ENTRY.KIND:
+        return OPEN_VSX
+    return registry_of(ENTRY.model_validate(dict(body)), f"artifact '{name}'")
+
+
+def registry_url(registry: Registry, environ: Mapping[str, str] | None = None) -> str:
+    """The URL `registry` publishes to as this run sees it: the literal, or the value of `url_from`, or a refusal
+    when that is unset or empty, or not https. A run asked to publish never falls back to open-vsx.org."""
+    if not registry.url_from:
+        return registry.url
+    value = ((os.environ if environ is None else environ).get(registry.url_from) or "").strip()
+    if not value:
+        raise ValueError(f"{registry.url_from} is not set, and `{REGISTRY_KEY}: {{ {URL_FROM}: {registry.url_from} }}` "
+                         f"reads the registry's URL from it, so there is nowhere to publish to. Set it (the derived "
+                         f"release skips this command while the repository's {registry.url_from} is unset), or pass "
+                         f"it with `env: {{ pass: [{registry.url_from}] }}` on the publish command")
+    fault = openvsx.scheme_fault(value)
+    if fault:
+        raise ValueError(f"{registry.url_from} names the registry, and {fault}")
+    return value
+
+
+@contextlib.contextmanager
+def _token_as_ovsx_pat(token: str) -> Iterator[None]:
+    """`ovsx publish` reads its token from OVSX_PAT and no other name, and the container line passes it by name.
+    A registry whose token is another secret has its value under OVSX_PAT for the line and no longer, so
+    open-vsx.org's OVSX_PAT never reaches another server and the value is in no argv."""
+    if token == TOKEN_VAR:
+        yield
+        return
+    before = secrets.read(TOKEN_VAR)  # open-vsx.org's, put back after the line ("" and unset alike: unset)
+    os.environ[TOKEN_VAR] = secrets.read(token)
+    try:
+        yield
+    finally:
+        if not before:
+            if TOKEN_VAR in os.environ:
+                del os.environ[TOKEN_VAR]
+        else:
+            os.environ[TOKEN_VAR] = before
+
+
 #: Seconds the read-back waits for the published version to show. Open VSX may scan an upload before it
 #: lists it, and firn measured the Marketplace's index lagging a minute or two; past this the verdict is red.
 READBACK_LIMIT = 300
@@ -509,15 +620,18 @@ def fresh_home() -> Path:
         raise ValueError(f"no fresh home for the publish could be made under {outputs.root()}: {failed}") from failed
 
 
-def publish_argv(vsix_in_container: str) -> list[str]:
+def publish_argv(vsix_in_container: str, registry: str = "") -> list[str]:
     """`ovsx publish` of the file at `vsix_in_container`, with the `ovsx` the extension's lock installed.
 
     `--workspaces=false` keeps npm's prefix at the extension: without it a `package.json` with `workspaces` above
     the extension moves the prefix there, and that directory's `.npmrc` and `node_modules/.bin`, which no check
     reads, drive the line (measured in the security review of si#549: a parent `script-shell` ran with the
     token). As a FLAG: the environment form `npm_config_workspaces=false` makes npm refuse the line.
+
+    `registry` (si#1122) is the server's URL as `--registryUrl`; "" for open-vsx.org, the line as it was.
     """
-    return ["npx", "--workspaces=false", "--no-install", "ovsx", "publish", "--packagePath", vsix_in_container]
+    return ["npx", "--workspaces=false", "--no-install", "ovsx", "publish", "--packagePath", vsix_in_container,
+            *(["--registryUrl", registry] if registry else [])]
 
 
 def _checked(reference: str, digest: str) -> bool:
@@ -530,6 +644,10 @@ def _checked(reference: str, digest: str) -> bool:
 
 def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     """Publish the checked .vsix the `kind: vsix` entry `name` declares to Open VSX, and read it back.
+
+    THE SERVER is open-vsx.org with OVSX_PAT, or the one the entry's `open_vsx:` names with its own token
+    (si#1122, `registry_of`): the lookup, `--registryUrl` and the read-back all ask that one. A `url_from:` that is
+    unset here is a refusal, never open-vsx.org: the derived release skips the job instead, and says so.
 
     THE ORDER IS THE REFUSALS' ORDER, and every refusal comes before a container starts: the entry, a release
     tag (no development build reaches a registry), the file, its inspection at the tag's version, and the
@@ -588,6 +706,8 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         version = version_for(tag, committed["version"])
         docker.pinned_image(spec.image or "", f"artifact '{name}'",
                             hint="a published extension names the node it was built with")
+        registry = registry_of(spec, f"{ctx.manifest_path.name}: '{SECTION}.{name}'")
+        url = registry_url(registry)
     except ValueError as refused:
         log.error(f"{refused}; nothing was published")
         return 1
@@ -600,6 +720,7 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         return 1
     namespace, extension = committed["publisher"], committed["name"]
     label = f"{namespace}.{extension} {version}"
+    server = "Open VSX" if registry == OPEN_VSX else f"the Open VSX server {url}"
     problems = inspect(vsix, version, extension, namespace)
     if problems:
         log.error(f"{reference} is not the extension {label}, so nothing was published:\n  " + "\n  ".join(problems))
@@ -609,16 +730,16 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     if not _checked(reference, digest):
         return 1
 
-    held = openvsx.lookup(namespace, extension, version)
+    held = openvsx.lookup(namespace, extension, version, registry=url)
     if held.state is openvsx.State.UNKNOWN:
-        log.error(f"Open VSX did not say whether it holds {label}, so nothing was published: {held.reason}. "
+        log.error(f"{server} did not say whether it holds {label}, so nothing was published: {held.reason}. "
                   f"Rerun when the registry answers")
         return 1
     if held.state is openvsx.State.PRESENT:
         if held.sha256 == sha:
-            log.ok(f"{label} is on Open VSX with these bytes ({digest}): present, nothing to do")
+            log.ok(f"{label} is on {server} with these bytes ({digest}): present, nothing to do")
             return 0
-        log.error(f"{label} is on Open VSX as sha256:{held.sha256}, and {reference} is {digest}: a published "
+        log.error(f"{label} is on {server} as sha256:{held.sha256}, and {reference} is {digest}: a published "
                   f"version cannot be replaced, so nothing was published. Release a new version")
         return 1
 
@@ -629,9 +750,10 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         log.error(f"{refused}; nothing was published")
         return 1
 
-    if not dry_run and not secrets.read(TOKEN_VAR):
-        log.error(f"{TOKEN_VAR} is not set, so {label} cannot be published and nothing was started: pass it with "
-                  f"`env: {{ pass: [{TOKEN_VAR}] }}` on the publish command, from the repository's secrets")
+    if not dry_run and not secrets.read(registry.token):
+        log.error(f"{registry.token} is not set, so {label} cannot be published to {server} and nothing was "
+                  f"started: pass it with `env: {{ pass: [{registry.token}] }}` on the publish command, from the "
+                  f"repository's secrets")
         return 1
 
     docker.ensure_docker()
@@ -653,11 +775,12 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
                       f"{now} now, so nothing was published; rebuild and check it again")
             return 1
         if dry_run:
-            log.ok(f"dry run: would publish {label} ({digest}) from {reference}; Open VSX does not hold it yet")
+            log.ok(f"dry run: would publish {label} ({digest}) from {reference}; {server} does not hold it yet")
             return 0
-        log.info(f"publishing {label} ({digest}) from {reference}")
-        rc = run_node(spec, publish_argv(f"{WORKDIR}/{reference}"), PUBLISH_COORDINATE, passes=(TOKEN_VAR,),
-                      home=home)
+        log.info(f"publishing {label} ({digest}) from {reference} to {server}")
+        with _token_as_ovsx_pat(registry.token):
+            rc = run_node(spec, publish_argv(f"{WORKDIR}/{reference}", "" if registry == OPEN_VSX else url),
+                          PUBLISH_COORDINATE, passes=(TOKEN_VAR,), home=home)
     except ValueError as refused:
         log.error(f"{refused}; nothing was published")
         return 1
@@ -672,16 +795,16 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     if rc != 0:
         # NOT "was not published": ovsx can fail after the upload landed, or on a previous attempt's upload
         # that is not indexed yet, and the rerun's lookup is what tells the two apart.
-        log.error(f"ovsx publish failed with {rc}; see the output above. If Open VSX shows {label} later, "
+        log.error(f"ovsx publish failed with {rc}; see the output above. If {server} shows {label} later, "
                   f"rerunning this job confirms it rather than publishing again")
         return rc
 
-    seen = openvsx.visible(namespace, extension, version, limit=READBACK_LIMIT)
+    seen = openvsx.visible(namespace, extension, version, registry=url, limit=READBACK_LIMIT)
     if seen.state is openvsx.State.PRESENT and seen.sha256 == sha:
-        log.ok(f"published {label} to Open VSX and read it back: {digest}")
+        log.ok(f"published {label} to {server} and read it back: {digest}")
         return 0
     if seen.state is openvsx.State.PRESENT:
-        log.error(f"published {label}, and Open VSX serves sha256:{seen.sha256} where {reference} is {digest}: "
+        log.error(f"published {label}, and {server} serves sha256:{seen.sha256} where {reference} is {digest}: "
                   f"the registry does not hold the checked bytes")
         return 1
     detail = f" (last answer: {seen.reason})" if seen.reason else ""

@@ -1067,7 +1067,7 @@ test_vsix typeOf simplon.pipeline.CatalogueTask {
 release_open_vsx typeOf simplon.pipeline.CatalogueTask {
   key = "release:open-vsx"
   body = "simplon.tasks.vsix:publish"
-  help = "Publish the checked .vsix to Open VSX and read it back. Needs OVSX_PAT."
+  help = "Publish the checked .vsix to Open VSX, or to the server the entry's `open_vsx:` names, and read it back. Needs OVSX_PAT, or the `token_from:` secret."
   unattended = true
   publishes = true
   params p_name typeOf simplon.pipeline.TaskParam {
@@ -1080,7 +1080,7 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
   }
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
-    help = "check everything a publish needs, ask Open VSX what it holds, and publish nothing"
+    help = "check everything a publish needs, ask the registry what it holds, and publish nothing"
   }
   input vsix typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.vsix
