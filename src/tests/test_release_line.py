@@ -486,7 +486,28 @@ def test_a_minor_tag_whose_line_branch_is_elsewhere_lands_neither(lab, capsys):
     assert rc == 1
     assert "v2.0.0" not in lab.remote_tags()
     assert _remote_branch(lab, "release/v2.0") == elsewhere
-    assert "release/v2.0" in out and "not at all" in out
+    assert "release/v2.0" in out and "nothing was pushed" in out
+
+
+def test_a_line_branch_created_between_the_look_and_the_push_lets_no_tag_through(lab, capsys, monkeypatch):
+    """The race the look before the push cannot close: the branch appears after it. The atomic push is what
+    keeps the tag out then."""
+    # arrange: release/v2.0 elsewhere on origin, and the look answering "no such branch"
+    _git(lab.work, "checkout", "-q", "-b", "elsewhere")
+    elsewhere = _commit(lab.work, "elsewhere")
+    _git(lab.work, "push", "-q", "origin", "HEAD:refs/heads/release/v2.0")
+    _git(lab.work, "checkout", "-q", "main")
+    _commit(lab.work, "two")
+    _git(lab.work, "push", "-q", "origin", "main")
+    monkeypatch.setattr(gitops, "remote_branch_commit", lambda name: "")
+
+    # act
+    rc = release.tag("v2.0.0")
+
+    # assert
+    assert rc == 1
+    assert "v2.0.0" not in lab.remote_tags()
+    assert _remote_branch(lab, "release/v2.0") == elsewhere
 
 
 def test_a_tag_off_both_branches_names_the_line_in_its_refusal(lab, capsys):
@@ -561,3 +582,119 @@ def test_prune_keeps_a_release_lines_branch_that_reads_as_merged(unmerged):
 @pytest.mark.parametrize("branch", ["release/v1", "release/v1.4.0", "release/foo", "releases/v1.4", "release/v01.4"])
 def test_only_the_kernels_line_spelling_is_a_release_line(branch):
     assert not gitops.is_release_line(branch)
+
+
+# --- review of PR #1178 --------------------------------------------------------------------------------------------
+
+def _change_workflow(lab: Lab, name: str) -> str:
+    """A commit on main that changes a file under .github/workflows, pushed."""
+    path = lab.work / ".github" / "workflows" / "ci.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {name}\n", encoding="utf-8")
+    _git(lab.work, "add", "-A")
+    _git(lab.work, "commit", "-qm", name)
+    _git(lab.work, "push", "-q", "origin", "main")
+    return _sha(lab.work)
+
+
+def test_a_commit_whose_workflows_differ_from_the_default_branch_is_refused_before_anything_runs(lab, runner):
+    """Measured on a scratch repository with a real Actions GITHUB_TOKEN (PR #1178 review): GitHub refuses that
+    token every tag or branch at a commit whose .github/workflows differs from the default branch's - `git push`,
+    atomic or not, and the refs and releases APIs alike - and accepts one whose workflows are equal, on the default
+    branch or not. So such a commit could never be tagged by the run; the step says so before anything is built."""
+    # arrange: C green; D changes a workflow and has no run yet
+    green = _commit(lab.work, "C")
+    _git(lab.work, "push", "-q", "origin", "main")
+    tip = _change_workflow(lab, "D")
+    runner.green[("main", "push")] = [green]
+
+    # act
+    done = runner.run("v1.0.0")
+
+    # assert
+    assert done.returncode == 1
+    assert ".github/workflows/ci.yml" in done.stdout and "without `workflows` permission" in done.stdout
+    assert f"HEAD {tip} has no green ci.yml run yet (1 newer skipped)" in done.stdout
+    assert runner.chosen() == ""
+
+
+def test_a_skipped_tip_is_said_as_a_warning_not_only_in_the_summary(lab, runner):
+    # arrange: C green, D (no workflow change) without a run
+    green = _commit(lab.work, "C")
+    _git(lab.work, "push", "-q", "origin", "main")
+    tip = _commit(lab.work, "D")
+    _git(lab.work, "push", "-q", "origin", "main")
+    runner.green[("main", "push")] = [green]
+
+    # act
+    done = runner.run("v1.0.0")
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert runner.chosen() == green
+    assert f"::warning::HEAD {tip} has no green ci.yml run yet (1 newer skipped)" in done.stdout
+
+
+def test_a_rerun_whose_tag_the_source_branch_does_not_carry_is_refused(lab, runner):
+    # arrange: the line exists; someone pushed v1.0.1 by hand at an unmerged feature commit
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    unmerged = _commit(lab.work, "unmerged")
+    _git(lab.work, "tag", "v1.0.1")
+    _git(lab.work, "push", "-q", "origin", "feature", "v1.0.1")
+
+    # act
+    done = runner.run("v1.0.1")
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/release/v1.0 does not carry {unmerged}" in done.stdout
+    assert runner.chosen() == "" and _sha(runner.checkout) != unmerged
+
+
+def test_every_handed_on_checkout_refuses_an_empty_commit_first():
+    # arrange
+    jobs = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]
+
+    # act / assert: right before each checkout of the handed-on commit, a step that is red when it is empty
+    for name, job in jobs.items():
+        steps = job["steps"]
+        for at, step in enumerate(steps):
+            if str(step.get("uses", "")).startswith("actions/checkout") and step["with"].get("ref"):
+                guard = steps[at - 1]
+                assert guard["env"] == {"CHECKOUT_REF": step["with"]["ref"]}, name
+                done = subprocess.run(["bash", "-eo", "pipefail", "-c", guard["run"]], capture_output=True, text=True,
+                                      env={**os.environ, "CHECKOUT_REF": ""})
+                assert done.returncode == 1 and "::error::" in done.stdout, name
+                ok = subprocess.run(["bash", "-eo", "pipefail", "-c", guard["run"]], capture_output=True, text=True,
+                                    env={**os.environ, "CHECKOUT_REF": "abc123"})
+                assert ok.returncode == 0, name
+
+
+def test_a_minor_tag_does_not_fast_forward_a_line_branch_that_exists(lab, capsys):
+    # arrange: release/v2.0 at an ancestor of HEAD, so a push would fast-forward it
+    behind = _sha(lab.work)
+    _git(lab.work, "push", "-q", "origin", "HEAD:refs/heads/release/v2.0")
+    _commit(lab.work, "two")
+    _git(lab.work, "push", "-q", "origin", "main")
+
+    # act
+    rc = release.tag("v2.0.0")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "v2.0.0" not in lab.remote_tags()
+    assert _remote_branch(lab, "release/v2.0") == behind
+    assert "origin already has release/v2.0" in out
+
+
+def test_the_provision_note_says_the_commit_step_holds_the_token_before_it():
+    # act
+    jobs = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]
+    text = RELEASE_YML.read_text(encoding="utf-8")
+
+    # assert: the note is said once, above the release job's provisioning, which follows the commit step
+    assert "commit step" in releasepipeline.COMMIT_PROVISION_NOTE and "si#1170" in releasepipeline.COMMIT_PROVISION_NOTE
+    assert text.count("# The commit step before it (si#1170)") == 1
+    assert len([job for job in jobs.values() if any(s.get("id") == "commit" for s in job["steps"])]) == 1

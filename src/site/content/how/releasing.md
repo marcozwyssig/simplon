@@ -411,8 +411,9 @@ branch outlives the release: patches of the line are cut from it.
 started by a push or a dispatch - the question `release check` asks. If origin already carries the
 version's tag, the empty `commit:` means the tag's commit instead: a re-run finishes that release.
 
-**Every release is dispatched on the default branch**, a patch too; the version says which line it belongs
-to:
+**Every release is dispatched on the default branch, and a patch goes through the same `release.yml` flow
+as a minor** - a fixed commit, now on `release/vX.Y` - so nothing about publishing differs; the version says
+which line it belongs to:
 
 ```text
 $ gh workflow run release.yml --ref main -f version=v1.5.0 -f dry_run=false          # newest green main commit
@@ -438,6 +439,19 @@ runs on a push to `release/v*` as on a push to `main`, and its green run is what
 the dispatch above, with the patch version. A line released before si#1170 has no branch yet; create it
 once at the line's newest release, `git push origin vX.Y.Z^{commit}:refs/heads/release/vX.Y`, and the
 check says so when it is missing.
+
+{{< callout type="warning" >}}
+**The run's token cannot tag a commit whose workflows differ from the default branch's.** Measured with a real
+Actions `GITHUB_TOKEN` on a scratch repository (si#1170): GitHub refuses that token every tag and branch at a
+commit whose `.github/workflows` differs from the default branch's - `refusing to allow a GitHub App to create
+or update workflow ... without workflows permission` - by `git push`, atomic or not, and by the refs and
+releases APIs alike; a commit whose workflows equal the default branch's is accepted, on the default branch or
+not. The `GITHUB_TOKEN` cannot be given that permission. So the commit step refuses such a commit up front,
+naming the files, instead of the tag push failing at the end of the job. In practice: a `vX.Y.0` whose newest
+green commit predates a merged workflow change waits for that change's green run, as before si#1170; and **a
+patch of a line whose workflows main has since changed cannot be tagged by the run at all** until a token with
+the `workflows` permission is given to the release (open).
+{{< /callout >}}
 
 {{< callout type="warning" >}}
 **What a patch of an older line publishes is not yet decided.** The publish jobs do not ask whether the

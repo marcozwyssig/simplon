@@ -166,6 +166,10 @@ def test_simplons_release_yml_is_derived():
                                                      **{k: v for k, v in step["with"].items() if k != "fetch-depth"}}})
                               if str(step.get("uses", "")).startswith("actions/checkout") else step
                               for step in expected_docs["steps"]]
+    (guard,) = [step for step in jobs["docs"]["steps"] if step.get("name") == workflowgen.EMPTY_REF_NAME]
+    checkout = next(i for i, step in enumerate(expected_docs["steps"])
+                    if str(step.get("uses", "")).startswith("actions/checkout"))
+    expected_docs["steps"].insert(checkout, guard)
     assert len(expected_pages["steps"]) == len(old["pages"]["steps"]) - len(workflowgen.PRE_CHECKOUT_NAMES)
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
@@ -224,7 +228,8 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
     is a different thing - it orders the job after the upload, it does not decide whether it happens."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",  # held below
-               *workflowgen.PRE_CHECKOUT_NAMES)  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
+               *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
+               workflowgen.EMPTY_REF_NAME)  # si#1170, held in test_release_line.py
     conditions = [(step.get("uses"), step["if"]) for job in (docs_job, pages_job) for step in job["steps"]
                   if "if" in step and step.get("name") not in opening]
 
@@ -242,7 +247,8 @@ def test_the_documentation_job_runs_exactly_one_build_command(docs_job):
     developer types in a checkout."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",
-               *workflowgen.PRE_CHECKOUT_NAMES)  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
+               *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
+               workflowgen.EMPTY_REF_NAME)  # si#1170, held in test_release_line.py
     commands = [str(step["run"]).strip() for step in docs_job["steps"]
                 if "run" in step and step.get("name") not in opening]
 
@@ -603,7 +609,8 @@ PROVISION = "Provision the launcher before any step holds a token"
 def _opening(steps):
     """A product job's steps after si#756's reap, the checkout, the interpreter, the hand-off (si#789) and the
     launcher's provisioning (si#916)."""
-    return [step for step in steps if step.get("name") not in (*workflowgen.PRE_CHECKOUT_NAMES, PROVISION)
+    return [step for step in steps if step.get("name") not in (*workflowgen.PRE_CHECKOUT_NAMES, PROVISION,
+                                                                workflowgen.EMPTY_REF_NAME)
             and not str(step.get("uses", "")).startswith(("actions/checkout", "actions/setup-python",
                                                            workflowgen.DOWNLOAD_ACTION))
             and not str(step.get("run", "")).startswith("tar -xf ")]

@@ -174,7 +174,10 @@ on the line's branch `release/vX.Y` (or the default branch) for a patch. It is c
 launcher is provisioned, and handed to every later job's checkout through this job's output `commit`, so a
 merge to the default branch while the release runs changes nothing. `release check` then rules on it. A named
 commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
-`release check` come from the checkout, as they came from the run's own commit before."""
+`release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
+.github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
+commit (measured for si#1170), so the release could never be tagged. A skipped newer commit without a green run is
+said as a warning."""
 
 
 def _commit_script() -> str:
@@ -200,6 +203,7 @@ def _commit_script() -> str:
         "  exit 1\n"
         "fi\n"
         'tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"\n'
+        'skipped=""\n'
         f'if [ -n "${COMMIT_ENV}" ]; then\n'
         f'  if [[ ! "${COMMIT_ENV}" =~ ^[0-9a-fA-F]{{7,40}}$ ]]; then\n'
         f'    echo "::error::commit: \'${COMMIT_ENV}\' is not a commit sha (7 to 40 hex digits)"\n'
@@ -207,13 +211,6 @@ def _commit_script() -> str:
         "  fi\n"
         f'  if ! sha="$(git rev-parse -q --verify "${COMMIT_ENV}^{{commit}}")"; then\n'
         f'    echo "::error::commit: ${COMMIT_ENV} is no commit origin\'s branches carry"\n'
-        "    exit 1\n"
-        "  fi\n"
-        # security review: the commit's own code runs next (the launcher, `release check` with the job's token),
-        # so a commit the branch it is cut from does not carry stops here, before any of it runs.
-        '  if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then\n'
-        '    echo "::error::commit: origin/$source does not carry $sha, and $RELEASE_VERSION is cut from $source '
-        '(si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"\n'
         "    exit 1\n"
         "  fi\n"
         '  how="the commit the dispatch named"\n'
@@ -244,8 +241,31 @@ def _commit_script() -> str:
         'commit"\n'
         "    exit 1\n"
         "  fi\n"
-        '  how="the newest commit on $source with a green ci.yml run, $(git rev-list --count "$sha..refs/remotes/'
-        'origin/$source") newer without one"\n'
+        '  newer="$(git rev-list --count "$sha..refs/remotes/origin/$source")"\n'
+        '  how="the newest commit on $source with a green ci.yml run, $newer newer without one"\n'
+        '  if [ "$newer" != 0 ]; then\n'
+        '    skipped="HEAD $(git rev-parse "refs/remotes/origin/$source") has no green ci.yml run yet ($newer newer '
+        'skipped)"\n'
+        '    echo "::warning::$skipped: $RELEASE_VERSION is cut from $sha"\n'
+        "  fi\n"
+        "fi\n"
+        # security review: the commit's own code runs next (the launcher, `release check` with the job's token), so
+        # a commit - named, or the one a tag names - that the branch it is cut from does not carry stops here.
+        'if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then\n'
+        '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
+        '(si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"\n'
+        "  exit 1\n"
+        "fi\n"
+        # PR #1178 review, measured with a real Actions token on a scratch repository: GitHub refuses the run's token
+        # every tag and branch at a commit whose .github/workflows differs from the default branch's.
+        f'changed="$(git diff --name-only "$sha" "refs/remotes/origin/${DEFAULT_BRANCH_ENV}" -- .github/workflows)"\n'
+        'if [ -n "$changed" ]; then\n'
+        f'  echo "::error::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed), and GitHub refuses the '
+        "run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update "
+        'workflow ... without \\`workflows\\` permission; measured for si#1170), so the release could not be '
+        'tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch\'s, once it has its '
+        'green ci.yml run"\n'
+        "  exit 1\n"
         "fi\n"
         'git checkout --quiet --detach "$sha"\n'
         f'echo "{COMMIT_OUTPUT}=$sha" >> "$GITHUB_OUTPUT"\n'
@@ -264,6 +284,10 @@ PROVISION_NOTE = """si#718: the launcher's first run in a fresh checkout builds 
 kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
 nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
 manifest and prints the command list; a launcher that cannot provision is red here, before the cut."""
+
+#: si#1170: added to the release job's PROVISION_NOTE, whose commit step comes before it with a token.
+COMMIT_PROVISION_NOTE = """The commit step before it (si#1170) holds the token for its `gh api` question and
+installs and runs nothing of the checkout."""
 
 #: Said above a job's first preparation step (F5).
 PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so this job runs them, in that order,
@@ -1678,8 +1702,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(verbatim={"name": "Provision the launcher before any step holds a token",
                                                     "run": f"{workflowgen.launcher(product)} help"},
                                           # pages.yml (si#995, no release aggregate) cuts no tag
-                                          note=PROVISION_NOTE if spec is not None
-                                          else PROVISION_NOTE.replace("before the cut", "before the build")))
+                                          note=(PROVISION_NOTE if spec is not None
+                                                else PROVISION_NOTE.replace("before the cut", "before the build"))
+                                          + ("\n" + COMMIT_PROVISION_NOTE
+                                             if any(other.kernel_step == RELEASE_COMMIT for other in job.step)
+                                             else "")))
         elif step.kernel_step == RELEASE_CUT:
             # The release job cuts on every run; the docs job only on a rehearsal (si#862), with the note.
             cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB

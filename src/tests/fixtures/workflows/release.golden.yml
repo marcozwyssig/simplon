@@ -180,7 +180,10 @@ jobs:
       # launcher is provisioned, and handed to every later job's checkout through this job's output `commit`, so a
       # merge to the default branch while the release runs changes nothing. `release check` then rules on it. A named
       # commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
-      # `release check` come from the checkout, as they came from the run's own commit before.
+      # `release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
+      # .github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
+      # commit (measured for si#1170), so the release could never be tagged. A skipped newer commit without a green run is
+      # said as a warning.
       - name: Fix the commit the release is cut from, and check it out
         id: commit
         env:
@@ -200,6 +203,7 @@ jobs:
             exit 1
           fi
           tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          skipped=""
           if [ -n "$RELEASE_COMMIT" ]; then
             if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
               echo "::error::commit: '$RELEASE_COMMIT' is not a commit sha (7 to 40 hex digits)"
@@ -207,10 +211,6 @@ jobs:
             fi
             if ! sha="$(git rev-parse -q --verify "$RELEASE_COMMIT^{commit}")"; then
               echo "::error::commit: $RELEASE_COMMIT is no commit origin's branches carry"
-              exit 1
-            fi
-            if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then
-              echo "::error::commit: origin/$source does not carry $sha, and $RELEASE_VERSION is cut from $source (si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"
               exit 1
             fi
             how="the commit the dispatch named"
@@ -236,7 +236,21 @@ jobs:
               echo "::error::none of the newest 100 commits on $source has a green ci.yml run started by a push or a workflow_dispatch, so there is no commit to release. Let ci.yml go green on $source, or name the commit"
               exit 1
             fi
-            how="the newest commit on $source with a green ci.yml run, $(git rev-list --count "$sha..refs/remotes/origin/$source") newer without one"
+            newer="$(git rev-list --count "$sha..refs/remotes/origin/$source")"
+            how="the newest commit on $source with a green ci.yml run, $newer newer without one"
+            if [ "$newer" != 0 ]; then
+              skipped="HEAD $(git rev-parse "refs/remotes/origin/$source") has no green ci.yml run yet ($newer newer skipped)"
+              echo "::warning::$skipped: $RELEASE_VERSION is cut from $sha"
+            fi
+          fi
+          if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then
+            echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source (si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"
+            exit 1
+          fi
+          changed="$(git diff --name-only "$sha" "refs/remotes/origin/$RELEASE_DEFAULT_BRANCH" -- .github/workflows)"
+          if [ -n "$changed" ]; then
+            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run"
+            exit 1
           fi
           git checkout --quiet --detach "$sha"
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
@@ -246,6 +260,8 @@ jobs:
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
       # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      # The commit step before it (si#1170) holds the token for its `gh api` question and
+      # installs and runs nothing of the checkout.
       - name: Provision the launcher before any step holds a token
         run: ./app.sh help
       - env:
@@ -416,6 +432,15 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
+      - name: The commit to check out is named
+        env:
+          CHECKOUT_REF: ${{ needs.release.outputs.commit }}
+        run: |
+          if [ -z "$CHECKOUT_REF" ]; then
+            echo "::error::no commit to check out: the job that names it handed on nothing, and an empty ref would check out the run's own commit instead. Re-run the whole run"
+            exit 1
+          fi
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted

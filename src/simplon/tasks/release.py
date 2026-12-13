@@ -365,6 +365,19 @@ def tag(tag: str) -> int:
     # push - both or neither, so a refused tag leaves no branch and a branch elsewhere lets no tag through.
     opens = line if line and not is_patch(name) else ""
     if opens:
+        # PR #1178 review: the push below would fast-forward a line branch that already exists at an ancestor; vX.Y.0
+        # opens its line at its own commit, or finds it there already (a re-run), and nothing else.
+        opened = gitops.remote_branch_commit(opens)
+        if opened is None:
+            log.error(f"origin could not be asked whether {opens} exists, so nothing was pushed; check the remote "
+                      f"and the network, then run this again")
+            return 1
+        if opened and opened != head:
+            log.error(f"origin already has {opens}, at {gitops.describe(opened)}, not at this commit: {name} opens "
+                      f"its line at the commit it is cut from (si#1170), so nothing was pushed. Release that commit, "
+                      f"or choose the next minor version")
+            return 1
+    if opens:
         log.info(f"git push --atomic origin {name} {name}^{{commit}}:refs/heads/{opens}  (the tag, and its line's "
                  f"branch at the same commit, si#1170; `--tags` would offer every local tag)")
     else:
