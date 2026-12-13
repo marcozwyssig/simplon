@@ -131,7 +131,8 @@ still refuse the caller. On 2026-11-11 a runner update on ghr-8 left every docke
 On a runner kind that sets `DELIVERY_DOCKER_BOOTSTRAP: '1'` (si#1141) the preflight first makes docker
 there, the way every docker step of the kernel does on such a machine: with root or passwordless sudo it
 installs the engine with Docker's pinned install script and starts it, without either it fetches the pinned
-static client, which then needs the host's socket. A bootstrap that gets no client is red and says why - no
+static client, which then needs the host's socket; that client's directory is appended to `$GITHUB_PATH`,
+so a later step that is not the kernel's (`docker/setup-qemu-action`) finds it too. A bootstrap that gets no client is red and says why - no
 network for the download, a host that is not Linux; an install script that failed or a `systemctl` that
 could not start the engine is warned about where it happens; and a client with no daemon behind it gets the
 refusal below. Without the flag a

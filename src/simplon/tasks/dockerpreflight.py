@@ -104,6 +104,7 @@ def ci_preflight() -> int:
     """
     if docker.bootstrap_here():
         docker.provision()
+        _hand_static_client_to_the_job()
     elif shutil.which("docker") is None:
         log.error(f"no `docker` on PATH, so no job step here can start a container: {docker.way_out()}")
         return 1
@@ -124,6 +125,21 @@ def ci_preflight() -> int:
     for line in docker.socket_access_report():
         log.error(f"  {line}")
     return 1
+
+
+def _hand_static_client_to_the_job() -> None:
+    """Put the static client's directory on the job's PATH when that client is the docker this host has (si#1141).
+
+    `tools.prepend_to_path` reaches this process and the kernel steps after it, which find the client in the tool
+    dir again; a step that is not the kernel's - `docker/setup-qemu-action` - looks on the job's PATH and would not.
+    GitHub Actions reads `$GITHUB_PATH` for every later step; without it (not on Actions) nothing is written."""
+    github_path = os.environ.get("GITHUB_PATH")
+    found = shutil.which("docker")
+    if not github_path or found is None or Path(found).parent != docker.tools_bin():
+        return
+    with open(github_path, "a", encoding="utf-8") as later_steps:
+        later_steps.write(f"{docker.tools_bin()}\n")
+    log.info(f"the static docker client in {docker.tools_bin()} is on the PATH of this job's later steps")
 
 
 def _devcontainer(terminal: host.DockerContext) -> int:

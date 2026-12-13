@@ -45,6 +45,7 @@ def _clean_env(monkeypatch, tmp_path):
     monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
     # A CI runner of a bootstrap kind sets it in the job's env; a test that wants it says so (si#1141).
     monkeypatch.delenv(docker.DOCKER_BOOTSTRAP_ENV, raising=False)
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
 
 
 def _out(capsys) -> str:
@@ -206,6 +207,42 @@ def test_with_the_bootstrap_flag_a_runner_without_docker_gets_one_and_the_probe_
     calls = [line.split() for line in asked.read_text().splitlines()]
     assert calls[0] == ["version"]
     assert calls[-1] == ["run", "--rm", "--network", "none", dockerpreflight.PROBE_IMAGE, "true"]
+
+
+def test_a_static_client_is_handed_to_the_jobs_later_steps_through_github_path(tmp_path, monkeypatch, capsys):
+    # arrange (si#1141): the bootstrap could only fetch the static client into the tool dir. That dir is on this
+    # process' PATH and on nobody else's, and a later step that is not the kernel's - `docker/setup-qemu-action` -
+    # looks for `docker` on the job's PATH.
+    bindir = _bootstrapping(tmp_path, monkeypatch)
+    bindir.mkdir()
+    monkeypatch.setattr(docker, "_fetch_static_cli",
+                        lambda dest: docker_on_path(tmp_path, "exit 0\n").joinpath("docker").rename(dest))
+    github_path = tmp_path / "github_path"
+    github_path.write_text("/earlier/step\n")
+    monkeypatch.setenv("GITHUB_PATH", str(github_path))
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert: appended, the file's earlier lines kept
+    assert rc == 0, _out(capsys)
+    assert github_path.read_text().splitlines() == ["/earlier/step", str(bindir)]
+
+
+def test_a_docker_already_on_the_jobs_path_is_not_written_to_github_path(tmp_path, monkeypatch):
+    # arrange: the bootstrap found a docker the job already has (the engine's, or the runner's own)
+    _bootstrapping(tmp_path, monkeypatch)
+    monkeypatch.setenv("PATH", str(docker_on_path(tmp_path, "exit 0\n")))
+    github_path = tmp_path / "github_path"
+    github_path.write_text("")
+    monkeypatch.setenv("GITHUB_PATH", str(github_path))
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert
+    assert rc == 0
+    assert github_path.read_text() == ""
 
 
 def test_a_bootstrap_that_cannot_download_is_red_naming_the_download_not_a_missing_docker(
