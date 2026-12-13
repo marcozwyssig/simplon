@@ -31,6 +31,10 @@ rem never a value) and only when it is defined here, so a name unset here stays 
 rem compares this list with the manifest on that route; after editing the list, re-render with
 rem `simplon init --dir . --launchers-only`.
 set "LAUNCH_ENV_PASS={{ env_pass }}"
+rem THE VARIABLE NAMING THE OPERATOR'S ESTATE DIRECTORY, `cd: estates: env_var:` (si#883); empty when the
+rem manifest names none. Forwarded by name below and NOT mounted, as the caches are not: a drive-letter `-v`
+rem source is the undriven gap. The kernel refuses it by name rather than reading a path it cannot see.
+set "LAUNCH_ESTATES_VAR={{ estates_var }}"
 
 set "VENV=%LAUNCH_ORCH_DIR%\.venv"
 set "REQ=%LAUNCH_ORCH_DIR%\requirements.txt"
@@ -180,6 +184,7 @@ rem set is named rather than left to be discovered.
 for /f "usebackq tokens=1 delims==" %%N in (`set DELIVERY_ 2^>nul`) do call :forward %%N
 for /f "usebackq tokens=1 delims==" %%N in (`set {{ product_env_prefix }}_ 2^>nul`) do call :forward %%N
 for %%N in ({{ forwarded }}) do call :forward %%N
+for %%N in (%LAUNCH_ESTATES_VAR%) do call :forward %%N
 rem A COMMAND'S PASSED NAMES GO ON THE KERNEL'S LINE ALONE (si#757), collected apart in DOCKER_PASS: the
 rem install below resolves third-party packages, and a token one command declares has no business there.
 set "DOCKER_PASS="
@@ -215,6 +220,8 @@ if /i "%~1"=="DELIVERY_ENV_PASS" goto :eof
 if /i "%~1"=="DELIVERY_DIST_CACHE" goto :eof
 if /i "%~1"=="DELIVERY_DIR_CACHE" goto :eof
 if /i "%~1"=="DELIVERY_DIR_CACHE_HOST" goto :eof
+if /i "%~1"=="DELIVERY_ESTATES_MOUNT" goto :eof
+if /i "%~1"=="DELIVERY_ESTATES_HOST" goto :eof
 if /i "%~1"=="PYTHONPATH" goto :eof
 if /i "%~1"=="PYTHONUSERBASE" goto :eof
 if /i "%~1"=="HOME" goto :eof

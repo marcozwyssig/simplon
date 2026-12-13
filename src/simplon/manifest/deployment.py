@@ -232,8 +232,13 @@ def resolve(selector: str, source: Source, *, newest: Callable[[Source], str],
     if selector == LATEST:
         return Version(selector=LATEST, tag=newest(source), builds=False)
     if not serves(source, selector):
+        # TWO READINGS, ONE ANSWER (si#883): measured 2026-12-13, oras 1.3.4 without credentials answers a
+        # private ghcr.io package's existing tag exactly as a missing one (rc 1, `unauthorized`). An
+        # operator's host deploying a private product meets that first, so the sentence names both.
         raise context.TaskRefused(
-            f"{source.reference} does not serve '{selector}', so nothing was deployed. Published "
+            f"{source.reference} does not serve '{selector}' to this host, so nothing was deployed: the tag "
+            f"is not there, or the registry would not say because this host is not logged in to it (a "
+            f"private package answers both alike; `docker login {source.registry.split('/')[0]}` first). Published "
             f"versions are what `{LATEST}` resolves against; `{LOCAL}` deploys the current code base "
             f"without needing one")
     return Version(selector=selector, tag=selector, builds=False)

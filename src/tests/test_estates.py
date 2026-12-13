@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from simplon import cli
-from simplon.adapters import estates
+from simplon.adapters import estates, hostpath
 from simplon.manifest import catalogue as catalogue_mod, context
 from simplon.manifest import load as manifest_mod
 from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode
@@ -27,7 +27,10 @@ def _cd(section=_SECTION, **cd) -> dict:
 
 @pytest.fixture(autouse=True)
 def _no_ambient_estate(monkeypatch):
-    for name in ("SAMPLE_ESTATES", estates.ESTATE_ENV, estates.ESTATE_FILE_ENV):
+    # The container route's mount declarations too: a CI runner on that route sets them, and the tests below
+    # that do not stage the route must not be read as on it.
+    for name in ("SAMPLE_ESTATES", estates.ESTATE_ENV, estates.ESTATE_FILE_ENV, hostpath.HOST_ROOT_ENV,
+                 hostpath.MOUNT_ROOT_ENV, hostpath.ESTATES_HOST_ENV, hostpath.ESTATES_MOUNT_ENV):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -61,6 +64,12 @@ def test_the_section_reads_its_keys():
     ({"env_var": "E"}, "'cd: estates: paths' must map at least one"),
     ({"env_var": "E", "paths": {}}, "'cd: estates: paths' must map at least one"),
     ({"env_var": "E", "paths": {"lab": ""}}, "'cd: estates: paths: lab' must be a file path"),
+    ({"env_var": "MY-ESTATES", "paths": {"lab": "x"}}, "'cd: estates: env_var' is 'MY-ESTATES', which is not"),
+    ({"env_var": 'E"; rm -rf /', "paths": {"lab": "x"}}, "which is not an environment variable name"),
+    ({"env_var": "HOME", "paths": {"lab": "x"}}, "'cd: estates: env_var' is HOME, which the launcher sets"),
+    ({"env_var": "PYTHONPATH", "paths": {"lab": "x"}}, "which the launcher sets on the kernel's container"),
+    ({"env_var": "DELIVERY_ROUTE", "paths": {"lab": "x"}}, "which the launcher sets on the kernel's container"),
+    ({"env_var": "LAUNCH_ROOT", "paths": {"lab": "x"}}, "which the launcher sets on the kernel's container"),
 ])
 def test_a_declared_section_that_cannot_resolve_an_estate_is_refused_by_name(section, fragment):
     with pytest.raises(ValueError, match=fragment):
@@ -146,6 +155,88 @@ def test_a_name_whose_file_is_not_there_is_refused_naming_the_file_and_the_direc
 
     assert f"{tmp_path / 'op' / 'acme' / 'estate.yml'}, which is not a file" in str(refused.value)
     assert f"SAMPLE_ESTATES={tmp_path / 'op'}" in str(refused.value)
+
+
+# --- the operator's directory on the launcher's container route -----------------------------------------
+
+#: What the launcher's container route declares for the tree (`launch.sh.j2`), the estates left out.
+_CONTAINER_ROUTE = {hostpath.HOST_ROOT_ENV: "/home/op/product", hostpath.MOUNT_ROOT_ENV: "/src"}
+
+
+def test_on_the_container_route_a_directory_the_launcher_did_not_mount_is_refused_by_name(tmp_path):
+    # arrange: the file IS there, where this process can see it; what is missing is the launcher's
+    # declaration that it mounted the directory, so the value is the host's and not this container's
+    operator = tmp_path / "operator"
+    _file(operator, "acme/estate.yml")
+    environ = {**_CONTAINER_ROUTE, "SAMPLE_ESTATES": str(operator)}
+
+    # act
+    with pytest.raises(context.TaskRefused) as refused:
+        estates.resolve("acme", estates.declared(_cd()), tmp_path, environ)
+
+    # assert: why, and both ways out
+    said = str(refused.value)
+    assert f"SAMPLE_ESTATES={operator} names the operator's directory" in said
+    assert "did not mount it" in said and "--launchers-only" in said and "DELIVERY_ROUTE=venv" in said
+    assert "not a file" not in said
+
+
+def test_on_the_container_route_an_absolute_entry_is_read_whatever_the_operator_directory(tmp_path):
+    # arrange: the entry names its file outright, so the unmounted directory is never consulted
+    there = _file(tmp_path, "elsewhere/x.yml")
+    spec = estates.declared(_cd({"env_var": "E", "paths": {"x": str(there)}}))
+    environ = {**_CONTAINER_ROUTE, "E": "/home/op/estate-repo"}
+
+    # act / assert
+    assert estates.resolve("x", spec, tmp_path, environ) == there.resolve()
+
+
+def test_on_the_container_route_a_mounted_directory_is_read_from_its_container_side(tmp_path):
+    # arrange: what the launcher sets when it mounted the directory - the variable is the container side
+    mounted = tmp_path / "estates"
+    acme = _file(mounted, "acme/estate.yml")
+    environ = {**_CONTAINER_ROUTE, "SAMPLE_ESTATES": str(mounted),
+               hostpath.ESTATES_MOUNT_ENV: str(mounted), hostpath.ESTATES_HOST_ENV: "/home/op/estate-repo"}
+
+    # act / assert
+    assert estates.resolve("acme", estates.declared(_cd()), tmp_path, environ) == acme.resolve()
+
+
+def test_a_missing_file_in_a_mounted_directory_names_the_hosts_directory(tmp_path):
+    # arrange
+    mounted = tmp_path / "estates"
+    mounted.mkdir()
+    environ = {**_CONTAINER_ROUTE, "SAMPLE_ESTATES": str(mounted),
+               hostpath.ESTATES_MOUNT_ENV: str(mounted), hostpath.ESTATES_HOST_ENV: "/home/op/estate-repo"}
+
+    # act
+    with pytest.raises(context.TaskRefused) as refused:
+        estates.resolve("acme", estates.declared(_cd()), tmp_path, environ)
+
+    # assert: the reader looks on the host, so the host's path is the one named
+    assert f"SAMPLE_ESTATES=/home/op/estate-repo, mounted at {mounted}" in str(refused.value)
+
+
+def test_on_the_venv_route_the_directory_is_read_where_it_is_whatever_else_is_set(tmp_path):
+    # arrange: no tree mount declared, so this is not the container route
+    operator = tmp_path / "operator"
+    acme = _file(operator, "acme/estate.yml")
+
+    # act / assert
+    assert estates.resolve("acme", estates.declared(_cd()), tmp_path,
+                           {"SAMPLE_ESTATES": str(operator)}) == acme.resolve()
+
+
+def test_a_file_under_the_estates_mount_is_handed_to_the_daemon_by_its_host_path(monkeypatch):
+    # arrange: a product task mounting the estate file into a container of its own
+    monkeypatch.setenv(hostpath.HOST_ROOT_ENV, "/home/op/product")
+    monkeypatch.setenv(hostpath.MOUNT_ROOT_ENV, "/src")
+    monkeypatch.setenv(hostpath.ESTATES_HOST_ENV, "/home/op/estate-repo")
+    monkeypatch.setenv(hostpath.ESTATES_MOUNT_ENV, estates.ESTATES_MOUNT)
+
+    # act / assert: the estates mapping, and the tree's beside it unchanged
+    assert hostpath.translate(f"{estates.ESTATES_MOUNT}/zw/estate.yml") == "/home/op/estate-repo/zw/estate.yml"
+    assert hostpath.translate("/src/build/x") == "/home/op/product/build/x"
 
 
 # --- what a deploy task reads -------------------------------------------------------------------------

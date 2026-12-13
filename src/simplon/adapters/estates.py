@@ -22,7 +22,17 @@ cd:
 WHERE A RELATIVE PATH POINTS. An operator's estate lives in a private repository of its own, which the
 kernel never fetches (si#883 a); the operator checks it out and names the directory in `env_var`. With the
 variable unset the directory is the product's root, which is where a product's own estates (the lab) live.
-One base for every entry, so a name means one file whoever runs it with the same directory.
+One base for every entry, so a name means one file whoever runs it with the same directory. A RELATIVE value
+of the variable is read against the product root too, not the caller's directory: the launcher `cd`s there
+before anything runs, on both routes.
+
+ON THE CONTAINER ROUTE THAT DIRECTORY IS OUTSIDE THE ONE MOUNT, and `simplon.adapters.hostpath` names that
+as the trigger for a mount of its own. The launcher is rendered with the variable's name (`launchers`
+reads `env_var` here), and when the variable names a directory on the host it mounts it read-only at
+`ESTATES_MOUNT`, sets the variable to that path inside, and declares both sides (`hostpath.ESTATES_HOST_ENV`,
+`hostpath.ESTATES_MOUNT_ENV`), so a product task can hand the estate file on to a container of its own. A
+directory the launcher did not mount is refused by name in `resolve`, never read as "not a file": measured
+with the 0.60.0 kernel image before this, an estate file that was there on the host was reported missing.
 
 THE NAME IS CHOSEN PER RUN with `--estate <name>` after an env-first group (`<product> dev deploy --estate
 lab up`), which `simplon.cli.main` takes off the line and exports as `ESTATE_ENV` and `ESTATE_FILE_ENV`, so
@@ -33,11 +43,13 @@ the section has no estates, and nothing here asks it for one.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from simplon.manifest import context, environments
+from simplon.adapters import hostpath
+from simplon.manifest import context, environments, launcherenv
 
 #: Where the section stands: under `cd:`, a data key beside `environments:` and `default:` (si#883 F9).
 AREA = "cd"
@@ -57,6 +69,12 @@ ESTATE_ENV = "SIMPLON_ESTATE"
 
 #: The file that name resolved to, absolute, for a product body that is not Python and cannot ask `current`.
 ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
+
+#: Where the launcher's container route mounts the operator's directory (`launch.sh.j2` writes the same path).
+ESTATES_MOUNT = "/estates"
+
+#: What `env_var` may be: a name the launcher can read back with `${!name}` and render into a quoted line.
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 class EstateSpec(NamedTuple):
@@ -83,6 +101,15 @@ def _spec(document: Mapping[str, object]) -> EstateSpec:
         raise ValueError(f"{where} '{SAID}' must be a mapping with `paths:`, got {type(got).__name__}")
     # Optional: a product whose estates are all its own reads them from its root and names no variable.
     env_var = str(data.get("env_var") or "").strip()
+    if env_var and not _VARIABLE.fullmatch(env_var):
+        raise ValueError(f"{where} '{SAID}: env_var' is {env_var!r}, which is not an environment variable "
+                         f"name - a letter or `_`, then letters, digits and `_`; the launcher renders it "
+                         f"into its container route to mount the directory it names")
+    if env_var and not launcherenv.forwardable(env_var):
+        # The launcher's own names (`launcherenv.launcher_sets`, `LAUNCH_*`): set to the mount, `HOME` would
+        # become a read-only /estates and `DELIVERY_ROUTE` would lose `inside` (si#883 review).
+        raise ValueError(f"{where} '{SAID}: env_var' is {env_var}, which the launcher sets on the kernel's "
+                         f"container itself; the mount would replace it there. Name a variable of its own")
     paths = data.get("paths")
     if not isinstance(paths, Mapping) or not paths:
         raise ValueError(f"{where} '{SAID}: paths' must map at least one estate name to its file, got {paths!r}")
@@ -129,11 +156,23 @@ def resolve(name: str, spec: EstateSpec, root: Path, environ: Mapping[str, str])
         raise context.TaskRefused(
             f"estate '{name}' is not declared; '{SAID}: paths' declares: {', '.join(sorted(spec.paths))}")
     directory = environ.get(spec.env_var, "").strip() if spec.env_var else ""
+    mounted_from = environ.get(hostpath.ESTATES_HOST_ENV, "").strip()
+    absolute = Path(spec.paths[name]).is_absolute()
+    if directory and not absolute and not mounted_from and environ.get(hostpath.HOST_ROOT_ENV, "").strip():
+        # The container route (the launcher declared the tree's mount) with the operator's directory left
+        # out of it: reading on would report a file that is there on the host as missing.
+        raise context.TaskRefused(
+            f"estate '{name}': {spec.env_var}={directory} names the operator's directory, and this kernel "
+            f"runs in the launcher's container, which did not mount it. The launcher mounts it when it names "
+            f"a directory on the host with no `:` in its path and the launcher was rendered from a manifest "
+            f"declaring `{SAID}: env_var: {spec.env_var}` (re-render with `{launcherenv.FIX}`); "
+            f"DELIVERY_ROUTE=venv reads it where it is. Nothing was deployed")
     base = Path(directory) if directory else root
     path = Path(spec.paths[name])
     path = path if path.is_absolute() else base / path
     if not path.is_file():
-        said = (f"{spec.env_var}={directory}" if directory
+        said = (f"{spec.env_var}={mounted_from}, mounted at {directory}" if directory and mounted_from
+                else f"{spec.env_var}={directory}" if directory
                 else f"the product's root {root}, because {spec.env_var} is not set" if spec.env_var
                 else f"the product's root {root}; the manifest names no operator directory")
         raise context.TaskRefused(
