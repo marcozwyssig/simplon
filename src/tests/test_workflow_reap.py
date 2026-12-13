@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from simplon.adapters import docker
+from simplon.adapters import docker, tools
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import dockerpreflight, releasepipeline, workflowgen
@@ -138,6 +138,111 @@ def test_simplons_own_workflows_reap_first_in_every_job():
     assert not [step for step in pages["steps"] if str(step["uses"]).startswith("actions/checkout")]
 
 
+# --- si#1140: nothing from the workspace runs before the checkout ------------------------------------------------
+
+
+def test_the_step_names_no_path_in_the_workspace(manifest):
+    """The bootstrap's static client lives in the workspace (si#477, si#1141); before the checkout that directory
+    is whatever the last job left, a pull request's included, so the step does not even mention it."""
+    # act
+    script = _reap_step(manifest)["run"]
+
+    # assert
+    assert tools.BIN_DIR not in script
+
+
+def _planted(workspace: Path, *names: str) -> tuple[Path, Path]:
+    """Executables (`docker` unless named) where the bootstrap puts the static client; each leaves a mark when run."""
+    bin_dir = workspace / tools.BIN_DIR
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    mark = workspace.parent / "planted-ran"
+    for name in names or ("docker",):
+        planted = bin_dir / name
+        planted.write_text(f'#!/bin/sh\necho {name} >> "{mark}"\n', encoding="utf-8")
+        planted.chmod(0o755)
+    return bin_dir / (names or ("docker",))[0], mark
+
+
+def _bare_path(tmp_path: Path) -> str:
+    """A PATH with no docker on it: one directory holding links to what the step needs besides docker."""
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    for tool in ("dirname", "basename", "mktemp", "rm", "tr", "awk"):
+        found = shutil.which(tool)
+        assert found, tool
+        (bare / tool).symlink_to(found)
+    return str(bare)
+
+
+def test_a_docker_planted_in_the_workspace_is_not_run_when_none_is_on_path(manifest, tmp_path):
+    # arrange: a runner with no docker of its own, and a previous job's file where the static client goes
+    workspace = tmp_path / "ws"
+    _, mark = _planted(workspace)
+
+    # act
+    result = _reap(manifest, "sample", workspace, env={"PATH": _bare_path(tmp_path)})
+
+    # assert: not run, and the job is told the orphans were not looked for rather than "0 removed"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not mark.exists()
+    assert "::warning::orphaned containers were NOT looked for: no docker on PATH" in result.stdout
+    assert "orphaned container(s) removed" not in result.stdout
+
+
+@pytest.mark.parametrize("entry", ["absolute", "relative"])
+def test_a_docker_on_path_that_lies_in_the_workspace_is_not_run(manifest, tmp_path, entry):
+    # arrange: PATH itself points into the workspace, absolute or relative to the step's working directory
+    workspace = tmp_path / "ws"
+    planted, mark = _planted(workspace)
+    first = str(planted.parent) if entry == "absolute" else tools.BIN_DIR
+
+    # act
+    result = _reap(manifest, "sample", workspace, env={"PATH": f"{first}:{_bare_path(tmp_path)}"}, cwd=workspace)
+
+    # assert
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not mark.exists()
+    assert "::warning::orphaned containers were NOT looked for: no docker on PATH" in result.stdout
+    assert "orphaned container(s) removed" not in result.stdout
+
+
+def test_a_path_with_only_workspace_entries_does_not_fall_back_to_the_working_directory(manifest, tmp_path):
+    """An empty PATH makes bash search the working directory, which before the checkout IS the workspace."""
+    # arrange: the only PATH entry lies in the workspace, and the step's working directory holds a stand-in for
+    # every program it calls
+    workspace = tmp_path / "ws"
+    names = ("docker", "mktemp", "rm", "tr", "awk", "sleep")
+    planted, mark = _planted(workspace, *names)
+    for name in names:
+        (workspace / name).write_text((planted.parent / name).read_text(encoding="utf-8"), encoding="utf-8")
+        (workspace / name).chmod(0o755)
+
+    # act
+    result = _reap(manifest, "sample", workspace, env={"PATH": str(planted.parent)}, cwd=workspace)
+
+    # assert
+    assert not mark.exists(), mark.read_text()
+    assert "::warning::orphaned containers were NOT looked for: no docker on PATH" in result.stdout
+
+
+@pytest.mark.parametrize("entry", ["absolute", "relative"])
+def test_no_tool_the_step_calls_is_taken_from_the_workspace(manifest, tmp_path, entry):
+    """Not only docker: every program the step runs is looked up on PATH, and a PATH entry into the workspace
+    would hand it a previous job's `dirname` or `mktemp` as readily as its `docker`."""
+    # arrange
+    workspace = tmp_path / "ws"
+    names = ("docker", "dirname", "basename", "mktemp", "rm", "tr", "awk", "sleep")
+    planted, mark = _planted(workspace, *names)
+    first = str(planted.parent) if entry == "absolute" else tools.BIN_DIR
+
+    # act
+    result = _reap(manifest, "sample", workspace, env={"PATH": f"{first}:{_bare_path(tmp_path)}"}, cwd=workspace)
+
+    # assert
+    assert not mark.exists(), mark.read_text()
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 # --- the script, against the real daemon --------------------------------------------------------------------------
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to reap from")
@@ -158,12 +263,15 @@ def _start(*, label: str | None, mount: Path, rm: bool = True) -> str:
     return out.stdout.strip()
 
 
-def _reap(manifest, product: str, workspace: Path, *, env: dict | None = None) -> subprocess.CompletedProcess:
+def _reap(manifest, product: str, workspace: Path, *, env: dict | None = None,
+          cwd: Path | None = None) -> subprocess.CompletedProcess:
     """The rendered step, run the way GitHub runs `shell: bash`: `bash --noprofile --norc -eo pipefail`."""
     script = workspace.parent / "reap.sh"
     script.write_text(_reap_step(manifest, product)["run"], encoding="utf-8")
-    return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-                          capture_output=True, text=True, timeout=120,
+    bash = shutil.which("bash")
+    assert bash
+    return subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+                          capture_output=True, text=True, timeout=120, cwd=cwd,
                           env={**os.environ, "GITHUB_WORKSPACE": str(workspace),
                                "RUNNER_TEMP": str(workspace.parent), **(env or {})})
 

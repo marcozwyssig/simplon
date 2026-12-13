@@ -179,6 +179,17 @@ those commands live in, so it is a short shell step the kernel writes into the f
   warning and lets the job go on: the job's own first docker step meets the same daemon and says why.
   An orphan that is still there after `docker rm --force` **fails** the step, because it would be writing
   into this job's checkout. The step has a 5-minute limit.
+- **What it runs (si#1140):** nothing from the workspace. Before the checkout the workspace still holds
+  whatever the last job left in it, a pull request's included. So before it looks up `docker` or any other
+  program, the step drops every `PATH` entry that is relative or that resolves, through links, into the
+  workspace. The same holds for the reclaim step below. The static client the docker bootstrap fetches into
+  `build/tools/bin` is therefore not run here. A machine whose only docker is that client gets the warning
+  and no reap; install docker on the machine to have one.
+- **What that does not close:** a job that runs as root on a persistent machine can write into the
+  system's own `PATH` directories (`/usr/local/bin` and the like), and the next job's steps, these two
+  included, run what it left there. Nor is a file in a system directory that is a link into the workspace
+  resolved. Only a runner that gives each job a fresh machine, or that does not run jobs as root, closes
+  that.
 
 ### What a root container left in the workspace (si#991)
 

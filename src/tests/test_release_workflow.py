@@ -109,13 +109,15 @@ REAP_STEP = "Remove the containers a cancelled job left running"
 
 
 def _old_release_jobs() -> dict:
-    """The fixture's jobs, with the si#991 reclaim step the kernel now emits after every reap step: the fixture
-    predates it, and what it pins is everything else."""
+    """The fixture's jobs, with the si#991 reclaim step the kernel now emits after every reap step and the reap
+    step as si#1140 left it: the fixture predates both, and what it pins is everything else."""
     jobs = yaml.safe_load(HANDWRITTEN_SITE.read_text(encoding="utf-8"))["jobs"]
+    reap = dict(workflowgen._reap_step("simplon").verbatim or {})
     reclaim = dict(workflowgen._reclaim_step().verbatim or {})
     for job in jobs.values():
         at = next((i for i, step in enumerate(job["steps"]) if step.get("name") == REAP_STEP), None)
         if at is not None:
+            job["steps"][at] = reap
             job["steps"].insert(at + 1, reclaim)
     return jobs
 
