@@ -954,7 +954,9 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
     # si#1170 added the line's branch to `release:tag`'s help: a product that kept the coordinate's own help sees
     # the new wording, only that
     tag = surface["commands"].get("release", {}).get("tag")
-    if tag and tag["help"].endswith("at the same commit (si#1170)."):
+    if tag and tag["help"] == ("Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`); a "
+                               "vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same "
+                               "commit (si#1170)."):
         tag["help"] = golden["commands"]["release"]["tag"]["help"]
     assert surface == golden
 
