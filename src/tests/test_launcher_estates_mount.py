@@ -161,3 +161,17 @@ def test_the_cache_roots_are_not_searched_for_on_cdpath(tmp_path):
     last = done.docker[-1]
     assert str(decoy) not in last
     assert f"-v {root / 'dist'}:/cache/dist" in last and f"-v {root / 'dirs'}:/cache/dirs" in last
+
+
+@pytest.mark.parametrize("value", ["-", "-P"])
+def test_a_cache_root_cd_would_read_as_an_option_is_a_directory_under_the_root(tmp_path, value):
+    # arrange: `cd -- -` is still OLDPWD, so a relative cache root takes the `./` the estates line takes
+    root = _product(tmp_path / "p")
+
+    # act
+    done = _run(root, "support", "doctor", env={"DELIVERY_DIST_CACHE": value, "DELIVERY_DIR_CACHE": value})
+
+    # assert
+    last = f" {done.docker[-1]} "
+    assert done.returncode == 0, done.stderr
+    assert f" -v {root / value}:/cache/dist " in last and f" -v {root / value}:/cache/dirs " in last

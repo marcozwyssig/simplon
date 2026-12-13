@@ -255,6 +255,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then DIST_CACHE="$RUNNER_TOOL_CACHE/simplon/dist"
         else DIST_CACHE="${XDG_CACHE_HOME:-${HOME:-}/.cache}/simplon/dist"; fi
     fi
+    # A relative root is under $ROOT, `./` first so `cd` never reads `-` as OLDPWD or `-P` as an option.
+    case "$DIST_CACHE" in /*|off) ;; *) DIST_CACHE="./$DIST_CACHE" ;; esac
     if [ "$DIST_CACHE" = off ]; then
         DOCKER_RUN+=(-e DELIVERY_DIST_CACHE=off)
     elif [[ "$DIST_CACHE" == *:* ]]; then
@@ -280,6 +282,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         if [ -n "${RUNNER_TOOL_CACHE:-}" ]; then DIR_CACHE="$RUNNER_TOOL_CACHE/simplon/caches"
         else DIR_CACHE="${XDG_CACHE_HOME:-${HOME:-}/.cache}/simplon/caches"; fi
     fi
+    case "$DIR_CACHE" in /*) ;; *) DIR_CACHE="./$DIR_CACHE" ;; esac   # as the download cache above
     if [[ "$DIR_CACHE" == *:* ]]; then
         printf '%s: the directory cache root %s contains a colon, which docker -v splits on; it is not mounted.\n' \
             "$LAUNCH_PRODUCT" "$DIR_CACHE" >&2
