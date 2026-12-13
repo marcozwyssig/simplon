@@ -750,3 +750,229 @@ def test_write_without_a_tag_is_refused_by_name(tmp_path, monkeypatch):
     # act / assert
     with pytest.raises(ValueError, match="which release\\? pass the tag"):
         releasenotes.write("notes", "")
+
+
+# --- release:notes source: page - the tag's own section of the declared page (si#1137) -----------------
+
+PAGE_NOTES = THREE_KEYS + "artifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n"
+
+SECTIONED = """# Releases
+
+Prose above the first section is nobody's notes.
+
+## 0.5.0
+
+- **The new thing** (#12).
+
+### Fixed
+
+- the old thing (#11).
+
+## 0.4.0
+
+- the first release.
+"""
+
+
+def _page_product(tmp_path: Path, monkeypatch, page: str = SECTIONED) -> Path:
+    root = _repo(tmp_path)
+    (root / "notes.md").write_text(page, encoding="utf-8")
+    _commit(root, "start")
+    _manifest(monkeypatch, root, PAGE_NOTES)
+    return root
+
+
+def test_the_page_source_writes_the_tags_section_before_the_tag_exists(tmp_path, monkeypatch):
+    """The version being prepared has no tag yet; its section is the notes, heading and all else left out."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+
+    # act
+    rc = releasenotes.write("notes", "v0.5.0", source="page")
+
+    # assert
+    assert rc == 0
+    assert _git(root, "tag") == ""
+    assert (root / "build" / "release" / "notes.md").read_text(encoding="utf-8") == (
+        "- **The new thing** (#12).\n\n### Fixed\n\n- the old thing (#11).\n")
+
+
+def test_a_section_ends_at_the_next_version_heading(tmp_path, monkeypatch):
+    """The last section runs to the end of the page; no earlier one reaches into the next."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+
+    # act
+    rc = releasenotes.write("notes", "v0.4.0", source="page")
+
+    # assert
+    assert rc == 0
+    assert (root / "build" / "release" / "notes.md").read_text(encoding="utf-8") == "- the first release.\n"
+
+
+def test_an_undocumented_version_is_refused_naming_the_page_and_the_heading(tmp_path, capsys, monkeypatch):
+    """The check the gate cannot be before the tag: no section, red, and the absent notes stay absent."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
+    assert rc == 1
+    assert "notes.md has no section `## 0.6.0` for v0.6.0" in said
+    assert not (root / "build" / "release" / "notes.md").exists()
+
+
+def test_an_empty_section_is_refused_like_a_missing_one(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _page_product(tmp_path, monkeypatch, SECTIONED.replace("## 0.5.0", "## 0.6.0\n\n  \n\n## 0.5.0"))
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "section `## 0.6.0` is empty" in captured.out + captured.err
+    assert not (root / "build" / "release" / "notes.md").exists()
+
+
+def test_a_tag_that_is_no_version_names_no_section(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+
+    # act
+    rc = releasenotes.write("notes", "nightly", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "'nightly' is no release tag vX.Y.Z" in captured.out + captured.err
+    assert not (root / "build" / "release" / "notes.md").exists()
+
+
+def test_the_page_source_without_a_releases_section_writes_nothing(tmp_path, capsys, monkeypatch):
+    """No `releases:`, no page: the reason is the gate's own sentence, and no notes are invented."""
+    # arrange
+    root = _repo(tmp_path)
+    _commit(root, "start")
+    _manifest(monkeypatch, root, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n")
+
+    # act
+    rc = releasenotes.write("notes", "v0.1.0", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "no `releases:` section" in captured.out + captured.err
+    assert not (root / "build" / "notes.md").exists()
+
+
+def test_a_source_the_task_does_not_know_is_refused_naming_both(tmp_path, monkeypatch):
+    # arrange
+    root = _repo(tmp_path)
+    _manifest(monkeypatch, root, PAGE_NOTES)
+
+    # act / assert
+    with pytest.raises(ValueError, match="source 'changelog' is not one of merges, page"):
+        releasenotes.write("notes", "v0.5.0", source="changelog")
+
+
+@pytest.mark.parametrize("page, manifest, tag", [
+    (SECTIONED, PAGE_NOTES, "v0.6.0"),                                                         # no section
+    (SECTIONED.replace("## 0.5.0", "## 0.6.0\n\n## 0.5.0"), PAGE_NOTES, "v0.6.0"),           # empty section
+    (SECTIONED, PAGE_NOTES, "nightly"),                                                        # no vX.Y.Z
+    (SECTIONED, "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/release/notes.md }\n",
+     "v0.5.0"),                                                                                # no releases:
+])
+def test_every_refusal_removes_notes_an_earlier_run_left(tmp_path, monkeypatch, page, manifest, tag):
+    """An old notes file must not stand in for this tag's: a later `release:github-draft` would take it."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch, page)
+    _manifest(monkeypatch, root, manifest)
+    planted = root / "build" / "release" / "notes.md"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("the notes of another release\n", encoding="utf-8")
+
+    # act
+    rc = releasenotes.write("notes", tag, source="page")
+
+    # assert
+    assert rc == 1
+    assert not planted.exists()
+
+
+def test_a_heading_with_text_after_the_version_is_named_as_the_near_miss(tmp_path, capsys, monkeypatch):
+    """`## 0.6.0 - 2026-12-12` is no section, as for the gate; the refusal says which line nearly was."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch, SECTIONED.replace("## 0.5.0", "## 0.6.0 - 2026-12-12\n\n- a thing.\n\n## 0.5.0"))
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
+    assert rc == 1
+    assert "has no section `## 0.6.0`" in said
+    assert "The line '## 0.6.0 - 2026-12-12' starts with it but carries more text" in said
+    assert not (root / "build" / "release" / "notes.md").exists()
+
+
+def test_a_longer_version_is_no_near_miss(tmp_path, capsys, monkeypatch):
+    """`## 0.6.01` and `## 0.6.0.1` are other numbers, not this heading with text after it."""
+    # arrange
+    _page_product(tmp_path, monkeypatch, SECTIONED.replace("## 0.5.0", "## 0.6.01\n\n## 0.6.0.1\n\n## 0.5.0"))
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "starts with it" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("case", ["parent", "absolute", "symlinked-build", "symlink", "hardlinked-page",
+                                  "manifest", "tracked", "git-dir"])
+def test_a_refusal_removes_no_file_the_kernel_did_not_write(tmp_path, monkeypatch, case):
+    """The stale-notes removal keeps every file that may be something other than stale notes, and each case
+    is caught by exactly one of its reasons: outside the root (`../x`, an absolute path, a symlinked build/),
+    a symbolic link (never followed), the page or the manifest by inode, a file git tracks, `.git/`."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+    outside = tmp_path / "victim.txt"
+    outside.write_text("not yours\n", encoding="utf-8")
+    (root / "README").write_text("read me\n", encoding="utf-8")
+    (root / "build").mkdir()
+    path, victim = {
+        "parent": ("../victim.txt", outside),
+        "absolute": (str(outside), outside),
+        "symlinked-build": ("out/victim.txt", outside),
+        "symlink": ("build/notes.md", root / "README"),
+        "hardlinked-page": ("build/page.md", root / "notes.md"),
+        "manifest": ("sample.yaml", root / "sample.yaml"),
+        "tracked": ("work.txt", root / "work.txt"),
+        "git-dir": (".git/description", root / ".git" / "description"),
+    }[case]
+    if case == "symlinked-build":
+        (root / "out").symlink_to(tmp_path, target_is_directory=True)
+    if case == "symlink":
+        (root / "build" / "notes.md").symlink_to(root / "README")
+    if case == "hardlinked-page":
+        (root / "build" / "page.md").hardlink_to(root / "notes.md")
+    _manifest(monkeypatch, root, THREE_KEYS + f"artifacts:\n  notes: {{ kind: release-notes, path: '{path}' }}\n")
+    before = victim.read_text(encoding="utf-8")
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    assert rc == 1
+    assert victim.read_text(encoding="utf-8") == before
+    assert (root / path).exists() or Path(path).is_absolute() and Path(path).exists()
+    if case == "symlink":
+        assert (root / "build" / "notes.md").is_symlink()

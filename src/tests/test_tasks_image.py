@@ -416,6 +416,94 @@ def test_an_uncommitted_change_is_visible_in_the_derived_version(tmp_path):
     assert derived["VERSION"].endswith("-dirty")
 
 
+# --- si#1125: a release `--tag` is the VERSION, before the tag exists ---------------------------------
+
+def _one_commit_after_the_tag(path: Path) -> Path:
+    """`_checkout`, then one more commit: the state a release chain builds in, the tag not yet cut."""
+    root = _checkout(path)
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@e", "PATH": "/usr/bin:/bin", "HOME": str(root)}
+    (root / "a.txt").write_text("b", encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "commit", "-qam", "second"], check=True, env=env)
+    return root
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is the thing being measured")
+def test_a_release_tag_not_cut_yet_is_the_version_the_image_is_stamped_with(tmp_path):
+    """cleon-firn's `release tag` builds, tests and pushes the image, then cuts the tag (ports rule 8), so
+    `git describe` still names the release before: the image was `:v1.3.0` with VERSION=v1.2.3-1-g<sha>."""
+    # arrange
+    root = _one_commit_after_the_tag(tmp_path / "product")
+    cfg = image.declared(_images(app=_body()), "app")
+
+    # act
+    derived = image.derived_arguments(cfg, root, "v1.3.0")
+
+    # assert
+    assert image.provenance(root)["VERSION"].startswith("v1.2.3-1-g")
+    assert derived["VERSION"] == "v1.3.0"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is the thing being measured")
+def test_a_release_tag_over_a_dirty_tree_still_says_dirty(tmp_path):
+    # arrange: what `describe --dirty` answers once the tag is cut at this HEAD, with this tree
+    root = _one_commit_after_the_tag(tmp_path / "product")
+    (root / "a.txt").write_text("uncommitted", encoding="utf-8")
+    cfg = image.declared(_images(app=_body()), "app")
+
+    # act
+    derived = image.derived_arguments(cfg, root, "v1.3.0")
+
+    # assert
+    assert derived["VERSION"] == "v1.3.0-dirty"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is the thing being measured")
+@pytest.mark.parametrize("tag", ["sha-abc1234", "latest", "1.3.0", "v1.3", "v1.3.0-rc1", ""])
+def test_a_tag_that_is_not_a_release_version_keeps_the_described_version(tmp_path, tag):
+    """agile-cockpit builds `--tag sha-<7>` beside `latest` and relies on both being one build with one set
+    of build arguments; a tag that is not `release:tag`'s `vX.Y.Z` stamps nothing over `describe`."""
+    # arrange
+    root = _one_commit_after_the_tag(tmp_path / "product")
+    cfg = image.declared(_images(app=_body()), "app")
+
+    # act
+    derived = image.derived_arguments(cfg, root, tag)
+
+    # assert
+    assert derived["VERSION"] == image.provenance(root)["VERSION"]
+
+
+def test_no_checkout_gets_no_version_even_with_a_release_tag(_no_provenance):
+    # arrange: no git to cut the tag in, so nothing is stamped and the Dockerfile's own default applies
+    cfg = image.declared(_images(app=_body()), "app")
+
+    # act / assert
+    assert "VERSION" not in image.derived_arguments(cfg, Path("/nowhere"), "v1.3.0")
+
+
+def test_the_build_line_stamps_the_release_tag(monkeypatch, cli, _product):
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1.2.3-1-gabc", "REVISION": "abc"})
+
+    # act
+    rc = image.build(name="app", tag="v1.3.0")
+
+    # assert
+    argv = cli.argv_starting("docker", "build")[0]
+    assert rc == 0
+    assert "VERSION=v1.3.0" in argv and "ghcr.io/owner/demo-app:v1.3.0" in argv
+
+
+def test_a_declared_version_build_argument_still_wins_over_a_release_tag(monkeypatch):
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1.2.3-1-gabc"})
+    cfg = image.declared(_images(app=_body(build_args={"VERSION": "4.2.0"})), "app")
+
+    # act / assert
+    assert image.build_arguments(cfg, Path("/nowhere"), "v1.3.0")["VERSION"] == "4.2.0"
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is the thing being measured")
 def test_a_tree_inside_someone_elses_checkout_stamps_nothing(tmp_path, capsys):
     """`git -C <dir>` CLIMBS: in a directory with no `.git` of its own it answers out of the nearest
@@ -2969,6 +3057,26 @@ def test_a_multi_platform_release_bakes_the_push_and_reads_back_the_index(monkey
         "docker", "buildx", "bake", "--builder", "simplon", "--file",
         str(_multi / "build" / "docker" / "bake-multi.json"), "multi"]]
     assert fake.argv_starting("oras") == [["oras", "manifest", "fetch", "ghcr.io/owner/demo-multi:1.0"]]
+
+
+def test_a_multi_platform_release_bakes_the_push_with_the_version_the_build_stamped(monkeypatch, logins, _multi):
+    """si#1125: the push is a second bake from the derived arguments, so a release that re-derived VERSION
+    from `describe` while the build stamped the tag would push a different image than it built and tested."""
+    # arrange
+    monkeypatch.setattr(image, "provenance", lambda root: {"VERSION": "v1.2.3-1-gabc", "REVISION": "abc"})
+    fake = _fake(monkeypatch, outputs={("oras", "manifest", "fetch"): _INDEX_BOTH})
+    assert image.build(name="multi", tag="v1.3.0") == 0
+    built = {name: target["args"]["VERSION"] for name, target in _baked(_multi).items()}
+
+    # act
+    rc = image.release(name="multi", tag="v1.3.0")
+
+    # assert
+    assert rc == 0, fake.calls
+    assert set(built.values()) == {"v1.3.0"}
+    assert {name: target["args"]["VERSION"] for name, target in _baked(_multi).items()
+            if name in built} == {name: built[name] for name in _baked(_multi) if name in built}
+    assert _baked(_multi)["multi"]["args"]["VERSION"] == "v1.3.0"
 
 
 def test_a_pushed_index_missing_a_declared_platform_is_red_and_names_it(monkeypatch, logins,

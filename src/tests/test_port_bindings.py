@@ -539,3 +539,31 @@ def test_an_archive_on_a_build_pinned_to_the_one_platform_spelt_loosely_loads(de
 
     # assert
     assert m.spec_for("build", "image").produces == {"image": ("local",), "archive": ("local-oci",)}
+
+
+_PAGE = "releases: { page: CHANGELOG.md, from: 0.1.0, complete_from: 0.1.0 }\n"
+
+
+@pytest.mark.parametrize("path", ["CHANGELOG.md", "./CHANGELOG.md", "docs/../CHANGELOG.md"])
+def test_release_notes_written_to_the_releases_page_are_refused_at_load(path):
+    """si#1137: `release:notes` overwrites its artifact's file, so producing into the page would replace the
+    hand-written notes with what is written from them."""
+    # act
+    said = _refusal("  release:\n    commands:\n"
+                    '      notes: { task: "release:notes", produces: { release-notes: notes } }\n',
+                    artifacts=f"{_PAGE}artifacts:\n  notes: {{ kind: release-notes, path: '{path}' }}\n")
+
+    # assert
+    assert said.startswith(f"command 'release notes' writes the release notes to 'notes', whose `path: {path}` "
+                           f"is the page `releases: page:` names")
+
+
+def test_a_notes_artifact_at_the_page_that_release_notes_does_not_produce_loads():
+    """Only what `release:notes` writes is held: an artifact nobody writes, or a file of another kind, at the
+    page's path harms nothing."""
+    # act: raises if refused
+    _load("  release:\n    commands:\n"
+          '      notes: { task: "release:notes", produces: { release-notes: own } }\n',
+          artifacts=f"{_PAGE}artifacts:\n  own: {{ kind: release-notes, path: build/release/notes.md }}\n"
+                    "  unwritten: { kind: release-notes, path: CHANGELOG.md }\n"
+                    "  page-copy: { kind: file, path: CHANGELOG.md }\n")

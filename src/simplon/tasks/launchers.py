@@ -165,7 +165,7 @@ VENV_CHECK = (
 
 
 def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
-                     templated: bool = True) -> str:
+                     templated: bool = True, estates_var: str = "") -> str:
     """Read a launcher template from package data and fill in the product name + the block dir.
 
     Package data rather than a string constant: the launchers are read by
@@ -196,6 +196,9 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
     constant `launcherenv.FORWARDED`, space- and `|`-separated for the batch loop and the shell `case` arm:
     two hand-kept copies drifted by `GH_TOKEN` (si#479).
 
+    `{{ estates_var }}` is the variable `cd: estates: env_var:` names (si#883), or empty: the `.sh` container
+    route mounts the operator's directory it names. Validated as a POSIX name by `estates.declared` first.
+
     `{{ python_root }}` is where the import root sits below the block dir (si#936): empty when `templated`
     (the block dir is the python project dir), `/src/python` otherwise, so a product that predates the
     template re-renders to the launcher it already has. `_win` is the backslash spelling, `_hint` the
@@ -209,6 +212,7 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ product }}", name)
                .replace("{{ product_env_prefix }}", env_var_name(name).removesuffix("_ENV"))
                .replace("{{ env_pass }}", " ".join(env_pass))
+               .replace("{{ estates_var }}", estates_var)
                .replace("{{ forwarded_sh }}", "|".join(launcherenv.FORWARDED))
                .replace("{{ forwarded }}", " ".join(launcherenv.FORWARDED))
                .replace("{{ python_root_hint }}", "" if templated else "src/python/")
@@ -327,6 +331,29 @@ def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ..
     return reader(data, str(path), derive=lambda task: deploy.variables_read(data, task), product=name)
 
 
+def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> str:
+    """The variable `<product>.yaml` at `target` names in `cd: estates: env_var:` (si#883), for the launchers
+    to mount the operator's directory on the container route; "" when there is no manifest, no section or no
+    variable. READ, never written; a broken section is refused with the loader's own sentence."""
+    import yaml
+
+    from simplon.adapters import estates
+    from simplon.manifest import yamlkeys
+
+    path = target / f"{name}.yaml"
+    if not path.is_file():
+        return ""
+    try:
+        with path.open(encoding="utf-8") as stream:
+            data = yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{who}: cannot read {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        return ""
+    spec = estates.declared(data)
+    return spec.env_var if spec is not None else ""
+
+
 def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, who: str = INIT_ROUTE) -> bool:
     """Whether the launchers `--launchers-only` renders take the templated python root (si#936 R9, R10).
 
@@ -389,7 +416,8 @@ def launcher_bytes(name: str, target: Path, orch_dir: str, *, who: str = INIT_RO
     block = validate_orch_dir(orch_dir)
     env_pass = launcher_env_pass(product, target, who=who)
     templated = launcher_templated(product, target, orch_dir, who=who)
-    return {rel: _render_launcher(product, template, block, env_pass, templated)
+    estates_var = launcher_estates_var(product, target, who=who)
+    return {rel: _render_launcher(product, template, block, env_pass, templated, estates_var)
                  .replace("\n", newline_for(rel)).encode("utf-8")
             for rel, template in ((shim_relpath(product), "launch.sh.j2"), (f"{product}.cmd", "launch.cmd.j2"))}
 

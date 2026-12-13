@@ -36,6 +36,10 @@ same one setuptools-scm performs (`git describe`), pointed at the product instea
     REVISION = git rev-parse HEAD                     (the full sha - the OCI convention, and the one
                                                        thing that is identical in both environments)
 
+A `--tag` that is a release version (`vX.Y.Z`) replaces the described VERSION with itself (si#1125,
+`stamped`): a release chain builds and pushes before it cuts the tag, so `describe` still names the
+release before, and the image would carry that number under the new one's reference.
+
 Both are DEFAULTS, not overrides: a product that declares `VERSION` in its own `build_args:` means it,
 and a kernel that silently discarded a manifest statement would be worse than one that does not derive
 anything. A tree that is not a git checkout at all (an exported tarball) gets neither argument and a
@@ -128,7 +132,7 @@ from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
 from simplon.adapters import docker, githubpackages, hostpath, labinstance, systempackages
 from simplon.kernel import limits, log
-from simplon.tasks import gitops, testrun, toolchain
+from simplon.tasks import gitops, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel.run import Result, run, stream
@@ -594,15 +598,37 @@ def provenance(root: Path) -> dict[str, str]:
     return {VERSION_ARG: described.out.strip(), REVISION_ARG: revision.out.strip()}
 
 
-def derived_arguments(cfg: Image, root: Path) -> dict[str, str]:
-    """The build arguments the kernel derives: VERSION and REVISION (`provenance`) and the
-    `SYSTEM_PACKAGES_<MANAGER>` the product's `system_packages:` declares (si#935). The one derivation:
-    every build, bake and release in this module starts from it, so no path builds an image without the
-    list."""
-    return {**provenance(root), **cfg.system_packages}
+def stamped(tag: str, described: str) -> str:
+    """The VERSION an image built under `tag` is stamped with, given what `git describe` answered (si#1125).
+
+    `described` unless `tag` is a release version (`release:tag`'s `vX.Y.Z`, the kernel's one answer to "is
+    this tag a release version", si#660); then the release version, with `-dirty` kept when the tree is.
+    That is what `git describe --tags --always --dirty` answers once the tag is cut at this HEAD, so a chain
+    that builds and pushes BEFORE it cuts the tag (`ports` rule 8 orders it so) stamps the release it builds
+    rather than the one before it, and the derived release.yml, which cuts first, stamps what it stamped.
+
+    ONLY A RELEASE VERSION. agile-cockpit builds `--tag sha-<7>` beside `latest` and relies on the two being
+    one build (measured 2026-12-13: its ci.yml says the second build is a cache hit because "die
+    Build-Argumente sind dieselben"); a tag that is not a version keeps the derived VERSION. No checkout, no
+    stamp: `described` empty means `provenance` declined, and a tag cannot be cut where there is no git."""
+    if not described or not release_task.VERSION.fullmatch(tag):
+        return described
+    return tag + ("-dirty" if described.endswith("-dirty") else "")
 
 
-def build_arguments(cfg: Image, root: Path) -> dict[str, str]:
+def derived_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
+    """The build arguments the kernel derives: VERSION and REVISION (`provenance`, VERSION `stamped` for a
+    release `tag`, si#1125) and the `SYSTEM_PACKAGES_<MANAGER>` the product's `system_packages:` declares
+    (si#935). The one derivation: every build, bake and release in this module starts from it, so no path
+    builds an image without the list - and build and release, given one `--tag`, stamp one VERSION, which
+    a multi-platform release needs because it bakes the push again from these arguments."""
+    found = provenance(root)
+    if VERSION_ARG in found:
+        found[VERSION_ARG] = stamped(tag, found[VERSION_ARG])
+    return {**found, **cfg.system_packages}
+
+
+def build_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     """Every `--build-arg` the build passes: the derived ones (`derived_arguments`) first, the product's
     declared ones over it.
 
@@ -611,7 +637,7 @@ def build_arguments(cfg: Image, root: Path) -> dict[str, str]:
     default for the products that have not said. Silently winning over a manifest would make the manifest
     a suggestion.
     """
-    return {**derived_arguments(cfg, root), **cfg.build_args}
+    return {**derived_arguments(cfg, root, tag), **cfg.build_args}
 
 
 def reference(cfg: Image, tag: str) -> str:
@@ -923,7 +949,7 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
         if not _runnable_where_it_is_run(cfg, name, (platform,) if platform else cfg.platforms):
             return 1
         return _build_platforms(cfg, name, tag, root, platform, archive_dir)
-    args = build_arguments(cfg, root)
+    args = build_arguments(cfg, root, tag)
     if not _contexts_in_the_daemon(cfg, name, args.get(VERSION_ARG, "")):
         return 1
     resolved = resolve_tag(cfg, tag, args.get(VERSION_ARG, ""))
@@ -1045,7 +1071,7 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     environment = _env_argv(env)
     declared_caches = toolchain.declared_caches(caches, "test:image")
     docker.ensure_docker()
-    resolved = resolve_tag(cfg, tag, build_arguments(cfg, root).get(VERSION_ARG, ""))
+    resolved = resolve_tag(cfg, tag, build_arguments(cfg, root, tag).get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     expected = expand_tag(expect, resolved)
     if not _platform_declared(cfg, name, platform):
@@ -1237,7 +1263,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     # The same derivation the build used, so the two commands name one reference without the number being
     # typed twice - and a checkout that has moved since the build says so, by naming a tag that is not on
     # this machine, rather than by publishing the wrong one.
-    derived = derived_arguments(cfg, root)
+    derived = derived_arguments(cfg, root, tag)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     if not _aliases_hold(aliases, resolved, name):
@@ -2138,7 +2164,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
         log.error(f"`archive` was bound, but image '{name}' declares no `platforms:` - a single-platform build "
                   f"makes no index to archive, so there is nothing to push from one")
         return 1
-    derived = derived_arguments(cfg, root)
+    derived = derived_arguments(cfg, root, tag)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     if not _aliases_hold(aliases, resolved, name):
@@ -2209,7 +2235,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     if platform and tuple(cfg.platforms) == (platform,):
         platform = ""
     chosen = (platform,) if platform else cfg.platforms
-    derived = derived_arguments(cfg, root)
+    derived = derived_arguments(cfg, root, tag)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     ready, unrunnable = prepare_builder(chosen)

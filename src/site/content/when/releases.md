@@ -23,6 +23,115 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.62.0
+
+**What a product has to do:**
+
+- **Re-render the launchers with the new pin** (si#883, part). Every launcher gains a `LAUNCH_ESTATES_VAR` line
+  and two skip names, so `support launchers --check` reports drift until `simplon init --dir . --launchers-only`
+  has run, as after any template change. A product without `cd: estates:` gets an empty variable and the same
+  docker line as before. This is every product: cleon-firn, netctl, firn and biz-cockpit alike.
+- **A product step factory must keep every `DELIVERY_*` name** (si#1126). A leaf that plans (below) knows it is a
+  step of its own plan by `DELIVERY_PLANNED`, which `run_command` sets on that step's subprocess. A factory that
+  scrubs the environment, or does not start its steps through `run_stream`, loses the mark, and the leaf plans
+  again in its own step until `DELIVERY_PLAN_DEPTH` refuses the loop past six plans deep, naming this rule. The
+  kernel's own `for_shim` and `for_module` keep it. The rule is in `how/manifest.md`.
+- **`cd: estates: env_var:` must be a POSIX variable name, and not one the launcher sets on the kernel's
+  container** (si#883): `HOME`, `PYTHONPATH`, `LAUNCH_ROOT`, `DELIVERY_ROUTE` and the rest of
+  `launcherenv.forwardable`. Both are diagnoses: the launcher renders the name into a quoted line, and a mount
+  over `HOME` made it a read-only `/estates`. No reachable manifest declares `cd: estates:` yet, so none is
+  refused.
+- **Python surface:** `simplon.cli.receivers` takes `spec: AggregateCommand | TaskCommand` (was
+  `AggregateCommand`), because a leaf that plans hands its `passes:` on as an aggregate does; `TaskCommand`
+  carries `depends_on`, `passes`, `stop_on_failure`, `parallel` and `keep_awake`, empty on a plain leaf.
+
+**What a product can now do:**
+
+- **One command word can be both the catalogue task and the chain that ends in it** (si#1126, Marco's option A).
+  A command may carry `task:` and `depends_on:` together: it plans its dependencies, then runs its own task as
+  the last step. Typed by a person, it runs the plan; as a step of that plan it runs its task alone. Its
+  `passes:` names its own parameters and hands them to the leaves it plans, and `stop_on_failure`, `parallel`
+  and `keep_awake` read as on an aggregate. Derived CI marks the leaf's step and keeps its `stop_on_failure`;
+  `test generated` is green and no existing workflow changes. The v1 lock that refused the pair is deleted, an
+  expression rule struck rather than added, so the census on `with-what/rules.md` has one fewer. Each fold is
+  optional; the two-word form keeps loading:
+  - **cleon-firn:** drop `cut: { task: "release:tag" }` and write
+    `tag: { task: "release:tag", depends_on: [build editor-binary, build image, test image, test image-gen, release image], passes: [tag], stop_on_failure: true }`.
+  - **netctl:** drop the hidden `-only` commands and put each task on its aggregate, for example
+    `web-jar: { task: web-jar-only, depends_on: [builder-image], stop_on_failure: true }`; likewise `aot`,
+    `web-image` and `unit-java-web`. If netctl generates its `build`/`test` groups (netctl#1444), a fold moves
+    that tree back to `simplon.cli.assemble`.
+  - **firn:** drop `devcontainer-only` and write
+    `devcontainer: { task: "deploy:up", with: { version: local }, depends_on: [docker-preflight, build toolchain, extension, devcontainer-image], stop_on_failure: true }`,
+    and the comment quoting the lock's message goes with it.
+
+  A gate cannot name a leaf that plans (a gate runs the body without its plan), and an aggregate with
+  `ci: gate:` cannot be folded: `ci:` on a leaf follows leaf rules, so such a product keeps its aggregate.
+- **Release notes from the releases page** (si#1137): `release:notes` takes `with: { source: page }` and writes
+  the tag's own `## X.Y.Z` section of the page `releases: page:` names, without its heading, to the
+  `release-notes` artifact, so `release:github-draft` takes it as the body. A missing or empty section, or a tag
+  that is not `vX.Y.Z`, is red and writes nothing, and a refusal removes notes an earlier run left at that path
+  (never through a link, never a tracked file, the page or the manifest). Placed first in a release aggregate it
+  stops an undocumented version before the build and the tag. A `release:notes` command whose artifact is the
+  page itself is refused at load. `source: merges` stays the default. cleon-firn may add
+  `notes: { task: "release:notes", with: { source: page }, produces: ... }` first in `release tag`'s
+  `depends_on`; measured against its real `CHANGELOG.md`, `v0.1.0` renders and an unwritten `v0.2.0` is refused.
+- **`release:open-vsx` publishes to the Open VSX server a `kind: vsix` entry names** (si#1122):
+  `open_vsx: { url_from: <variable or secret>, token_from: <secret> }` or `{ url: <https URL>, token_from: <secret> }`.
+  Lookup, `ovsx publish --registryUrl` and the read-back all ask that server, and an unset `url_from:` refuses at
+  run time and never falls back to open-vsx.org. In the derived release.yml an unset `url_from:` skips the
+  `open-vsx` job with a `::notice::` and a summary line, so it shows as skipped, not as a green publish. The
+  `url_from:` variable and the `token_from:` secret are derived onto the launcher's forwarded list for that one
+  command: write neither under `env: pass:`. Without `open_vsx:` nothing changes (open-vsx.org with `OVSX_PAT`).
+  **firn**, the one product with a `kind: vsix`, can put `open-vsx` back under `ci: release: commands:` with
+  `open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: OVSX_PAT }` on `firn-vsix`, then run
+  `./firn.sh support workflows` and re-render its launchers; the release stays green with the job skipped until
+  the repository variable `OVSX_REGISTRY_URL` is set.
+- **netctl can run `deploy --estate <name>` from an operator directory on the container route** (si#883, part).
+  When the variable `cd: estates: env_var:` names is a directory on the host, the launcher mounts it read-only at
+  `/estates` and points the variable there; `hostpath.translate` maps it back for a product task that hands
+  `SIMPLON_ESTATE_FILE` to a container of its own. A directory the launcher did not mount is refused by name,
+  with both ways out (`simplon init --dir . --launchers-only`, `DELIVERY_ROUTE=venv`). netctl still has to
+  declare `cd: estates:`, and to deploy the published image it needs `registry:`, `repository:` and a `deploy:`
+  section on its `web` artifact. Recording which estate an instance runs waits for #1015; a registry package
+  for operators with no checkout is si#1149.
+
+**Fixed:**
+
+- **A release `--tag` is the `VERSION` `build:image` stamps** (si#1125). A release chain builds, tests and
+  pushes before it cuts the tag, so `git describe` still named the previous release: `release tag --tag v1.3.0`
+  built `:v1.3.0` with `VERSION=v1.2.3-N-g<sha>`. A `vX.Y.Z` tag now stamps that tag (with `-dirty` kept); any
+  other tag, a declared `build_args: VERSION:`, and a tree with no checkout behave as before. The multi-platform
+  push bakes from the same arguments, so it pushes the image it built and tested. No product changes: the
+  non-version tags in use (agile-cockpit's `sha-<7>`, biz-cockpit's publish, asbundle's registry version) keep
+  the described `VERSION`. cleon-firn's Dockerfile, which does not read `VERSION` as a workaround, may now read it.
+- **`support:ci-docker-preflight` fetches the docker client under `DELIVERY_DOCKER_BOOTSTRAP=1`** (si#1141), on
+  Linux, before it probes, so a runner kind that asks for the bootstrap gets it in the job's first docker step.
+  It provisions the client only and **does not fix daemon access** (Marco, 2026-12-13): a client the socket
+  refuses stays red with the probe's report (uid, groups, socket mode, way out), so a group membership that never
+  reached the runner's process is not masked. Without the flag a missing `docker` is red at once and the message
+  names the flag. A static client fetched into `build/tools/bin` is appended to `$GITHUB_PATH` for later steps.
+  A failed install script or `systemctl enable --now docker` is now a warning with its rc, no longer swallowed.
+- **A deploy that finds no published tag names both readings** (si#883): `<ref> does not serve '<tag>' to this
+  host, so nothing was deployed: the tag is not there, or the registry would not say because this host is not
+  logged in to it (a private package answers both alike; `docker login <host>` first)`. No client wording is
+  parsed (si#740).
+- **The launcher's `cd` no longer reads options or `CDPATH`** (si#883): a relative value gets a `./` prefix and
+  runs as `CDPATH= cd --`, also in the two cache blocks (si#600, si#865), where a bare `cd` searched `CDPATH`.
+- **`test:release-notes` asks for a missing ticket in the range's own spelling** (si#1138): `si#N`, or a
+  `si<N>-` branch, gives `si#N`; otherwise `#N`.
+
+**simplon's own release:** `release all` pins `notes` to `with: { source: page }`, so its GitHub notes are this
+page's section, and a dispatch now needs its `## X.Y.Z` section on main first: a version without one stops after
+`release check` and before the tag. The `with-what/rules.md` counts are set to what the census computes over the
+merged tree (si#48).
+
+### Also in this release
+
+- si#1125, si#1141, si#883 (part), si#1126, si#1137 and si#1138 reached main through one batch, #1160, folding
+  #1145, #1147, #1148, #1151 and #1146. si#1122 landed on main through #1150 and was folded into the batch too.
+  The kernel pins its own 0.61.0 and 0.61.1 images (#1152, #1157). These notes came with the batch.
+
 ## 0.61.1
 
 A patch for the registry probe 0.61.0 brought in (si#1130). biz-cockpit and

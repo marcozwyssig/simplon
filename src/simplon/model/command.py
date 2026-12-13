@@ -224,6 +224,16 @@ class TaskCommand(Command):
     #: The names this command's `env: pass:` hands BY NAME to its `toolchain:run` line, and to no other
     #: command's (si#492).
     env_pass: tuple[str, ...] = ()
+    #: si#1126: what this leaf plans BEFORE its own task, as an aggregate's `depends_on` plans its members - so one
+    #: word is both a catalogue task and the chain that ends in it (cleon-firn's `release tag`). Empty for a plain
+    #: leaf. The four flags beside it mean what they mean on an aggregate (`AggregateCommand`) and are refused
+    #: without `depends_on` for its reasons. How a planned run keeps the leaf from planning its dependencies a
+    #: second time is `simplon.kernel.product.PLANNED`.
+    depends_on: tuple[str, ...] = ()
+    passes: tuple[str, ...] = ()
+    stop_on_failure: bool = False
+    parallel: bool = False
+    keep_awake: bool = False
 
     def task_class(self, *, where: str) -> type[Task]:
         """The Task class this command runs, resolved now (it is not held, see `task.task_class`).
@@ -250,12 +260,13 @@ class AggregateCommand(Command):
     `depends_on` (#895) names the commands this one depends on: the runner resolves them transitively,
     DEDUPLICATES by name and runs each unique command exactly once per top-level invocation, in dependency
     order (`Manifest.plan_for`). Idempotency is each command's own guarantee - there is no freshness/Make
-    tracking, only dedup-once. `impl` and `depends_on` are mutually exclusive (v1 lock): a command is
-    either a leaf-with-impl or an impl-less AGGREGATE. Rationale: plan steps execute as `./<product>.sh
-    <leaf>` SUBPROCESSES, so an impl-bearing command that also carried deps would re-expand them in the
-    child and break dedup-once. Forward path if a hybrid is ever needed: a child-side skip-deps env guard
-    (e.g. NETCTL_SKIP_DEPS=1) - deliberately NOT built now. `stop_on_failure` (an AGGREGATE's flag, rejected
-    on a leaf) makes a failure skip the rest of THIS command's subtree instead of running doomed work
+    tracking, only dedup-once. Until si#1126 `impl` and `depends_on` were mutually exclusive (the v1 lock):
+    plan steps execute as `./<product>.sh <leaf>` SUBPROCESSES, so an impl-bearing command that also carried
+    deps would re-expand them in the child and break dedup-once. The forward path this docstring named is
+    built now: a `TaskCommand` may carry `depends_on` too, and a planned step runs its leaf ALONE because
+    the plan hands it `simplon.kernel.product.PLANNED`. An aggregate is still the impl-less kind; this class
+    is unchanged. `stop_on_failure` (an AGGREGATE's flag, or a leaf's that plans, rejected
+    on a plain leaf) makes a failure skip the rest of THIS command's subtree instead of running doomed work
     (default False = run every step below it and take the worst rc). It is scoped to the subtree, not to the
     run (netctl#1317): a failing `up` aborts its own phases while the `test all` that planned it carries on
     to the next gate, which is what a flag declared PER AGGREGATE has to mean. The scope of a failure is the

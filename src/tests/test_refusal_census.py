@@ -975,9 +975,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_coerce_groups", "'groups' must be a mapping of group name"): DIAGNOSIS,
     ("load", "_coerce_groups", "must be a mapping of command name -> spec"): DIAGNOSIS,
     ("load", "_validate_taxonomy", "declares no commands under ci:, cd: or support:"): DIAGNOSIS,
-    # The v1 lock. A command with both would run - the forward path is named in the comment beside it
-    # and deliberately not built - so this forbids something expressible.
-    ("load", "_validate_taxonomy", "impl and depends_on are mutually exclusive"): EXPRESSION,
     ("load", "_validate_taxonomy", "passthrough_args cannot combine with depends_on"): DIAGNOSIS,
     ("load", "_validate_taxonomy", "stop_on_failure applies to an aggregate"): DIAGNOSIS,
     ("load", "_validate_taxonomy", "parallel applies to an aggregate"): DIAGNOSIS,
@@ -1054,7 +1051,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#33: the flat form wrote a body straight onto a command, and it loaded.
     ("treeform", "_resolve_one", "declares `impl:`"): EXPRESSION,
     ("treeform", "_resolve_one", "declares neither `task:` nor `depends_on:`"): DIAGNOSIS,
-    ("treeform", "_resolve_one", "declares both `task:` and `depends_on:`"): EXPRESSION,
     ("treeform", "_resolve_one", "declares `with:` as"): DIAGNOSIS,
     ("treeform", "_resolve_one", "names no task"): DIAGNOSIS,
     ("treeform", "_resolve_one", "with `with:` and also declares `params:`"): DIAGNOSIS,
@@ -1100,6 +1096,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "check", "declare it there with its"): DIAGNOSIS,
     ("ports", "check", "and the kinds that refine it"): DIAGNOSIS,
     ("ports", "check", "and no command produces it"): DIAGNOSIS,
+    # si#1137: a `release:notes` command producing into the file `releases: page:` names. The task overwrites
+    # its artifact, so the page's hand-written sections are replaced by one release's notes, every earlier
+    # release loses its section, and `test:release-notes` refuses the page: no working product. Narrowed to
+    # what `release:notes` PRODUCES - an artifact nobody writes at that path harms nothing. Measured
+    # 2026-12-13 over the ten reachable manifests (live): none refused.
+    ("ports", "check_notes_not_at_page", "is the page `releases: page:` names"): DIAGNOSIS,
     ("ports", "_check_plan", "plans two producers of"): DIAGNOSIS,
     ("ports", "_check_plan", "first in `depends_on`"): DIAGNOSIS,
     # si#419: measured on the runner - a consumer in one branch of a fan starts with the producer in another,
@@ -1793,6 +1795,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
     ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
     ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
+    # si#1126: a leaf that plans binds at assembly; `held_back` keeps its tree out, so this is a caller that selected it.
+    ("taskgen", "render", "which a generated module does not bind"): DIAGNOSIS,
     # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
     # a top-level group would put two registrations on one root word; Click keeps one and drops the other
     # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
@@ -2035,6 +2039,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("estates", "_spec", "must be a mapping with `paths:`"): DIAGNOSIS,
     ("estates", "_spec", "must map at least one estate name to its file"): DIAGNOSIS,
     ("estates", "_spec", "must be a file path"): DIAGNOSIS,
+    # si#883: the launcher renders the name into its container route (`${!name}`) to mount the directory
+    ("estates", "_spec", "which is not an environment variable name"): DIAGNOSIS,
+    # si#883 review: the mount would replace a variable the launcher sets on the kernel's container
+    ("estates", "_spec", "which the launcher sets on the kernel's"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's
@@ -2133,7 +2141,6 @@ REACH: dict[tuple[str, str, str], str] = {
     ("layout", "_project_map", "has to be <technology>/<project>"): REACH_MERGED,
     ("layout", "declared", "is not a version this kernel knows"): REACH_MERGED,
     ("load", "_single_dashed_letter", "must be a single dash plus one letter"): REACH_MERGED,
-    ("load", "_validate_taxonomy", "impl and depends_on are mutually exclusive"): REACH_MERGED,
     ("load", "_validate_taxonomy", "missing help"): REACH_MERGED,
     ("load", "_validate_taxonomy", "disagree on stop_on_f"): REACH_MERGED,
     ("load", "_enforce_the_catalogue_owns_the_groups", "may not declare `taxonomy:`"): REACH_SEAM,
@@ -2148,7 +2155,6 @@ REACH: dict[tuple[str, str, str], str] = {
     ("treeform", "_resolve_one", "binds a port and also pins"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from `deploy: source:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from the `contexts:`"): REACH_MERGED,
-    ("treeform", "_resolve_one", "declares both `task:` and `depends_on:`"): REACH_MERGED,
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
     ("treeform", "check_coordinate_placement", "places the coordinate"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,

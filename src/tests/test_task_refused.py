@@ -169,4 +169,7 @@ def test_a_version_the_registry_does_not_serve_is_its_message_alone_with_rc_1(a_
     # assert
     assert ran.returncode == 1
     assert ran.stderr.startswith("ghcr.io/acme/demo-app does not serve '9.9.9'")
+    # si#883: a private package answers a host that is not logged in exactly as a missing tag
+    assert "would not say because this host is not logged in" in ran.stderr
+    assert "`docker login ghcr.io` first" in ran.stderr
     assert "Traceback" not in ran.stderr

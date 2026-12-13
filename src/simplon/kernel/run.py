@@ -37,6 +37,7 @@ the kernel no longer holds would be the trade this rule exists to avoid, one sil
 from __future__ import annotations
 
 import codecs
+import contextlib
 import os
 import queue
 import re
@@ -45,7 +46,7 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from types import FrameType
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from simplon.kernel import log, secrets
 
@@ -412,6 +413,23 @@ def chain(*commands: list[str], cwd: str | None = None) -> int:
     return 0
 
 
+#: Names one step's subprocess gets on top of this process's environment, and no other step's (si#1126). Kept per
+#: THREAD, because the steps of a `parallel:` fan run side by side in threads of this one process, so a step's own
+#: value cannot go into `os.environ`; `step_environment` sets it around the one step that runs on the thread.
+_STEP_ENV = threading.local()
+
+
+@contextlib.contextmanager
+def step_environment(names: Mapping[str, str]) -> Iterator[None]:
+    """`names` in the environment of every child `run_stream` starts on this thread, inside, and gone after."""
+    before = getattr(_STEP_ENV, "names", {})
+    _STEP_ENV.names = {**before, **names}
+    try:
+        yield
+    finally:
+        _STEP_ENV.names = before
+
+
 def run_stream(argv: list[str], on_line: Callable[[str], None],
                *, flush_after: float = LIVE_FLUSH, terminal: bool = True) -> int:
     """Run `argv` and feed each output SEGMENT (stdout+stderr merged) to `on_line` AS IT IS PRODUCED,
@@ -449,8 +467,9 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     group = _own_group(terminal)
+    names = getattr(_STEP_ENV, "names", {})
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
-                            process_group=0 if group else None)
+                            process_group=0 if group else None, env={**os.environ, **names} if names else None)
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
     chunks: queue.Queue[bytes] = queue.Queue()

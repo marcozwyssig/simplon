@@ -128,6 +128,24 @@ only when that container ran; `docker version` answering is not enough, because 
 still refuse the caller. On 2026-11-11 a runner update on ghr-8 left every docker call refused with
 `permission denied ... /var/run/docker.sock` while the disk preflight stayed green.
 
+On a runner kind that sets `DELIVERY_DOCKER_BOOTSTRAP: '1'` (si#1141) the preflight first gets a docker
+**client** onto the machine: with root or passwordless sudo it installs the engine with Docker's pinned
+install script, without either it fetches the pinned static client, which then needs the host's socket; that
+client's directory is appended to `$GITHUB_PATH`, so a later step that is not the kernel's
+(`docker/setup-qemu-action`) finds it too. A bootstrap that gets no client is red and says why - no network for
+the download, a host that is not Linux; an install script that failed or a `systemctl` that could not start
+the engine is warned about where it happens. The preflight does **not** fix daemon access: no service start,
+group join or socket ACL before its probe. That self-fix is the gate's in the kernel's later docker steps, and
+at the preflight it would turn green a socket that refuses the runner's process - the si#623 and si#87 case
+this step exists to show. So a client with no daemon, or with a daemon that refuses it, gets the refusal below.
+Without the flag a missing `docker` is red at once and names the flag.
+
+Measured for si#1141 in a Debian 13 container with no docker: as root the engine installed, as uid 65534 the
+static client arrived, and both ran the probe container with the host's socket mounted and were red naming the
+unmounted socket without it. In a container the engine installs but does not start (no systemd), so there the
+host's socket is still the only daemon; that the engine installed and started on a real self-hosted VM was not
+measured.
+
 A refusal prints docker's own line, then the facts it is diagnosed from: the uid, gid and groups the kernel
 runs as, the socket's uid, gid and mode, the gids `--group-add` handed the kernel container (or `none` on
 the venv route), and the way out - the docker group and a runner restart for a host runner, `0660` for a

@@ -20,6 +20,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from simplon.manifest import context
 from simplon.tasks import releasenotes
 
@@ -450,7 +452,7 @@ def test_the_same_pull_request_still_has_to_name_the_ticket_its_commits_do(tmp_p
     # assert
     said = capsys.readouterr().err
     assert rc == 1
-    assert "missing: si#61" in said
+    assert "missing: #61" in said, "the commit wrote `#61`, so that is the spelling asked for (si#1138)"
 
 
 # --- the range, made legible ----------------------------------------------------------------------------
@@ -811,3 +813,35 @@ def test_a_merge_whose_commits_name_a_ticket_is_still_asked_for_as_a_ticket(tmp_
     assert rc == 1
     assert "missing: si#79" in said, said
     assert "#263" not in said, f"the pull request's number reached the finding: {said}"
+
+
+# --- the spelling a missing ticket is asked for (si#1138) -------------------------------------------------
+
+@pytest.mark.parametrize("subject, asked", [
+    ("merge: si77-thing", "missing: si#77"),
+    ("feat(si#77): the thing", "missing: si#77"),
+    ("feat(#77): the thing", "missing: #77"),
+    ("feat(asi#77): the thing", "missing: #77"),
+])
+def test_a_missing_ticket_is_asked_for_in_the_spelling_its_merge_used(tmp_path, capsys, monkeypatch,
+                                                                      subject, asked):
+    """No product knowledge: the range's own subjects say whether a number is `si#N` or `#N`. cleon-firn's
+    `#199` was asked for as `si#199`, which names simplon's issue 199."""
+    # arrange
+    root = _repo(tmp_path)
+    _git(root, "tag", "v0.4.0")
+    _merge(root, "si40-workflows", ["feat(#40): the workflows"], "merge: si40-workflows")
+    _git(root, "tag", "v0.5.0")
+    _merge(root, "work", ["the work"], subject)
+    _product(monkeypatch, root, COMPLETE_PAGE.replace("The release being prepared, and it carries si#61.",
+                                                      "The release being prepared."))
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert asked in said, said
+    if asked == "missing: #77":
+        assert "si#77" not in said

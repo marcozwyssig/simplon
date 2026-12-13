@@ -287,10 +287,19 @@ all:
   stop_on_failure: false
 ```
 
-`impl` and `depends_on` are mutually exclusive. A command is either a leaf with a body or an aggregate
-that plans other commands - never both. The reason is mechanical: plan steps execute as subprocesses, so
-an impl-bearing command that also carried dependencies would re-expand them in the child and break the
-run-each-once guarantee.
+A leaf may carry `depends_on` too (si#1126): it then plans its dependencies before its own task. Plan steps
+execute as subprocesses, so such a leaf, run as a step, would re-expand its dependencies in the child and
+break the run-each-once guarantee. The plan therefore marks the step of such a leaf with its command words
+(`DELIVERY_PLANNED=release tag`), and a leaf whose mark names it runs its task alone and says so in its
+output. A mark that names another command, or a value exported by hand, is ignored with a warning, so the
+worst a stray value does is run the plan. The mark is taken out when it is read, so nothing the step starts
+inherits it.
+
+**A product step factory must keep every `DELIVERY_*` name** in the environment it starts a step with.
+`StepFactoryContext.for_shim` and `for_module` do. A factory that scrubs the environment drops the mark, so the
+leaf plans again in its own step, and again in that plan's step. The plan counts how deep it runs
+(`DELIVERY_PLAN_DEPTH`) and refuses past six plans inside one another with a message that names this rule,
+rather than recursing without end.
 
 The plan is a post-order depth-first walk over `depends_on`, deduplicated by command, so a command reached
 along several paths appears exactly once. **List order is execution order** among siblings, and that is
@@ -567,7 +576,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `assets:` | `release:asset` | one entry per file attached to a GitHub release |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, and a self-hosted actions `runner:` |
-| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. `<product> <env> deploy --estate <name> up` resolves the name and exports it as `SIMPLON_ESTATE` and the file as `SIMPLON_ESTATE_FILE`; `deploy:up`, and any deploy task that reads the estate, refuses when none was named, because there is no default. An environment's `estate:`, next to its `deploys:`, is the estate a derived run line in that environment names as a literal (`deploy --estate lab up`). Without `estates:` nothing changes |
+| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. A relative value of that variable is itself read against the product's root, not the caller's directory, and `env_var:` may not name a variable the launcher sets itself (`HOME`, `PYTHONPATH`, `DELIVERY_ROUTE`, `LAUNCH_*`, ...). `<product> <env> deploy --estate <name> up` resolves the name and exports it as `SIMPLON_ESTATE` and the file as `SIMPLON_ESTATE_FILE`; `deploy:up`, and any deploy task that reads the estate, refuses when none was named, because there is no default. An environment's `estate:`, next to its `deploys:`, is the estate a derived run line in that environment names as a literal (`deploy --estate lab up`). On the launcher's container route the directory `env_var:` names is mounted read-only (the launchers carry the variable's name, so re-render them with `support launchers` after adding or renaming it); a directory the launcher could not mount is refused by name. Without `estates:` nothing changes |
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the task fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
@@ -748,9 +757,16 @@ name in `build_args:` and yours wins; a Dockerfile that declares neither `ARG` i
 The two are missing, with a warning, only when there is no checkout to ask - an exported tarball - and
 your Dockerfile's own `ARG VERSION=dev` then stands rather than being overwritten with a placeholder.
 
+**A `--tag` that is a release version (`vX.Y.Z`) is the `VERSION`.** A release that builds and pushes the
+image before it cuts the tag would otherwise stamp the release before it, because `git describe` cannot
+name a tag that does not exist yet. The image gets what `describe` will answer once the tag is cut at this
+commit (`v1.3.0`, or `v1.3.0-dirty` from a dirty tree). Any other tag - `latest`, `sha-1a2b3c4` - leaves
+the derived `VERSION` alone, and a `build_args: VERSION:` still wins over both.
+
 {{< callout type="info" >}}
-A shallow CI clone has no tags, so `git describe` falls back to the short commit. If you want the
-release tag in the label, check out with `fetch-depth: 0`.
+A shallow CI clone has no tags, so `git describe` falls back to the short commit. For a build with no
+`--tag` or a tag that is not `vX.Y.Z`, check out with `fetch-depth: 0` if you want the release tag in the
+label; a `vX.Y.Z` `--tag` is stamped as it is and needs no tags in the clone.
 {{< /callout >}}
 
 **`SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK` and `SYSTEM_PACKAGES_BREW` are derived from
@@ -1049,6 +1065,33 @@ itself, and a follow-up PR would bring its own number too: the regress has no fl
 declares this section places it in one line under `test`. A checkout with no tags is diagnosed as the
 *checkout* - `actions/checkout` fetches no tags unless you ask - rather than blamed on the page, and a
 run that ruled on nothing is red rather than green.
+
+**The page can also be the release's notes** (si#1137). `release:notes` writes one line per merge by
+default; pinned with `with: { source: page }` it writes the tag's own `## X.Y.Z` section of this page to
+its `release-notes` artifact instead, which `release:github-draft` then takes as the release's body. A
+missing or empty section is red and writes nothing, naming the page and the heading. That is the check
+the gate above cannot make before the tag, because it rules on a version only once the tag exists: place
+the leaf first in a release aggregate and an undocumented version stops before anything is built. It reads
+no GitHub, so a dry run runs it too. A refusal also removes notes an earlier run left at the artifact's
+path, so another version's notes never stand in for this one's. It keeps, and names, anything that may be
+more than stale notes: a symbolic link (never followed), a file outside the product root or under `.git/`,
+the page or the manifest (the same file, hard links included), and any file git tracks. A `release:notes`
+command that writes to the page itself is refused at load: it would overwrite the notes it reads. The heading is exactly `## X.Y.Z`, as
+for the gate: `## 0.6.0 - 2026-12-12` is no section, and the refusal names such a line when it finds one.
+
+**`source: page` reads the whole `releases:` section**, `from:` and `complete_from:` included, although
+it uses only `page:`. The section is read by the gate's reader, and a product that keeps its notes on a
+page has the gate to declare them for anyway; without the two floors the leaf is red with the gate's
+sentence naming them.
+
+```yaml
+ci:
+  release:
+    commands:
+      notes: { task: "release:notes", with: { source: page }, produces: { release-notes: app-notes } }
+artifacts:
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+```
 
 ### `sources:` - submodules every job checks out at their pins
 
@@ -3070,8 +3113,10 @@ A deployment names its version, and it has three kinds of answer:
 build. `local` touches no registry at all - that is the point of it - while the other two resolve against
 one, and a version the registry does not serve is refused *before* anything starts:
 
-> ghcr.io/acme/demo-app does not serve '9.9.9', so nothing was deployed. Published versions are what
-> `latest` resolves against; `local` deploys the current code base without needing one
+> ghcr.io/acme/demo-app does not serve '9.9.9' to this host, so nothing was deployed: the tag is not there,
+> or the registry would not say because this host is not logged in to it (a private package answers both
+> alike; `docker login ghcr.io` first). Published versions are what `latest` resolves against; `local`
+> deploys the current code base without needing one
 
 **`latest` is the registry's own `latest` tag** when the package has one, so a product whose CI moves
 that tag decides what `latest` means. Without it, `latest` is the highest release version among the

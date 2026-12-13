@@ -866,7 +866,7 @@ build_image typeOf simplon.pipeline.CatalogueTask {
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
-    help = "the tag to build under, for a version only known after a build"
+    help = "the tag to build under, for a version only known after a build; a release version (vX.Y.Z) is stamped as VERSION too"
   }
   params p_platform typeOf simplon.pipeline.TaskParam {
     key = "platform"
@@ -2126,10 +2126,19 @@ release_pin_pr typeOf simplon.pipeline.CatalogueTask {
 // the tickets they name - the walk `test:release-notes` already makes to check a hand-written page, not a
 // second one. OFFERED, not placed, for `release:tag`'s reason: it is one leaf of a release, and a product
 // that releases by hand-written notes alone has nothing waiting for it.
+//
+// `source: page` (si#1137, found by cleon-firn #121) writes the tag's hand-written `## X.Y.Z` section of the
+// page `releases: page:` names instead, the body firn wrote for itself (`orchestrator.releasenotes:write`):
+// two products need it, so it is the kernel's. A missing or empty section is red and writes nothing, so a
+// release aggregate that places this leaf before its build refuses an undocumented version before the tag;
+// it reads no GitHub, so a dry run runs it too. The key is `source`, not `from`: `releases: from:` already
+// names the first documented version in the section this reads, and `from` is a Python keyword a body
+// cannot take. The value is `page` because `releases: page:` is the kernel's name for that file; the draft
+// on the GitHub releases page (si#677) needs another word.
 release_notes typeOf simplon.pipeline.CatalogueTask {
   key = "release:notes"
   body = "simplon.tasks.releasenotes:write"
-  help = "Write the release notes for a tag from the merges and tickets since the previous one."
+  help = "Write the release notes for a tag: the merges and tickets since the previous one, or the tag's section of the releases page."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -2139,6 +2148,10 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag being released, exactly as it will exist (e.g. v1.4.0)"
     metavar = "TAG"
+  }
+  params p_source typeOf simplon.pipeline.TaskParam {
+    key = "source"
+    help = "`merges` (default): one line per merge since the previous tag; `page`: the tag's `## X.Y.Z` section of `releases: page:`, red when it is missing or empty (normally pinned per command with `with:`)"
   }
   output release_notes typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_notes
