@@ -117,6 +117,28 @@ def test_the_tag_command_keeps_them_with_nothing_declared(product, monkeypatch):
     assert seen == [(SECRET, "app")]
 
 
+def test_any_other_command_loses_them_to_the_keep_list(product, monkeypatch):
+    """si#1156, si#1170. The launcher forwards the App token to every command it starts; the keep-list takes it
+    back from every command but the tag. Recorded after the real `confine` and before the body would run."""
+    # arrange
+    seen: list[tuple[str | None, str | None]] = []
+    confine = launcherenv.confine
+
+    def confined(keep, body):
+        confine(keep)
+        seen.append((os.environ.get(APP), os.environ.get(SAID)))
+        return 0
+
+    monkeypatch.setattr(launcherenv, "confined", confined)
+
+    # act
+    result = CliRunner().invoke(_app(), ["build", "model"])
+
+    # assert
+    assert result.exit_code == 0, result.output
+    assert seen == [(None, None)]
+
+
 def test_the_generated_module_asks_for_the_derived_names_when_the_tag_runs(product):
     text = taskgen.render(context.current().manifest(), source="demo.yaml", product="demo")
 
