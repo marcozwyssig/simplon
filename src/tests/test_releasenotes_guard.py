@@ -292,6 +292,37 @@ def test_a_sync_of_main_into_a_branch_is_not_a_silent_merge(tmp_path, capsys, mo
     assert "name no ticket" not in said.err
 
 
+def test_a_sync_of_main_at_the_previous_tag_is_not_a_silent_merge(tmp_path, capsys, monkeypatch):
+    """si#1143: a lane synced main into its branch while main stood exactly at the previous release's tag.
+    The sync's second parent is the range's START, outside `start..end`, and was read as a merge that names
+    nothing (the 0.61.0 notes, three lanes synced at v0.60.0). It is the mainline all the same."""
+    # arrange
+    root = _repo(tmp_path)
+    _git(root, "tag", "v0.4.0")
+    _merge(root, "si40-workflows", ["feat(#40): the workflows"], "merge: si40-workflows")
+    _merge(root, "si41-thing", ["feat(#41): the thing"], "merge: the thing (si#41)")
+    _git(root, "checkout", "-q", "-b", "m80", "main~1")
+    (root / "m80.txt").write_text("work", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "feat(si#62): the work")
+    _git(root, "checkout", "-q", "main")
+    _git(root, "tag", "v0.5.0")
+    _git(root, "checkout", "-q", "m80")
+    _git(root, "merge", "-q", "--no-ff", "-m", "Merge remote-tracking branch 'origin/main' into m80", "v0.5.0")
+    _git(root, "checkout", "-q", "main")
+    _merge(root, "si61-census", ["feat(#61): the census"], "merge: si61-census")
+    _git(root, "merge", "-q", "--no-ff", "-m", "Merge pull request #971 from marcozwyssig/m80", "m80")
+    _product(monkeypatch, root, COMPLETE_PAGE.replace("it carries si#61.", "it carries si#61 and si#62."))
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert "name no ticket" not in said.err
+
+
 def test_the_pull_request_that_carried_a_synced_branch_is_still_held_to_its_ticket(tmp_path, capsys,
                                                                                    monkeypatch):
     """The other half of decision A: only the sync is excused. The PR merge's second parent is the
