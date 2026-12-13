@@ -148,6 +148,18 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
+def image_coordinates(document: Mapping[str, object], name: str) -> tuple[str, str, str]:
+    """The `registry:`, `repository:` and `tag:` the `artifacts:` entry `name` writes, each "" where it writes
+    none or no such entry is there (si#1153). The reader only; the joining is `githubpackages.reference`'s."""
+    section = document.get(SECTION)
+    body = section.get(name) if isinstance(section, Mapping) else None
+    if not isinstance(body, Mapping):
+        return "", "", ""
+    registry, repository, tag = (body.get(key) for key in ("registry", "repository", "tag"))
+    return (registry if isinstance(registry, str) else "", repository if isinstance(repository, str) else "",
+            tag if isinstance(tag, str) else "")
+
+
 def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source: str, coordinate: str,
           *, param: str = "name", port: str = "") -> Entry:
     """The entry `name`, validated as the generated model of its kind - `wanted`'s kind or one that refines
