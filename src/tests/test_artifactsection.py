@@ -245,3 +245,4 @@ def test_every_reader_module_names_exactly_the_coordinates_the_catalogue_routes_
 
     # assert
     assert named == routed
+

@@ -1096,6 +1096,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "check", "declare it there with its"): DIAGNOSIS,
     ("ports", "check", "and the kinds that refine it"): DIAGNOSIS,
     ("ports", "check", "and no command produces it"): DIAGNOSIS,
+    # si#1137: a `release:notes` command producing into the file `releases: page:` names. The task overwrites
+    # its artifact, so the page's hand-written sections are replaced by one release's notes, every earlier
+    # release loses its section, and `test:release-notes` refuses the page: no working product. Narrowed to
+    # what `release:notes` PRODUCES - an artifact nobody writes at that path harms nothing. Measured
+    # 2026-12-13 over the ten reachable manifests (live): none refused.
+    ("ports", "check_notes_not_at_page", "is the page `releases: page:` names"): DIAGNOSIS,
     ("ports", "_check_plan", "plans two producers of"): DIAGNOSIS,
     ("ports", "_check_plan", "first in `depends_on`"): DIAGNOSIS,
     # si#419: measured on the runner - a consumer in one branch of a fan starts with the producer in another,

@@ -42,6 +42,13 @@ line per merge since the previous `vX.Y.Z` tag with the tickets it names, throug
 page stays: generated notes name every ticket in their range by construction, which is what the guard
 enforces on prose, but they do not say what a change MEANT.
 
+OR THE PAGE ITSELF (si#1137). `release:notes` with `source: page` writes the tag's own `## X.Y.Z` section of
+the page `releases:` declares, read through `declared` and `sections` - the reader and the split the gate
+uses, so the notes and the gate agree on what a section is. It is also the check the gate cannot be: the
+gate rules on a version only once its tag exists, and a release chain that builds and pushes before
+`release:tag` has published by then. Placed before the build, this leaf refuses an undocumented version
+first, naming the page and the heading it looked for.
+
 THE REFUSALS HERE ARE RUN-TIME, and that is a deliberate placement rather than an accident. The
 `releases:` section is read inside the body, the shape `tasks.artifact` reads `artifacts:` with, so no
 load-time refusal is added and the kernel's refusal census keeps its counts. A product meets these
@@ -54,6 +61,7 @@ tests do. What a failure means here (it raises) stays here, in `_git`.
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -105,6 +113,11 @@ _HEADING = re.compile(r"^## (\d+\.\d+\.\d+)\s*$", re.MULTILINE)
 #: claim that it is the ceiling.
 _TICKET = re.compile(r"(?:si)?#(\d+)\b")
 _BRANCH = re.compile(r"\bsi(\d+)-")
+
+#: The two spellings of the kernel's own house, `si#N` and a `si<N>-` branch (si#1138). A missing number is
+#: asked for in the spelling the range itself used: a product whose subjects say `#199` is asked for `#199`,
+#: and `si#199` would name simplon's issue 199 in its notes. Nothing here knows which product it is.
+_HOUSE = re.compile(r"\bsi#(\d+)\b|\bsi(\d+)-")
 
 #: The subject GitHub composes when a pull request is merged from its web interface (si#103). The number
 #: in it is the PULL REQUEST's, which is a statement about the vorgang and not about the work - and when
@@ -524,14 +537,24 @@ def check() -> int:
         return 1
 
 
-def _spell(number: int, is_a_pull_request: bool) -> str:
-    """How a missing number is asked for, and the two spellings are not interchangeable (si#270).
+def house_spelled(root: Path, start: str, end: str) -> set[int]:
+    """The numbers some commit subject in `start..end` (merges and the work alike) spells `si#N` or `si<N>-`."""
+    lines = _git(root, "log", "--format=%s", f"{start}..{end}" if start else end).splitlines()
+    return {int(a or b) for line in lines for a, b in _HOUSE.findall(line)}
+
+
+def _spell(number: int, is_a_pull_request: bool, house: bool) -> str:
+    """How a missing number is asked for, and the spellings are not interchangeable (si#270, si#1138).
 
     `si#42` says *simplon issue 42*; `#42` says *whatever GitHub has under 42*. When the only place a
     merge names a number is the subject GitHub composed, that number is the pull request's, and asking
     for `si#42` is asking the author to write down a ticket that does not exist. They did, fourteen times.
+    A ticket is asked for as the range spelled it (`house_spelled`): `si#42` where a subject wrote `si#42`
+    or `si42-`, `#42` where it wrote `#42` - which every product but this kernel does.
     """
-    return f"#{number} (pull request)" if is_a_pull_request else f"si#{number}"
+    if is_a_pull_request:
+        return f"#{number} (pull request)"
+    return f"si#{number}" if house else f"#{number}"
 
 
 def _plural(count: int, noun: str) -> str:
@@ -540,24 +563,31 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
-def _assess(root: Path, spec: Declared) -> int:
-    """The four verdicts over one product, separated from `check` so the manifest and the git failures
-    are handled once, at the seam, rather than in the middle of the rule."""
+def _page_text(spec: Declared) -> str | None:
+    """The declared page's text, or None after saying which of three mistakes kept it out of reach."""
     # THREE DIFFERENT MISTAKES, and they need three different fixes - "the notes could not be read" would
     # send a reader looking in the wrong place for two of them.
     if not spec.page.exists():
         log.error(f"the declared release notes are not there: {spec.page} does not exist. The manifest "
                   f"says this is where they live, so either the path is wrong or the page is missing")
-        return 1
+        return None
     if not spec.page.is_file():
         log.error(f"the declared release notes are not a file: {spec.page} is a directory. `page:` names "
                   f"the page itself, not the directory it sits in")
-        return 1
+        return None
     try:
-        body = spec.page.read_text(encoding="utf-8")
+        return spec.page.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         log.error(f"the declared release notes could not be read: {spec.page} ({exc}). The page is "
                   f"Markdown in UTF-8, which is what its headings are looked for in")
+        return None
+
+
+def _assess(root: Path, spec: Declared) -> int:
+    """The four verdicts over one product, separated from `check` so the manifest and the git failures
+    are handled once, at the seam, rather than in the middle of the rule."""
+    body = _page_text(spec)
+    if body is None:
         return 1
 
     released = released_versions(root)
@@ -650,6 +680,7 @@ def _assess(root: Path, spec: Declared) -> int:
         named = tickets_in(body_of[version])
         held = version >= spec.complete_from
         missing = sorted(merged - named) if held else []
+        house = house_spelled(root, start, end) if missing else set()
         ruled += len(merges)
         log.info(f"  {tag_of(version):<10} {start}..{end}  {_plural(len(merges), 'merge')}, "
                  f"{_plural(len(merged), 'ticket')}, "
@@ -665,7 +696,7 @@ def _assess(root: Path, spec: Declared) -> int:
             findings.append(
                 f"the {tag_of(version)} section names {len(merged) - len(missing)} of the {len(merged)} "
                 f"changes merged into {start}..{end}; missing: "
-                + ", ".join(_spell(number, number in vorgang) for number in missing)
+                + ", ".join(_spell(number, number in vorgang, number in house) for number in missing)
                 + (". A `#N` there is a PULL REQUEST and not a ticket - write it in that spelling, "
                    "because `si#N` would assert an issue of that number and there is none"
                    if vorgang & set(missing) else ""))
@@ -724,16 +755,110 @@ def _notes_entry(document: Mapping[str, Any], name: str) -> artifactschema.Relea
                                  "release:notes")
 
 
-def write(name: str = "", tag: str = "") -> int:
-    """`release:notes`: write `render(root, tag)` to the `release-notes` artifact `name`'s `path:`."""
+def page_section(spec: Declared, tag: str) -> str | None:
+    """`tag`'s `## X.Y.Z` section of the declared page, stripped, or None after saying why there is none.
+
+    `sections` is the gate's own split, so a section here ends where the gate says it ends: at the next
+    `## X.Y.Z` heading. The heading itself is not written - the GitHub Release that takes this text as its
+    body is titled by the tag already - and a section with nothing under it is refused like a missing one,
+    because a release whose notes say nothing is the undocumented version this exists to stop.
+    """
+    version = version_of(tag[1:]) if tag.startswith("v") else None
+    if version is None:
+        log.error(f"'{tag}' is no release tag vX.Y.Z, so it names no `## X.Y.Z` section of {spec.page.name}; "
+                  f"nothing was written")
+        return None
+    body = _page_text(spec)
+    if body is None:
+        return None
+    heading = f"## {spell(version)}"
+    found = sections(body)
+    if version not in found:
+        # A heading with text after the version (`## 0.1.0 - 2026-12-12`) is no section to the gate either,
+        # so it is none here; but it is the likeliest reason for this red, so it is named.
+        near = re.search(rf"^{re.escape(heading)}(?![\d.]).*\S.*$", body, re.MULTILINE)
+        log.error(f"{spec.page} has no section `{heading}` for {tag}: write it, under that heading, before "
+                  f"the release; nothing was written"
+                  + (f". The line '{near.group(0).strip()}' starts with it but carries more text: a section "
+                     f"heading is exactly `{heading}`, the spelling `test:release-notes` reads too"
+                     if near else ""))
+        return None
+    text = found[version].strip()
+    if not text:
+        log.error(f"{spec.page}'s section `{heading}` is empty: write what {tag} changed under it before the "
+                  f"release; nothing was written")
+        return None
+    return text + "\n"
+
+
+#: Where `release:notes` takes the notes from (si#1137): the merges since the previous tag, or the tag's
+#: section of the declared page.
+SOURCES = ("merges", "page")
+
+
+def _remove_stale(ctx: context.ProductContext, target: Path, path: str, spec: Declared | None, tag: str) -> None:
+    """Remove the file at the notes path, unless it may be something other than stale notes.
+
+    `path:` is the product's string, so a refused tag must not become a deleted file the kernel never wrote.
+    Kept, and named: a symbolic link (never followed - `build/notes.md -> README` must not cost the README),
+    a file outside the product root or under `.git/`, the releases page or the manifest (compared by device
+    and inode, so case-insensitive file systems and hard links count), and any file git tracks. A git that
+    cannot answer is a reason to keep, never a "not tracked".
+    """
+    if not target.is_symlink() and not target.is_file():
+        return
+    root = ctx.root.resolve()
+    where = target.parent.resolve() / target.name
+    keep = [ctx.manifest_path] + ([spec.page] if spec is not None else [])
+    reason = ""
+    if target.is_symlink():
+        reason = "it is a symbolic link, which this task never follows"
+    elif not where.is_relative_to(root) or ".git" in where.relative_to(root).parts:
+        reason = f"it is {where}, outside the product root or under .git"
+    elif any(other.exists() and os.path.samefile(target, other) for other in keep):
+        reason = "it is the releases page or the manifest"
+    else:
+        tracked = gitops.git(ctx.root, "ls-files", "--error-unmatch", "--", str(where.relative_to(root)))
+        if tracked.rc != 1:
+            reason = ("git tracks it" if tracked.ok
+                      else f"git could not say whether it tracks it (rc={tracked.rc})")
+    if reason:
+        log.warn(f"left {path} in place: {reason}; it is not the notes of {tag}")
+        return
+    target.unlink()
+    log.info(f"removed {path}, the file at the notes path: it is not the notes of {tag}")
+
+
+def write(name: str = "", tag: str = "", source: str = "merges") -> int:
+    """`release:notes`: write the notes for `tag` to the `release-notes` artifact `name`'s `path:`.
+
+    `source: merges` writes `render(root, tag)`; `source: page` writes `page_section`, and a missing or empty
+    section is red with nothing written.
+    """
     if not tag.strip():
         raise ValueError("which release? pass the tag being cut, exactly as it will exist (e.g. v1.4.0)")
+    if source not in SOURCES:
+        raise ValueError(f"source '{source}' is not one of {', '.join(SOURCES)}: `merges` lists the merges "
+                         f"since the previous tag, `page` writes the tag's section of `{SECTION}: page:`")
     ctx = context.current()
-    entry = _notes_entry(ctx.manifest_data(), name)
+    document = ctx.manifest_data()
+    entry = _notes_entry(document, name)
     target = ctx.root / str(entry.path)
+    origin = "the merges since the previous tag"
+    if source == "page":
+        spec = declared(document)
+        text = page_section(spec, tag.strip()) if spec is not None else None
+        if spec is None or text is None:
+            # Notes an earlier run left for another tag are not this tag's: left in place, the next leaf
+            # (`release:github-draft`, a rerun's dry-run tail) would read them as these.
+            _remove_stale(ctx, target, str(entry.path), spec, tag.strip())
+            return 1
+        origin = f"its section of {spec.page.name}"
+    else:
+        text = render(ctx.root, tag.strip())
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render(ctx.root, tag.strip()), encoding="utf-8")
-    log.ok(f"wrote the notes for {tag.strip()} to {entry.path}")
+    target.write_text(text, encoding="utf-8")
+    log.ok(f"wrote the notes for {tag.strip()} from {origin} to {entry.path}")
     # si#1062: the promised names a caller may break on, printed for the releaser and kept out of the
     # notes file; a list to read, never a refusal (see `surfacediff`).
     # A bug in the diff is said as one, never as a changed exit code: the notes are written either way.
