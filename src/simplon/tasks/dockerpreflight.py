@@ -138,8 +138,11 @@ def _hand_static_client_to_the_job() -> None:
     found = shutil.which("docker")
     if not github_path or found is None or Path(found).parent != docker.tools_bin():
         return
+    # An earlier step may have left its last entry without a newline; appending to it would glue the two.
+    written = Path(github_path).read_bytes() if Path(github_path).exists() else b""
+    lead = "\n" if written and not written.endswith(b"\n") else ""
     with open(github_path, "a", encoding="utf-8") as later_steps:
-        later_steps.write(f"{docker.tools_bin()}\n")
+        later_steps.write(f"{lead}{docker.tools_bin()}\n")
     log.info(f"the static docker client in {docker.tools_bin()} is on the PATH of this job's later steps")
 
 

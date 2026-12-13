@@ -230,6 +230,25 @@ def test_a_static_client_is_handed_to_the_jobs_later_steps_through_github_path(t
     assert github_path.read_text().splitlines() == ["/earlier/step", str(bindir)]
 
 
+def test_a_github_path_without_a_final_newline_keeps_its_last_entry(tmp_path, monkeypatch, capsys):
+    # arrange (si#1141 review): an earlier step wrote its entry without a newline; appending to it as is would
+    # glue the two directories into one that exists nowhere
+    bindir = _bootstrapping(tmp_path, monkeypatch)
+    bindir.mkdir()
+    monkeypatch.setattr(docker, "_fetch_static_cli",
+                        lambda dest: docker_on_path(tmp_path, "exit 0\n").joinpath("docker").rename(dest))
+    github_path = tmp_path / "github_path"
+    github_path.write_text("/opt/x")
+    monkeypatch.setenv("GITHUB_PATH", str(github_path))
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert
+    assert rc == 0, _out(capsys)
+    assert github_path.read_text().splitlines() == ["/opt/x", str(bindir)]
+
+
 def test_a_docker_already_on_the_jobs_path_is_not_written_to_github_path(tmp_path, monkeypatch):
     # arrange: the bootstrap found a docker the job already has (the engine's, or the runner's own)
     _bootstrapping(tmp_path, monkeypatch)
