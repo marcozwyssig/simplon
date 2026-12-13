@@ -1910,21 +1910,24 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("vsix", "entry", "which artifact?"): DIAGNOSIS,
     ("vsix", "entry", "no artifact '{name}'"): DIAGNOSIS,
     # si#1122 (Marco, 2026-12-12): a vsix entry's `open_vsx:`, the one Open VSX server a release publishes to,
-    # read by the body and by the derived release (`releasepipeline.registry_of`). Diagnosis: a table naming no
-    # server states nothing; a name that is no variable cannot be set in a repository or a shell; a URL that is
-    # not https (or http to a loopback host) is one the read-back refuses to fetch, so the publish could never
-    # be confirmed. The three expression rules, against CLAUDE.md's questions: measured 2026-12-13 over the ten
-    # reachable manifests, none writes `open_vsx:` (it is new), so none is refused. A key the table does not take
-    # is refused as every other kernel table refuses one (`carrierspec._block`). Both `url:` and `url_from:`
-    # would work if one silently won; refusing says which is meant. No `token_from:` would work by handing the
-    # server OVSX_PAT, which is open-vsx.org's token - Marco's decision gives each server its own token name, and
-    # a default would send one registry's credential to another. The fix for each is one key in one entry.
-    ("vsix", "registry_of", "is none of them"): EXPRESSION,
-    ("vsix", "registry_of", "names the server twice"): EXPRESSION,
-    ("vsix", "registry_of", "names no server"): DIAGNOSIS,
-    ("vsix", "registry_of", "is no variable name"): DIAGNOSIS,
-    ("vsix", "registry_of", "names a server and no"): EXPRESSION,
-    ("vsix", "registry_of", "`{URL}:` {fault}"): DIAGNOSIS,
+    # checked at load for every vsix entry whether or not a command publishes it (`vsixregistry.check`), and
+    # read again by the body and the derived release. Diagnosis: a table naming no server states nothing; a name
+    # that is no variable cannot be set in a repository or a shell; a URL that is not https (or http to a
+    # loopback host) is one the read-back refuses to fetch, so the publish could never be confirmed; and a
+    # publish whose `env: pass:` leaves out a name its `open_vsx:` reads finds it unset on every machine of the
+    # product's own (`check_passed`). The three expression rules, against CLAUDE.md's questions: measured
+    # 2026-12-13 over the ten reachable manifests, none writes `open_vsx:` (it is new), so none is refused. A key
+    # the table does not take is refused as every other kernel table refuses one (`carrierspec._block`). Both
+    # `url:` and `url_from:` would work if one silently won; refusing says which is meant. No `token_from:` would
+    # work by inheriting OVSX_PAT; the rule asks that the token be named explicitly, so the file says which secret
+    # goes to the server (`token_from: OVSX_PAT` is accepted). The fix for each is one key in one entry.
+    ("vsixregistry", "registry_of", "is none of them"): EXPRESSION,
+    ("vsixregistry", "registry_of", "names the server twice"): EXPRESSION,
+    ("vsixregistry", "registry_of", "names no server"): DIAGNOSIS,
+    ("vsixregistry", "registry_of", "is no variable name"): DIAGNOSIS,
+    ("vsixregistry", "registry_of", "names a server and no"): EXPRESSION,
+    ("vsixregistry", "registry_of", "`{URL}:` {fault}"): DIAGNOSIS,
+    ("vsixregistry", "check_passed", "its `env: pass:` does not list"): DIAGNOSIS,
     ("homebrewformula", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewformula", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
@@ -2090,11 +2093,12 @@ REACH: dict[tuple[str, str, str], str] = {
     # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
-    # si#1122. MERGED as a claim about the parser: every `kind: vsix` entry goes through `vsix.registry_of`, one the
-    # kernel's own manifest declared included. simplon declares none, so it is not a placement.
-    ("vsix", "registry_of", "is none of them"): REACH_MERGED,
-    ("vsix", "registry_of", "names the server twice"): REACH_MERGED,
-    ("vsix", "registry_of", "names a server and no"): REACH_MERGED,
+    # si#1122. MERGED as a claim about the parser: the load runs every `kind: vsix` entry through
+    # `vsixregistry.check`, published or not, one the kernel's own manifest declared included. simplon declares
+    # none, so it is not a placement.
+    ("vsixregistry", "registry_of", "is none of them"): REACH_MERGED,
+    ("vsixregistry", "registry_of", "names the server twice"): REACH_MERGED,
+    ("vsixregistry", "registry_of", "names a server and no"): REACH_MERGED,
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
     # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
     # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.

@@ -44,7 +44,7 @@ from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
-from simplon.manifest import artifactsection, runners, signatures, sources
+from simplon.manifest import artifactsection, runners, signatures, sources, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
@@ -269,10 +269,12 @@ Checked here: {needs}."""
 #: repository variable or secret names (`open_vsx: { url_from: }`), and the sentence the skip says, as a
 #: `::notice::` and in the run's summary, so a skipped publish never reads as one that ran.
 REGISTRY_GATE_NOTE = ("si#1122: {words} publishes to the registry {variable} names, a repository variable or "
-                      "secret. Unset or empty, the job '{job}' is skipped and {token} is not checked; this step "
-                      "says so and hands the verdict to that job's `if:` as the output {variable}.")
+                      "secret. Unset or empty, the job '{job}' is skipped and the secrets only it passes ({token}) "
+                      "are not checked; this step says so and hands the verdict to that job's `if:` as the output "
+                      "{variable}.")
 REGISTRY_SKIPPED = ("{variable} is not set in this repository's Actions variables or secrets, so '{words}' has "
-                    "no registry to publish to: the job '{job}' is skipped and {token} is not checked (si#1122)")
+                    "no registry to publish to: the job '{job}' is skipped, and the secrets only it passes are not "
+                    "checked: {token} (si#1122)")
 REGISTRY_SKIPPED_SUMMARY = ("- **{job}**: skipped, nothing published - {variable} names no registry in this "
                             "repository")
 
@@ -586,14 +588,10 @@ def _passes_secrets(step: workflowschema.Step) -> bool:
 
 def registry_of(leaf: TaskCommand, data: Mapping[str, object]) -> vsix.Registry:
     """si#1122: the registry a `release:open-vsx` leaf publishes to, read off the `kind: vsix` entry it consumes
-    (`vsix.registry_of`); `vsix.OPEN_VSX` for any other leaf, and for one that binds no declared vsix (the
-    hand-off refuses that elsewhere)."""
-    if leaf.task != vsix.PUBLISH_COORDINATE:
+    (`vsixregistry.declared`); `vsix.OPEN_VSX` for any other leaf."""
+    if leaf.task != vsixregistry.COORDINATE:
         return vsix.OPEN_VSX
-    bound = leaf.consumes.get(vsix.PUBLISH_PORT, ())
-    pinned = leaf.with_.get("name")
-    name = bound[0] if bound else pinned if isinstance(pinned, str) else ""
-    return vsix.registry_declared(data, name)
+    return vsixregistry.declared(data, vsixregistry.published(leaf.consumes, leaf.with_.get("name")))
 
 
 def registry_variable(variable: str) -> str:
@@ -1698,8 +1696,10 @@ def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str
 
     skipped: list[str] = []
     for variable in variables:
-        for job, (_, words, token) in ((k, g) for k, g in skips.items() if g[0] == variable):
-            said = {"variable": variable, "words": words, "job": job, "token": token}
+        # every secret that only jobs gated on this variable pass goes unchecked while it is unset
+        unchecked = ", ".join(name for name in names if waits.get(name) == {variable}) or "none"
+        for job, (_, words, _token) in ((k, g) for k, g in skips.items() if g[0] == variable):
+            said = {"variable": variable, "words": words, "job": job, "token": unchecked}
             skipped += [f'if [ "$HAS_{variable}" != true ]; then',
                         f'  echo "::notice::{REGISTRY_SKIPPED.format(**said)}"',
                         f'  echo "{REGISTRY_SKIPPED_SUMMARY.format(**said)}" >> "$GITHUB_STEP_SUMMARY"',
@@ -1721,8 +1721,10 @@ def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str
     env.update({f"HAS_{variable}": f"${{{{ vars.{variable} != '' || secrets.{variable} != '' }}}}"
                 for variable in variables})
     gated = "".join("\n" + "\n".join(textwrap.wrap(REGISTRY_GATE_NOTE.format(
-        words=f"'{words}'", variable=variable, job=job, token=token), 104, break_on_hyphens=False))
-        for job, (variable, words, token) in skips.items())
+        words=f"'{words}'", variable=variable, job=job,
+        token=", ".join(name for name in names if waits.get(name) == {variable}) or "none"),
+        104, break_on_hyphens=False))
+        for job, (variable, words, _token) in skips.items())
     return workflowgen.Step(verbatim={**({"id": PASS_SECRETS_CHECK} if skips else {}),
                                       "name": PASS_SECRETS_CHECK_NAME, "env": env,
                                       "run": "\n".join(script) + "\n"},

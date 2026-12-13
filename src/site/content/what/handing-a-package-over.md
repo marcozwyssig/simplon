@@ -233,13 +233,14 @@ names another, and the lookup, `ovsx publish --registryUrl` and the read-back th
 
 `url_from:` names a repository variable or secret the URL is read from when the publish runs; `url:` writes the
 URL itself instead. Either is held to https (http only to a loopback host), and `token_from:` names the secret
-the server's token is read from: `OVSX_PAT` is open-vsx.org's and is not handed to another server. The release
-hands the step both; on a machine of your own the command passes them with `env: { pass: [OVSX_REGISTRY_URL,
-MY_OVSX_PAT] }`.
+the server's token is read from, named explicitly even when it is `OVSX_PAT`. The load checks the table on every
+`vsix` entry, published or not. The publish command lists both names in `env: { pass: [OVSX_REGISTRY_URL,
+MY_OVSX_PAT] }`, because on a machine of your own that list is all that reaches the kernel; the load refuses a
+command that leaves one out, and the release hands the step both.
 
 While the repository's `OVSX_REGISTRY_URL` is unset or empty, the release does not publish the extension and says
 so: the `release` job's secrets check writes a notice and a line in the run's summary that the promotion job is
-skipped, leaves `MY_OVSX_PAT` unchecked, and the job shows as skipped, never as a publish that went green. Run by
+skipped, leaves the secrets only that job passes unchecked (naming them), and the job shows as skipped, never as a publish that went green. Run by
 hand with the variable unset, `release:open-vsx` refuses and publishes nothing; it never falls back to
 open-vsx.org.
 

@@ -305,3 +305,69 @@ def test_without_open_vsx_the_publish_asks_open_vsx_org_with_ovsx_pat_and_no_reg
     [line] = _published(state.lines)
     assert "--registryUrl" not in line and line[-2:] == ["--packagePath", "/work/build/ext.vsix"]
     assert state.tokens == ["OPEN-VSX-ORG-TOKEN"]
+
+
+# --- at load: every vsix entry, and the publish's `env: pass:` ------------------------------------------------------
+
+def _load_with(registry: str, command: str = ""):
+    from simplon.manifest import catalogue as catalogue_mod
+    from simplon.manifest import load as manifest_mod
+    text = f"""
+product: app
+artifacts:
+  ext:
+    kind: vsix
+    path: build/ext.vsix
+    image: node:22.12.0@sha256:{_DIGEST}
+    extension: src/ext
+{registry}
+  ext-check: {{ kind: test-result, path: build/test/ext.json }}
+""" + (f"""ci:
+  build:
+    commands:
+      extension: {{ task: "build:vsix-pack", produces: {{ vsix: ext }} }}
+  test:
+    commands:
+      vsix: {{ task: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+  release:
+    commands:
+{command}
+""" if command else "")
+    return manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+@pytest.mark.parametrize("table, said", [
+    ("{ bogus: 1 }", "`bogus:` is none of them"),
+    ("{ url: 'http://evil.example', token_from: T }", "http://evil.example needs https"),
+    ("{ url_from: A }", "names a server and no `token_from:`"),
+], ids=["unknown-key", "http", "no-token"])
+def test_a_broken_open_vsx_is_refused_at_load_with_no_command_publishing_it(table, said):
+    with pytest.raises(ValueError, match=r"app.yaml: 'artifacts.ext': `open_vsx:`") as refused:
+        _load_with(f"    open_vsx: {table}")
+    assert said in str(refused.value)
+
+
+def test_a_sound_open_vsx_loads_with_no_command_publishing_it():
+    _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }")
+
+
+_PUBLISH = ('      open-vsx: {{ task: "release:open-vsx", unattended: true, consumes: {{ vsix: ext, '
+            'evidence: [ext-check] }}, env: {{ pass: [{passed}] }} }}')
+
+
+@pytest.mark.parametrize("passed, missing", [
+    ("ZW_OVSX_PAT", "reads OVSX_REGISTRY_URL when it runs"),
+    ("OVSX_REGISTRY_URL", "reads ZW_OVSX_PAT when it runs"),
+    ("OVSX_PAT", "reads OVSX_REGISTRY_URL and ZW_OVSX_PAT when it runs"),
+], ids=["no-url", "no-token", "neither"])
+def test_a_publish_that_does_not_pass_what_its_registry_reads_is_refused_at_load(passed, missing):
+    with pytest.raises(ValueError, match="'release open-vsx' publishes 'ext'") as refused:
+        _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }",
+                   _PUBLISH.format(passed=passed))
+    assert missing in str(refused.value)
+
+
+def test_a_publish_that_passes_what_its_registry_reads_loads_and_open_vsx_org_asks_nothing():
+    _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }",
+               _PUBLISH.format(passed="OVSX_REGISTRY_URL, ZW_OVSX_PAT"))
+    _load_with("", _PUBLISH.format(passed="OVSX_PAT"))

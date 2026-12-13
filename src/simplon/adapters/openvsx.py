@@ -36,9 +36,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
-REGISTRY = "https://open-vsx.org"
+# si#1122: the default server and the scheme rule live with the manifest's reader of `open_vsx:`, one layer down,
+# so the load holds a manifest's URL to the same rule this module holds every fetch to.
+from simplon.manifest.vsixregistry import REGISTRY, scheme_fault
+
 
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 _MAX_BODY = 1 << 20
@@ -59,18 +62,6 @@ class Lookup:
 
 def _unknown(reason: str) -> Lookup:
     return Lookup(State.UNKNOWN, reason=reason)
-
-
-_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
-
-
-def scheme_fault(url: str) -> str:
-    """Why `url` may not be fetched here, or "" when it may: https, or http to a loopback host. si#1122: the one
-    rule for every URL this module fetches and for the registry a manifest or a variable names."""
-    parts = urlsplit(url)
-    if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK):
-        return "" if parts.hostname else f"{url} names no host"
-    return f"{url} needs https (http only to a loopback host)"
 
 
 def _check_scheme(url: str) -> None:

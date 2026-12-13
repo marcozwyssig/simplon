@@ -31,6 +31,11 @@ def _release(registry: str) -> dict:
     text = _product("check, notes, tag, gh-publish")
     if registry:
         text = text.replace("    extension: src/ext\n", "    extension: src/ext\n" + registry, 1)
+        # the names the publish reads, on its `env: pass:` as the load asks (`vsixregistry.check_passed`)
+        passed = "OVSX_REGISTRY_URL, OVSX_PAT, ZW_OVSX_PAT" if "url_from" in registry else "OVSX_PAT, ZW_OVSX_PAT"
+        text = text.replace("env: {{ pass: [OVSX_PAT] }}".replace("{{", "{").replace("}}", "}"),
+                            f"env: {{ pass: [{passed}] }}", 1)
+        assert passed in text
     loaded = _load(text)
     data = yaml.safe_load(text)
     entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="app")}["release"]
@@ -108,7 +113,8 @@ def test_with_the_variable_unset_the_check_says_the_job_is_skipped_and_asks_no_t
 
     assert rc == 0, out
     assert ("::notice::OVSX_REGISTRY_URL is not set in this repository's Actions variables or secrets, so 'release "
-            "open-vsx' has no registry to publish to: the job 'open-vsx' is skipped and ZW_OVSX_PAT is not checked") in out
+            "open-vsx' has no registry to publish to: the job 'open-vsx' is skipped, and the secrets only it passes "
+            "are not checked: OVSX_PAT, ZW_OVSX_PAT (si#1122)") in out
     assert output == "OVSX_REGISTRY_URL=false\n"
     assert out.splitlines()[-1] == "set:", "a secret that was not checked is not reported set"
     assert summary.startswith("- **open-vsx**: skipped, nothing published")
