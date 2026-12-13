@@ -2206,7 +2206,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
                   f"pushed: {failure}")
         return 1
     if dry_run:
-        log.ok(f"dry run: {tar} holds the index {index} for {', '.join(cfg.platforms)}, as recorded and as "
+        log.ok(f"dry run: {tar} holds {index} for {', '.join(cfg.platforms)}, as recorded and as "
                f"tested, and oras is here to push it; nothing was pushed to {ref}" + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
     pushed = _credentialed(cfg, ref, githubpackages.login,
@@ -2216,7 +2216,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
 
 
 def _push_archive(cfg: Image, root: Path, ref: str, tar: Path, index: str) -> int:
-    log.info(f"pushing {ref} from {tar}, the index {index}")
+    log.info(f"pushing {ref} from {tar}, {index}")
     rc = stream(["oras", "cp", "--to-distribution-spec", "v1.1-referrers-api", "--from-oci-layout",
                  f"{tar}@{index}", ref], cwd=str(root))
     if rc != 0:
@@ -2235,11 +2235,11 @@ def _push_archive(cfg: Image, root: Path, ref: str, tar: Path, index: str) -> in
                   f"registry could not be asked - both mean the publish is unproven")
         return 1
     if there != index:
-        log.error(f"{ref} is published, but the registry names the index {there or 'nothing readable'}, and the "
-                  f"archive's is {index} - the tag does not serve what was built and tested")
+        log.error(f"{ref} is published, but the registry names {there or 'nothing readable'}, and the archive "
+                  f"holds {index} - the tag does not serve what was built and tested")
         return 1
-    log.ok(f"published {ref} for {', '.join(cfg.platforms)} as the index {index} the build recorded and the test "
-           f"ran the images of")
+    log.ok(f"published {ref} for {', '.join(cfg.platforms)} as {index}, as the build recorded it and as the "
+           f"test ran its images")
     return 0
 
 

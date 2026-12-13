@@ -3870,7 +3870,7 @@ def test_a_registry_that_names_another_index_after_the_push_is_red(cli, oras_log
 
     # assert
     assert rc == 1
-    assert f"the registry names the index sha256:else, and the archive's is {written['index']}" in \
+    assert f"the registry names sha256:else, and the archive holds {written['index']}" in \
         capsys.readouterr().err
 
 
