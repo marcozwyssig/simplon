@@ -2089,7 +2089,8 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
 
     Read straight out of the tar, nothing extracted: index.json names ONE descriptor, that is the recorded index,
     its blob hashes to it, and its platform children are exactly the recorded ones (`unknown/unknown`
-    attestations aside, as in `index_manifests`). The config digest is what the classic image store reports as a
+    attestations aside, as in `index_manifests`). A one-platform build has no nested index (si#1168): the one
+    descriptor is that platform's manifest, and its own `platform` says which. The config digest is what the classic image store reports as a
     loaded image's id; the containerd store reports the manifest digest (measured 2026-11-27)."""
     import hashlib
     import tarfile
@@ -2108,7 +2109,8 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
     with archive:
         try:
             member = archive.extractfile("index.json")
-            roots = json.loads(member.read()).get("manifests") if member is not None else None
+            layout = member.read() if member is not None else b""
+            roots = json.loads(layout).get("manifests") if member is not None else None
         except (KeyError, ValueError, AttributeError):
             roots = None
         if not isinstance(roots, list):
@@ -2123,7 +2125,12 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
             return [f"{tar} does not hold the blob of its index {root}"], {}
         if "sha256:" + hashlib.sha256(raw).hexdigest() != root:
             return [f"the blob of the index {root} does not hash to it"], {}
-        found = index_manifests(raw.decode("utf-8", errors="replace")) or {}
+        found = index_manifests(raw.decode("utf-8", errors="replace"))
+        if found is None and _is_manifest(raw):
+            # si#1168: buildx lists a ONE-platform image's manifest in index.json itself, its platform on that
+            # descriptor and no nested index; the root is then the platform's manifest, as the record names it.
+            found = index_manifests(layout.decode("utf-8", errors="replace"))
+        found = found or {}
         recorded = held["platforms"]
         assert isinstance(recorded, Mapping)
         problems = [f"{platform}: the archive holds {found.get(platform) or 'nothing'}, the record "
@@ -2137,6 +2144,15 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
                 config = {}
             children[platform] = (digest, str(config.get("digest") or "") if isinstance(config, dict) else "")
     return problems, children
+
+
+def _is_manifest(raw: bytes) -> bool:
+    """True when `raw` is an image manifest (it names a config), not an index. Pure."""
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and isinstance(document.get("config"), dict)
 
 
 def _untested_in_archive(name: str, ref: str, platforms: Sequence[str],
