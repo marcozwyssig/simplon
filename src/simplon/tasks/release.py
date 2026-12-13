@@ -221,6 +221,11 @@ def check(tag: str) -> int:
     return 0
 
 
+#: si#1170 decision 8: the release job's decision, `app` or `github`, handed to `release tag` beside the token
+#: (`releasepipeline.TAG_TOKEN_ENV` is this name).
+TAG_TOKEN_ENV = "RELEASE_TAG_TOKEN"
+
+
 def tag(tag: str) -> int:
     """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version (`_tag`).
 
@@ -231,8 +236,25 @@ def tag(tag: str) -> int:
     run's token every tag and branch at a commit whose workflows differ from the default branch's. Without the
     secrets (or in a run by hand) GH_APP_TOKEN is empty and nothing changes.
     """
-    with gitops.authenticated(secrets.read(workflowgen.APP_TOKEN_ENV).strip()):
+    token = secrets.read(workflowgen.APP_TOKEN_ENV).strip()
+    if os.environ.get(TAG_TOKEN_ENV, "") == "app" and not token:
+        # PR #1178 re-review: the job minted a token and this step holds none - lost on the way (a launcher that does
+        # not forward it). Pushing with GITHUB_TOKEN instead would be refused at the end, and blame the commit.
+        log.error(f"{tag.strip()} was NOT cut: the release job says the GitHub App cuts the tag ({TAG_TOKEN_ENV}=app), "
+                  f"and {workflowgen.APP_TOKEN_ENV} is empty here, so its token did not reach this step. Nothing was "
+                  f"pushed with GITHUB_TOKEN in its place. On the container route the launcher forwards it once it is "
+                  f"re-rendered (`support launchers`); check that the mint step before this one ran (si#1170)")
+        return 1
+    with gitops.authenticated(token):
         return _tag(tag)
+
+
+def variable_roles() -> dict[str, str]:
+    """si#1170 decision 8: what `release:tag` reads out of its environment that the release job hands it - the App
+    token (secret) and the job's decision (plain). Derived onto the launcher's list and the tag command's keep-list
+    the way si#810 derives `deploy:up`'s (`simplon.tasks.deploy.variable_roles`), so the container route carries
+    them with nothing declared."""
+    return {workflowgen.APP_TOKEN_ENV: secrets.SECRET, TAG_TOKEN_ENV: secrets.PLAIN}
 
 
 def _tag(tag: str) -> int:

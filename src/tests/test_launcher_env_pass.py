@@ -29,6 +29,10 @@ from test_launch_container import _product, _run
 
 SECRET = "s3cret-value-that-must-not-appear"
 
+#: si#1170: what the scaffold's own `release tag` derives (the App token and the release job's decision).
+SCAFFOLD = "GH_APP_TOKEN RELEASE_TAG_TOKEN"
+
+
 def _declare(root, build="", check=""):
     """The scaffold's `build` and `check` commands, each with the `env: pass:` list given (none when empty)."""
     path = root / "democtl.yaml"
@@ -115,7 +119,7 @@ def test_the_launcher_exports_the_list_it_was_rendered_with(tmp_path):
 
     # assert: the names, as rendered; a host value of the variable is not what crosses
     last = done.docker[-1]
-    assert "-e DELIVERY_ENV_PASS=VSCE_PAT NOT_SET_ANYWHERE" in last
+    assert f"-e DELIVERY_ENV_PASS=VSCE_PAT NOT_SET_ANYWHERE {SCAFFOLD}" in last
     assert "FORGED" not in last
 
 
@@ -126,10 +130,11 @@ def test_without_the_section_the_boundary_is_what_it_was(tmp_path):
     # act
     done = _run(root, "support", "doctor", env={"VSCE_PAT": SECRET})
 
-    # assert: nothing crosses that the fixed list does not name, and the export says "nothing"
+    # assert: nothing crosses that the fixed list does not name, and the export says only what the scaffold's own
+    # `release tag` derives (si#1170)
     last = done.docker[-1]
     assert "VSCE_PAT" not in last
-    assert "-e DELIVERY_ENV_PASS= " in last
+    assert f"-e DELIVERY_ENV_PASS={SCAFFOLD} " in last
 
 
 def test_launchers_only_renders_the_manifests_list_into_both_launchers(tmp_path):
@@ -137,9 +142,9 @@ def test_launchers_only_renders_the_manifests_list_into_both_launchers(tmp_path)
     root = _declaring(tmp_path)
 
     # assert
-    assert 'LAUNCH_ENV_PASS="VSCE_PAT NOT_SET_ANYWHERE"' in (root / "democtl.sh").read_text(encoding="utf-8")
+    assert f'LAUNCH_ENV_PASS="VSCE_PAT NOT_SET_ANYWHERE {SCAFFOLD}"' in (root / "democtl.sh").read_text(encoding="utf-8")
     cmd = (root / "democtl.cmd").read_text(encoding="utf-8")
-    assert 'set "LAUNCH_ENV_PASS=VSCE_PAT NOT_SET_ANYWHERE"' in cmd
+    assert f'set "LAUNCH_ENV_PASS=VSCE_PAT NOT_SET_ANYWHERE {SCAFFOLD}"' in cmd
 
 
 def test_the_batch_launcher_forwards_the_list_by_name_and_exports_it(tmp_path):
@@ -216,7 +221,7 @@ def test_a_launcher_that_agrees_with_the_manifest_runs(tmp_path):
     root = _declaring(tmp_path)
 
     # act
-    done = _kernel(root, {"DELIVERY_ROUTE": "inside", "DELIVERY_ENV_PASS": "VSCE_PAT NOT_SET_ANYWHERE"})
+    done = _kernel(root, {"DELIVERY_ROUTE": "inside", "DELIVERY_ENV_PASS": f"VSCE_PAT NOT_SET_ANYWHERE {SCAFFOLD}"})
 
     # assert
     assert done.returncode == 0, done.stderr
@@ -233,15 +238,34 @@ def test_the_venv_route_is_not_compared(tmp_path):
     assert done.returncode == 0, done.stderr
 
 
-def test_an_old_launcher_and_a_manifest_that_declares_nothing_run(tmp_path):
-    # arrange: every product in the family today
+def test_a_fresh_scaffold_runs_on_the_container_route(tmp_path):
+    """si#1170: the starter manifest's `release tag` derives names, so `simplon init` renders them into the launchers
+    it writes (`bootstrap.starter_env_pass`); with an empty list a fresh product would be refused by its own check."""
+    # arrange
+    root = _product(tmp_path)
+    (line,) = [line for line in (root / "democtl.sh").read_text(encoding="utf-8").splitlines()
+               if line.startswith("LAUNCH_ENV_PASS=")]
+
+    # act
+    done = _kernel(root, {"DELIVERY_ROUTE": "inside", "DELIVERY_ENV_PASS": line.split("=", 1)[1].strip('"')})
+
+    # assert
+    assert done.returncode == 0, done.stderr
+    assert line == f'LAUNCH_ENV_PASS="{SCAFFOLD}"'
+
+
+def test_a_launcher_from_before_the_derived_names_is_refused_with_the_way_out(tmp_path):
+    """si#1170: what every product with a `release tag` meets after the kernel bump on the container route, until it
+    re-renders its launchers - stated rather than a token lost at the container boundary."""
+    # arrange
     root = _product(tmp_path)
 
     # act
     done = _kernel(root, {"DELIVERY_ROUTE": "inside"})
 
     # assert
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 1
+    assert "does not forward GH_APP_TOKEN, RELEASE_TAG_TOKEN" in done.stdout + done.stderr
 
 
 def test_the_stale_sentence_names_a_name_still_forwarded_after_it_left_the_manifest():

@@ -381,6 +381,7 @@ PLAIN: dict[str, str] = {
     "PORTAINER_ENDPOINT_ID": "Portainer's endpoint number",
     "PORTAINER_STACK": "a stack name",
     "PORTAINER_URL": "the URL half, plain by `portainer.target_roles`",
+    "RELEASE_TAG_TOKEN": "si#1170: the release job's decision which token cuts the tag, `app` or `github`; a word",
     "RUNNER_TOOL_CACHE": _PATH,
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",

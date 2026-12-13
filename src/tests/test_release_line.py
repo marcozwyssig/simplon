@@ -929,3 +929,13 @@ def test_the_commit_steps_secret_names_are_the_kernels_own_rule(repository):
 
     # assert
     assert said == workflowgen.secret_prefix(repository)
+
+
+def test_release_tag_is_told_the_jobs_decision_beside_the_token():
+    # act
+    steps = _steps(_app_release())
+
+    # assert
+    (tag,) = [s for s in steps if "./app.sh release tag" in str(s.get("run", ""))]
+    assert tag["env"][release.TAG_TOKEN_ENV] == "${{ steps.app.outputs.token }}"
+    assert releasepipeline.TAG_TOKEN_ENV == release.TAG_TOKEN_ENV

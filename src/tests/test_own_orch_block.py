@@ -39,7 +39,10 @@ CONFIGURES_THIS_REPO = ["simplon.sh", "simplon.cmd", "mypy.ini", "simplon.yaml"]
 
 def _own_shim(template: str) -> str:
     """The launcher the kernel's OWN scaffolder writes for the kernel, at the kernel's own block dir."""
-    return bootstrap._render_launcher("simplon", template, OWN_ORCH_DIR, templated=False)   # si#936: the kernel predates the template
+    # si#936: the kernel predates the template; si#1170: its manifest derives names, read as `support launchers` reads them
+    from simplon.tasks import launchers
+    return bootstrap._render_launcher("simplon", template, OWN_ORCH_DIR, launchers.launcher_env_pass("simplon", ROOT),
+                                      templated=False)
 
 
 def _counts_out_a_parent(rel: str) -> bool:

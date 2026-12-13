@@ -51,6 +51,7 @@ from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import CiRelease, EnvValue, ReleaseCommand, TaskCommand
 from simplon.tasks import cipipeline, site, vsix, workflowgen
+from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
 
 if TYPE_CHECKING:
@@ -165,7 +166,7 @@ COMMIT_ENV = "RELEASE_COMMIT"
 DEFAULT_BRANCH_ENV = "RELEASE_DEFAULT_BRANCH"
 #: si#1170 decision 8: the token `release tag` pushes with, `app` or `github` - the commit step lets a commit whose
 #: workflows differ from the default branch's through only for `app` (its token has `workflows`).
-TAG_TOKEN_ENV = "RELEASE_TAG_TOKEN"
+TAG_TOKEN_ENV = release_task.TAG_TOKEN_ENV
 #: The commit step's parameter that says the job decides it (`RELEASE_APP` is in the job).
 TAG_TOKEN_PARAM = "tag_token"
 #: The task whose push the App token carries.
@@ -694,7 +695,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     for at in reversed(tags):
         cut = steps[at]
         steps[at] = replace(cut, env=(*cut.env, workflowschema.RunnerEnv(
-            env_name=workflowgen.APP_TOKEN_ENV, env_value=f"${{{{ steps.{APP_TOKEN_ID}.outputs.token }}}}")))
+            env_name=workflowgen.APP_TOKEN_ENV, env_value=f"${{{{ steps.{APP_TOKEN_ID}.outputs.token }}}}"),
+            workflowschema.RunnerEnv(env_name=TAG_TOKEN_ENV, env_value=f"${{{{ steps.{APP_ID}.outputs.token }}}}")))
         steps.insert(at, workflowschema.Step(kernel_step=RELEASE_APP_TOKEN, condition=cut.condition))
     steps[0:0] = [*((workflowschema.Step(kernel_step=RELEASE_APP),) if tags else ()),
                   workflowschema.Step(kernel_step=RELEASE_COMMIT, step_id=COMMIT_OUTPUT, params=(

@@ -2630,6 +2630,13 @@ every `secret:`, and `GITHUB_ACTIONS` when at least one source declares a secret
 refuse an empty secret under Actions). They join the launcher's list and a command bound to
 `support:sources` keeps them; no other command does. The token is secret and masked, `GITHUB_ACTIONS` is not.
 
+**A `release tag` command needs none either** (si#1170). The derived release job hands it `GH_APP_TOKEN`,
+the GitHub App token it mints when the repository holds the App's secrets, and `RELEASE_TAG_TOKEN`, the job's
+decision (`app` or `github`); see [releasing](../releasing/#a-github-app-cuts-the-tag-one-time-setup). Both
+join the launcher's list, and a command bound to `release:tag` keeps them; no other command does. The token is
+secret. Every product with a `release tag` re-renders its launchers once after the kernel that derives them:
+an older launcher is refused on the container route with the names it does not forward.
+
 ### `carriers:` - what an environment is realised on
 
 An environment says *where* it deploys with `backend:`. It says *onto what* by naming a **carrier** - and

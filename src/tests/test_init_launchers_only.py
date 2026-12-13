@@ -37,7 +37,9 @@ def test_only_the_launchers_are_rewritten_and_the_product_files_keep_their_edits
     assert "# stale" not in (target / "fooctl.sh").read_text()
     out = capsys.readouterr().out
     assert "fooctl.sh replaced" in out
-    assert "fooctl.cmd unchanged" in out
+    # si#1170: the edited manifest dropped the scaffold's `release tag`, so the names it derived leave the batch
+    # launcher too
+    assert "fooctl.cmd replaced" in out
 
 
 def test_a_second_run_says_both_launchers_are_unchanged(tmp_path, capsys):

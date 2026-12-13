@@ -379,6 +379,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_APP_TOKEN: ${{ steps.app-token-tag.outputs.token }}
+          RELEASE_TAG_TOKEN: ${{ steps.app.outputs.token }}
         run: exec ./simplon.sh release tag -- "$RELEASE_VERSION"
       - name: What a release would have published (dry run)
         if: ${{ inputs.dry_run }}
