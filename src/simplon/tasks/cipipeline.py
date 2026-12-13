@@ -19,6 +19,7 @@ import textwrap
 from collections.abc import Collection, Mapping, Sequence, Set
 from typing import TYPE_CHECKING, NamedTuple
 
+from simplon.adapters import githubpackages
 from simplon.kernel import log
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
@@ -1648,6 +1649,17 @@ def _host_folded(image: str) -> str:
     return f"{host.lower()}/{rest}"
 
 
+def _image_reference(document: Mapping[str, object], name: str, tag: str = "") -> str:
+    """`<registry>/<repository>:<tag>` of the `artifacts:` entry `name`, `tag` else the entry's own `tag:` - the
+    joining `image.reference` builds under - or "" when the manifest does not say it: no such entry, no registry
+    or repository, or no constant tag (the build then derives VERSION at run time, si#1153)."""
+    registry, repository, own = artifactsection.image_coordinates(document, name)
+    tag = tag or own
+    if not (registry and repository and tag):
+        return ""
+    return githubpackages.reference(registry, repository, tag)
+
+
 def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
     """`registry_pins` less the images a leaf of `job` builds itself (si#1153): what the job pulls and does not
     make, so ghcr.io is asked only for what some earlier job or release published.
@@ -1665,7 +1677,7 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
     built = {_host_folded(reference) for spec in specs if isinstance(spec, TaskCommand)
              for port in spec.ports if port.direction == "output" and port.accepts == "image"
              for artifact in spec.produces.get(port.name, ())
-             if (reference := artifactsection.image_reference(
+             if (reference := _image_reference(
                  data, artifact, tag if isinstance(tag := spec.with_.get("tag"), str) else ""))}
     return tuple(pin for pin in registry_pins(manifest) if _host_folded(pin) not in built)
 

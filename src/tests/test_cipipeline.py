@@ -3125,10 +3125,10 @@ def test_a_built_reference_is_the_with_tag_else_the_entrys_own_else_none():
     """si#1153: biz-cockpit's gate image names its tag on the entry (`tag: "0.1.0"`), not on the build command."""
     document = {"artifacts": {"ci": {"kind": "image", "registry": "ghcr.io/", "repository": "/o/ci", "tag": "0.1.0"},
                               "app": {"kind": "image", "registry": "ghcr.io", "repository": "o/app"}}}
-    assert artifactsection.image_reference(document, "ci") == "ghcr.io/o/ci:0.1.0"
-    assert artifactsection.image_reference(document, "ci", "0.2.0") == "ghcr.io/o/ci:0.2.0"
-    assert artifactsection.image_reference(document, "app") == ""
-    assert artifactsection.image_reference(document, "gone", "0.1.0") == ""
+    assert cipipeline._image_reference(document, "ci") == "ghcr.io/o/ci:0.1.0"
+    assert cipipeline._image_reference(document, "ci", "0.2.0") == "ghcr.io/o/ci:0.2.0"
+    assert cipipeline._image_reference(document, "app") == ""
+    assert cipipeline._image_reference(document, "gone", "0.1.0") == ""
 
 
 def test_the_pins_are_each_image_once_and_sorted():

@@ -148,20 +148,16 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
-def image_reference(document: Mapping[str, object], name: str, tag: str = "") -> str:
-    """`<registry>/<repository>:<tag>` of the `artifacts:` entry `name`, `tag` else the entry's own `tag:` - the
-    joining `image.reference` builds under - or "" when the manifest does not say it: no such entry, no registry
-    or repository, or no constant tag (the build then derives VERSION at run time, si#1153)."""
+def image_coordinates(document: Mapping[str, object], name: str) -> tuple[str, str, str]:
+    """The `registry:`, `repository:` and `tag:` the `artifacts:` entry `name` writes, each "" where it writes
+    none or no such entry is there (si#1153). The reader only; the joining is `githubpackages.reference`'s."""
     section = document.get(SECTION)
     body = section.get(name) if isinstance(section, Mapping) else None
     if not isinstance(body, Mapping):
-        return ""
-    registry, repository, own = body.get("registry"), body.get("repository"), body.get("tag")
-    tag = tag or (own if isinstance(own, str) else "")
-    if not (isinstance(registry, str) and registry and isinstance(repository, str) and repository and tag):
-        return ""
-    from simplon.adapters import githubpackages  # the one joining; the loader imports this module, not adapters
-    return githubpackages.reference(registry, repository, tag)
+        return "", "", ""
+    registry, repository, tag = (body.get(key) for key in ("registry", "repository", "tag"))
+    return (registry if isinstance(registry, str) else "", repository if isinstance(repository, str) else "",
+            tag if isinstance(tag, str) else "")
 
 
 def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source: str, coordinate: str,
