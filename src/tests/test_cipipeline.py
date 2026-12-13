@@ -3031,6 +3031,106 @@ def test_no_ghcr_pin_no_login_and_no_packages_scope(tmp_path, monkeypatch, image
     assert cipipeline.REGISTRY_LOGIN_NAME not in text and "packages" not in text
 
 
+#: si#1153: biz-cockpit's gates run in an image the same job builds first (`artifacts: ci`, never published), and
+#: pin it beside an image some release publishes. `alone` pins only the built one, in a python cell that does not
+#: build it.
+_GATE_IMAGE = """
+        ci:
+          build:
+            commands:
+              gate-image: { task: "build:image", produces: { image: img }, with: { tag: "0.1.0" }, unattended: true }
+          test:
+            commands:
+              lint: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:0.1.0" } }
+              model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+              alone: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:0.1.0" },
+                       ci: { python: ["3.13"] } }
+        """
+
+
+def test_an_image_the_job_builds_itself_is_not_probed(tmp_path, monkeypatch):
+    """si#1153: the probe asked ghcr.io for biz-cockpit's gate image, which the job builds in `build build-ci-image`
+    and nobody ever published: 404, and every step skipped. A job asks only for what it pulls; a job that pulls the
+    image without building it still asks, so a really missing one stays red there."""
+    files = _generated(tmp_path, monkeypatch, _GATE_IMAGE)
+
+    push, _ = files[_CI_PATH]
+    (login,) = _login_steps(push, "ci")
+    assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
+    (cell,) = _login_steps(push, "test-alone-python")
+    assert cell["env"]["IMAGES"] == "ghcr.io/o/firn:v1 ghcr.io/o/img:0.1.0"
+
+
+def test_an_image_a_ci_prepare_aggregate_builds_is_not_probed(tmp_path, monkeypatch):
+    """si#1153: firn builds its toolchain image in `ci: prepare: [build toolchain]`, an aggregate whose member
+    `build:image` is skipped as a leaf, before every derived job's leaves - built in the job all the same."""
+    files = _generated(tmp_path, monkeypatch, """
+        ci:
+          prepare: [build toolchain]
+          build:
+            commands:
+              toolchain: { depends_on: [toolchain-image], help: "Toolchain." }
+              toolchain-image: { task: "build:image", produces: { image: img }, with: { tag: "25" },
+                                 ci: { skip: "a preparation" } }
+          test:
+            commands:
+              lint: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" } }
+              model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+        """)
+
+    push, _ = files[_CI_PATH]
+    (login,) = _login_steps(push, "ci")
+    assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1"
+
+
+def test_a_job_that_pulls_only_what_it_builds_gets_no_login(tmp_path, monkeypatch):
+    """si#1153: with nothing left to ask for, the job logs in nowhere, and the workflow's token reads no packages."""
+    files = _generated(tmp_path, monkeypatch, """
+        ci:
+          build:
+            commands:
+              gate-image: { task: "build:image", produces: { image: img }, with: { tag: "0.1.0" }, unattended: true }
+          test:
+            commands:
+              lint: { task: "test:model", unattended: true, with: { image: "GHCR.IO/o/img:0.1.0" } }
+        """)
+
+    push, text = files[_CI_PATH]
+    assert push["permissions"] == {"contents": "read"}
+    assert cipipeline.REGISTRY_LOGIN_NAME not in text
+
+
+@pytest.mark.parametrize("tag, pinned", [("0.1.0", "ghcr.io/o/img:0.2.0"), ("", "ghcr.io/o/img:0.1.0")])
+def test_a_built_image_of_another_tag_or_of_no_constant_tag_is_still_probed(tmp_path, monkeypatch, tag, pinned):
+    """si#1153: a pin is left out only when the manifest says the job builds exactly that reference. Another tag
+    of the same repository is one an earlier release published, and a tag the build derives at run time (VERSION)
+    cannot be told from the manifest, so both are asked for as before."""
+    with_tag = f', with: {{ tag: "{tag}" }}' if tag else ""
+    files = _generated(tmp_path, monkeypatch, f"""
+        ci:
+          build:
+            commands:
+              gate-image: {{ task: "build:image", produces: {{ image: img }}{with_tag}, unattended: true }}
+          test:
+            commands:
+              lint: {{ task: "test:model", unattended: true, with: {{ image: "{pinned}" }} }}
+        """)
+
+    push, _ = files[_CI_PATH]
+    (login,) = _login_steps(push, "ci")
+    assert login["env"]["IMAGES"] == pinned
+
+
+def test_a_built_reference_is_the_with_tag_else_the_entrys_own_else_none():
+    """si#1153: biz-cockpit's gate image names its tag on the entry (`tag: "0.1.0"`), not on the build command."""
+    document = {"artifacts": {"ci": {"kind": "image", "registry": "ghcr.io/", "repository": "/o/ci", "tag": "0.1.0"},
+                              "app": {"kind": "image", "registry": "ghcr.io", "repository": "o/app"}}}
+    assert cipipeline._image_reference(document, "ci") == "ghcr.io/o/ci:0.1.0"
+    assert cipipeline._image_reference(document, "ci", "0.2.0") == "ghcr.io/o/ci:0.2.0"
+    assert cipipeline._image_reference(document, "app") == ""
+    assert cipipeline._image_reference(document, "gone", "0.1.0") == ""
+
+
 def test_the_pins_are_each_image_once_and_sorted():
     loaded = _load("""
         ci:
@@ -3224,6 +3324,6 @@ def test_a_packages_write_already_there_is_kept(tmp_path, monkeypatch):
             workflowschema.Permission(scope="packages", access="write"))
     derivation = derivation._replace(model=dataclasses.replace(derivation.model, permission=held))
 
-    assert cipipeline._logged_in(derivation, loaded).model.permission == held
-    fresh = cipipeline._logged_in(cipipeline.derive(loaded, {}), loaded).model.permission
+    assert cipipeline._logged_in(derivation, loaded, {}).model.permission == held
+    fresh = cipipeline._logged_in(cipipeline.derive(loaded, {}), loaded, {}).model.permission
     assert [(p.scope, p.access) for p in fresh] == [("contents", "read"), ("packages", "read")]
