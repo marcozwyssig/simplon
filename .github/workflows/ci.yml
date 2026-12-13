@@ -202,6 +202,19 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1139: a `pull_request` run checks out the pull request's code, and on a self-hosted runner that
+      # code runs on a machine that outlives the job: as the runner's user, beside its docker daemon, its caches
+      # and its workspace, which this repository's later pushes and releases run on. GitHub keeps a fork's run
+      # from the repository's secrets, not from that machine. So a run whose head is another repository stops
+      # here, red and named, before the checkout. A pull request from a branch of this repository runs: whoever
+      # can push a branch can change this workflow too. A GitHub-hosted machine is destroyed after the job, so
+      # this step is skipped there.
+      - name: Refuse a fork's pull request on a machine that outlives the job
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+          && runner.environment != 'github-hosted'
+        run: |
+          echo "::error::this pull request comes from a fork, and this job runs on a self-hosted machine that outlives it and runs this repository's later jobs, so the fork's code is not checked out here (si#1139). A maintainer who has read the change pushes its head to a branch of this repository and opens the pull request from there; jobs on GitHub-hosted runners run as before."
+          exit 1
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
@@ -557,6 +570,19 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1139: a `pull_request` run checks out the pull request's code, and on a self-hosted runner that
+      # code runs on a machine that outlives the job: as the runner's user, beside its docker daemon, its caches
+      # and its workspace, which this repository's later pushes and releases run on. GitHub keeps a fork's run
+      # from the repository's secrets, not from that machine. So a run whose head is another repository stops
+      # here, red and named, before the checkout. A pull request from a branch of this repository runs: whoever
+      # can push a branch can change this workflow too. A GitHub-hosted machine is destroyed after the job, so
+      # this step is skipped there.
+      - name: Refuse a fork's pull request on a machine that outlives the job
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+          && runner.environment != 'github-hosted'
+        run: |
+          echo "::error::this pull request comes from a fork, and this job runs on a self-hosted machine that outlives it and runs this repository's later jobs, so the fork's code is not checked out here (si#1139). A maintainer who has read the change pushes its head to a branch of this repository and opens the pull request from there; jobs on GitHub-hosted runners run as before."
+          exit 1
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
@@ -849,6 +875,19 @@ jobs:
             exit 0
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # si#1139: a `pull_request` run checks out the pull request's code, and on a self-hosted runner that
+      # code runs on a machine that outlives the job: as the runner's user, beside its docker daemon, its caches
+      # and its workspace, which this repository's later pushes and releases run on. GitHub keeps a fork's run
+      # from the repository's secrets, not from that machine. So a run whose head is another repository stops
+      # here, red and named, before the checkout. A pull request from a branch of this repository runs: whoever
+      # can push a branch can change this workflow too. A GitHub-hosted machine is destroyed after the job, so
+      # this step is skipped there.
+      - name: Refuse a fork's pull request on a machine that outlives the job
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+          && runner.environment != 'github-hosted'
+        run: |
+          echo "::error::this pull request comes from a fork, and this job runs on a self-hosted machine that outlives it and runs this repository's later jobs, so the fork's code is not checked out here (si#1139). A maintainer who has read the change pushes its head to a branch of this repository and opens the pull request from there; jobs on GitHub-hosted runners run as before."
           exit 1
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything

@@ -67,7 +67,7 @@ def _files(text: str) -> dict[str, tuple[dict, str]]:
 
 
 def _steps(doc: dict, job: str) -> list[dict]:
-    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
 
 
 def _member(doc: dict, job: str, words: str) -> dict:
