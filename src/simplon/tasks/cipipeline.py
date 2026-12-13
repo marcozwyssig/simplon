@@ -1636,7 +1636,10 @@ def registry_pins(manifest: Manifest) -> tuple[str, ...]:
     THE MANIFEST'S PINS AND NOT A JOB'S LEAVES. A job pulls more than its leaves name: simplon's test suite pulls
     the firn images its e2e tests name (v0.2.0, v0.21.0, v0.23.0 in run 48960642782) and no leaf of it names one.
     The pins say which registry the product's toolchains live on; a product that pins none there gets no login
-    and no `packages:` scope."""
+    and no `packages:` scope. Since si#1153 a job whose pins are all images it builds itself logs in to nothing
+    (`job_pins`): an unpinned private image such a job pulls would go red as `unauthorized` again. No product does
+    that today (measured over the ten reachable manifests, 2026-12-13); the first that does reopens si#1153's
+    pins-only rule."""
     found = {image for members in manifest.commands.values() for spec in members.values()
              if isinstance(spec, TaskCommand) and isinstance(image := spec.with_.get("image"), str)
              and image.split("/")[0].lower() == REGISTRY_HOST}

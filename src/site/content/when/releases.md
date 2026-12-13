@@ -23,6 +23,29 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.61.1
+
+A patch for the registry probe 0.61.0 brought in (si#1130). biz-cockpit and
+firn could not take 0.61.0: their derived CI went red within a minute.
+
+**The probe no longer asks for an image the job builds itself** (si#1153).
+si#1130 made the derived CI ask ghcr.io, before any leaf ran, for every image
+the job pins - and that included images the same job builds and that were
+never published: biz-cockpit's gate image under `artifacts: ci`
+(`build build-ci-image`), and firn's `firn-toolchain:25`, built in every job's
+`ci: prepare:` by `build toolchain`. The manifest HEAD answered 404, the probe
+stopped the job, and every leaf gated on it was skipped. Now an image reference
+the job builds - one of its own `build:image` leaves, or one inside a
+`ci: prepare:` command it installs - is taken off the probe, matched on the
+exact reference the manifest names (`with: tag:`, otherwise the entry's
+`tag:`). A build whose tag is worked out at run time names no reference, so the
+probe still asks for it; an image the job pulls without building it is still
+probed and still red with the same hint. A job left with nothing to probe gets
+no login step, and a workflow where no job logs in gets no `packages: read`.
+Nothing to change in a manifest: regenerate the workflows with the new pin.
+
+Also in this release: the kernel pins its own 0.61.0 image (#1152), and the fix lands through #1154.
+
 ## 0.61.0
 
 **What a product has to do:**
