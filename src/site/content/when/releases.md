@@ -23,6 +23,63 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.61.0
+
+**What a product has to do:**
+
+- **A `workflows:` entry that writes `jobs:` or `on:` must say why, with `exception:`** (si#864, decided by Marco
+  2026-12-12 to ship now). Write `exception: "<why no datum expresses this yet, with the ticket that will>"`.
+  `handwritten:` is retired and refused by name, never read as an alias: rename it to `exception:`. An
+  `exception:` without `jobs:` or `flow:` declines the file as `handwritten:` did, and refuses every other key
+  (a misspelt `jbos:` no longer silently declines the file). The refusal fires where workflows are generated
+  (`support github workflows` and the derivations), not in `manifest.load`. Measured over every reachable
+  manifest on 2026-12-12, this release turns three red until each adds one line: biz-cockpit (`publish`:
+  `handwritten:` to `exception:`), firn (`release`) and secure-windows-images (`ci`). The Exception count on
+  `with-what/rules.md` is read from the dated workflow census, and the page fails to build without it.
+- **Python surface:** `workflowgen.Workflow.handwritten` and `workflowgen.Report.handwritten` are gone;
+  `Workflow.exception` holds the reason and `Report.declined` the declined files.
+
+**What a product can now do:**
+
+- **A gate that does not rerun on every push** (si#1058): `ci: gate: { synchronize: false }`. The gate's workflow
+  listens to opened, reopened and labeled. Any pull request event while the gate's label is on runs the gate, so
+  a pushed head never merges on a skipped run (the review measured that hole and it is closed). A gate with
+  `synchronize: false` and no `label:` is refused (an expression rule, Marco 2026-12-12): nothing could give a
+  later head a run. A pull request opened with the label runs the gate twice, and every further label added while
+  the gate's label is on starts another run, as netctl's own lab does.
+- **CI on every branch push instead of pull requests** (si#1058): `ci: { trigger: push }`, refused beside a
+  declared `workflows: ci:`. The rest of what netctl needs before its ci, lab and auto-merge can be derived is
+  si#1112, si#1113 and si#1114.
+- **`test:failures` lists xfail reasons, one line each, and takes the product's not-started mark**
+  (si#1052): `with: { not_started: "..." }`, a case-sensitive substring of the skip reason; a blank mark is
+  refused. `results_from` is documented with netctl's acceptance-ui gate. A missing report stays red (no exit-0
+  switch): "no report" and "no failures" must not be the same value.
+
+**Fixed:**
+
+- **A derived release beside a ci.yml the product keeps** (si#899, part): a product with its own ci.yml, lab
+  and auto-merge declared as `exception:` still gets a derived release.yml. It is dispatch-only, gated by
+  `release check` on ci.yml by file name, and never waits on a gate file such as a lab. netctl's diff is in #1134.
+- **`release check` and the derived publish count a green `workflow_dispatch` run of ci.yml** for the commit on
+  the default branch, not only a push run (Marco 2026-12-12). The derived auto-merge (si#874) merges with the
+  run's token and dispatches ci.yml, so its commits only ever had a dispatch run and could be neither released
+  nor published. A dispatch run counts whatever its inputs; a kept ci.yml must not narrow a dispatched run.
+- **Derived CI logs in to ghcr.io for the images the manifest pins there** (si#1130). firn's images went private
+  on 2026-12-12 and every pull was `unauthorized`. A job that pulls a pinned ghcr.io image gets `packages: read`
+  and a per-job credential helper that answers with the run's token; the runner's own docker config, its
+  `credsStore` and its other logins are kept and never written. A refused pull now says what to grant (the
+  package's "Manage Actions access", Read) instead of a bare `unauthorized`, also on a streamed run, probing the
+  manifest without pulling layers. The container route and the pages, publish and release workflows are si#1135.
+- **`test:release-notes` reads a sync of main at the previous tag as a sync** (si#1143): a branch that merged
+  main while main stood exactly at the last release's tag was refused as a merge naming no ticket.
+- **simplon runs on Windows again** (si#1132, found by asbundle): 0.60.0 named `signal.SIGHUP` at import in
+  devservers, so every command of every product ended before it ran.
+
+### Also in this release
+
+- si#864, si#1052, si#1058 (part), si#1130 and si#1132 reached main through one batch, #1121, folding #1115,
+  #1116, #1117, #1131 and #1133. The v0.60.0 pin is #1118. si#899's release half came through #1134. These notes came through their own PR.
+
 ## 0.60.0
 
 **What a product has to do:** nothing; every change below is opt-in or narrows a refusal. Check these
@@ -571,9 +628,10 @@ kernel image carries no compose plugin, so on the container route the task refus
 ### Publishing a commit that is not a release (si#994)
 
 **`ci: { publish: [push, dispatch] }`** on an aggregate under `ci: release:` that names no release bundle
-derives a workflow named after it (`release publish` gives `publish.yml`). `push` runs after a green CI run of
-a push to the default branch and checks out that run's commit; `dispatch` takes an optional `tag` input and
-first asks GitHub for a green CI push run of the commit. The tag is `sha-<7>` or the input, read by each step
+derives a workflow named after it (`release publish` gives `publish.yml`). `push` runs after a green CI run on
+the default branch started by a push or a dispatch (an auto-merged commit carries only the dispatch, si#899) and
+checks out that run's commit; `dispatch` takes an optional `tag` input and first asks GitHub for such a run of
+the commit, the question `release check` asks. The tag is `sha-<7>` or the input, read by each step
 as `$PUBLISH_TAG`. An `artifacts` job builds what the publishing leaves consume, then one job per publishing
 leaf runs with `contents: read` and its catalogue scopes; nothing is cut. Refused: an unknown, empty or
 repeated trigger, another `ci:` key beside `publish:`, no CI workflow to wait for, no publishing leaf, a leaf
