@@ -211,7 +211,8 @@ for entry in "${entries[@]}"; do
   case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
   trusted="${trusted:+$trusted:}$real"
 done
-PATH=$trusted"""
+# An empty PATH would make bash search the working directory, which is the workspace.
+PATH=${trusted:-/nonexistent}"""
 
 #: si#756: the step every generated job starts with, ahead of its checkout. Named, because it is the one step
 #: in the file whose `run:` is not a line a developer types, and the Actions UI shows the name.

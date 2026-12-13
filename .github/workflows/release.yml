@@ -89,7 +89,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -160,7 +161,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -315,7 +317,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -386,7 +389,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -605,7 +609,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -676,7 +681,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -872,7 +878,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -943,7 +950,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -1142,7 +1150,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -1213,7 +1222,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -1366,7 +1376,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -1437,7 +1448,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -1623,7 +1635,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           if ! d="$(command -v docker)"; then
             echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
@@ -1694,7 +1707,8 @@ jobs:
             case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
             trusted="${trusted:+$trusted:}$real"
           done
-          PATH=$trusted
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then

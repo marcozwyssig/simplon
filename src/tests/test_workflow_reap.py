@@ -206,6 +206,25 @@ def test_a_docker_on_path_that_lies_in_the_workspace_is_not_run(manifest, tmp_pa
     assert "orphaned container(s) removed" not in result.stdout
 
 
+def test_a_path_with_only_workspace_entries_does_not_fall_back_to_the_working_directory(manifest, tmp_path):
+    """An empty PATH makes bash search the working directory, which before the checkout IS the workspace."""
+    # arrange: the only PATH entry lies in the workspace, and the step's working directory holds a stand-in for
+    # every program it calls
+    workspace = tmp_path / "ws"
+    names = ("docker", "mktemp", "rm", "tr", "awk", "sleep")
+    planted, mark = _planted(workspace, *names)
+    for name in names:
+        (workspace / name).write_text((planted.parent / name).read_text(encoding="utf-8"), encoding="utf-8")
+        (workspace / name).chmod(0o755)
+
+    # act
+    result = _reap(manifest, "sample", workspace, env={"PATH": str(planted.parent)}, cwd=workspace)
+
+    # assert
+    assert not mark.exists(), mark.read_text()
+    assert "::warning::orphaned containers were NOT looked for: no docker on PATH" in result.stdout
+
+
 @pytest.mark.parametrize("entry", ["absolute", "relative"])
 def test_no_tool_the_step_calls_is_taken_from_the_workspace(manifest, tmp_path, entry):
     """Not only docker: every program the step runs is looked up on PATH, and a PATH entry into the workspace
