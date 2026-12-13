@@ -215,7 +215,12 @@ the reap and the reclaim. The product writes nothing for it.
   the change pushes its head to a branch of this repository and opens the pull request from there.
 - **What it lets through:** a pull request from a branch of this repository. Whoever can push a branch can
   change the workflow too, so refusing it would protect nothing. Jobs on GitHub-hosted runners run a fork's
-  pull request as before.
+  pull request as before. An ephemeral self-hosted runner is refused as well, because `runner.environment`
+  cannot tell it apart, and there is no opt-out: the measured cost was 0 fork pull requests out of 576 in
+  this repository, and none can run in the private ones, whose fork workflows are off.
+- **What it does not guard:** a declared workflow on `pull_request_target` or `workflow_run` gets no fork
+  step. The kernel's checkout takes the base commit there, but a product job that checks out the pull
+  request's head itself on a self-hosted runner is not guarded.
 
 ## Verifying it
 
