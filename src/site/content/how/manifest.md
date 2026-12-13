@@ -2127,8 +2127,11 @@ ci:
   since the aggregate's file decides when and where they run. ci.yml names each under "Left out", with the file.
 - **It publishes nothing** (Marco, 2026-12-13): the file has one job and no publish or promotion job, and its
   token is `contents: read` (with `packages: read` where a pinned image is pulled), never a write scope. Only
-  the release publishes. A member whose task `publishes:` is refused, naming the way out: it belongs to the
-  release under `ci release`.
+  the release publishes. A member that could still write is refused, naming the way out (it belongs to the
+  release under `ci release`): a task that `publishes:`, a task the catalogue gives a write scope, and
+  `token: app` bound to one repository, which mints `contents: write`. An owner-wide App token is read-only and
+  allowed. What the kernel cannot see is not enforced: a secret a member is handed through `env: pass:` writes
+  whatever that secret can.
 - **`merge: auto` does not listen to it**: its run says nothing about a pull request's commit, as a cadence
   file's does not.
 - **Unit and integration stay in ci.yml**: they are what a check-in is verified by. A level that needs a lab or

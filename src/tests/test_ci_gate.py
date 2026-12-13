@@ -1119,11 +1119,42 @@ def test_the_merge_does_not_listen_to_a_scheduled_aggregates_file():
     assert "ci-test-lab" not in str(merge)
 
 
+def _writes(doc: dict) -> list[str]:
+    """Every write a rendered file could make with a token: its `permissions:`, every job's, and every step's
+    `permission-*` input (an App token step's)."""
+    found = [f"workflow {k}" for k, v in (doc.get("permissions") or {}).items() if v == "write"]
+    for key, job in doc["jobs"].items():
+        found += [f"job {key} {k}" for k, v in (job.get("permissions") or {}).items() if v == "write"]
+        for step in job.get("steps", []):
+            found += [f"step {step.get('id') or step.get('name')} {k}" for k, v in (step.get("with") or {}).items()
+                      if k.startswith("permission-") and v == "write"]
+    return found
+
+
 def test_a_scheduled_aggregates_file_has_no_write_scope():
-    """si#1167 (Marco's second clarification): the nightly publishes nothing, so its token writes nothing."""
-    permissions = _nightly_doc()["permissions"]
-    assert permissions == {"contents": "read"}
-    assert "write" not in permissions.values()
+    """si#1167 (Marco's second clarification): the nightly publishes nothing, so nothing in it writes."""
+    doc = _nightly_doc()
+    assert doc["permissions"] == {"contents": "read"}
+    assert _writes(doc) == []
+
+
+def _with_member(task_line: str, command: str) -> str:
+    """The nightly with `test system` replaced by `command`, its task `task_line` declared beside `ship`."""
+    return _nightly_text().replace(
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }',
+        'ship: { impl: "simplon.test_impls:nullary", help: "Ship." }\n  ' + task_line).replace(
+        "system: { task: ship, unattended: true }", "system: " + command)
+
+
+def test_a_cadence_written_with_no_value_is_refused_by_name():
+    """si#1167 review: `cadence:` with no value is YAML null; read as "" it bought a dispatch-only file and took the
+    members out of ci.yml without a word. A DIAGNOSIS: main refused it too, as a key with no gate or axis."""
+    for written in ("cadence:", "cadence: null", "cadence: ~"):
+        with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: cadence:` with no value.*"
+                                             r"`nightly`, `manual` or a five-field cron string"):
+            _loaded(f"ci: {{ {written} }}")
+    with pytest.raises(ValueError, match=r"`ci: cadence:` with no value"):
+        _lab_workflows(_nightly_text().replace("cadence: nightly", "cadence:"))
 
 
 def test_a_publishing_member_of_a_scheduled_aggregate_is_refused():
@@ -1138,6 +1169,37 @@ def test_a_publishing_member_of_a_scheduled_aggregate_is_refused():
                                          r"ci-test-lab.yml runs the complete test on its cadence and publishes "
                                          r"nothing - only the release publishes"):
         _lab_workflows(text)
+
+
+def test_a_member_with_a_repository_app_token_is_refused():
+    """si#1167 review: `token: app` bound to one repository mints contents: write from the App's secrets."""
+    text = _with_member('tap: { impl: "test_workflowgen_app_token:tap", help: "Tap.", token: app, unattended: true }',
+                        "{ task: tap, with: { repository: marcozwyssig/homebrew-tap } }")
+    with pytest.raises(ValueError, match=r"'test system' declares `token: app` for the repository "
+                                         r"marcozwyssig/homebrew-tap, which mints a token with contents: write, and "
+                                         r"it is a member of `test lab`.*only the release publishes"):
+        _lab_workflows(text)
+
+
+def test_a_member_whose_task_needs_a_write_scope_is_refused():
+    text = _nightly_text().replace("  test:\n    commands:\n      unit:",
+                                   "  release:\n    commands:\n      stamp: { task: \"release:tag\" }\n"
+                                   "  test:\n    commands:\n      unit:", 1)
+    text = text.replace("depends_on: [down, up, seed, system,", "depends_on: [down, up, seed, stamp, system,")
+    with pytest.raises(ValueError, match=r"'release stamp' runs `release:tag`, which needs contents: write.*"
+                                         r"only the release publishes"):
+        _lab_workflows(text)
+
+
+def test_a_member_with_an_owner_wide_app_token_stays_and_writes_nothing():
+    """The owner-wide App token is read-only (si#1026), so it is allowed, and the rendered steps say so."""
+    import yaml
+    text = _with_member('census: { impl: "test_workflowgen_app_token:owner_wide", help: "Census.", token: app, '
+                        'unattended: true }', "{ task: census, with: { owner: marcozwyssig } }")
+    doc = yaml.safe_load(_lab_rendered(text))
+    minted = [step for step in _gated_steps(doc) if str(step.get("uses", "")).startswith("actions/create-github-app-token")]
+    assert minted and minted[0]["with"]["permission-contents"] == "read"
+    assert _writes(doc) == []
 
 
 def test_a_publishing_member_of_a_gate_is_not_refused_by_the_nightly_rule():

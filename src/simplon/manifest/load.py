@@ -1172,7 +1172,12 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         axes = [axis for axis in MATRIX_AXES if isinstance(raw, Mapping) and axis in raw]
         # si#1167 (Marco, 2026-12-13): `cadence:` with neither a gate nor an axis is a scheduled aggregate, its
         # members run in a file of their own on that cadence alone (`cipipeline.gates`), the nightly of every product.
-        scheduled = isinstance(raw, Mapping) and "cadence" in raw and "gate" not in raw and not axes
+        # A `cadence:` written with no value (YAML null) is none: refused below by name, never a dispatch-only file.
+        scheduled = isinstance(raw, Mapping) and raw.get("cadence") is not None and "gate" not in raw and not axes
+        if isinstance(raw, Mapping) and "cadence" in raw and raw["cadence"] is None and "gate" not in raw and not axes:
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: cadence:` with no value, and a cadence alone is when its own "
+                f"file runs: `nightly`, `manual` or a five-field cron string - name one, or drop `cadence:`")
         if isinstance(raw, Mapping) and "runner" in raw and "gate" not in raw and not scheduled:
             # si#1049 (Marco, 2026-12-10, option 2): only a gate's file runs a job of the aggregate's own on a machine
             # of its own; a matrix job's cells run where their axis puts them. Reopens (option 3) when a product
@@ -1480,7 +1485,7 @@ def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
     raw = spec.ci
     gate = _ci_gate(spec, where)
     if not isinstance(raw, Mapping) or (gate is None and not any(axis in raw for axis in MATRIX_AXES)
-                                        and "cadence" not in raw):
+                                        and raw.get("cadence") is None):
         return None
     return CiMatrix(gate=gate, platforms=_ci_platforms(raw.get("platforms"), where),
                     python=_ci_python(raw.get("python"), where), routes=_ci_routes(raw.get("routes"), where),

@@ -862,6 +862,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "a derived CI runs leaves, so declare any other key"): DIAGNOSIS,
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
     ("load", "_ci_skip", "without `gate:`, a matrix axis or `cadence:`, and an"): DIAGNOSIS,
+    # si#1167 review: `cadence:` with no value (YAML null) alone on an aggregate names no time to run: a diagnosis.
+    ("load", "_ci_skip", "declares `ci: cadence:` with no value, and a cadence alone"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
     # si#1049 (Marco, 2026-12-10, option 2): `ci: runner:` on an aggregate is its gated job's machine; with no gate,
     # beside an axis or alone, no derived job reads it.

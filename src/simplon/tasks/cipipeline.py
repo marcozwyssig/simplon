@@ -27,7 +27,7 @@ from simplon.manifest import artifactsection, merge, runners, signatures, source
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
 from simplon.model import automerge as merge_policy
-from simplon.model import workflowschema
+from simplon.model import artifactschema, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
@@ -396,16 +396,37 @@ def _refuse_member(member: Leaf, gate: str, path: str, held: str = "") -> None:
 
 def _refuse_publishing_member(member: Leaf, words: str, path: str) -> None:
     """si#1167 (Marco, 2026-12-13, second clarification): the nightly runs the complete test and publishes nothing;
-    only the release publishes. Its file gets no write scope by construction (the derived token is `contents: read`,
-    with `packages: read` where a pin is pulled), but a member whose task `publishes:` could still publish with a
-    secret of its own (`env: pass:`, `token: app`), so it is refused. An EXPRESSION RULE: such a run could have
-    worked. What it costs, measured 2026-12-13 over the ten reachable manifests: nothing, since until si#1167 no
-    aggregate could hold `cadence:` alone. It reopens if Marco rules that a nightly may publish."""
-    if member.spec.publishes:
-        raise ValueError(
-            f"derived CI: '{member.words}' publishes, and it is a member of `{words}`, whose file "
-            f"{_key_of(path)}.yml runs the complete test on its cadence and publishes nothing - only the release "
-            f"publishes. Take '{member.words}' out of `{words}`; it belongs to the release under `ci release`")
+    only the release publishes. The file's own token writes nothing (`contents: read`, with `packages: read` where a
+    pin is pulled), and its one job is no publish or promotion job. What a member could still write with is refused:
+    a task that `publishes:`, a task the catalogue gives a write scope (`artifactschema.PERMISSIONS`, which this
+    file's token would not grant), and `token: app` bound to one repository, which mints `contents: write` from the
+    App's secrets (an owner-wide App token is read-only and stays allowed).
+
+    NOT ENFORCED: `env: pass:` hands a member the secrets it names, and what a secret can write is not the
+    kernel's to know. Measured 2026-12-13 over the ten reachable manifests: one member of an aggregate with a `ci:`
+    passes secrets - asbundle's `install-plugins`, in `build cells` (`platforms:`, `cadence: manual`), passes
+    ACTIFSOURCE_USER and ACTIFSOURCE_PASSWORD to download vendor plugins, a read. Refusing every `env: pass:` would
+    refuse that legitimate member; telling a reading secret from a writing one is not possible from the manifest.
+
+    An EXPRESSION RULE: such a run could have worked. What it costs: nothing, since until si#1167 no aggregate could
+    hold `cadence:` alone. It reopens if Marco rules that a nightly may publish."""
+    spec = member.spec
+    scopes = artifactschema.PERMISSIONS.get(spec.task, {})
+    writes = sorted(scope for scope, access in scopes.items() if access == "write")
+    if writes:
+        why = f"runs `{spec.task}`, which needs {', '.join(f'{scope}: write' for scope in writes)}"
+    elif spec.publishes:
+        why = "publishes"
+    elif spec.token == "app" and isinstance(spec.with_.get("repository"), str) and spec.with_.get("repository"):
+        why = (f"declares `token: app` for the repository {spec.with_['repository']}, which mints a token with "
+               f"contents: write")
+    else:
+        return
+    raise ValueError(
+        f"derived CI: '{member.words}' {why}, and it is a member of `{words}`, whose file "
+        f"{_key_of(path)}.yml runs the complete test on its cadence and publishes nothing - only the release "
+        f"publishes. Take '{member.words}' out of `{words}`; a publishing step belongs to the release under "
+        f"`ci release`")
 
 
 def _gated(runs: Sequence[GateRun]) -> dict[str, GateRun]:
@@ -530,7 +551,7 @@ def scheduled_of(spec: object) -> CiMatrix | None:
     """The `ci:` of a scheduled aggregate (si#1167): `cadence:` with neither a gate nor a matrix axis, else None.
     Its members run in a file of their own, as a gate's do, on its cadence alone and never on a pull request."""
     ci = spec.ci if isinstance(spec, AggregateCommand) else None
-    return ci if isinstance(ci, CiMatrix) and ci.gate is None and not _has_axis(ci) else None
+    return ci if isinstance(ci, CiMatrix) and ci.gate is None and not _has_axis(ci) and ci.cadence else None
 
 
 def matrix_of(spec: object) -> CiMatrix | None:
