@@ -821,6 +821,7 @@ def test_a_merge_whose_commits_name_a_ticket_is_still_asked_for_as_a_ticket(tmp_
     ("merge: si77-thing", "missing: si#77"),
     ("feat(si#77): the thing", "missing: si#77"),
     ("feat(#77): the thing", "missing: #77"),
+    ("feat(asi#77): the thing", "missing: #77"),
 ])
 def test_a_missing_ticket_is_asked_for_in_the_spelling_its_merge_used(tmp_path, capsys, monkeypatch,
                                                                       subject, asked):

@@ -245,3 +245,28 @@ def test_every_reader_module_names_exactly_the_coordinates_the_catalogue_routes_
 
     # assert
     assert named == routed
+
+
+@pytest.mark.parametrize("path", ["CHANGELOG.md", "./CHANGELOG.md", "docs/../CHANGELOG.md"])
+def test_a_notes_artifact_at_the_releases_page_is_refused_at_load(path):
+    """si#1137: `release:notes` overwrites its artifact's file, so a notes artifact at the page would replace
+    the hand-written notes with what is written from them."""
+    # arrange
+    document = {"releases": {"page": "CHANGELOG.md"},
+                "artifacts": {"notes": {"kind": "release-notes", "path": path}}}
+
+    # act
+    with pytest.raises(ValueError) as caught:
+        artifactsection.check(document, PARENTS, "demo.yaml")
+
+    # assert
+    assert str(caught.value).startswith(
+        f"demo.yaml: 'artifacts.notes' has `path: {path}`, the page `releases: page:` names")
+
+
+def test_a_notes_artifact_beside_the_page_loads():
+    # act: raises if refused
+    artifactsection.check({"releases": {"page": "CHANGELOG.md"},
+                           "artifacts": {"notes": {"kind": "release-notes", "path": "build/release/notes.md"},
+                                         "page-copy": {"kind": "file", "path": "CHANGELOG.md"}}},
+                          PARENTS, "demo.yaml")

@@ -934,3 +934,33 @@ def test_a_longer_version_is_no_near_miss(tmp_path, capsys, monkeypatch):
     captured = capsys.readouterr()
     assert rc == 1
     assert "starts with it" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("case", ["parent", "absolute", "page", "manifest", "symlinked-build"])
+def test_a_refusal_removes_no_file_the_kernel_did_not_write(tmp_path, monkeypatch, case):
+    """The stale-notes removal reaches only a file inside the root that is neither the page nor the
+    manifest: a `path:` of `../x`, an absolute one, the page, the manifest, or a symlinked build/ leading
+    out of the root must survive a refused tag."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+    outside = tmp_path / "victim.txt"
+    outside.write_text("not yours\n", encoding="utf-8")
+    path, victim = {
+        "parent": ("../victim.txt", outside),
+        "absolute": (str(outside), outside),
+        "page": ("notes.md", root / "notes.md"),
+        "manifest": ("sample.yaml", root / "sample.yaml"),
+        "symlinked-build": ("build/victim.txt", outside),
+    }[case]
+    if case == "symlinked-build":
+        (root / "build").symlink_to(tmp_path, target_is_directory=True)
+    manifest = THREE_KEYS + f"artifacts:\n  notes: {{ kind: release-notes, path: '{path}' }}\n"
+    _manifest(monkeypatch, root, manifest)
+    before = victim.read_text(encoding="utf-8")
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    assert rc == 1
+    assert victim.read_text(encoding="utf-8") == before

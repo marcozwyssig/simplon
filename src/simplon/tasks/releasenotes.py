@@ -116,7 +116,7 @@ _BRANCH = re.compile(r"\bsi(\d+)-")
 #: The two spellings of the kernel's own house, `si#N` and a `si<N>-` branch (si#1138). A missing number is
 #: asked for in the spelling the range itself used: a product whose subjects say `#199` is asked for `#199`,
 #: and `si#199` would name simplon's issue 199 in its notes. Nothing here knows which product it is.
-_HOUSE = re.compile(r"si#(\d+)\b|\bsi(\d+)-")
+_HOUSE = re.compile(r"\bsi#(\d+)\b|\bsi(\d+)-")
 
 #: The subject GitHub composes when a pull request is merged from its web interface (si#103). The number
 #: in it is the PULL REQUEST's, which is a statement about the vorgang and not about the work - and when
@@ -795,6 +795,25 @@ def page_section(spec: Declared, tag: str) -> str | None:
 SOURCES = ("merges", "page")
 
 
+def _remove_stale(ctx: context.ProductContext, target: Path, path: str, spec: Declared | None, tag: str) -> None:
+    """Remove the notes an earlier run left at `path`, and nothing else.
+
+    Only a file that resolves inside the product root (a symlinked directory on the way is followed) and is
+    neither the releases page nor the manifest: `path:` is the product's string, and `../x`, an absolute
+    path or the page itself would otherwise turn a refused tag into a deleted file the kernel never wrote.
+    """
+    resolved = target.resolve()
+    if not resolved.is_file():
+        return
+    keep = {ctx.manifest_path.resolve()} | ({spec.page.resolve()} if spec is not None else set())
+    if not resolved.is_relative_to(ctx.root.resolve()) or resolved in keep:
+        log.warn(f"left {path} in place: it resolves to {resolved}, which is outside the product root, the "
+                 f"releases page or the manifest, so this task does not remove it; it is not the notes of {tag}")
+        return
+    resolved.unlink()
+    log.info(f"removed {path}, which an earlier run wrote: they are not the notes of {tag}")
+
+
 def write(name: str = "", tag: str = "", source: str = "merges") -> int:
     """`release:notes`: write the notes for `tag` to the `release-notes` artifact `name`'s `path:`.
 
@@ -817,9 +836,7 @@ def write(name: str = "", tag: str = "", source: str = "merges") -> int:
         if spec is None or text is None:
             # Notes an earlier run left for another tag are not this tag's: left in place, the next leaf
             # (`release:github-draft`, a rerun's dry-run tail) would read them as these.
-            if target.is_file():
-                target.unlink()
-                log.info(f"removed {entry.path}, which an earlier run wrote: they are not the notes of {tag.strip()}")
+            _remove_stale(ctx, target, str(entry.path), spec, tag.strip())
             return 1
         origin = f"its section of {spec.page.name}"
     else:
