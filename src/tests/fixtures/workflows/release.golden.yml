@@ -182,14 +182,16 @@ jobs:
       # commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
       # `release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
       # .github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
-      # commit (measured for si#1170), so the release could never be tagged. A skipped newer commit without a green run is
-      # said as a warning.
+      # commit (measured for si#1170), so the release could never be tagged - unless `release tag` declares `token: app`,
+      # whose GitHub App token has `workflows` (decision 8): then it is said as a notice. A skipped newer commit without a
+      # green run is said as a warning.
       - name: Fix the commit the release is cut from, and check it out
         id: commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_COMMIT: ${{ inputs.commit }}
           RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG_TOKEN: github
         run: |
           pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
@@ -248,8 +250,11 @@ jobs:
             exit 1
           fi
           changed="$(git diff --name-only "$sha" "refs/remotes/origin/$RELEASE_DEFAULT_BRANCH" -- .github/workflows)"
-          if [ -n "$changed" ]; then
-            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run"
+          if [ -n "$changed" ] && [ "$RELEASE_TAG_TOKEN" = app ]; then
+            echo "::notice::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed); \`release tag\` pushes with its GitHub App token, which has \`workflows\` (si#1170)"
+          elif [ -n "$changed" ]; then
+            prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
+            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a GitHub App cut it: declare \`token: app\` and \`with: { repository: $GITHUB_REPOSITORY }\` on \`release tag\`, install an App with contents and workflows write on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and ${prefix}_APP_KEY (how/releasing.md)"
             exit 1
           fi
           git checkout --quiet --detach "$sha"

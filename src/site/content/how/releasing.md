@@ -449,9 +449,54 @@ releases APIs alike; a commit whose workflows equal the default branch's is acce
 not. The `GITHUB_TOKEN` cannot be given that permission. So the commit step refuses such a commit up front,
 naming the files, instead of the tag push failing at the end of the job. In practice: a `vX.Y.0` whose newest
 green commit predates a merged workflow change waits for that change's green run, as before si#1170; and **a
-patch of a line whose workflows main has since changed cannot be tagged by the run at all** until a token with
-the `workflows` permission is given to the release (open).
+patch of a line whose workflows main has since changed cannot be tagged by the run's token at all**. The way
+out is a GitHub App, below; the refusal names it, with this repository's secret names.
 {{< /callout >}}
+
+### A GitHub App cuts the tag (one-time setup)
+
+Decided by Marco on 2026-12-13 (si#1170, decision 8): the tag and `release/vX.Y` may be pushed by a GitHub App
+token that has the `workflows` permission. It comes through the kernel's one `token: app` path, the same one the
+Homebrew tap uses. Nothing new is invented for it:
+
+```yaml
+ci:
+  release:
+    commands:
+      tag:
+        task: "release:tag"
+        token: app
+        with: { repository: <owner>/<repo> }   # this repository, the one being released
+```
+
+With that line, the derived release job:
+
+- mints a token for `<owner>/<repo>` with `contents: write` and `workflows: write`, in the step right before
+  `release tag` (`workflows` is added for `release:tag` alone; the tap's token keeps `contents`);
+- checks before anything is cut that both secrets are set;
+- lets the commit step pass a commit whose workflows differ from the default branch's, said as a notice;
+- has `release tag` do its fetch and its atomic push with that token instead of `GITHUB_TOKEN`.
+
+`release tag` refuses a `repository` that is not the run's own, because a token minted for another repository
+cannot push here.
+
+The setup, done once:
+
+1. **The App.** Use a GitHub App you own (the Homebrew tap's App is fine) and give it the repository permissions
+   **Contents: Read and write** and **Workflows: Read and write**. Changing an App's permissions needs each
+   installation to accept them.
+2. **Its installation.** Install the App on each repository that releases with it, for example
+   `marcozwyssig/simplon`. The token is minted for that one repository only.
+3. **Two secrets in each such repository** (Settings, Secrets and variables, Actions). Their names follow the
+   `token: app` rule: the repository's name, with every character outside `A-Za-z0-9` written as `_`, in upper
+   case (`workflowgen.secret_prefix`):
+   - `<PREFIX>_CLIENT_ID`: the App's client id;
+   - `<PREFIX>_APP_KEY`: a private key of the App (the `.pem` file's content).
+
+   For `marcozwyssig/simplon` these are `SIMPLON_CLIENT_ID` and `SIMPLON_APP_KEY`.
+4. **The manifest line above**, then `./simplon.sh support github workflows`.
+
+Without the App nothing changes: the run's token tags, and a commit whose workflows differ is refused up front.
 
 {{< callout type="warning" >}}
 **What a patch of an older line publishes is not yet decided.** The publish jobs do not ask whether the

@@ -36,7 +36,9 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Sequence
 
@@ -121,8 +123,24 @@ def git(root: Path | str, *args: str, capture: bool = True, remote: bool = False
     return result
 
 
+#: si#1170 decision 8: the token `authenticated` hands every origin call inside it, in place of GITHUB_TOKEN.
+_CREDENTIAL: ContextVar[str] = ContextVar("simplon_gitops_credential", default="")
+
+
+@contextmanager
+def authenticated(token: str) -> Iterator[None]:
+    """si#1170 decision 8: every origin call inside carries `token` instead of the run's GITHUB_TOKEN - `release tag`
+    pushing with the GitHub App token its `token: app` step minted. An empty `token` changes nothing."""
+    reset = _CREDENTIAL.set(token)
+    try:
+        yield
+    finally:
+        _CREDENTIAL.reset(reset)
+
+
 def remote_auth() -> dict[str, str]:
-    """si#507: the run's GITHUB_TOKEN as an `http.<server>/.extraheader` for ONE git call; `{}` without one.
+    """si#507: the run's GITHUB_TOKEN (or, inside `authenticated`, the token it was given) as an
+    `http.<server>/.extraheader` for ONE git call; `{}` without one.
 
     Every generated job checks out with `persist-credentials: false` (si#622), so `.git/config` holds no token
     for the build and test steps to read, and a task that talks to origin authenticates itself, the way
@@ -135,7 +153,7 @@ def remote_auth() -> dict[str, str]:
     The empty value first is git's documented reset of the multi-valued key: a checkout that DID persist
     its credential would otherwise send two `Authorization` headers, its own and this one.
     """
-    token = secrets.read("GITHUB_TOKEN")
+    token = _CREDENTIAL.get() or secrets.read("GITHUB_TOKEN")
     if not token:
         return {}
     server = os.environ.get("GITHUB_SERVER_URL", "") or "https://github.com"

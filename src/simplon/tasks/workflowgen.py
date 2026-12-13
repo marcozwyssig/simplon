@@ -1451,7 +1451,7 @@ def _app_secrets_check(jobs: "Sequence[Job]", expanded: "Mapping[str, Sequence[S
 
 
 APP_TOKEN_NOTE ="""{version}: si#534 - '{words}' declares `token: app`, so this step mints a GitHub App
-token for {repository} and nothing else, with contents: write, from the secrets {client}
+token for {repository} and nothing else, with {scopes}, from the secrets {client}
 and {key}. The leaf below reads it as ${env} from its own `env:`; no `run:` line
 carries the token or a secret."""
 
@@ -1461,6 +1461,12 @@ APP_OWNER_TOKEN_NOTE ="""{version}: si#1026 - '{words}' declares `token: app` an
 a GitHub App token for every repository of {owner} the App is installed on, with contents: read,
 from the secrets {client} and {key}. The leaf below reads it as ${env} from
 its own `env:`; no `run:` line carries the token or a secret."""
+
+#: si#1170 decision 8 (Marco, 2026-12-13): the tasks whose App token also writes workflows. GitHub refuses a token
+#: without `workflows` every tag and branch at a commit whose .github/workflows differs from the default branch's
+#: (measured on a scratch repository for si#1170), and the release cut makes exactly those: the tag and its line's
+#: branch at the release's commit. Every other `token: app` leaf (the tap's formula) keeps contents alone.
+WORKFLOWS_TASKS = frozenset({"release:tag"})
 
 #: Said only when the leaf step HAS an `if:` to copy.
 APP_TOKEN_IF_NOTE = """This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
@@ -1525,9 +1531,11 @@ def _app_token(step: Step, leaves: "Sequence[tuple[str, TaskCommand]]", index: i
     keys = {"client-id": f"${{{{ secrets.{client} }}}}", "private-key": f"${{{{ secrets.{key} }}}}", "owner": owner}
     # si#1026: no `repositories:` is the action's owner-wide form (measured in its lib/main.js at the pin:
     # "Input 'repositories' is not set. Creating token for all repositories owned by <owner>").
-    body["with"] = ({**keys, "repositories": name, "permission-contents": "write"} if name else
+    workflows = {"permission-workflows": "write"} if leaf.task in WORKFLOWS_TASKS else {}
+    body["with"] = ({**keys, "repositories": name, "permission-contents": "write", **workflows} if name else
                     {**keys, "permission-contents": "read"})
-    note = (APP_TOKEN_NOTE.format(version=APP_TOKEN_VERSION, words=words, repository=minted_for,
+    scopes = "contents: write and workflows: write (si#1170)" if workflows else "contents: write"
+    note = (APP_TOKEN_NOTE.format(version=APP_TOKEN_VERSION, words=words, repository=minted_for, scopes=scopes,
                                   env=APP_TOKEN_ENV, client=client, key=key) if name else
             APP_OWNER_TOKEN_NOTE.format(version=APP_TOKEN_VERSION, words=words, owner=owner,
                                         env=APP_TOKEN_ENV, client=client, key=key))

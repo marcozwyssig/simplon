@@ -197,7 +197,7 @@ class Runner:
             "exit 0\n", encoding="utf-8")
         gh.chmod(0o755)
 
-    def run(self, version: str, commit: str = "") -> subprocess.CompletedProcess:
+    def run(self, version: str, commit: str = "", **extra: str) -> subprocess.CompletedProcess:
         if self.checkout.exists():
             subprocess.run(["rm", "-rf", str(self.checkout)], check=True)
         subprocess.run(["git", "clone", "-q", str(self.lab.origin), str(self.checkout)], check=True)
@@ -212,7 +212,7 @@ class Runner:
         env = {**os.environ, "PATH": f"{self.stub}{os.pathsep}{os.environ['PATH']}", "GH_STUB": str(self.stub),
                "GITHUB_REPOSITORY": "owner/product", "GITHUB_OUTPUT": str(self.output),
                "GITHUB_STEP_SUMMARY": str(self.tmp / "summary"), "RELEASE_VERSION": version,
-               releasepipeline.COMMIT_ENV: commit, releasepipeline.DEFAULT_BRANCH_ENV: "main"}
+               releasepipeline.COMMIT_ENV: commit, releasepipeline.DEFAULT_BRANCH_ENV: "main", **extra}
         # GitHub's own default for a `run:` step on Linux: bash, errexit and pipefail
         return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
                               cwd=self.checkout, env=env, capture_output=True, text=True)
@@ -698,3 +698,184 @@ def test_the_provision_note_says_the_commit_step_holds_the_token_before_it():
     assert "commit step" in releasepipeline.COMMIT_PROVISION_NOTE and "si#1170" in releasepipeline.COMMIT_PROVISION_NOTE
     assert text.count("# The commit step before it (si#1170)") == 1
     assert len([job for job in jobs.values() if any(s.get("id") == "commit" for s in job["steps"])]) == 1
+
+
+# --- decision 8 (Marco, 2026-12-13): a GitHub App token with `workflows` cuts the tag and the line's branch -------
+
+APP_PRODUCT = """
+product: app
+artifacts:
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+  app-tag: { kind: tag }
+  app-release: { kind: release }
+ci:
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag }TOKEN }
+      all:
+        depends_on: [check, notes, tag]
+        passes: [tag]
+        produces: { release: app-release }
+        stop_on_failure: true
+        help: "The release."
+"""
+APP = ", token: app, with: { repository: owner/my-app.x }"
+
+
+def _app_release(token: str) -> dict:
+    from simplon.manifest import catalogue as catalogue_mod
+    from simplon.manifest import load as manifest_mod
+    from simplon.tasks import cipipeline
+    text = APP_PRODUCT.replace("TOKEN", token)
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    (release_wf,) = [w for w in cipipeline.workflows(loaded, yaml.safe_load(text), product="app") if w.key == "release"]
+    return yaml.safe_load(workflowgen.render(release_wf, manifest=loaded, product="app", source="app.yaml",
+                                             artifacts={}))
+
+
+def _steps(doc: dict) -> list[dict]:
+    return doc["jobs"]["release"]["steps"]
+
+
+def test_a_release_tag_with_token_app_is_minted_a_token_with_workflows_write_right_before_it():
+    # act
+    steps = _steps(_app_release(APP))
+
+    # assert: the `token: app` path's own step, asking contents AND workflows, then the tag with its token
+    at = next(i for i, s in enumerate(steps) if "./app.sh release tag" in str(s.get("run", "")))
+    mint = steps[at - 1]
+    assert mint["uses"] == workflowgen.APP_TOKEN_ACTION
+    assert mint["with"]["client-id"] == "${{ secrets.MY_APP_X_CLIENT_ID }}"
+    assert mint["with"]["private-key"] == "${{ secrets.MY_APP_X_APP_KEY }}"
+    assert (mint["with"]["permission-contents"], mint["with"]["permission-workflows"]) == ("write", "write")
+    assert steps[at]["env"][workflowgen.APP_TOKEN_ENV] == f"${{{{ steps.{mint['id']}.outputs.token }}}}"
+    # and the secrets are checked before anything is cut
+    check = next(s for s in steps if s.get("name") == workflowgen.APP_SECRETS_CHECK_NAME)
+    assert set(check["env"]) == {"SET_MY_APP_X_CLIENT_ID", "SET_MY_APP_X_APP_KEY"}
+    assert steps.index(check) < at
+
+
+def test_another_token_app_leaf_is_still_minted_contents_alone():
+    """The tap's token writes a formula; `workflows` is the cut's alone."""
+    # act
+    doc = yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))
+    mints = [s for job in doc["jobs"].values() for s in job["steps"] if s.get("uses") == workflowgen.APP_TOKEN_ACTION]
+
+    # assert
+    assert mints and all("permission-workflows" not in s["with"] for s in mints)
+
+
+@pytest.mark.parametrize("token, said", [(APP, "app"), ("", "github")])
+def test_the_commit_step_is_told_which_token_cuts_the_tag(token, said):
+    # act
+    (step,) = [s for s in _steps(_app_release(token)) if s.get("id") == releasepipeline.COMMIT_OUTPUT]
+
+    # assert
+    assert step["env"][releasepipeline.TAG_TOKEN_ENV] == said
+
+
+def test_without_an_app_the_workflow_refusal_names_the_secrets_that_are_the_way_out(lab, runner):
+    # arrange: C green; D changes a workflow and has no run yet
+    _commit(lab.work, "C")
+    _git(lab.work, "push", "-q", "origin", "main")
+    green = _sha(lab.work)
+    _change_workflow(lab, "D")
+    runner.green[("main", "push")] = [green]
+
+    # act
+    done = runner.run("v1.0.0", GITHUB_REPOSITORY="owner/my-app.x")
+
+    # assert: the names `token: app` would mint from for this repository - the kernel's own rule, not a copy
+    client, key = workflowgen._app_secrets("owner", "my-app.x")
+    assert done.returncode == 1
+    assert f"{client} and {key}" in done.stdout
+    assert "token: app" in done.stdout and "workflows" in done.stdout
+    assert runner.chosen() == ""
+
+
+def test_with_an_app_a_commit_whose_workflows_differ_is_released(lab, runner):
+    # arrange
+    _commit(lab.work, "C")
+    _git(lab.work, "push", "-q", "origin", "main")
+    green = _sha(lab.work)
+    _change_workflow(lab, "D")
+    runner.green[("main", "push")] = [green]
+
+    # act
+    done = runner.run("v1.0.0", **{releasepipeline.TAG_TOKEN_ENV: "app"})
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert runner.chosen() == green
+    assert "::notice::" in done.stdout and ".github/workflows/ci.yml" in done.stdout
+
+
+def _header_token(auth: dict[str, str]) -> str:
+    import base64
+    value = auth[f"GIT_CONFIG_VALUE_{int(auth['GIT_CONFIG_COUNT']) - 1}"]
+    return base64.b64decode(value.split("basic ")[1]).decode().split(":", 1)[1]
+
+
+def test_inside_authenticated_origin_is_asked_with_the_token_given(monkeypatch):
+    # arrange
+    monkeypatch.setenv("GITHUB_TOKEN", "run-token")
+
+    # act
+    with gitops.authenticated("app-token"):
+        inside = gitops.remote_auth()
+    after = gitops.remote_auth()
+
+    # assert
+    assert (_header_token(inside), _header_token(after)) == ("app-token", "run-token")
+
+
+@pytest.mark.parametrize("app, expected", [("app-token", "app-token"), ("", "run-token")])
+def test_release_tag_pushes_with_the_app_token_when_its_step_holds_one(lab, capsys, monkeypatch, app, expected):
+    # arrange
+    monkeypatch.setenv("GITHUB_TOKEN", "run-token")
+    monkeypatch.setenv(workflowgen.APP_TOKEN_ENV, app)
+    seen: list[str] = []
+    real = gitops.push_tag
+
+    def push_tag(name: str, *, branch: str = ""):
+        seen.append(_header_token(gitops.remote_auth()))
+        return real(name, branch=branch)
+
+    monkeypatch.setattr(gitops, "push_tag", push_tag)
+
+    # act
+    rc = release.tag("v1.0.0")
+
+    # assert
+    assert rc == 0, _out(capsys)
+    assert seen == [expected]
+
+
+def test_release_tag_refuses_an_app_minted_for_another_repository(lab, capsys, monkeypatch):
+    # arrange
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/product")
+
+    # act
+    rc = release.tag("v1.0.0", repository="owner/elsewhere")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "owner/elsewhere" in out and "owner/product" in out
+    assert lab.remote_tags() == {}
+
+
+@pytest.mark.parametrize("repository", ["owner/my-app.x", "owner/owner.github.io", "owner/Simplon", "o/a_b-9"])
+def test_the_commit_steps_secret_names_are_the_kernels_own_rule(repository):
+    """The refusal names the secrets in shell; `workflowgen.secret_prefix` is the rule `token: app` mints by."""
+    # arrange
+    (line,) = [line.strip() for line in _commit_step()["run"].splitlines() if line.strip().startswith("prefix=")]
+
+    # act
+    said = subprocess.run(["bash", "-c", f'{line}\nprintf %s "$prefix"'], env={**os.environ, "GITHUB_REPOSITORY":
+                          repository}, capture_output=True, text=True, check=True).stdout
+
+    # assert
+    assert said == workflowgen.secret_prefix(repository)

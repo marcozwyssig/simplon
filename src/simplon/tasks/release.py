@@ -44,8 +44,8 @@ import re
 from simplon.adapters import github
 from simplon.manifest import context
 from simplon.manifest.load import MAIN_QUEUE_SINGLE
-from simplon.kernel import log
-from simplon.tasks import gitops
+from simplon.kernel import log, secrets
+from simplon.tasks import gitops, workflowgen
 
 #: The dispatch release's version, fixed in the kernel with no manifest key (Marco, si#463 D3): `vX.Y.Z`, no
 #: leading zero, no suffix. `release:check` is the only refusal built on it, so only a product with
@@ -221,7 +221,26 @@ def check(tag: str) -> int:
     return 0
 
 
-def tag(tag: str) -> int:
+def tag(tag: str, repository: str = "") -> int:
+    """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version (`_tag`).
+
+    si#1170 decision 8 (Marco, 2026-12-13): a product whose `release tag` declares `token: app` and binds
+    `repository` to its own repository has the workflow mint a GitHub App token with `workflows` write for it
+    (`workflowgen.WORKFLOWS_TASKS`), and every origin call here, the push above all, carries that token instead of
+    the run's GITHUB_TOKEN: GitHub refuses the run's token every tag and branch at a commit whose workflows differ
+    from the default branch's. Without one (`token: github`, or a run by hand) nothing changes.
+    """
+    here = os.environ.get("GITHUB_REPOSITORY", "")
+    if repository and here and repository != here:
+        log.error(f"{tag.strip()} was NOT cut: `release tag` binds `repository: {repository}`, so its GitHub App "
+                  f"token is minted for {repository}, and this run releases {here} - the push would be refused. "
+                  f"Bind `with: {{ repository: {here} }}` (si#1170)")
+        return 1
+    with gitops.authenticated(secrets.read(workflowgen.APP_TOKEN_ENV).strip()):
+        return _tag(tag)
+
+
+def _tag(tag: str) -> int:
     """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version.
 
     `tag` is the tag EXACTLY as it will exist (`v1.4.0`), not a version the kernel decorates into one.

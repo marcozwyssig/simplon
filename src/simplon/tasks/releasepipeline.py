@@ -163,6 +163,11 @@ COMMIT_OUTPUT = "commit"
 COMMIT_REF = f"${{{{ needs.{workflowgen.RELEASE_JOB}.outputs.{COMMIT_OUTPUT} }}}}"
 COMMIT_ENV = "RELEASE_COMMIT"
 DEFAULT_BRANCH_ENV = "RELEASE_DEFAULT_BRANCH"
+#: si#1170 decision 8: the token `release tag` pushes with, `app` or `github` - the commit step lets a commit whose
+#: workflows differ from the default branch's through only for `app` (its token has `workflows`).
+TAG_TOKEN_ENV = "RELEASE_TAG_TOKEN"
+#: The commit step's parameter that carries it from the derivation to `_to_job`.
+TAG_TOKEN_PARAM = "tag_token"
 #: How many commits of the branch the release is cut from are looked at for a green run, newest first.
 COMMIT_DEPTH = 100
 
@@ -176,8 +181,9 @@ merge to the default branch while the release runs changes nothing. `release che
 commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
 `release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
 .github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
-commit (measured for si#1170), so the release could never be tagged. A skipped newer commit without a green run is
-said as a warning."""
+commit (measured for si#1170), so the release could never be tagged - unless `release tag` declares `token: app`,
+whose GitHub App token has `workflows` (decision 8): then it is said as a notice. A skipped newer commit without a
+green run is said as a warning."""
 
 
 def _commit_script() -> str:
@@ -259,12 +265,20 @@ def _commit_script() -> str:
         # PR #1178 review, measured with a real Actions token on a scratch repository: GitHub refuses the run's token
         # every tag and branch at a commit whose .github/workflows differs from the default branch's.
         f'changed="$(git diff --name-only "$sha" "refs/remotes/origin/${DEFAULT_BRANCH_ENV}" -- .github/workflows)"\n'
-        'if [ -n "$changed" ]; then\n'
+        # decision 8: `workflowgen.secret_prefix`, in shell - the names `token: app` mints from for this repository.
+        f'if [ -n "$changed" ] && [ "${TAG_TOKEN_ENV}" = app ]; then\n'
+        f'  echo "::notice::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed); \\`release tag\\` '
+        'pushes with its GitHub App token, which has \\`workflows\\` (si#1170)"\n'
+        'elif [ -n "$changed" ]; then\n'
+        "  prefix=\"$(printf '%s' \"${GITHUB_REPOSITORY#*/}\" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')\"\n"
         f'  echo "::error::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed), and GitHub refuses the '
         "run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update "
         'workflow ... without \\`workflows\\` permission; measured for si#1170), so the release could not be '
         'tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch\'s, once it has its '
-        'green ci.yml run"\n'
+        'green ci.yml run - or let a GitHub App cut it: declare \\`token: app\\` and '
+        '\\`with: { repository: $GITHUB_REPOSITORY }\\` on \\`release tag\\`, install an App with contents and '
+        'workflows write on this repository, and store its client id and private key as the secrets '
+        '${prefix}_CLIENT_ID and ${prefix}_APP_KEY (how/releasing.md)"\n'
         "  exit 1\n"
         "fi\n"
         'git checkout --quiet --detach "$sha"\n'
@@ -628,7 +642,10 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
     # si#1170: the commit is fixed and checked out before the launcher is provisioned, so nothing in the job runs on
     # another commit than the release's.
-    steps[0:0] = [workflowschema.Step(kernel_step=RELEASE_COMMIT, step_id=COMMIT_OUTPUT),
+    tag_token = "app" if any(leaf.task in workflowgen.WORKFLOWS_TASKS and leaf.token == "app"
+                             for _, leaf in leaves) else "github"
+    steps[0:0] = [workflowschema.Step(kernel_step=RELEASE_COMMIT, step_id=COMMIT_OUTPUT, params=(
+                      workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=tag_token),)),
                   workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
@@ -1761,7 +1778,9 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(verbatim={
                 "name": "Fix the commit the release is cut from, and check it out", "id": step.step_id,
                 "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), COMMIT_ENV: "${{ inputs.commit }}",
-                        DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}"},
+                        DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}",
+                        TAG_TOKEN_ENV: next((p.param_value for p in step.params if p.param_name == TAG_TOKEN_PARAM),
+                                            "github")},
                 "run": _commit_script()}, note=COMMIT_NOTE))
         else:
             modifiers: dict[str, object] = {"id": step.step_id} if step.step_id else {}
