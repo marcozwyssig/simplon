@@ -44,6 +44,9 @@ export LAUNCH_ORCH_DIR LAUNCH_IMAGE_PIN
 # stays unset there. The kernel compares this list with the manifest on that route and refuses when they
 # differ: after editing the list, re-render with `simplon init --dir . --launchers-only`.
 LAUNCH_ENV_PASS="{{ env_pass }}"
+# THE VARIABLE NAMING THE OPERATOR'S ESTATE DIRECTORY, `cd: estates: env_var:` (si#883), written here for the
+# same reason; empty when the manifest names none. The container route mounts the directory it names.
+LAUNCH_ESTATES_VAR="{{ estates_var }}"
 
 VENV="$LAUNCH_ORCH_DIR/.venv"
 REQ="$LAUNCH_ORCH_DIR/requirements.txt"
@@ -288,6 +291,25 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         printf '%s: the directory cache root %s could not be created; it is not mounted.\n' \
             "$LAUNCH_PRODUCT" "$DIR_CACHE" >&2
     fi
+    # THE OPERATOR'S ESTATE DIRECTORY, MOUNTED WHEN IT IS NAMED (si#883). It lives in a repository of its own,
+    # outside the tree, and the kernel fetches nothing (si#883 a), so without a mount the kernel inside reads
+    # a path that is not there - measured with the 0.60.0 image: an estate file present on the host was
+    # reported "not a file". Read-only, at a fixed path, both sides declared as for the caches, and the
+    # variable set to the container side so the kernel resolves against what it can see. A value that is
+    # not a directory here, or holds a colon `-v` would split on, crosses as it was said and is not mounted:
+    # the kernel then refuses it by name instead of reading on.
+    if [ -n "$LAUNCH_ESTATES_VAR" ] && [ -n "${!LAUNCH_ESTATES_VAR:-}" ]; then
+        ESTATES_DIR=""
+        if [[ "${!LAUNCH_ESTATES_VAR}" != *:* ]]; then
+            ESTATES_DIR="$(cd "${!LAUNCH_ESTATES_VAR}" 2>/dev/null && pwd)" || ESTATES_DIR=""
+        fi
+        if [ -n "$ESTATES_DIR" ]; then
+            DOCKER_RUN+=(-v "$ESTATES_DIR:/estates:ro" -e "$LAUNCH_ESTATES_VAR=/estates"
+                         -e DELIVERY_ESTATES_MOUNT=/estates -e "DELIVERY_ESTATES_HOST=$ESTATES_DIR")
+        else
+            DOCKER_RUN+=(-e "$LAUNCH_ESTATES_VAR")
+        fi
+    fi
     # WHICH VARIABLES CROSS. The venv route inherits the caller's whole environment and this one inherits
     # nothing, so the difference has to be named rather than left to be discovered. Two namespaces plus
     # the handful of variables a CI runner speaks: the kernel's own DELIVERY_*, this product's, and
@@ -310,7 +332,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_PASS=()
     while read -r _name; do
         case "$_name" in
-            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            "$LAUNCH_ESTATES_VAR") ;;   # set above, mounted or as it was said
             DELIVERY_*|{{ forwarded_sh }}) DOCKER_RUN+=(-e "$_name") ;;
             "$ENV_PREFIX"_*) DOCKER_RUN+=(-e "$_name") ;;
             *) case " $LAUNCH_ENV_PASS " in *" $_name "*) DOCKER_PASS+=(-e "$_name") ;; esac ;;

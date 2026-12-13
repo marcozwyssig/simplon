@@ -347,6 +347,8 @@ PLAIN: dict[str, str] = {
     "DELIVERY_DOCKER_BOOTSTRAP": _SWITCH,
     "DELIVERY_ENV_PASS": "the launcher's list of forwarded NAMES, never their values",
     "DELIVERY_ENVIRONMENT": "the selected environment's name",
+    "DELIVERY_ESTATES_HOST": _PATH,
+    "DELIVERY_ESTATES_MOUNT": _PATH,
     "DELIVERY_HOST_ROOT": _PATH,
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,
