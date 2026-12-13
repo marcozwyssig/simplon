@@ -172,7 +172,9 @@ tag of this version already names (a re-run finishes that release); else the new
 first-parent line, with a green ci.yml run started by a push or a dispatch - on the default branch for vX.Y.0,
 on the line's branch `release/vX.Y` (or the default branch) for a patch. It is checked out here, before the
 launcher is provisioned, and handed to every later job's checkout through this job's output `commit`, so a
-merge to the default branch while the release runs changes nothing. `release check` then rules on it."""
+merge to the default branch while the release runs changes nothing. `release check` then rules on it. A named
+commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
+`release check` come from the checkout, as they came from the run's own commit before."""
 
 
 def _commit_script() -> str:
@@ -205,6 +207,13 @@ def _commit_script() -> str:
         "  fi\n"
         f'  if ! sha="$(git rev-parse -q --verify "${COMMIT_ENV}^{{commit}}")"; then\n'
         f'    echo "::error::commit: ${COMMIT_ENV} is no commit origin\'s branches carry"\n'
+        "    exit 1\n"
+        "  fi\n"
+        # security review: the commit's own code runs next (the launcher, `release check` with the job's token),
+        # so a commit the branch it is cut from does not carry stops here, before any of it runs.
+        '  if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then\n'
+        '    echo "::error::commit: origin/$source does not carry $sha, and $RELEASE_VERSION is cut from $source '
+        '(si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"\n'
         "    exit 1\n"
         "  fi\n"
         '  how="the commit the dispatch named"\n'

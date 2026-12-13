@@ -318,6 +318,26 @@ def test_a_named_commit_is_taken_as_it_is(lab, runner):
     assert runner.asked() == [], "a named commit asks GitHub nothing here; release check asks for its run"
 
 
+@pytest.mark.parametrize("version, line", [("v1.0.0", "main"), ("v1.0.1", "release/v1.0")])
+def test_a_named_commit_the_source_branch_does_not_carry_is_refused_before_its_code_runs(lab, runner, version, line):
+    """Security review of si#1170: the step checks the commit out before the launcher is provisioned and
+    `release check` runs with the job's token, so a commit no reviewed branch carries (a feature branch's, which
+    the full-history checkout fetches) must stop here, before any of its code runs."""
+    # arrange: the line exists; a feature branch on origin carries an unmerged commit
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    unmerged = _commit(lab.work, "unmerged")
+    _git(lab.work, "push", "-q", "origin", "feature")
+
+    # act
+    done = runner.run(version, commit=unmerged)
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/{line} does not carry {unmerged}" in done.stdout
+    assert runner.chosen() == "" and _sha(runner.checkout) != unmerged
+
+
 @pytest.mark.parametrize("commit", ["main", "-x", "HEAD~1", "1234"])
 def test_a_named_commit_that_is_no_sha_is_refused(lab, runner, commit):
     # act
