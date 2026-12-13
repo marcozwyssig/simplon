@@ -219,6 +219,31 @@ pack fails with vsce's own message that the extension's entrypoint is missing.
 hands that step the secret of the same name. A publish member of the release aggregate must come before
 `release:github-publish`, as every publish does.
 
+### Another Open VSX server (si#1122)
+
+A release publishes to one server. Without more, that is open-vsx.org with `OVSX_PAT`. The entry's `open_vsx:`
+names another, and the lookup, `ovsx publish --registryUrl` and the read-back then all ask that one:
+
+```yaml
+  ext:
+    kind: vsix
+    # ...
+    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: MY_OVSX_PAT }
+```
+
+`url_from:` names a repository variable or secret the URL is read from when the publish runs; `url:` writes the
+URL itself instead. Either is held to https (http only to a loopback host), and `token_from:` names the secret
+the server's token is read from, named explicitly even when it is `OVSX_PAT`. The load checks the table on every
+`vsix` entry, published or not. Neither name goes under `env: pass:`: the kernel derives both onto the launcher's
+list and the publish command's own, as it does for a deploy's names, and the release hands the step both; after
+adding `open_vsx:`, re-render the launchers (`simplon init --dir . --launchers-only`).
+
+While the repository's `OVSX_REGISTRY_URL` is unset or empty, the release does not publish the extension and says
+so: the `release` job's secrets check writes a notice and a line in the run's summary that the promotion job is
+skipped, leaves the secrets only that job passes unchecked (naming them), and the job shows as skipped, never as a publish that went green. Run by
+hand with the variable unset, `release:open-vsx` refuses and publishes nothing; it never falls back to
+open-vsx.org.
+
 After the publish the task asks Open VSX for the version and compares the sha256 it serves with the file's. A
 read-back that does not see the version within its limit is red with `published (ovsx rc 0) but not visible after
 <N> s; rerun this job to confirm`: the upload went through, the registry may still be scanning it, and rerunning the
