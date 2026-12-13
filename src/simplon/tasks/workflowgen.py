@@ -2128,8 +2128,13 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                                      | _names(step.modifiers.get("env")), shell=shell)
             option = (estate or _CiEstate(None)).option(manifest, group, step,
                                                          where=f"{where}, step {index + 1}")
+            # si#1169: in the CLI's own words, not `group name` - a collapsed group's member is `build`, a
+            # group-default namesake its group's bare token. `--estate` stays right after the group path,
+            # where `cli.consume_estate` takes it off; a collapsed or default command ends on that path.
+            path, words = tuple(group.split(".")), manifest.cli_words(group, name)
+            head, tail = (path, f" {name}") if words == (*path, name) else (words, "")
             line = (f"{'exec ' if _execs(shell) else ''}"
-                    f"{job.entry or launcher(product)} {group.replace('.', ' ')}{option} {name}")
+                    f"{job.entry or launcher(product)} {' '.join(head)}{option}{tail}")
             body = {**step.modifiers, "run": line + parameters}
             lines += _dumped_step(body, "      ")
         else:
