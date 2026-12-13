@@ -68,9 +68,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -78,24 +80,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -144,12 +142,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -157,7 +168,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -283,9 +294,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -293,24 +306,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -359,12 +368,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -372,7 +394,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -562,9 +584,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -572,24 +596,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -638,12 +658,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -651,7 +684,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -818,9 +851,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -828,24 +863,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -894,12 +925,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -907,7 +951,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -1077,9 +1121,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -1087,24 +1133,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -1153,12 +1195,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -1166,7 +1221,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -1290,9 +1345,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -1300,24 +1357,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -1366,12 +1419,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -1379,7 +1445,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -1536,9 +1602,11 @@ jobs:
       # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
       # because the job's own first docker step meets the same daemon and says why.
       #
-      # si#1140: only a docker outside the workspace is run. Before the checkout the workspace still holds what the
-      # last job left, a pull request's included, so the static client the bootstrap fetches into it (si#477,
-      # si#1141) is not trusted here; a machine that has only that client skips the reap with the warning. An orphan that is still there after
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
       # `rm --force` fails the step: it would be writing into this job's checkout.
       - name: Remove the containers a cancelled job left running
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
@@ -1546,24 +1614,20 @@ jobs:
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
-          if ! found="$(command -v docker)"; then
-            echo "::warning::orphaned containers were NOT looked for: no docker on PATH (a client in the workspace is not run before the checkout)"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
             exit 0
           fi
-          # si#1140: nothing in the workspace runs before the checkout has cleaned it. Resolved, so neither a relative PATH
-          # entry nor a linked directory brings the workspace back in.
-          here="$(cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
-          if ! dir="$(cd -P -- "$(dirname -- "$found")" 2>/dev/null && pwd)"; then
-            echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in a directory that cannot be resolved"
-            exit 0
-          fi
-          case "$dir/" in
-            "$here/"*|"$ws/"*)
-              echo "::warning::orphaned containers were NOT looked for: the docker on PATH ($found) lies in the workspace, which holds what the last job left until the checkout cleans it"
-              exit 0
-              ;;
-          esac
-          d="$dir/$(basename -- "$found")"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
           if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
             echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
@@ -1612,12 +1676,25 @@ jobs:
       # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
       # path still foreign after the chown - which fails here, naming the way out, rather than three steps
       # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
       - name: Reclaim the workspace from files another user left
         if: runner.environment != 'github-hosted' && runner.os != 'Windows'
         timeout-minutes: 5
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          PATH=$trusted
           me="$(id -u):$(id -g)"
           uid="$(id -u)"
           if [ ! -e "$ws" ]; then
@@ -1625,7 +1702,7 @@ jobs:
             exit 0
           fi
           # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-          ws="$(cd -P -- "$ws" && pwd)"
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
           err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
           # A `find` that fails before it names anything is not an empty answer.
           if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then

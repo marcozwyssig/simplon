@@ -184,6 +184,33 @@ def _reclaim(base: Path, uid: int) -> subprocess.CompletedProcess:
                                "RUNNER_TEMP": str(base / "runner-temp")})
 
 
+@pytest.mark.parametrize("entry", ["absolute", "relative"])
+def test_no_tool_the_step_calls_is_taken_from_the_workspace(manifest, tmp_path, entry):
+    """si#1140: before the checkout the workspace holds what the last job left, so a PATH entry into it would run a
+    previous job's `id`, `find` or `chown` here."""
+    # arrange: the workspace's own tool dir, holding a stand-in for every program the step calls
+    ws = tmp_path / "ws"
+    bin_dir = ws / "build" / "tools" / "bin"
+    bin_dir.mkdir(parents=True)
+    mark = tmp_path / "planted-ran"
+    for name in ("id", "find", "ls", "sudo", "chown", "mktemp", "rm", "tr"):
+        (bin_dir / name).write_text(f'#!/bin/sh\necho {name} >> "{mark}"\n', encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    script = tmp_path / "reclaim.sh"
+    script.write_text(_reclaim_step(manifest)["run"], encoding="utf-8")
+    first = str(bin_dir) if entry == "absolute" else "build/tools/bin"
+    bash = shutil.which("bash")
+    assert bash
+
+    # act
+    subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", str(script)], capture_output=True, text=True,
+                   timeout=120, cwd=ws, env={**os.environ, "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp_path),
+                                            "PATH": f"{first}:{os.environ['PATH']}"})
+
+    # assert
+    assert not mark.exists(), mark.read_text()
+
+
 def _owners(ws: Path) -> set[int]:
     return {os.lstat(path).st_uid for path in (ws, *ws.rglob("*"))}
 

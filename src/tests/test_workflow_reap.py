@@ -151,15 +151,16 @@ def test_the_step_names_no_path_in_the_workspace(manifest):
     assert tools.BIN_DIR not in script
 
 
-def _planted(workspace: Path) -> tuple[Path, Path]:
-    """An executable `docker` where the bootstrap puts the static client, which leaves a mark when it runs."""
+def _planted(workspace: Path, *names: str) -> tuple[Path, Path]:
+    """Executables (`docker` unless named) where the bootstrap puts the static client; each leaves a mark when run."""
     bin_dir = workspace / tools.BIN_DIR
     bin_dir.mkdir(parents=True, exist_ok=True)
     mark = workspace.parent / "planted-ran"
-    planted = bin_dir / "docker"
-    planted.write_text(f'#!/bin/sh\n: > "{mark}"\n', encoding="utf-8")
-    planted.chmod(0o755)
-    return planted, mark
+    for name in names or ("docker",):
+        planted = bin_dir / name
+        planted.write_text(f'#!/bin/sh\necho {name} >> "{mark}"\n', encoding="utf-8")
+        planted.chmod(0o755)
+    return bin_dir / (names or ("docker",))[0], mark
 
 
 def _bare_path(tmp_path: Path) -> str:
@@ -201,8 +202,26 @@ def test_a_docker_on_path_that_lies_in_the_workspace_is_not_run(manifest, tmp_pa
     # assert
     assert result.returncode == 0, result.stdout + result.stderr
     assert not mark.exists()
-    assert "::warning::orphaned containers were NOT looked for: the docker on PATH" in result.stdout
+    assert "::warning::orphaned containers were NOT looked for: no docker on PATH" in result.stdout
     assert "orphaned container(s) removed" not in result.stdout
+
+
+@pytest.mark.parametrize("entry", ["absolute", "relative"])
+def test_no_tool_the_step_calls_is_taken_from_the_workspace(manifest, tmp_path, entry):
+    """Not only docker: every program the step runs is looked up on PATH, and a PATH entry into the workspace
+    would hand it a previous job's `dirname` or `mktemp` as readily as its `docker`."""
+    # arrange
+    workspace = tmp_path / "ws"
+    names = ("docker", "dirname", "basename", "mktemp", "rm", "tr", "awk", "sleep")
+    planted, mark = _planted(workspace, *names)
+    first = str(planted.parent) if entry == "absolute" else tools.BIN_DIR
+
+    # act
+    result = _reap(manifest, "sample", workspace, env={"PATH": f"{first}:{_bare_path(tmp_path)}"}, cwd=workspace)
+
+    # assert
+    assert not mark.exists(), mark.read_text()
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 # --- the script, against the real daemon --------------------------------------------------------------------------
