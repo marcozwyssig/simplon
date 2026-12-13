@@ -11,7 +11,8 @@ from simplon.model import command
 
 
 @pytest.mark.parametrize("made, field", [
-    (lambda: command.TaskCommand(help="h", impl="m:f", task="build:image"), "depends_on"),
+    # si#1126: a leaf may plan, so `depends_on` is a leaf's field too; a release bundle is still an aggregate's alone
+    (lambda: command.TaskCommand(help="h", impl="m:f", task="build:image"), "release"),
     (lambda: command.AggregateCommand(help="h", depends_on=("a",)), "impl"),
     (lambda: command.AggregateCommand(), "with_"),
     (lambda: command.ReleaseCommand(depends_on=("a",), release="kernel-release"), "produces"),

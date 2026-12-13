@@ -208,7 +208,7 @@ class Manifest(NamedTuple):
             if cmd in trail:
                 raise ValueError("dependency cycle: " + " -> ".join(trail[trail.index(cmd):] + [cmd]))
             trail.append(cmd)
-            for dep in (spec.depends_on if isinstance(spec, AggregateCommand) else ()):
+            for dep in (spec.depends_on if isinstance(spec, (AggregateCommand, TaskCommand)) else ()):
                 dep_spec = self.spec_by_name(dep)
                 if dep_spec is None:
                     raise ValueError(
@@ -219,8 +219,15 @@ class Manifest(NamedTuple):
             if isinstance(spec, TaskCommand):
                 plan.append(cmd)
 
-        visit(name, self.root_spec_for(name, group=group))
+        root_spec = self.root_spec_for(name, group=group)
+        visit(self._root_word(name, group, root_spec), root_spec)
         return tuple(plan)
+
+    def _root_word(self, name: str, group: str | None, spec: Command) -> str:
+        """The name a plan's ROOT goes by: the name it was given, unless it is a leaf that plans (si#1126) and
+        so is a STEP of its own plan - a step is run by its plan word (`argv_for`), and a bare name several
+        groups own runs nothing."""
+        return self.word_for(group, name) if group is not None and isinstance(spec, TaskCommand) else name
 
     def _path_for(self, name: str, group: str | None = None) -> str:
         """The dotted `group.command` identity of a plan node: the explicit `group` when the caller
@@ -255,7 +262,7 @@ class Manifest(NamedTuple):
                 raise ValueError("dependency cycle: " + " -> ".join(trail[trail.index(cmd):] + [cmd]))
             trail.append(cmd)
             children: list[PlanNode] = []
-            for dep in (spec.depends_on if isinstance(spec, AggregateCommand) else ()):
+            for dep in (spec.depends_on if isinstance(spec, (AggregateCommand, TaskCommand)) else ()):
                 dep_spec = self.spec_by_name(dep)
                 if dep_spec is None:
                     raise ValueError(
@@ -271,7 +278,7 @@ class Manifest(NamedTuple):
 
         root_spec = self.root_spec_for(name, group=group)
         root_path = self._path_for(name, group)
-        root = visit(name, root_spec, root_path)
+        root = visit(self._root_word(name, group, root_spec), root_spec, root_path)
         # An aggregate always bottoms out at leaves in a validated manifest, so `visit` returning None for
         # the ROOT cannot happen; return the bare node rather than None so the caller's type never widens.
         return root if root is not None else PlanNode(name=name, path=root_path, spec=root_spec)
@@ -454,7 +461,7 @@ class _ManifestModel(BaseModel):
     the former separate flat `commands` map and its dotted group-scoped keys are gone - NESTING resolves a
     name owned by several groups. The validation rules run here (rule 1 groups non-empty; rule 2, the
     `env_groups` subset, went with the key in the si#344 cut; rule 3 every spec has a non-empty help plus
-    impl XOR depends_on; rule 4 every `depends_on` entry names ONE known command (#895), bare or by its
+    impl, depends_on or both (si#1126); rule 4 every `depends_on` entry names ONE known command (#895), bare or by its
     group path (si#580);
     rule 5 the dependency graph is acyclic (#895); rule 6 two aggregates in ONE plan agree on
     `stop_on_failure` over a dependency they both declare (netctl#1319)), each raised as a ValueError so
@@ -513,16 +520,13 @@ class _ManifestModel(BaseModel):
         # rule 2 was `env_groups:` naming a declared top-level group. The key went in the si#344 cut,
         # refused by name before this model is ever built (`treeform.check_no_pre_si344_form`).
 
-        # rule 3: every command spec declares a non-empty `help`, plus EITHER a well-formed
-        # "module:function" `impl` (a leaf) OR a non-empty `depends_on` (an impl-less aggregate, #895) -
-        # never both (v1 lock: plan steps run as subprocesses, so an impl-bearing command with deps would
-        # re-expand them in the child and break dedup-once; forward path is a child-side skip-deps env
-        # guard, deliberately not built). The error names the owning group + command.
+        # rule 3: every command spec declares a non-empty `help`, plus a well-formed "module:function"
+        # `impl` (a leaf), a non-empty `depends_on` (an impl-less aggregate, #895), or both (si#1126: a leaf
+        # that plans its dependencies first; the v1 lock that refused the pair is gone, and a planned step
+        # runs such a leaf alone - `simplon.kernel.product.PLANNED`). The error names the owning group +
+        # command.
         for group, members in self.groups.items():
             for name, spec in members.items():
-                if spec.impl and spec.depends_on:
-                    raise ValueError(
-                        f"command '{group}.{name}': impl and depends_on are mutually exclusive")
                 # A passthrough command forwards trailing args to ONE underlying tool; an aggregate's plan
                 # runs each leaf as its own subprocess, so there is no single forwarding target (#896).
                 if spec.depends_on and spec.passthrough_args:
@@ -786,10 +790,11 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
       - `ci:` / `cd:` / `support:` place at least one command (the loader's member map, group -> command
         -> spec, is the ONE membership + spec source);
       - every command spec declares a non-empty `help`, plus either a well-formed "module:function" `impl`
-        (a leaf) or a non-empty `depends_on` (an impl-less aggregate, #895) - never both;
+        (a leaf), a non-empty `depends_on` (an impl-less aggregate, #895), or both (si#1126: a leaf that
+        plans its dependencies before its own task);
       - every `depends_on` entry (#895) names ONE known command - by a bare name only one group owns, or
         by its group path, `build toolchain` (si#580) - and the dependency graph is acyclic;
-      - `keep_awake` (netctl#1238) is declared only on an AGGREGATE, because `run_command` - which runs a
+      - `keep_awake` (netctl#1238) is declared only on a command that plans (`depends_on`), because `run_command` - which runs a
         plan - is its only consumer; on a leaf it would be silently ignored;
       - `stop_on_failure` (netctl#1317) is likewise declared only on an AGGREGATE: it scopes to the
         subtree of the command that declares it, and a leaf's subtree is the leaf, so there is nothing
@@ -1060,7 +1065,7 @@ def _release_commands(manifest: Manifest) -> dict[str, str]:
 
 
 def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False,
-             publishing: bool = False, promoting: bool = False) -> str:
+             publishing: bool = False, promoting: bool = False, *, aggregate: bool | None = None) -> str:
     """The reason a command opts out of the derived CI (si#858), "" when it does not.
 
     `ci: { skip: "<reason>" }` is the opt-out; the other keys are the variant keys `_ci_variant` reads
@@ -1089,6 +1094,9 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
     raw = spec.ci
     if raw is None:
         return ""
+    # si#1126: `aggregate` is the caller's reading of the kind - a leaf that plans has `depends_on` too.
+    if aggregate is None:
+        aggregate = bool(spec.depends_on)
     written = str(next(iter(raw), "skip")) if isinstance(raw, Mapping) else "skip"
     if publishing and isinstance(raw, Mapping) and "publish" in raw:
         others = [str(key) for key in raw if key != "publish"]
@@ -1117,7 +1125,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"one job a derived release runs in, and `artifacts_timeout_minutes:`, the time limit of the "
                 f"`artifacts` job it derives after it - any other key would shape nothing there")
         return ""
-    if spec.depends_on:
+    if aggregate:
         # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
         # beside either, and since si#1018 (F4, Marco 2026-12-08) `env:` beside either; since si#1049 (Marco,
         # 2026-12-10, option 2) `runner:` beside a gate; every other key shapes a leaf, and a derived CI runs leaves.
@@ -1153,7 +1161,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         raise ValueError(
             f"'{where}' declares {said}, and a derived CI runs only the leaves under `ci build` and "
             f"`ci test`, so the key would do nothing here - take it off")
-    if spec.depends_on:
+    if aggregate:
         axes = [axis for axis in MATRIX_AXES if isinstance(raw, Mapping) and axis in raw]
         if isinstance(raw, Mapping) and "runner" in raw and "gate" not in raw:
             # si#1049 (Marco, 2026-12-10, option 2): only a gate's file runs a job of the aggregate's own on a machine
@@ -1715,10 +1723,13 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on."""
     common: dict[str, Any] = {"help": spec.help, "hidden": spec.hidden, "unattended": spec.unattended}
+    # si#1126: a task command that also plans (`impl` and `depends_on`) is a `TaskCommand` carrying the plan:
+    # everything below that tells the kinds apart reads it as the leaf it is.
+    aggregate = bool(spec.depends_on) and not spec.impl
     # si#492: only a task command carries `env:` - an aggregate runs no `toolchain:run` line, so it passes
     # nothing of its own and each member keeps its own list. Written on an aggregate it would reach nothing,
     # so it is refused (Marco, 2026-11-11).
-    if spec.depends_on and spec.env is not None:
+    if aggregate and spec.env is not None:
         raise ValueError(
             f"aggregate '{group.replace('.', ' ')} {name}' declares `env:`, and an aggregate runs no "
             f"`toolchain:run` line of its own, so the names would reach nothing - declare `env: {{ pass: "
@@ -1726,23 +1737,24 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     env_pass = launcherenv.of_command(spec.env, f"{group.replace('.', ' ')} {name}")
     top = group.split(".", 1)[0]
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
-    release = bool(spec.depends_on and spec.produces)
-    publishing = bool(spec.depends_on) and not spec.produces and (areas.get(top), top) == ("ci", "release")
-    promoting = not spec.depends_on and spec.publishes and (areas.get(top), top) == ("ci", "release")
-    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing, promoting)
+    release = aggregate and bool(spec.produces)
+    publishing = aggregate and not spec.produces and (areas.get(top), top) == ("ci", "release")
+    promoting = not aggregate and spec.publishes and (areas.get(top), top) == ("ci", "release")
+    ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing, promoting,
+                       aggregate=aggregate)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
     if ci_skip:
         # si#1098: `_ci_skip` has let `cadence:` stand beside `skip:` only as `tag`.
         ci = CiVariant(skip=ci_skip, cadence=ON_TAG if isinstance(spec.ci, Mapping) and "cadence" in spec.ci else "")
-    if spec.depends_on:
-        aggregate: dict[str, Any] = {"depends_on": spec.depends_on, "passes": spec.passes,
-                                     "stop_on_failure": spec.stop_on_failure, "parallel": spec.parallel,
-                                     "keep_awake": spec.keep_awake}
+    if aggregate:
+        planned: dict[str, Any] = {"depends_on": spec.depends_on, "passes": spec.passes,
+                                   "stop_on_failure": spec.stop_on_failure, "parallel": spec.parallel,
+                                   "keep_awake": spec.keep_awake}
         if not spec.produces:
             words = f"{group.replace('.', ' ')} {name}"
             publish = _ci_publish(spec, words) if publishing else ()
             ci_of: CiSection | None = CiPublish(publish=publish) if publish else _ci_matrix(spec, words)
-            return AggregateCommand(**common, **aggregate, ci=ci_of)
+            return AggregateCommand(**common, **planned, ci=ci_of)
         # Rule 8 (spec C.4): a `ReleaseCommand` holds ONE bundle by name, so a `produces:` it cannot hold is
         # refused here, where the written map is still in hand. Placement first: a misplaced aggregate's
         # fix is to drop `produces:`, and naming its shape first would send the reader to reshape it (final
@@ -1755,10 +1767,12 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
             raise ValueError(
                 f"aggregate '{group} {name}' names {', '.join(spec.produces)}: a release "
                 f"aggregate names exactly one output, `produces: {{ release: <artifact> }}`")
-        return ReleaseCommand(**common, **aggregate, release=spec.produces["release"][0],
+        return ReleaseCommand(**common, **planned, release=spec.produces["release"][0],
                               ci=_ci_release(spec, f"{group.replace('.', ' ')} {name}"))
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
+                depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
+                parallel=spec.parallel, keep_awake=spec.keep_awake,
                 publishes=spec.publishes, after_all=spec.after_all, token=spec.token, env_pass=env_pass,
                 ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),

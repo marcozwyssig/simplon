@@ -287,10 +287,11 @@ all:
   stop_on_failure: false
 ```
 
-`impl` and `depends_on` are mutually exclusive. A command is either a leaf with a body or an aggregate
-that plans other commands - never both. The reason is mechanical: plan steps execute as subprocesses, so
-an impl-bearing command that also carried dependencies would re-expand them in the child and break the
-run-each-once guarantee.
+A leaf may carry `depends_on` too (si#1126): it then plans its dependencies before its own task. Plan steps
+execute as subprocesses, so such a leaf, run as a step, would re-expand its dependencies in the child and
+break the run-each-once guarantee. The plan therefore marks every step it starts (`DELIVERY_PLANNED`), and a
+leaf run as a step runs its task alone. The mark is taken out when it is read, so nothing the step starts
+inherits it.
 
 The plan is a post-order depth-first walk over `depends_on`, deduplicated by command, so a command reached
 along several paths appears exactly once. **List order is execution order** among siblings, and that is

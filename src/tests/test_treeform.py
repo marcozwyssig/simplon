@@ -297,13 +297,15 @@ def test_a_command_naming_a_task_that_does_not_exist_is_rejected():
         treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
 
 
-def test_a_command_with_both_a_task_and_depends_on_is_rejected():
-    # arrange
+def test_a_command_with_both_a_task_and_depends_on_keeps_both():
+    # arrange: si#1126 - a leaf that plans its dependencies before its own task
     flat = {"build": {"web-image": {"task": "lab-image", "depends_on": ["aot"]}}}
 
-    # act / assert
-    with pytest.raises(ValueError, match="both `task:` and `depends_on:`"):
-        treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
+    # act
+    spec = treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)["build"]["web-image"]
+
+    # assert
+    assert (spec["task"], spec["depends_on"]) == ("lab-image", ["aot"])
 
 
 def test_a_command_with_neither_a_task_nor_depends_on_is_rejected():

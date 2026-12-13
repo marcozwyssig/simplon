@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-from collections.abc import Mapping, Sequence
+import os
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -126,6 +127,35 @@ class StepFactoryContext:
 ProductContext = StepFactoryContext
 
 
+#: si#1126: set in every step a plan starts, and read - and taken out - by the command the step runs. A leaf that
+#: plans (`depends_on` beside its task) runs its whole plan when a person types it; as a STEP of a plan its
+#: dependencies have already run before it, in that plan, so it runs its task alone. This is the "child-side
+#: skip-deps env guard" the v1 lock named as its forward path. Taken out on reading, so nothing the step itself
+#: starts - a body that calls the launcher again - inherits it. Also written by a derived workflow on the step of
+#: such a leaf (`cipipeline.leaf_env`): a derived job runs leaves one by one, so it is a plan of its own.
+PLANNED = "DELIVERY_PLANNED"
+
+
+def planned_step(environ: MutableMapping[str, str] | None = None) -> bool:
+    """Whether this process runs a step of a plan (`PLANNED`), taking the variable out either way."""
+    env = os.environ if environ is None else environ
+    return env.pop(PLANNED, None) is not None
+
+
+@contextlib.contextmanager
+def _steps_are_planned() -> Iterator[None]:
+    """`PLANNED` set for what runs inside, and put back as it was after."""
+    before = os.environ.get(PLANNED)
+    os.environ[PLANNED] = "1"
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(PLANNED, None)
+        else:
+            os.environ[PLANNED] = before
+
+
 def _takes_args(factory: Callable[..., Step]) -> bool:
     """Whether `factory` accepts the `args=` keyword `run_command` hands a leaf's arguments in (si#433)."""
     try:
@@ -200,7 +230,8 @@ def run_command(name: str, manifest: Plan, ctx: StepFactoryContext, *, group: st
     # (#42). The verdict is computed once and remembered, so asking early changes nothing but WHERE the
     # warning lands: above the run, where it is still actionable.
     pipeline.usable_tree()
-    with (keep_awake() if aggregate is not None and aggregate.keep_awake else contextlib.nullcontext()):
+    with (keep_awake() if aggregate is not None and aggregate.keep_awake else contextlib.nullcontext()), \
+            _steps_are_planned():
         rc = dispatch(pipeline)
     # Where the output went, said once per plan. Each step also wrote its own file (simplon.kernel.steplog),
     # which is the only way to read a long step's output back: the TUI that showed it holds the mouse,

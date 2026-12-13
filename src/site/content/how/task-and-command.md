@@ -219,13 +219,27 @@ docs:
   depends_on: [reference, site]
 ```
 
-`task:` and `depends_on:` are mutually exclusive, and a command must have one of them:
-
-> command 'build docs' declares both `task:` and `depends_on:`. A command either instantiates a task or
-> plans other commands, never both - split it into two.
+A command needs at least one of `task:` and `depends_on:`:
 
 > command 'build docs' declares neither `task:` nor `depends_on:`. A command either instantiates a task or
 > is an aggregate that plans other commands.
+
+It may have both (si#1126). Such a command is a leaf that plans its dependencies before its own task, so one
+word is both the task and the chain that ends in it:
+
+```yaml
+tag:
+  task: "release:tag"
+  depends_on: [build image, test image, release image]
+  passes: [tag]
+  stop_on_failure: true
+```
+
+Typed, `release tag v1.3.0` builds, tests and pushes the image and then cuts the tag, and the command line is
+still `release:tag`'s own. A plan runs every step as a process of its own, and a step that is such a leaf runs its
+task alone, because its dependencies have already run before it in that plan. A derived workflow does the same,
+since it runs leaves one by one. What the leaf `passes:` is one of its own parameters, handed to the leaves it
+plans that take it. A generated task module does not bind such a command; `simplon.cli.assemble` does.
 
 An aggregate is still a command - it has a name, a group, a help text and a place in the tree. What it
 does not have is a template, which is why `depends_on` is a command key and could never be a task key.

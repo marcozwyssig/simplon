@@ -39,7 +39,7 @@ from simplon.manifest.context import (ENVIRONMENT_ENV, ManifestRefused, ProductC
 from simplon.manifest import launcherenv, load as manifest, results
 from simplon.model import task
 from simplon.model.command import AggregateCommand, Command, TaskCommand
-from simplon.kernel.product import StepFactoryContext, run_command
+from simplon.kernel.product import StepFactoryContext, planned_step, run_command
 from simplon.kernel.steps import NO_TUI_ENV, Pipeline
 from simplon.kernel.provenance import provenance_line
 from simplon.tasks import testrun
@@ -293,6 +293,9 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
 
     @functools.wraps(fn)
     def _wrapped(*args: object, **kwargs: object) -> None:
+        # si#1126: a plan's step mark ends here, so nothing this body starts inherits it.
+        planned_step()
+
         def body() -> int:
             if not produced:
                 return _rc(fn(*args, **{**kwargs, **pinned}))
@@ -371,7 +374,13 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
     identically under either mechanism. A body that raises `typer.Exit` itself never reaches the
     coercion, so the older style is untouched."""
     if isinstance(spec, TaskCommand):
-        return _bound(manifest.resolve_impl(spec), spec, where=f"{group} {name}")
+        leaf = _bound(manifest.resolve_impl(spec), spec, where=f"{group} {name}")
+        if not spec.depends_on:
+            return leaf
+        if step_context is None:
+            raise ValueError(f"command '{group}.{name}' plans its depends_on before its task; "
+                             "assemble(step_context=...) is required to bind it")
+        return _planning_leaf(mf, group, name, spec, leaf, step_context)
     if step_context is None:
         raise ValueError(f"command '{group}.{name}' is an impl-less aggregate; "
                          "assemble(step_context=...) is required to bind it")
@@ -390,6 +399,64 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
     return _aggregate
 
 
+def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskCommand,
+                   leaf: Callable[..., object], step_context: StepFactoryContext) -> Callable[..., object]:
+    """The callback of a leaf that plans (si#1126): typed by a person, it runs its plan - its `depends_on`,
+    then itself as the plan's last step; run as that step (`simplon.kernel.product.planned_step`), it runs its
+    task alone. Its command line is its task's own (`leaf`'s signature), so `release tag v1.3.0` stays the
+    catalogue's `release:tag` line.
+
+    What it `passes:` is its OWN parameter, handed to the leaves it plans that take it unpinned (`receivers`, as
+    for an aggregate); its own step gets back every value the command line was given (`_replayed`), so the step
+    is the line that was typed."""
+    word = mf.word_for(group, name)
+    own = set(inspect.signature(leaf).parameters)
+    foreign = [passed for passed in spec.passes if passed not in own]
+    if foreign:
+        raise ManifestRefused(
+            f"{group} {name}: passes {', '.join(f'`{p}`' for p in foreign)}, which its own task does not take on "
+            f"its command line - a leaf that plans hands on its own parameters, so there is no value to pass")
+    takers = receivers(mf, group, name, spec, exclude=word) if spec.passes else {}
+
+    @functools.wraps(leaf)
+    def _planning(*args: object, **kwargs: object) -> None:
+        if planned_step():
+            leaf(*args, **kwargs)
+            return
+        leaf_args = {**leaf_arguments(takers, kwargs), word: _replayed()}
+        keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`
+        raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
+            name, mf, step_context, group=group, leaf_args=leaf_args)))
+
+    return _planning
+
+
+def _replayed() -> tuple[str, ...]:
+    """The current command's arguments as a command line that gives the same values: every option the caller
+    SET (a default is left for the step to take itself), then `--` and the positionals (`signatures.command_line`)."""
+    context = click.get_current_context()
+    options: list[str] = []
+    positionals: list[str] = []
+    for param in context.command.params:
+        if param.name is None or param.name not in context.params:
+            continue
+        value = context.params[param.name]
+        values = list(value) if isinstance(value, (list, tuple)) else [value]
+        if isinstance(param, click.Argument):
+            positionals += [str(v) for v in values if v is not None]
+            continue
+        if not isinstance(param, click.Option) or param.expose_value is False:
+            continue
+        if context.get_parameter_source(param.name) in (None, click.core.ParameterSource.DEFAULT):
+            continue
+        if param.is_flag:
+            chosen = param.opts if value else param.secondary_opts
+            options += chosen[:1]
+        else:
+            options += [f"{param.opts[0]}={v}" for v in values if v is not None]
+    return signatures.command_line(options, positionals)
+
+
 class Receiver(NamedTuple):
     """One planned leaf that takes a value its aggregate passes (si#433), and how ITS command line spells it."""
     leaf: str
@@ -400,7 +467,7 @@ class Receiver(NamedTuple):
 
 
 def receivers(mf: manifest.Manifest, group: str, name: str,
-              spec: AggregateCommand) -> dict[str, list[Receiver]]:
+              spec: AggregateCommand | TaskCommand, *, exclude: str = "") -> dict[str, list[Receiver]]:
     """For each parameter aggregate `group name` passes (si#433): the planned leaves that take it
     UNPINNED, in plan order, each with the form ITS OWN command line gives that parameter.
 
@@ -416,6 +483,8 @@ def receivers(mf: manifest.Manifest, group: str, name: str,
     tree = mf.plan_tree_for(name, group=group)
     out: dict[str, list[Receiver]] = {passed: [] for passed in spec.passes}
     for leaf in tree.leaves():
+        if leaf.name == exclude:      # si#1126: a leaf that plans is handed its own values whole
+            continue
         leaf_spec = cast(TaskCommand, leaf.spec)
         params = signatures.bindable(manifest.resolve_impl(leaf_spec))
         for param in params:

@@ -20,6 +20,7 @@ from collections.abc import Collection, Mapping, Sequence, Set
 from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.kernel import log
+from simplon.kernel.product import PLANNED
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
@@ -1429,7 +1430,9 @@ def leaf_env(leaf: TaskCommand, words: str, where: str) -> tuple[workflowschema.
     ci.yml, a gate's file and a cadence file."""
     token = ((workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
              if leaf.token == "github" else ())
-    return token + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
+    # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its task alone there.
+    planned = ((workflowschema.RunnerEnv(env_name=PLANNED, env_value="1"),) if leaf.depends_on else ())
+    return token + planned + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
                          for name, value in passed_secrets(leaf, words, where).items())
 
 
