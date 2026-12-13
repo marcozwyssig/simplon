@@ -2090,8 +2090,9 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
     Read straight out of the tar, nothing extracted: index.json names ONE descriptor, that is the recorded index,
     its blob hashes to it, and its platform children are exactly the recorded ones (`unknown/unknown`
     attestations aside, as in `index_manifests`). A one-platform build has no nested index (si#1168): the one
-    descriptor is that platform's manifest, and its own `platform` says which. The config digest is what the classic image store reports as a
-    loaded image's id; the containerd store reports the manifest digest (measured 2026-11-27)."""
+    descriptor is that platform's manifest, and its own `platform` says which. The config digest is what the
+    classic image store reports as a loaded image's id; the containerd store reports the manifest digest
+    (measured 2026-11-27)."""
     import hashlib
     import tarfile
 
