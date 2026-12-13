@@ -768,7 +768,7 @@ _GATE_TYPES = ("opened", "reopened", "synchronize", "labeled")
 #: set renders exactly `workflowgen._CI_TRIGGER`.
 _TRIGGERS: Mapping[str, tuple[str, object]] = {
     "pull_request": ("pull_request", None),
-    "push_main": ("push", {"branches": [workflowgen.DEFAULT_BRANCH]}),
+    "push_main": ("push", {"branches": [workflowgen.DEFAULT_BRANCH, workflowgen.RELEASE_LINES]}),
     # si#1058: `ci: trigger: push`, a push to any branch (netctl#935).
     "push": ("push", None),
     "dispatch": ("workflow_dispatch", None),

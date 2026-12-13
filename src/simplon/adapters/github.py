@@ -156,9 +156,11 @@ class CiVerdict(NamedTuple):
 #: token (that push starts no workflow) and then dispatches ci.yml on the base (si#874, netctl#964). Measured on
 #: netctl main: commits 8a98dade and 5ab5316a carry a green dispatch run and no push run.
 CI_EVENTS: tuple[str, ...] = ("push", "workflow_dispatch")
+#: The workflow file whose green run speaks for a commit (si#789), by name, whoever writes it.
+CI_WORKFLOW = "ci.yml"
 
 
-def main_ci_verdict(sha: str, branch: str, workflow: str = "ci.yml", origin: str = "") -> CiVerdict:
+def main_ci_verdict(sha: str, branch: str, workflow: str = CI_WORKFLOW, origin: str = "") -> CiVerdict:
     """The verdict on `sha` from `workflow`'s runs on `branch` started by one of `CI_EVENTS` (si#789, si#899). Every
     run asked for is one whose head is `sha`: a run of another commit never speaks for this one. The runs list
     reports each run with its NEWEST attempt's status and conclusion, so a re-run that went green replaces the red

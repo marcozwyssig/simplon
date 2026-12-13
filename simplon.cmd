@@ -30,7 +30,7 @@ rem written here by `simplon init` because this file reads no YAML. The containe
 rem never a value) and only when it is defined here, so a name unset here stays unset there. The kernel
 rem compares this list with the manifest on that route; after editing the list, re-render with
 rem `simplon init --dir . --launchers-only`.
-set "LAUNCH_ENV_PASS="
+set "LAUNCH_ENV_PASS=GH_APP_TOKEN RELEASE_TAG_TOKEN"
 rem THE VARIABLE NAMING THE OPERATOR'S ESTATE DIRECTORY, `cd: estates: env_var:` (si#883); empty when the
 rem manifest names none. Forwarded by name below and NOT mounted, as the caches are not: a drive-letter `-v`
 rem source is the undriven gap. The kernel refuses it by name rather than reading a path it cannot see.

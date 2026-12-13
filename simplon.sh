@@ -43,7 +43,7 @@ export LAUNCH_ORCH_DIR LAUNCH_IMAGE_PIN
 # container BY NAME (`-e NAME`, never a value) and only when this shell exports it, so a name unset here
 # stays unset there. The kernel compares this list with the manifest on that route and refuses when they
 # differ: after editing the list, re-render with `simplon init --dir . --launchers-only`.
-LAUNCH_ENV_PASS=""
+LAUNCH_ENV_PASS="GH_APP_TOKEN RELEASE_TAG_TOKEN"
 # THE VARIABLE NAMING THE OPERATOR'S ESTATE DIRECTORY, `cd: estates: env_var:` (si#883), written here for the
 # same reason; empty when the manifest names none. The container route mounts the directory it names.
 LAUNCH_ESTATES_VAR=""

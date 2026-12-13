@@ -746,7 +746,7 @@ def test_a_workflow_declaring_no_trigger_gets_the_ci_default(manifest):
 
     # Assert
     assert yaml.safe_load(text)[True] == {"pull_request": None,
-                                          "push": {"branches": ["main"]},
+                                          "push": {"branches": ["main", "release/v*"]},  # si#1170
                                           "workflow_dispatch": None}
 
 
@@ -2855,7 +2855,11 @@ def test_release_derives_the_dispatch_trigger():
         "version": {"description": "The version to release, exactly as its tag will be: vX.Y.Z",
                     "required": True, "type": "string"},
         "dry_run": {"description": "Rehearse: build and check everything, publish nothing",
-                    "required": True, "type": "boolean", "default": True}}}}
+                    "required": True, "type": "boolean", "default": True},
+        # si#1170
+        "commit": {"description": "The commit to release (its sha); empty: the newest commit with a green ci.yml "
+                                  "run on the default branch for vX.Y.0, on release/vX.Y for a patch",
+                   "required": False, "type": "string"}}}}
 
 
 def test_release_derives_permissions_and_concurrency():
@@ -3200,9 +3204,11 @@ def test_without_the_check_first_the_cut_still_comes_first(monkeypatch):
     steps = [step for step in _release_steps(_release_text(product))
              if not str(step.get("uses", "")).startswith("actions/checkout")]
 
-    # assert: after the token-less provisioning (si#718), which runs no member
-    assert steps[0].get("name") == "Provision the launcher before any step holds a token"
-    assert steps[1].get("name") == "Cut the tag in this checkout"
+    # assert: after the App question (si#1170 decision 8), the commit is fixed (si#1170) and the token-less
+    # provisioning (si#718), which run no member
+    assert [step.get("id") for step in steps[:3]] == ["app-prefix", "app", "commit"]
+    assert steps[3].get("name") == "Provision the launcher before any step holds a token"
+    assert steps[4].get("name") == "Cut the tag in this checkout"
 
 
 def test_a_leaf_that_cannot_run_unattended_is_refused():

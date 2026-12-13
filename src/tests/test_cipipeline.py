@@ -1755,7 +1755,7 @@ def test_trigger_pull_request_is_the_default(tmp_path, monkeypatch):
     written = _generated(tmp_path / "said", monkeypatch, _with_trigger("pull_request"))[_CI_PATH][0]
     unwritten = _generated(tmp_path / "none", monkeypatch, _NIGHTLY)[_CI_PATH][0]
 
-    assert written[True] == unwritten[True] == {"pull_request": None, "push": {"branches": ["main"]},
+    assert written[True] == unwritten[True] == {"pull_request": None, "push": {"branches": ["main", "release/v*"]},
                                                 "workflow_dispatch": None}
     assert written["concurrency"] == unwritten["concurrency"]
 

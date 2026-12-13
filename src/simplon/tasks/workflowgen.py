@@ -765,7 +765,20 @@ RELEASE_ENV = "RELEASE_VERSION"
 #: that declares `workflows:` is on `main`; cleon and agile-cockpit are on `master` and declare none. A
 #: product on another branch writes `on:` itself, and until it does its pushes to that branch run nothing.
 DEFAULT_BRANCH = "main"
-_CI_TRIGGER: Mapping[str, object] = {"pull_request": None, "push": {"branches": [DEFAULT_BRANCH]},
+#: PR #1178 review (si#1170): the step before a checkout of a handed-on ref, red when the ref is empty.
+EMPTY_REF_NOTE = ("An empty `ref:` would check out the run's own commit rather than the one handed on, and "
+                  "actions/checkout does not refuse it (si#1170).")
+EMPTY_REF_NAME = "The commit to check out is named"
+EMPTY_REF_GUARD = ('if [ -z "$CHECKOUT_REF" ]; then\n'
+                   '  echo "::error::no commit to check out: the job that names it handed on nothing, and an empty ref '
+                   "would check out the run's own commit instead. Re-run the whole run\"\n"
+                   "  exit 1\n"
+                   "fi\n")
+#: si#1170: the branches a release line lives on, `release/vX.Y`. A push to one runs CI like a push to the default
+#: branch, because a patch release is cut from a commit of its line's branch and `release check` asks for the
+#: green ci.yml run of exactly that commit.
+RELEASE_LINES = "release/v*"
+_CI_TRIGGER: Mapping[str, object] = {"pull_request": None, "push": {"branches": [DEFAULT_BRANCH, RELEASE_LINES]},
                                      "workflow_dispatch": None}
 #: si#719: the workflow default when the product declares none - what a job needs to check the repository
 #: out, and nothing it could write with.
@@ -2123,6 +2136,12 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         fork = _fork_step()
         lines += _comment(fork.note, "      ")
         lines += _dumped_step(fork.verbatim or {}, "      ")
+    if job.checkout and job.checkout_ref:
+        # PR #1178 review (si#1170): `ref: ''` is not refused by actions/checkout - it checks out the run's own
+        # commit, which is exactly what a handed-on ref exists to avoid. So an empty one is red here first.
+        lines += _comment(EMPTY_REF_NOTE, "      ")
+        lines += _dumped_step({"name": EMPTY_REF_NAME, "env": {"CHECKOUT_REF": job.checkout_ref},
+                               "run": EMPTY_REF_GUARD}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest

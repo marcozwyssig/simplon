@@ -94,7 +94,9 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
                             deploy_version.DeployVersion.KEY: "simplon.tasks.deploy:version",
                             deploy_run.DeployRun.KEY: "simplon.tasks.deploy:run_once",
                             # si#1122: the vsix publish's `open_vsx:` names
-                            "release:open-vsx": "simplon.tasks.vsix:publish"}
+                            "release:open-vsx": "simplon.tasks.vsix:publish",
+                            # si#1170 decision 8: the App token and the release job's decision
+                            "release:tag": "simplon.tasks.release:tag"}
 
 
 def test_a_deploy_reads_the_carriers_names_the_clone_credential_and_the_stack_values():
@@ -219,7 +221,7 @@ def test_a_rendered_launcher_forwards_the_carriers_names_by_name(tmp_path):
     assert done.returncode == 0, done.stderr
     kernel = done.docker[-1]
     assert " -e HAUS_URL " in f" {kernel} " and " -e HAUS_TOKEN " in f" {kernel} "
-    assert f"-e DELIVERY_ENV_PASS={' '.join(UP)}" in kernel
+    assert f"-e DELIVERY_ENV_PASS=GH_APP_TOKEN RELEASE_TAG_TOKEN {' '.join(UP)}" in kernel   # the scaffold's tag
     for line in done.docker:
         assert SECRET not in line
 
@@ -379,7 +381,7 @@ def test_a_rendered_launcher_forwards_a_hyphenated_name_the_host_sets(tmp_path):
     assert done.returncode == 0, done.stderr
     *before, kernel = done.docker
     assert " -e my-haus_URL " in f" {kernel} " and " -e my-haus_TOKEN " in f" {kernel} "
-    assert "DELIVERY_ENV_PASS=my-haus_URL my-haus_TOKEN " in kernel
+    assert "DELIVERY_ENV_PASS=GH_APP_TOKEN RELEASE_TAG_TOKEN my-haus_URL my-haus_TOKEN " in kernel
     for line in before:
         assert " -e my-haus_URL " not in f" {line} ", line
     for line in done.docker:

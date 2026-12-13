@@ -42,10 +42,10 @@ import os
 import re
 
 from simplon.adapters import github
-from simplon.manifest import context
+from simplon.manifest import context, launcherenv
 from simplon.manifest.load import MAIN_QUEUE_SINGLE
-from simplon.kernel import log
-from simplon.tasks import gitops
+from simplon.kernel import log, secrets
+from simplon.tasks import gitops, workflowgen
 
 #: The dispatch release's version, fixed in the kernel with no manifest key (Marco, si#463 D3): `vX.Y.Z`, no
 #: leading zero, no suffix. `release:check` is the only refusal built on it, so only a product with
@@ -53,6 +53,29 @@ from simplon.tasks import gitops
 #: answer to "is this tag a release version" for every other reader (si#660): `releasenotes.version_of`
 #: and `release:pin-pr` (si#916) ask it rather than carrying a looser regex of their own.
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+#: si#1170 (Marco, 2026-12-13, binding for every product, no manifest key): a release LINE `vX.Y` has a branch of
+#: its own, `release/vX.Y`. vX.Y.0 is cut from a commit the default branch carries, and its tag push creates the
+#: branch at that commit; every patch vX.Y.Z (Z > 0) is cut from a commit that branch carries, its fixes picked
+#: onto it. The branch outlives the release. The branch's name is the kernel's, as the version's spelling is.
+LINE_PREFIX = "release/"
+
+
+def line_of(tag: str) -> str:
+    """The branch of `tag`'s release line, `release/vX.Y`, or "" for a tag not spelled `vX.Y.Z` (si#1170)."""
+    found = VERSION.fullmatch(tag)
+    return f"{LINE_PREFIX}v{found[1]}.{found[2]}" if found else ""
+
+
+def is_patch(tag: str) -> bool:
+    """Whether `tag` is a patch release, vX.Y.Z with Z > 0, which is cut from its line's branch (si#1170)."""
+    found = VERSION.fullmatch(tag)
+    return found is not None and found[3] != "0"
+
+
+#: The order in which verdicts from several branches decide: one green run anywhere is enough (si#1170).
+_RANK = {"green": 0, "running": 1, "red": 2, "none": 3}
 
 
 #: The seam to GitHub's API for main's CI (si#789); tests replace it.
@@ -64,9 +87,17 @@ def check(tag: str) -> int:
 
     In order, because a later check's message would be about a state an earlier one already condemned:
     the `vX.Y.Z` spelling; origin fetched, and its default branch asked of it; the run started from that branch
-    (`GITHUB_REF`, skipped and said so when it is not set); origin's default branch carrying HEAD; a green `ci.yml` run on that branch for HEAD, started by a push or a dispatch (si#789, si#899: a
-    commit without one gets no public tag; a failed look is a refusal, not a pass); no OTHER version tag at HEAD, which
-    `git describe` would stamp the build with; and the tag on origin free, or at this very commit.
+    (`GITHUB_REF`, skipped and said so when it is not set); the branch the release is cut from carrying HEAD - the
+    default branch for vX.Y.0, whose line branch `release/vX.Y` must not exist anywhere but at HEAD, and the line
+    branch for a patch (si#1170); a green `ci.yml` run for HEAD, on the default branch or on the line's branch, started
+    by a push or a dispatch (si#789, si#899: a commit without one gets no public tag; a failed look is a refusal, not
+    a pass); no OTHER version tag at HEAD, which `git describe` would stamp the build with; and the tag on origin
+    free, or at this very commit.
+
+    HEAD IS THE COMMIT THE RELEASE FIXED (si#1170). The derived release job checks out the commit the dispatch's
+    `commit:` names, or the newest commit with a green ci.yml run on the branch the release is cut from, before
+    this runs; so the default branch's tip is never asked, and a merge to it while the release runs changes
+    nothing here.
 
     THE QUESTION TO ORIGIN IS NOT THE PRE-FLIGHT #32 FORBIDS. That one would decide whether a free number may
     be claimed; the push stays the claim. This asks only which situation a dispatch is in: a tag origin
@@ -104,26 +135,52 @@ def check(tag: str) -> int:
                   f"the commit {branch} carries, and a dispatch on another ref would release that ref instead")
         return 1
     head = gitops.head_commit()
-    if not gitops.ref_exists(f"origin/{branch}") or not gitops.carried_by(head, f"origin/{branch}"):
-        log.error(f"origin/{branch} does not carry this commit ({gitops.describe(head)}), so it would be released "
-                  f"from outside {branch} - merge it first and release what {branch} then carries")
-        return 1
+    line, patch = line_of(tag), is_patch(tag)
+    if patch:
+        if not gitops.ref_exists(f"origin/{line}"):
+            minor = line[len(LINE_PREFIX):]
+            log.error(f"{tag} is a patch release, cut from {line} (si#1170), and origin has no {line}. The release "
+                      f"of {minor}.0 creates it; for a line released before that, create it at the line's newest "
+                      f"release (`git push origin {minor}.<newest>^{{commit}}:refs/heads/{line}`), pick the fixes "
+                      f"onto it, let ci.yml go green there, then start the release again")
+            return 1
+        if not gitops.carried_by(head, f"origin/{line}"):
+            log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is "
+                      f"cut from its line's branch (si#1170) - pick the fix onto {line}, let ci.yml go green there, "
+                      f"and release what {line} then carries")
+            return 1
+    else:
+        if not gitops.ref_exists(f"origin/{branch}") or not gitops.carried_by(head, f"origin/{branch}"):
+            log.error(f"origin/{branch} does not carry this commit ({gitops.describe(head)}), so it would be "
+                      f"released from outside {branch} - merge it first and release what {branch} then carries")
+            return 1
+        opened = gitops.ref_commit(f"origin/{line}")
+        if opened and opened != head:
+            log.error(f"origin already has {line}, at {gitops.describe(opened)}, not at this commit: {tag} opens "
+                      f"the line {line} at the commit it is cut from (si#1170), so the line is opened elsewhere. "
+                      f"Release that commit, or choose the next minor version")
+            return 1
+    # si#1170: a commit picked onto the line has its run on the line's branch; one the line shares with the default
+    # branch may have its run there. One green run of THIS commit, on either, is enough.
+    branches = tuple(dict.fromkeys((line, branch))) if patch else (branch,)
+    where = " or ".join(branches)
     try:
-        verdict = _ci_verdict(head, branch, origin=gitops.origin_url())
+        verdict = min((_ci_verdict(head, each, origin=gitops.origin_url()) for each in branches),
+                      key=lambda one: _RANK[one.state])
     except github.Unanswered as unanswered:
-        log.error(f"could not look up the CI of {gitops.describe(head)} on {branch}, and that is not read as green: "
+        log.error(f"could not look up the CI of {gitops.describe(head)} on {where}, and that is not read as green: "
                   f"{unanswered}. Nothing was cut; start the release again once GitHub can be asked")
         return 1
     if verdict.state == "none":
-        log.error(f"no ci.yml run started by a push or a dispatch exists on {branch} for {head}, so nothing says "
+        log.error(f"no ci.yml run started by a push or a dispatch exists on {where} for {head}, so nothing says "
                   f"this commit is green. "
-                  f"Let CI run on {branch} for it, then start the release again")
+                  f"Let CI run on {branches[0]} for it, then start the release again")
         return 1
     if verdict.state == "running":
-        log.error(f"the ci.yml run on {branch} for {head} is not finished yet: {verdict.url}. "
+        log.error(f"the ci.yml run on {where} for {head} is not finished yet: {verdict.url}. "
                   f"Start the release again once it is green")
         return 1
-    if (verdict.state == "red" and verdict.conclusion == "cancelled"
+    if (not patch and verdict.state == "red" and verdict.conclusion == "cancelled"
             and context.current().manifest().main_queue == MAIN_QUEUE_SINGLE
             and gitops.ref_commit(f"origin/{branch}") != head):
         # si#1075 review: only under `ci: main_queue: single` does a newer push replace a waiting run, which then
@@ -136,7 +193,7 @@ def check(tag: str) -> int:
                   f"replace the head's waiting run")
         return 1
     if verdict.state == "red":
-        log.error(f"the ci.yml run on {branch} for {head} ended in {verdict.conclusion}: {verdict.url}. "
+        log.error(f"the ci.yml run on {where} for {head} ended in {verdict.conclusion}: {verdict.url}. "
                   f"Fix it or re-run it until it is green, then start the release again")
         return 1
     here = gitops.tags_at(head)
@@ -164,7 +221,43 @@ def check(tag: str) -> int:
     return 0
 
 
+#: si#1170 decision 8: the release job's decision, `app` or `github`, handed to `release tag` beside the token
+#: (`releasepipeline.TAG_TOKEN_ENV` is this name).
+TAG_TOKEN_ENV = "RELEASE_TAG_TOKEN"
+
+
 def tag(tag: str) -> int:
+    """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version (`_tag`).
+
+    si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing declared): where the repository holds the
+    secrets <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY, the derived release job mints a GitHub App token with
+    `workflows` write right before this step and hands it over as GH_APP_TOKEN (`releasepipeline.APP_NOTE`), and
+    every origin call here, the push above all, carries it instead of the run's GITHUB_TOKEN: GitHub refuses the
+    run's token every tag and branch at a commit whose workflows differ from the default branch's. Without the
+    secrets (or in a run by hand) GH_APP_TOKEN is empty and nothing changes.
+    """
+    token = secrets.read(workflowgen.APP_TOKEN_ENV).strip()
+    if os.environ.get(TAG_TOKEN_ENV, "") == "app" and not token:
+        # PR #1178 re-review: the job minted a token and this step holds none - lost on the way (a launcher that does
+        # not forward it). Pushing with GITHUB_TOKEN instead would be refused at the end, and blame the commit.
+        log.error(f"{tag.strip()} was NOT cut: the release job says the GitHub App cuts the tag ({TAG_TOKEN_ENV}=app), "
+                  f"and {workflowgen.APP_TOKEN_ENV} is empty here, so its token did not reach this step. Nothing was "
+                  f"pushed with GITHUB_TOKEN in its place. On the container route the launcher forwards it once it is "
+                  f"re-rendered with `{launcherenv.FIX}`; check that the mint step before this one ran (si#1170)")
+        return 1
+    with gitops.authenticated(token):
+        return _tag(tag)
+
+
+def variable_roles() -> dict[str, str]:
+    """si#1170 decision 8: what `release:tag` reads out of its environment that the release job hands it - the App
+    token (secret) and the job's decision (plain). Derived onto the launcher's list and the tag command's keep-list
+    the way si#810 derives `deploy:up`'s (`simplon.tasks.deploy.variable_roles`), so the container route carries
+    them with nothing declared."""
+    return {workflowgen.APP_TOKEN_ENV: secrets.SECRET, TAG_TOKEN_ENV: secrets.PLAIN}
+
+
+def _tag(tag: str) -> int:
     """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version.
 
     `tag` is the tag EXACTLY as it will exist (`v1.4.0`), not a version the kernel decorates into one.
@@ -217,12 +310,18 @@ def tag(tag: str) -> int:
                   f"fetch it (`git fetch origin {branch}`) and run this again")
         return 1
 
-    action, reason = gitops.tag_verdict(carried_by_main=gitops.carried_by(head, f"origin/{branch}"),
+    # si#1170: a release version may also be cut from its line's branch, `release/vX.Y`, which is how a patch is.
+    line = line_of(name)
+    carrier = (branch if gitops.carried_by(head, f"origin/{branch}") else
+               line if line and gitops.ref_exists(f"origin/{line}") and gitops.carried_by(head, f"origin/{line}")
+               else "")
+    action, reason = gitops.tag_verdict(carried_by_main=bool(carrier),
                                         local_tag_at=gitops.tag_commit(name),
                                         head=head)
 
     if reason == "off-main":
-        log.error(f"{name} was NOT cut: origin/{branch} does not carry this commit.")
+        log.error(f"{name} was NOT cut: origin/{branch} does not carry this commit"
+                  + (f", nor does origin/{line}, its line's branch (si#1170)." if line else "."))
         log.error(f"    the commit      {gitops.describe(head)}")
         log.error(f"    on branch       {gitops.current_branch()}")
         log.error(f"    origin/{branch}".ljust(20) + gitops.describe(f"origin/{branch}"))
@@ -280,7 +379,7 @@ def tag(tag: str) -> int:
             log.error(f"    to replace it:  git tag -d {name}, then run this command again")
         return 1
 
-    log.info(f"{gitops.describe(head)} is carried by origin/{branch}")
+    log.info(f"{gitops.describe(head)} is carried by origin/{carrier}")
 
     cut_here = action == "cut"
     if cut_here:
@@ -298,8 +397,28 @@ def tag(tag: str) -> int:
                  f"that already happened: it pushes the tag and then asks origin. If an earlier push "
                  f"did not land, this is that push; if it did, origin simply reports it up to date.")
 
-    log.info(f"git push origin {name}  (this one tag; `--tags` would offer every local tag)")
-    pushed = gitops.push_tag(name)
+    # si#1170: vX.Y.0 opens its line, so its tag and the branch `release/vX.Y` at the same commit go in ONE atomic
+    # push - both or neither, so a refused tag leaves no branch and a branch elsewhere lets no tag through.
+    opens = line if line and not is_patch(name) else ""
+    if opens:
+        # PR #1178 review: the push below would fast-forward a line branch that already exists at an ancestor; vX.Y.0
+        # opens its line at its own commit, or finds it there already (a re-run), and nothing else.
+        opened = gitops.remote_branch_commit(opens)
+        if opened is None:
+            log.error(f"origin could not be asked whether {opens} exists, so nothing was pushed; check the remote "
+                      f"and the network, then run this again")
+            return 1
+        if opened and opened != head:
+            log.error(f"origin already has {opens}, at {gitops.describe(opened)}, not at this commit: {name} opens "
+                      f"its line at the commit it is cut from (si#1170), so nothing was pushed. Release that commit, "
+                      f"or choose the next minor version")
+            return 1
+    if opens:
+        log.info(f"git push --atomic origin {name} {name}^{{commit}}:refs/heads/{opens}  (the tag, and its line's "
+                 f"branch at the same commit, si#1170; `--tags` would offer every local tag)")
+    else:
+        log.info(f"git push origin {name}  (this one tag; `--tags` would offer every local tag)")
+    pushed = gitops.push_tag(name, branch=opens)
     for stream in (pushed.out, pushed.err):
         if stream.strip():
             print(stream.rstrip(), flush=True)
@@ -319,10 +438,14 @@ def tag(tag: str) -> int:
         # rather than promising anything.
         taken = bool(gitops.remote_tag_commit(name))
         provenance = "cut by this run" if cut_here else "already here before this run"
+        opened = gitops.remote_branch_commit(opens) if opens and not taken else ""
         if taken:
             log.error(f"origin refused {name}: it already carries that tag. Someone claimed the number "
                       f"first - a tag is unique on the remote, and being told by `git push` instead of "
                       f"by a reviewer is the point rather than a fault.")
+        elif opened and opened != head:
+            log.error(f"origin refused the push: it has {opens} at {gitops.describe(opened)}, not at this commit, "
+                      f"and {name} is pushed with its line's branch or not at all (si#1170).")
         else:
             log.error(f"git push origin {name} failed (rc={pushed.rc}); git's own words are above.")
         log.error(f"THE TAG IS STILL HERE: {name} -> {head[:7]}, {provenance}. Nothing was published.")
@@ -348,6 +471,14 @@ def tag(tag: str) -> int:
                   f"{there[:7] or 'no such tag'}. The tag is still here locally and the publish is "
                   f"unproven, which is exactly what this read-back exists to stop being reported as done")
         return 1
+    if opens:
+        branch_there = gitops.remote_branch_commit(opens)
+        if branch_there != head:
+            log.error(f"git push exited 0, but origin does not carry {opens} at {head[:7]} - it reports "
+                      f"{(branch_there or '')[:7] or ('nothing' if branch_there == '' else 'no answer')}. The "
+                      f"line's patches are cut from that branch (si#1170), so the release is not done")
+            return 1
+        log.ok(f"origin carries {opens} -> {gitops.describe(head)}: the line's patches are cut from it")
 
     # WHAT THIS DOES NOT SAY, and the first version of it did: what happens next. It claimed "the
     # workflow builds the wheel, publishes it and rebuilds the website" - unconditionally, for every

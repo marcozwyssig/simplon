@@ -406,7 +406,8 @@ def test_every_release_publishes_the_image_after_the_wheel_and_ci_never_does():
 
     # assert: after the wheel; since si#789 it builds nothing and pushes what `artifacts` built, and since
     # si#916 the job is derived and waits for `pypi` through the `published` record it consumes
-    assert job["needs"] == ["artifacts", "pypi"]
+    # si#1170: and every job with a checkout needs `release`, whose output names the commit it checks out
+    assert job["needs"] == ["release", "artifacts", "pypi"]
     assert job["permissions"]["packages"] == "write"
     assert not any(r.startswith(("exec ./simplon.sh build image", "exec ./simplon.sh test image")) for r in runs)
     published = next(i for i, r in enumerate(runs)
@@ -428,7 +429,7 @@ def test_the_pin_moves_only_after_the_publish_and_only_through_a_pull_request():
                   for line in str(step.get("run", "")).splitlines() if line.strip().startswith("git push")]
 
     # assert: after the read-back, on a real run only, from the record push-image hands on
-    assert jobs["pin-pr"]["needs"] == "push-image"
+    assert jobs["pin-pr"]["needs"] == ["release", "push-image"]   # si#1170: the commit `release` fixed
     assert 'exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"' in runs
     real = runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"')
     assert jobs["pin-pr"]["steps"][real]["if"] == "${{ !inputs.dry_run }}"

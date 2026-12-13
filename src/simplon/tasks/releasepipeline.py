@@ -44,12 +44,14 @@ from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
 from typing import TYPE_CHECKING, NamedTuple
 
+from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
 from simplon.manifest import artifactsection, runners, signatures, sources, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import CiRelease, EnvValue, ReleaseCommand, TaskCommand
 from simplon.tasks import cipipeline, site, vsix, workflowgen
+from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
 
 if TYPE_CHECKING:
@@ -146,7 +148,191 @@ TRIGGER = workflowschema.Trigger(event="dispatch", dispatch_input=(
     workflowschema.DispatchInput(input_name="version", description="The version to release, exactly as its tag "
                                  "will be: vX.Y.Z", input_type="string", required=True),
     workflowschema.DispatchInput(input_name="dry_run", description="Rehearse: build and check everything, publish "
-                                 "nothing", input_type="boolean", required=True, default_value="true")))
+                                 "nothing", input_type="boolean", required=True, default_value="true"),
+    # si#1170: the commit the release is cut from, fixed before anything else runs.
+    workflowschema.DispatchInput(input_name="commit", description="The commit to release (its sha); empty: the "
+                                 "newest commit with a green ci.yml run on the default branch for vX.Y.0, on "
+                                 "release/vX.Y for a patch", input_type="string", required=False)))
+
+#: si#1170 (Marco, 2026-12-13, binding for every product, no manifest key): the release job's first step fixes the
+#: commit the release is cut from and checks it out, and every later job checks out the commit it hands on, so
+#: check, build, tag and every artifact come from that commit and never from the default branch's moving tip.
+RELEASE_COMMIT = "release-commit"
+#: The step's id and the release job's output that hands the commit on.
+COMMIT_OUTPUT = "commit"
+#: What every later job's checkout takes (`Job.checkout_ref`).
+COMMIT_REF = f"${{{{ needs.{workflowgen.RELEASE_JOB}.outputs.{COMMIT_OUTPUT} }}}}"
+COMMIT_ENV = "RELEASE_COMMIT"
+DEFAULT_BRANCH_ENV = "RELEASE_DEFAULT_BRANCH"
+#: si#1170 decision 8: the token `release tag` pushes with, `app` or `github` - the commit step lets a commit whose
+#: workflows differ from the default branch's through only for `app` (its token has `workflows`).
+TAG_TOKEN_ENV = release_task.TAG_TOKEN_ENV
+#: The commit step's parameter that says the job decides it (`RELEASE_APP` is in the job).
+TAG_TOKEN_PARAM = "tag_token"
+#: The task whose push the App token carries.
+TAG_TASK = "release:tag"
+#: si#1170 decision 8 (Marco, 2026-12-13): kernel steps of every derived release job that cuts a tag, nothing
+#: declared - `RELEASE_APP` asks whether this repository holds the App's two secrets, `RELEASE_APP_TOKEN` mints the
+#: token right before `release tag` when it does.
+RELEASE_APP = "release-app"
+RELEASE_APP_TOKEN = "release-app-token"
+APP_PREFIX_ID = "app-prefix"
+APP_ID = "app"
+APP_TOKEN_ID = "app-token-tag"
+#: The secret names, read at run time: the prefix is the repository's name (`workflowgen.secret_prefix`), which the
+#: manifest does not carry. GitHub accepts a computed index into `secrets` in `env:` and `with:` (measured on a
+#: scratch repository for si#1170, runs 49150333918 and 49150878839), though never in `if:` (the dispatch is refused:
+#: "Unrecognized named-value: 'secrets'"), so presence travels as a step output. The second run also measured a
+#: broken key: the mint step is red and the step after it skipped.
+APP_CLIENT = "${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}"
+APP_KEY = "${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}"
+#: The prefix in shell, `workflowgen.secret_prefix`'s rule (held equal by a test).
+APP_PREFIX_SHELL = "prefix=\"$(printf '%s' \"${GITHUB_REPOSITORY#*/}\" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')\"\n"
+
+APP_NOTE = """si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing in the manifest): `release tag`
+pushes the tag and release/vX.Y with a GitHub App token where this repository holds the secrets
+<PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY (PREFIX: the repository's name, as `token: app` names its secrets),
+because GitHub refuses the run's token every tag and branch at a commit whose workflows differ from the
+default branch's. Both absent: the run's GITHUB_TOKEN, as before - an absent App is absent, never faked. One
+of the two alone is a broken setup, and red here. `secrets.X != ''` hands this step true or false, never the
+value; it runs on a dry run too."""
+
+APP_TOKEN_NOTE = """si#1170 decision 8: the App token for `release tag`, for this repository alone, with contents: write
+and workflows: write - only here; the tap's token keeps contents. It runs only when both secrets are set, and a
+failed mint is red: the push never falls back to the run's token behind a broken secret."""
+#: How many commits of the branch the release is cut from are looked at for a green run, newest first.
+COMMIT_DEPTH = 100
+
+COMMIT_NOTE = """si#1170: the release is cut from ONE commit, fixed here before anything else runs, and the
+default branch's tip is never asked again. The dispatch's `commit:` names it; else it is the commit origin's
+tag of this version already names (a re-run finishes that release); else the newest commit, on the branch's
+first-parent line, with a green ci.yml run started by a push or a dispatch - on the default branch for vX.Y.0,
+on the line's branch `release/vX.Y` (or the default branch) for a patch. It is checked out here, before the
+launcher is provisioned, and handed to every later job's checkout through this job's output `commit`, so a
+merge to the default branch while the release runs changes nothing. `release check` then rules on it. A named
+commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
+`release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
+.github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
+commit (measured for si#1170), so the release could never be tagged - unless the repository holds the GitHub
+App's secrets, whose token has `workflows` (decision 8, `APP_NOTE`): then it is said as a notice. A skipped newer
+commit without a green run is said as a warning."""
+
+
+def _app_script() -> str:
+    """si#1170 decision 8: `app` when both secrets are set, `github` when neither is, red for one alone (`APP_NOTE`)."""
+    return ('if [ "$SET_CLIENT_ID" = true ] && [ "$SET_APP_KEY" = true ]; then\n'
+            '  echo "token=app" >> "$GITHUB_OUTPUT"\n'
+            '  echo "${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY are set: release tag pushes with the GitHub App token"\n'
+            'elif [ "$SET_CLIENT_ID" != true ] && [ "$SET_APP_KEY" != true ]; then\n'
+            '  echo "token=github" >> "$GITHUB_OUTPUT"\n'
+            '  echo "no ${PREFIX}_CLIENT_ID and no ${PREFIX}_APP_KEY: release tag pushes with the run\'s GITHUB_TOKEN '
+            '(si#1170)"\n'
+            'else\n'
+            '  echo "::error::only one of ${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY is set in this repository\'s Actions '
+            'secrets, so the GitHub App that cuts the tag can mint no token - store both (the App\'s client id and a '
+            'private key), or remove both to release with the run\'s GITHUB_TOKEN (si#1170)"\n'
+            '  exit 1\n'
+            'fi\n')
+
+
+def _commit_script() -> str:
+    """si#1170: the release job's step that fixes the commit and checks it out (`COMMIT_NOTE`). Every input reaches
+    the shell through `env:` (si#488). A question GitHub did not answer is red and says so: "could not ask" is not
+    "no green run", and no commit is guessed."""
+    events = " ".join(CI_EVENTS)
+    said = " or a ".join(CI_EVENTS)
+    return (
+        "pattern='^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$'\n"
+        'if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then\n'
+        '  echo "::error::\'$RELEASE_VERSION\' is not a release version - a release started from the button is '
+        'spelled vX.Y.Z (no leading zero, no suffix). Nothing was chosen or cut"\n'
+        "  exit 1\n"
+        "fi\n"
+        'line="release/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"\n'
+        f'if [ "${{BASH_REMATCH[3]}}" = 0 ]; then source="${DEFAULT_BRANCH_ENV}"; else source="$line"; fi\n'
+        'if ! git rev-parse -q --verify "refs/remotes/origin/$source^{commit}" >/dev/null; then\n'
+        '  echo "::error::origin has no branch $source, which $RELEASE_VERSION is cut from (si#1170). A patch is cut '
+        "from its line's branch, which the line's .0 release creates; for a line released before that, push the "
+        "branch at the line's newest release tag, pick the fixes onto it, let ci.yml go green there, then start the "
+        'release again"\n'
+        "  exit 1\n"
+        "fi\n"
+        'tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"\n'
+        'skipped=""\n'
+        f'if [ -n "${COMMIT_ENV}" ]; then\n'
+        f'  if [[ ! "${COMMIT_ENV}" =~ ^[0-9a-fA-F]{{7,40}}$ ]]; then\n'
+        f'    echo "::error::commit: \'${COMMIT_ENV}\' is not a commit sha (7 to 40 hex digits)"\n'
+        "    exit 1\n"
+        "  fi\n"
+        f'  if ! sha="$(git rev-parse -q --verify "${COMMIT_ENV}^{{commit}}")"; then\n'
+        f'    echo "::error::commit: ${COMMIT_ENV} is no commit origin\'s branches carry"\n'
+        "    exit 1\n"
+        "  fi\n"
+        '  how="the commit the dispatch named"\n'
+        'elif [ -n "$tagged" ]; then\n'
+        '  sha="$tagged"\n'
+        '  how="the commit origin\'s $RELEASE_VERSION already names, so this run finishes that release"\n'
+        "else\n"
+        '  green=""\n'
+        f'  for branch in $(printf \'%s\\n\' "$source" "${DEFAULT_BRANCH_ENV}" | sort -u); do\n'
+        f"    for event in {events}; do\n"
+        f'      if ! found="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/{CI_WORKFLOW}/runs?branch=$branch'
+        f'&event=$event&status=success&per_page=100" --jq \'.workflow_runs[].head_sha\')"; then\n'
+        f'        echo "::error::could not ask GitHub for the green {CI_WORKFLOW} runs on $branch, so no commit was '
+        f'chosen and none is guessed. Start the release again, or name the commit"\n'
+        "        exit 1\n"
+        "      fi\n"
+        '      green="$green $found"\n'
+        "    done\n"
+        "  done\n"
+        '  sha=""\n'
+        f'  for candidate in $(git rev-list --first-parent --max-count={COMMIT_DEPTH} "refs/remotes/origin/$source"); '
+        "do\n"
+        '    case " $green " in *" $candidate "*) sha="$candidate"; break ;; esac\n'
+        "  done\n"
+        '  if [ -z "$sha" ]; then\n'
+        f'    echo "::error::none of the newest {COMMIT_DEPTH} commits on $source has a green {CI_WORKFLOW} run '
+        f'started by a {said}, so there is no commit to release. Let ci.yml go green on $source, or name the '
+        'commit"\n'
+        "    exit 1\n"
+        "  fi\n"
+        '  newer="$(git rev-list --count "$sha..refs/remotes/origin/$source")"\n'
+        '  how="the newest commit on $source with a green ci.yml run, $newer newer without one"\n'
+        '  if [ "$newer" != 0 ]; then\n'
+        '    skipped="HEAD $(git rev-parse "refs/remotes/origin/$source") has no green ci.yml run yet ($newer newer '
+        'skipped)"\n'
+        '    echo "::warning::$skipped: $RELEASE_VERSION is cut from $sha"\n'
+        "  fi\n"
+        "fi\n"
+        # security review: the commit's own code runs next (the launcher, `release check` with the job's token), so
+        # a commit - named, or the one a tag names - that the branch it is cut from does not carry stops here.
+        'if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then\n'
+        '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
+        '(si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"\n'
+        "  exit 1\n"
+        "fi\n"
+        # PR #1178 review, measured with a real Actions token on a scratch repository: GitHub refuses the run's token
+        # every tag and branch at a commit whose .github/workflows differs from the default branch's.
+        f'changed="$(git diff --name-only "$sha" "refs/remotes/origin/${DEFAULT_BRANCH_ENV}" -- .github/workflows)"\n'
+        # decision 8: `workflowgen.secret_prefix`, in shell - the names `RELEASE_APP` asks for.
+        f'if [ -n "$changed" ] && [ "${TAG_TOKEN_ENV}" = app ]; then\n'
+        f'  echo "::notice::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed); \\`release tag\\` '
+        'pushes with its GitHub App token, which has \\`workflows\\` (si#1170)"\n'
+        'elif [ -n "$changed" ]; then\n'
+        f"  {APP_PREFIX_SHELL}"
+        f'  echo "::error::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed), and GitHub refuses the '
+        "run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update "
+        'workflow ... without \\`workflows\\` permission; measured for si#1170), so the release could not be '
+        'tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch\'s, once it has its '
+        'green ci.yml run - or let a GitHub App cut it: install an App with Contents and Workflows read and write '
+        'on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and '
+        '${prefix}_APP_KEY; nothing in the manifest (how/releasing.md)"\n'
+        "  exit 1\n"
+        "fi\n"
+        'git checkout --quiet --detach "$sha"\n'
+        f'echo "{COMMIT_OUTPUT}=$sha" >> "$GITHUB_OUTPUT"\n'
+        'echo "$RELEASE_VERSION is cut from $sha: $how"\n'
+        'echo "- **commit**: $RELEASE_VERSION is cut from \\`$sha\\` ($source): $how" >> "$GITHUB_STEP_SUMMARY"\n')
 
 #: si#984: GitHub's access levels, lowest first. Where two blocks name one scope, the higher level wins.
 _ACCESS_ORDER: tuple[str, ...] = ("none", "read", "write")
@@ -160,6 +346,10 @@ PROVISION_NOTE = """si#718: the launcher's first run in a fresh checkout builds 
 kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
 nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
 manifest and prints the command list; a launcher that cannot provision is red here, before the cut."""
+
+#: si#1170: added to the release job's PROVISION_NOTE, whose commit step comes before it with a token.
+COMMIT_PROVISION_NOTE = """The commit step before it (si#1170) holds the token for its `gh api` question and
+installs and runs nothing of the checkout."""
 
 #: Said above a job's first preparation step (F5).
 PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so this job runs them, in that order,
@@ -498,7 +688,20 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
-    steps[0:0] = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
+    # si#1170: the commit is fixed and checked out before the launcher is provisioned, so nothing in the job runs on
+    # another commit than the release's.
+    # si#1170 decision 8: the App token, minted right before every `release tag` when the secrets are there.
+    tags = [at for at, step in enumerate(steps) if isinstance(step.command, TaskCommand) and step.command.task == TAG_TASK]
+    for at in reversed(tags):
+        cut = steps[at]
+        steps[at] = replace(cut, env=(*cut.env, workflowschema.RunnerEnv(
+            env_name=workflowgen.APP_TOKEN_ENV, env_value=f"${{{{ steps.{APP_TOKEN_ID}.outputs.token }}}}"),
+            workflowschema.RunnerEnv(env_name=TAG_TOKEN_ENV, env_value=f"${{{{ steps.{APP_ID}.outputs.token }}}}")))
+        steps.insert(at, workflowschema.Step(kernel_step=RELEASE_APP_TOKEN, condition=cut.condition))
+    steps[0:0] = [*((workflowschema.Step(kernel_step=RELEASE_APP),) if tags else ()),
+                  workflowschema.Step(kernel_step=RELEASE_COMMIT, step_id=COMMIT_OUTPUT, params=(
+                      (workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ())),
+                  workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
     if passes_secrets:
@@ -520,17 +723,28 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         key=workflowgen.RELEASE_JOB,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels, python=python),
         step=tuple(steps), timeout_minutes=spec.ci.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
-        permission=_permissions(_raised({"contents": "read", **workflow_scopes},
+        # si#1170: `actions: read`, for the commit step's question to the runs of ci.yml.
+        permission=_permissions(_raised({"contents": "read", **workflow_scopes}, {"actions": "read"},
                                         *(artifactschema.PERMISSIONS.get(leaf.task, {}) for _, leaf in leaves))),
         env=(_VERSION_ENV,))
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, (words, spec), job)
     promoted = _promotion_jobs(manifest, data, entry, job, leaves, built, rollouts)
+    later = (*built, *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *built, *promoted, *_website(manifest, data, entry, job, promoted),
-                                        *_rollout_dispatch(entry, job, rollouts)),
+                                   job=(job, *(_on_the_commit(later_job, job) for later_job in later)),
                                    permission=_permissions(workflow_scopes))
+
+
+def _on_the_commit(job: workflowschema.Job, release: workflowschema.Job) -> workflowschema.Job:
+    """si#1170: a later job of the release on the commit the `release` job fixed - its checkout takes `COMMIT_REF`,
+    and it needs `release`, whose output that is (GitHub hands a job the outputs of the jobs it needs, and only
+    those). A job with no checkout is left as it is."""
+    if job.no_checkout:
+        return job
+    needs = job.needs if any(need.key == release.key for need in job.needs) else (release, *job.needs)
+    return replace(job, needs=needs, checkout_ref=COMMIT_REF)
 
 
 def _prepare(manifest: Manifest) -> list[workflowschema.Step]:
@@ -1498,8 +1712,25 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     if manual:
         release = replace(release, note="\n\n".join(p for p in (release.note, manual) if p))
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
-                   jobs=(release, *artifacts, *promoting, *base.jobs, *website, *rollout), release=words,
-                   derived=True)
+                   jobs=(release, *artifacts, *promoting, *(_declared_on_the_commit(job) for job in base.jobs),
+                         *website, *rollout), release=words, derived=True)
+
+
+def _declared_on_the_commit(job: workflowgen.Job) -> workflowgen.Job:
+    """si#1170: a job declared under `workflows: release:` beside the derived ones, on the commit `release` fixed, as
+    `_on_the_commit` puts every derived job there: its generated checkout takes `COMMIT_REF`, and it needs `release`.
+    A job that declines the generated checkout, or names a ref of its own, is left as it is."""
+    if not job.checkout or job.checkout_ref:
+        return job
+    declared = job.extras.get("needs")
+    listed = ([declared] if isinstance(declared, str) else
+              [str(need) for need in declared] if isinstance(declared, (list, tuple)) else [])
+    if workflowgen.RELEASE_JOB not in listed:
+        listed.insert(0, workflowgen.RELEASE_JOB)
+    needs: object = listed[0] if len(listed) == 1 else listed
+    extras = ({key: needs if key == "needs" else value for key, value in job.extras.items()} if "needs" in job.extras
+              else {"needs": needs, **job.extras})
+    return replace(job, extras=extras, checkout_ref=COMMIT_REF)
 
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand | None, *,
@@ -1543,8 +1774,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(verbatim={"name": "Provision the launcher before any step holds a token",
                                                     "run": f"{workflowgen.launcher(product)} help"},
                                           # pages.yml (si#995, no release aggregate) cuts no tag
-                                          note=PROVISION_NOTE if spec is not None
-                                          else PROVISION_NOTE.replace("before the cut", "before the build")))
+                                          note=(PROVISION_NOTE if spec is not None
+                                                else PROVISION_NOTE.replace("before the cut", "before the build"))
+                                          + ("\n" + COMMIT_PROVISION_NOTE
+                                             if any(other.kernel_step == RELEASE_COMMIT for other in job.step)
+                                             else "")))
         elif step.kernel_step == RELEASE_CUT:
             # The release job cuts on every run; the docs job only on a rehearsal (si#862), with the note.
             cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB
@@ -1595,6 +1829,33 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                           note=PREPARE_NOTE if first else ""))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
+        elif step.kernel_step == RELEASE_APP:
+            steps.append(workflowgen.Step(verbatim={
+                "name": "Name the GitHub App secrets of this repository", "id": APP_PREFIX_ID,
+                "run": APP_PREFIX_SHELL + 'echo "prefix=$prefix" >> "$GITHUB_OUTPUT"\n'}, note=APP_NOTE))
+            steps.append(workflowgen.Step(verbatim={
+                "name": "Ask whether a GitHub App cuts the tag", "id": APP_ID,
+                "env": {"PREFIX": f"${{{{ steps.{APP_PREFIX_ID}.outputs.prefix }}}}",
+                        "SET_CLIENT_ID": APP_CLIENT[:-3] + " != '' }}", "SET_APP_KEY": APP_KEY[:-3] + " != '' }}"},
+                "run": _app_script()}))
+        elif step.kernel_step == RELEASE_APP_TOKEN:
+            inner = step.condition.removeprefix("${{").removesuffix("}}").strip()
+            body: dict[str, object] = {
+                "id": APP_TOKEN_ID,
+                "if": f"${{{{ steps.{APP_ID}.outputs.token == 'app'{f' && {inner}' if inner else ''} }}}}",
+                "uses": workflowgen.APP_TOKEN_ACTION,
+                "with": {"client-id": APP_CLIENT, "private-key": APP_KEY, "owner": "${{ github.repository_owner }}",
+                         "repositories": "${{ github.event.repository.name }}", "permission-contents": "write",
+                         "permission-workflows": "write"}}
+            steps.append(workflowgen.Step(verbatim=body, note=APP_TOKEN_NOTE))
+        elif step.kernel_step == RELEASE_COMMIT:
+            steps.append(workflowgen.Step(verbatim={
+                "name": "Fix the commit the release is cut from, and check it out", "id": step.step_id,
+                "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), COMMIT_ENV: "${{ inputs.commit }}",
+                        DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}",
+                        TAG_TOKEN_ENV: f"${{{{ steps.{APP_ID}.outputs.token }}}}"
+                        if any(p.param_name == TAG_TOKEN_PARAM for p in step.params) else "github"},
+                "run": _commit_script()}, note=COMMIT_NOTE))
         else:
             modifiers: dict[str, object] = {"id": step.step_id} if step.step_id else {}
             if step.condition:
@@ -1613,9 +1874,16 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["needs"] = needs[0] if len(needs) == 1 else needs
     if job.condition:
         extras["if"] = job.condition
+    outputs: dict[str, str] = {}
     if any(step.kernel_step == PASS_SECRETS_CHECK for step in job.step) and skips:
-        extras["outputs"] = {variable: f"${{{{ steps.{PASS_SECRETS_CHECK}.outputs.{variable} }}}}"
-                             for variable in dict.fromkeys(gate[0] for gate in skips.values())}
+        outputs = {variable: f"${{{{ steps.{PASS_SECRETS_CHECK}.outputs.{variable} }}}}"
+                   for variable in dict.fromkeys(gate[0] for gate in skips.values())}
+    # si#1170: the commit the release is cut from, for every later job's checkout (`COMMIT_REF`).
+    for step in job.step:
+        if step.kernel_step == RELEASE_COMMIT:
+            outputs[COMMIT_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{COMMIT_OUTPUT} }}}}"
+    if outputs:
+        extras["outputs"] = outputs
     if job.environment is not None:
         extras["environment"] = ({"name": job.environment.environment_name, "url": job.environment.url}
                                  if job.environment.url else job.environment.environment_name)
@@ -1638,7 +1906,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
                            python="" if job.no_checkout else job.runner.python,
                            runner=runner, note=note.get(job.key, ""), checkout=not job.no_checkout, extras=extras,
-                           reap=not job.starts_no_container)
+                           reap=not job.starts_no_container, checkout_ref=job.checkout_ref)
 
 
 def _dispatch_step(workflow: str) -> workflowgen.Step:

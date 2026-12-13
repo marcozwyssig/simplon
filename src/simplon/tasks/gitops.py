@@ -36,7 +36,9 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Sequence
 
@@ -121,8 +123,24 @@ def git(root: Path | str, *args: str, capture: bool = True, remote: bool = False
     return result
 
 
+#: si#1170 decision 8: the token `authenticated` hands every origin call inside it, in place of GITHUB_TOKEN.
+_CREDENTIAL: ContextVar[str] = ContextVar("simplon_gitops_credential", default="")
+
+
+@contextmanager
+def authenticated(token: str) -> Iterator[None]:
+    """si#1170 decision 8: every origin call inside carries `token` instead of the run's GITHUB_TOKEN - `release tag`
+    pushing with the GitHub App token its `token: app` step minted. An empty `token` changes nothing."""
+    reset = _CREDENTIAL.set(token)
+    try:
+        yield
+    finally:
+        _CREDENTIAL.reset(reset)
+
+
 def remote_auth() -> dict[str, str]:
-    """si#507: the run's GITHUB_TOKEN as an `http.<server>/.extraheader` for ONE git call; `{}` without one.
+    """si#507: the run's GITHUB_TOKEN (or, inside `authenticated`, the token it was given) as an
+    `http.<server>/.extraheader` for ONE git call; `{}` without one.
 
     Every generated job checks out with `persist-credentials: false` (si#622), so `.git/config` holds no token
     for the build and test steps to read, and a task that talks to origin authenticates itself, the way
@@ -135,7 +153,7 @@ def remote_auth() -> dict[str, str]:
     The empty value first is git's documented reset of the multi-valued key: a checkout that DID persist
     its credential would otherwise send two `Authorization` headers, its own and this one.
     """
-    token = secrets.read("GITHUB_TOKEN")
+    token = _CREDENTIAL.get() or secrets.read("GITHUB_TOKEN")
     if not token:
         return {}
     server = os.environ.get("GITHUB_SERVER_URL", "") or "https://github.com"
@@ -165,12 +183,19 @@ def require_git() -> None:
 
 # --- pure decision (unit-tested) --------------------------------------------------------------------
 
+def is_release_line(branch: str) -> bool:
+    """Whether `branch` is a release line's branch, `release/vX.Y` (si#1170), which outlives its release."""
+    return re.fullmatch(r"release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", branch) is not None
+
+
 def prune_verdict(*, is_main_or_current: bool, in_worktree: bool,
                   is_ancestor: bool, in_merged_prs: bool,
-                  prune_unmerged: bool = False) -> tuple[str, str]:
+                  prune_unmerged: bool = False, is_release_line: bool = False) -> tuple[str, str]:
     """Decide what to do with a local branch during prune-branches:
 
     - ("skip", "")            - it is main or the current branch: never touch.
+    - ("keep", "release-line") - a release line's branch, `release/vX.Y` (si#1170): its patches are cut from it,
+                                and right after vX.Y.0 it is an ancestor of main, which would read as merged.
     - ("keep", "worktree")    - checked out in some worktree (git refuses to delete it anyway).
     - ("delete", "ancestor")  - its tip is an ancestor of origin/main: a normal (fast-forward/merge) merge.
     - ("delete", "pr-merged") - it is the head branch of a MERGED PR: the squash-merge case (NOT an
@@ -191,6 +216,8 @@ def prune_verdict(*, is_main_or_current: bool, in_worktree: bool,
     """
     if is_main_or_current:
         return ("skip", "")
+    if is_release_line:
+        return ("keep", "release-line")
     if in_worktree:
         return ("keep", "worktree")
     if is_ancestor:
@@ -408,7 +435,7 @@ def _prune_origin_only(*, main: str, cur: str, local: set[str], worktree_branche
         return 0
     for b in candidates:
         action, reason = prune_verdict(
-            is_main_or_current=(b == main or b == cur),
+            is_main_or_current=(b == main or b == cur), is_release_line=is_release_line(b),
             in_worktree=(b in worktree_branches),
             is_ancestor=git(ROOT, "merge-base", "--is-ancestor", f"origin/{b}", f"origin/{main}").ok,
             in_merged_prs=(b in merged_prs),
@@ -465,7 +492,7 @@ def prune_branches(dry: bool = False, remote: bool = False, unmerged: bool = Fal
     deleted = 0
     for b in branches:
         action, reason = prune_verdict(
-            is_main_or_current=(b == main or b == cur),
+            is_main_or_current=(b == main or b == cur), is_release_line=is_release_line(b),
             in_worktree=(b in worktree_branches),
             is_ancestor=git(ROOT, "merge-base", "--is-ancestor", b, f"origin/{main}").ok,
             in_merged_prs=(b in merged_prs),
@@ -704,7 +731,7 @@ def create_tag(name: str) -> bool:
     return git(ROOT, "tag", name).ok
 
 
-def push_tag(name: str) -> Result:
+def push_tag(name: str, *, branch: str = "") -> Result:
     """`git push origin <tag>` - ONE tag, named.
 
     NEVER `--tags`, and the difference is not cosmetic: `--tags` pushes every local tag, including
@@ -716,7 +743,13 @@ def push_tag(name: str) -> Result:
     Captured rather than streamed, unlike the branch `push` above, because the caller must both SHOW
     what git said and read WHY it said it - a rejection because the number is taken needs different
     advice from a rejection because the network is down, and one message for both would say nothing.
+
+    si#1170: with `branch`, the tag and `refs/heads/<branch>` at the tag's commit in ONE `--atomic` push, so origin
+    takes both or neither (vX.Y.0 and its line's branch `release/vX.Y`).
     """
+    if branch:
+        return git(ROOT, "push", "--atomic", "origin", f"refs/tags/{name}",
+                   f"refs/tags/{name}^{{commit}}:refs/heads/{branch}", remote=True)
     return git(ROOT, "push", "origin", f"refs/tags/{name}", remote=True)
 
 
@@ -729,6 +762,19 @@ def push_branch(name: str, *, force: bool = False) -> Result:
     caller shows what git said.
     """
     return git(ROOT, "push", *(["--force"] if force else []), "origin", f"refs/heads/{name}", remote=True)
+
+
+def remote_branch_commit(name: str) -> str | None:
+    """What `origin` has under `refs/heads/<name>`, asked of the REMOTE (si#1170): a sha, `""` for no such branch,
+    None when origin could not be asked - the three answers of `remote_tag_commit`, for the same reason."""
+    result = git(ROOT, "ls-remote", "--heads", "origin", f"refs/heads/{name}", remote=True)
+    if not result.ok:
+        return None
+    for line in (result.out or "").splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref == f"refs/heads/{name}":
+            return sha
+    return ""
 
 
 def remote_tag_commit(name: str) -> str | None:

@@ -91,7 +91,7 @@ def test_the_pypi_job_runs_in_the_pypi_environment_with_the_oidc_scope():
     # assert
     assert job["environment"] == releasepipeline.PYPI_ENVIRONMENT == "pypi"
     assert job["permissions"] == {"contents": "read", "id-token": "write"}
-    assert job["needs"] == "artifacts"
+    assert job["needs"] == ["release", "artifacts"]   # si#1170: `release` hands on the commit
 
 
 def test_the_pypi_job_uploads_with_the_pypa_action_after_the_check_on_a_real_run_only():
@@ -149,7 +149,7 @@ def test_a_producer_of_a_promotions_output_runs_in_the_consuming_promotions_job_
     # assert
     assert at["build formula"] < at["test formula"] < at["release tap"]
     assert not _runs(jobs["artifacts"], "build formula") and not _runs(jobs["artifacts"], "test formula")
-    assert jobs["tap"]["needs"] == ["artifacts", "pypi"]
+    assert jobs["tap"]["needs"] == ["release", "artifacts", "pypi"]
 
 
 def test_the_kernel_binds_source_and_online_per_branch():
@@ -223,8 +223,8 @@ def test_simplon_declares_no_release_job_and_every_promotion_is_derived():
     # assert
     assert "jobs" not in data["workflows"]["release"]
     assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages"]
-    assert jobs["push-image"]["needs"] == ["artifacts", "pypi"]
-    assert jobs["pin-pr"]["needs"] == "push-image"
+    assert jobs["push-image"]["needs"] == ["release", "artifacts", "pypi"]
+    assert jobs["pin-pr"]["needs"] == ["release", "push-image"]
     assert jobs["pin-pr"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
 
 
