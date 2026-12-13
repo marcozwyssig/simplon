@@ -431,8 +431,9 @@ def registry_url(registry: Registry, environ: Mapping[str, str] | None = None) -
     if not value:
         raise ValueError(f"{registry.url_from} is not set, and `{REGISTRY_KEY}: {{ url_from: {registry.url_from} }}` "
                          f"reads the registry's URL from it, so there is nowhere to publish to. Set it (the derived "
-                         f"release skips this command while the repository's {registry.url_from} is unset), or pass "
-                         f"it with `env: {{ pass: [{registry.url_from}] }}` on the publish command")
+                         f"release skips this command while the repository's {registry.url_from} is unset); the "
+                         f"kernel forwards it by name, after `simplon init --dir . --launchers-only` re-rendered "
+                         f"the launchers")
     fault = openvsx.scheme_fault(value)
     if fault:
         raise ValueError(f"{registry.url_from} names the registry, and {fault}")
@@ -691,9 +692,12 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         return 1
 
     if not dry_run and not secrets.read(registry.token):
+        how = (f"pass it with `env: {{ pass: [{registry.token}] }}` on the publish command, from the repository's "
+               f"secrets" if registry == OPEN_VSX else
+               f"set it (the repository's secret in a release; `open_vsx: token_from:` forwards it by name, after "
+               f"`simplon init --dir . --launchers-only`)")
         log.error(f"{registry.token} is not set, so {label} cannot be published to {server} and nothing was "
-                  f"started: pass it with `env: {{ pass: [{registry.token}] }}` on the publish command, from the "
-                  f"repository's secrets")
+                  f"started: {how}")
         return 1
 
     docker.ensure_docker()

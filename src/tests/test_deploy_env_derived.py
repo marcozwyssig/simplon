@@ -92,7 +92,9 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
                             deploy_stop.DeployStop.KEY: "simplon.tasks.deploy:stop",
                             deploy_start.DeployStart.KEY: "simplon.tasks.deploy:start",
                             deploy_version.DeployVersion.KEY: "simplon.tasks.deploy:version",
-                            deploy_run.DeployRun.KEY: "simplon.tasks.deploy:run_once"}
+                            deploy_run.DeployRun.KEY: "simplon.tasks.deploy:run_once",
+                            # si#1122: the vsix publish's `open_vsx:` names
+                            "release:open-vsx": "simplon.tasks.vsix:publish"}
 
 
 def test_a_deploy_reads_the_carriers_names_the_clone_credential_and_the_stack_values():

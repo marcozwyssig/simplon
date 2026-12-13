@@ -1913,9 +1913,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # checked at load for every vsix entry whether or not a command publishes it (`vsixregistry.check`), and
     # read again by the body and the derived release. Diagnosis: a table naming no server states nothing; a name
     # that is no variable cannot be set in a repository or a shell; a URL that is not https (or http to a
-    # loopback host) is one the read-back refuses to fetch, so the publish could never be confirmed; and a
-    # publish whose `env: pass:` leaves out a name its `open_vsx:` reads finds it unset on every machine of the
-    # product's own (`check_passed`). The three expression rules, against CLAUDE.md's questions: measured
+    # loopback host) is one the read-back refuses to fetch, so the publish could never be confirmed. The names
+    # it reads are derived onto the launcher's list (si#810's mechanism), not asked for under `env: pass:`: that
+    # guard was measured to be an expression rule (the venv route and CI publish without it) and was dropped
+    # (Marco, 2026-12-13). The three expression rules, against CLAUDE.md's questions: measured
     # 2026-12-13 over the ten reachable manifests, none writes `open_vsx:` (it is new), so none is refused. A key
     # the table does not take is refused as every other kernel table refuses one (`carrierspec._block`). Both
     # `url:` and `url_from:` would work if one silently won; refusing says which is meant. No `token_from:` would
@@ -1927,7 +1928,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("vsixregistry", "registry_of", "is no variable name"): DIAGNOSIS,
     ("vsixregistry", "registry_of", "names a server and no"): EXPRESSION,
     ("vsixregistry", "registry_of", "`{URL}:` {fault}"): DIAGNOSIS,
-    ("vsixregistry", "check_passed", "its `env: pass:` does not list"): DIAGNOSIS,
     ("homebrewformula", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewformula", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,

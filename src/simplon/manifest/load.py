@@ -1044,8 +1044,6 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
-    # si#1122: a vsix publish whose `open_vsx:` reads a variable lists it on its `env: pass:`.
-    vsixregistry.check_passed(loaded, data)
     return loaded
 
 

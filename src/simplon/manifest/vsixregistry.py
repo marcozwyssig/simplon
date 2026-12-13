@@ -3,9 +3,9 @@
 Without it, `release:open-vsx` publishes to open-vsx.org with OVSX_PAT. With it, to the server a literal `url:`
 names, or the one the repository variable or secret `url_from:` names when the publish runs, with the token in the
 secret `token_from:` names. Read at LOAD for every vsix entry (`check`), so a broken table is refused whether or
-not a command publishes the entry yet; and for every command that publishes one, the names it reads must be on its
-`env: pass:` (`check_passed`), because that list is all that reaches the kernel's container on a machine of the
-product's own. Read again by the publish (`simplon.tasks.vsix`) and by the derived release
+not a command publishes the entry yet. The names it reads are derived onto the launcher's list and the publish
+command's keep-list (`variable_roles`, si#810's mechanism), so they reach the kernel's container on a machine of the
+product's own without being repeated under `env: pass:`. Read again by the publish (`simplon.tasks.vsix`) and by the derived release
 (`simplon.tasks.releasepipeline`), which gates its promotion job on `url_from:`.
 
 LIBRARY BY INTENT, and pure. It also holds open-vsx.org's URL and the scheme rule (`scheme_fault`) the read-back
@@ -15,13 +15,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
-from simplon.model.command import TaskCommand
-
-if TYPE_CHECKING:
-    from simplon.manifest.load import Manifest
+from simplon.kernel import secrets
 
 SECTION = "artifacts"
 KIND = "vsix"
@@ -130,26 +127,19 @@ def published(consumes: Mapping[str, tuple[str, ...]], pinned: object) -> str:
     return bound[0] if bound else pinned if isinstance(pinned, str) else ""
 
 
-def check_passed(manifest: "Manifest", document: Mapping[str, object]) -> None:
-    """Each command that publishes a vsix entry with `open_vsx:` lists the names the publish reads - `url_from:`'s
-    variable and `token_from:`'s secret - in its `env: pass:`, or the load refuses naming the command and the name.
-
-    A DIAGNOSIS: on the container route that list is all that reaches the kernel, so a name off it arrives unset
-    whatever the host exported, and the publish would refuse "not set" on every machine of the product's own. The
-    derived release hands the step both regardless."""
-    for group, members in manifest.commands.items():
-        for command, spec in members.items():
-            if not isinstance(spec, TaskCommand) or spec.task != COORDINATE:
-                continue
-            name = published(spec.consumes, spec.with_.get("name"))
-            registry = declared(document, name)
-            if registry == OPEN_VSX:
-                continue
-            missing = [each for each in (registry.url_from, registry.token) if each and each not in spec.env_pass]
-            if missing:
-                words = f"{group.replace('.', ' ')} {command}"
-                raise ValueError(
-                    f"'{words}' publishes '{name}', whose `{KEY}:` reads {' and '.join(missing)} when it runs, and "
-                    f"its `env: pass:` does not list {'them' if len(missing) > 1 else 'it'} - on a machine of your own "
-                    f"only that list reaches the kernel, so the publish would find {'them' if len(missing) > 1 else 'it'} "
-                    f"unset. Add `env: {{ pass: [{', '.join(dict.fromkeys((*spec.env_pass, *missing)))}] }}`")
+def variable_roles(document: Mapping[str, object]) -> dict[str, str]:
+    """si#1122 (Marco, 2026-12-13): the names `release:open-vsx` reads out of its environment that the manifest
+    already declares - each vsix entry's `url_from:` (plain: a URL) and `token_from:` (secret) - each with its role.
+    Derived onto the launcher's list and the publish command's keep-list the way si#810 derives `deploy:up`'s
+    (`simplon.tasks.deploy.variable_roles`), so a product does not repeat them under `env: pass:`. Per task, not
+    per command: every vsix entry that names a server counts, as every Portainer environment counts for a deploy.
+    An entry without `open_vsx:` derives nothing: OVSX_PAT stays the command's `env: pass:`, as before."""
+    roles: dict[str, str] = {}
+    for name in _vsix_entries(document):
+        registry = declared(document, name)
+        if registry == OPEN_VSX:
+            continue
+        if registry.url_from:
+            roles.setdefault(registry.url_from, secrets.PLAIN)
+        roles[registry.token] = secrets.SECRET
+    return roles

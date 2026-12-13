@@ -352,22 +352,9 @@ def test_a_sound_open_vsx_loads_with_no_command_publishing_it():
 
 
 _PUBLISH = ('      open-vsx: {{ task: "release:open-vsx", unattended: true, consumes: {{ vsix: ext, '
-            'evidence: [ext-check] }}, env: {{ pass: [{passed}] }} }}')
+            'evidence: [ext-check] }}{passes} }}')
 
 
-@pytest.mark.parametrize("passed, missing", [
-    ("ZW_OVSX_PAT", "reads OVSX_REGISTRY_URL when it runs"),
-    ("OVSX_REGISTRY_URL", "reads ZW_OVSX_PAT when it runs"),
-    ("OVSX_PAT", "reads OVSX_REGISTRY_URL and ZW_OVSX_PAT when it runs"),
-], ids=["no-url", "no-token", "neither"])
-def test_a_publish_that_does_not_pass_what_its_registry_reads_is_refused_at_load(passed, missing):
-    with pytest.raises(ValueError, match="'release open-vsx' publishes 'ext'") as refused:
-        _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }",
-                   _PUBLISH.format(passed=passed))
-    assert missing in str(refused.value)
-
-
-def test_a_publish_that_passes_what_its_registry_reads_loads_and_open_vsx_org_asks_nothing():
-    _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }",
-               _PUBLISH.format(passed="OVSX_REGISTRY_URL, ZW_OVSX_PAT"))
-    _load_with("", _PUBLISH.format(passed="OVSX_PAT"))
+def test_a_publish_loads_without_its_registry_s_names_on_env_pass():
+    # Marco, 2026-12-13: the names are derived onto the launcher's list (si#810), not asked for at load
+    _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }", _PUBLISH.format(passes=""))

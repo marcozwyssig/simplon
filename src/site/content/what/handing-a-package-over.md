@@ -234,9 +234,9 @@ names another, and the lookup, `ovsx publish --registryUrl` and the read-back th
 `url_from:` names a repository variable or secret the URL is read from when the publish runs; `url:` writes the
 URL itself instead. Either is held to https (http only to a loopback host), and `token_from:` names the secret
 the server's token is read from, named explicitly even when it is `OVSX_PAT`. The load checks the table on every
-`vsix` entry, published or not. The publish command lists both names in `env: { pass: [OVSX_REGISTRY_URL,
-MY_OVSX_PAT] }`, because on a machine of your own that list is all that reaches the kernel; the load refuses a
-command that leaves one out, and the release hands the step both.
+`vsix` entry, published or not. Neither name goes under `env: pass:`: the kernel derives both onto the launcher's
+list and the publish command's own, as it does for a deploy's names, and the release hands the step both; after
+adding `open_vsx:`, re-render the launchers (`simplon init --dir . --launchers-only`).
 
 While the repository's `OVSX_REGISTRY_URL` is unset or empty, the release does not publish the extension and says
 so: the `release` job's secrets check writes a notice and a line in the run's summary that the promotion job is
