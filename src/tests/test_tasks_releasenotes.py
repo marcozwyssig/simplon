@@ -879,3 +879,17 @@ def test_a_source_the_task_does_not_know_is_refused_naming_both(tmp_path, monkey
     # act / assert
     with pytest.raises(ValueError, match="source 'changelog' is not one of merges, page"):
         releasenotes.write("notes", "v0.5.0", source="changelog")
+
+
+def test_a_refused_tag_leaves_no_notes_an_earlier_run_wrote_for_another(tmp_path, monkeypatch):
+    """Stale notes for v0.5.0 must not stand in for v0.6.0's: the refusal removes them."""
+    # arrange
+    root = _page_product(tmp_path, monkeypatch)
+    assert releasenotes.write("notes", "v0.5.0", source="page") == 0
+
+    # act
+    rc = releasenotes.write("notes", "v0.6.0", source="page")
+
+    # assert
+    assert rc == 1
+    assert not (root / "build" / "release" / "notes.md").exists()

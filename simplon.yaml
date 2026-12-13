@@ -479,7 +479,10 @@ ci:
       # since si#789 a green `ci.yml` push run on main for this commit. The load holds it first, because `all`
       # is the release aggregate.
       check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: kernel-notes } }
+      # The notes are the version's hand-written section of releases.md (si#1137, Marco 2026-12-13), not
+      # the merge list: `source: page` writes the `## X.Y.Z` section of `releases: page:`, and a version
+      # without one (missing or empty) is red here, after the check and before the tag is cut.
+      notes: { task: "release:notes", with: { source: page }, produces: { release-notes: kernel-notes } }
       #
       # The release itself (#32). Simplon cuts its own releases with the command it ships, for the same
       # reason it builds and tests itself with itself: a step never run in its own house rots unseen, and

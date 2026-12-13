@@ -782,16 +782,21 @@ def write(name: str = "", tag: str = "", source: str = "merges") -> int:
     ctx = context.current()
     document = ctx.manifest_data()
     entry = _notes_entry(document, name)
+    target = ctx.root / str(entry.path)
     origin = "the merges since the previous tag"
     if source == "page":
         spec = declared(document)
         text = page_section(spec, tag.strip()) if spec is not None else None
         if spec is None or text is None:
+            # Notes an earlier run left for another tag are not this tag's: left in place, the next leaf
+            # (`release:github-draft`, a rerun's dry-run tail) would read them as these.
+            if target.is_file():
+                target.unlink()
+                log.info(f"removed {entry.path}, which an earlier run wrote: they are not the notes of {tag.strip()}")
             return 1
         origin = f"its section of {spec.page.name}"
     else:
         text = render(ctx.root, tag.strip())
-    target = ctx.root / str(entry.path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     log.ok(f"wrote the notes for {tag.strip()} from {origin} to {entry.path}")
