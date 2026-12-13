@@ -363,6 +363,8 @@ PLAIN: dict[str, str] = {
     "GITHUB_REPOSITORY": _ACTIONS,
     "GITHUB_SERVER_URL": _ACTIONS,
     "GITHUB_RUN_ID": "set by GitHub Actions: the run's number, named in the pin commit's message (si#916)",
+    "GITHUB_PATH": "set by GitHub Actions: the path of the file a step appends directories to for the job's later "
+                   "steps' PATH (si#1141)",
     "GITHUB_STEP_SUMMARY": "set by GitHub Actions: the path of the step summary file the list is appended to",
     "GITHUB_USERNAME": "the account name a registry login is made as",
     "GIT_CONFIG_COUNT": "git's count of `GIT_CONFIG_*` pairs",
@@ -570,6 +572,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.githubpackages", "scoped_credentials"):
         "a scoped docker config: the caller's settings with every credential key (`_CREDENTIAL_KEYS`) removed",
     ("simplon.adapters.labhost", "_fix_docker_credstore"): _HOST,
+    ("simplon.tasks.dockerpreflight", "_hand_static_client_to_the_job"):
+        "one line naming the kernel's own tool directory, appended to `$GITHUB_PATH` (si#1141)",
     ("simplon.adapters.oras", "_fetch_release"): _FETCHED,
     ("simplon.adapters.uvtool", "_install"): _FETCHED,
     ("simplon.cli.bootstrap", "apply_ignore_block"): _GENERATED,
