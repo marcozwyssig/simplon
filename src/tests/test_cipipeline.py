@@ -306,7 +306,7 @@ def _rendered(body: str, *extra: str) -> tuple[dict, str]:
 
 
 def _steps(doc: dict) -> list[dict]:
-    return [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+    return [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
 
 
 def _runs(doc: dict) -> list[str]:
@@ -1520,7 +1520,7 @@ def _generated(tmp_path, monkeypatch, body: str) -> dict[str, tuple[dict, str]]:
 
 def _job_runs(doc: dict, job: str) -> list[str]:
     return [step["run"].removeprefix("exec ./demo.sh ") for step in doc["jobs"][job]["steps"]
-            if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES and "run" in step]
+            if step.get("name") not in workflowgen.KERNEL_STEP_NAMES and "run" in step]
 
 
 def _comments(text: str) -> str:
@@ -1608,7 +1608,7 @@ def test_cadence_workflow_carries_the_report_last(tmp_path, monkeypatch):
     for path, leaf in ((_CI_PATH, "test one"), (_NIGHTLY_PATH, "test late")):
         doc, _ = files[path]
         assert _job_runs(doc, "ci") == [leaf, "test report"]
-        steps = [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+        steps = [step for step in doc["jobs"]["ci"]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
         report = next(at for at, step in enumerate(steps) if step.get("run") == "exec ./demo.sh test report")
         assert steps[report]["if"] == "always()"
         assert steps[report + 1]["uses"] == workflowgen.UPLOAD_ACTION
@@ -1927,7 +1927,7 @@ def _top(*parts: str) -> str:
 
 
 def _cell_steps(doc: dict, job: str) -> list[dict]:
-    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
 
 
 def _cell_runs(doc: dict, job: str) -> list[str]:

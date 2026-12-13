@@ -334,8 +334,52 @@ echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': 
 exit 1"""
 
 
-#: The kernel's own steps ahead of the checkout, in the order they are emitted (si#756, si#991).
+#: si#1139: the step ahead of the checkout in a workflow a pull request starts. Named for the refusal, because the
+#: Actions UI shows the name and a skipped step reads as "this was not a fork".
+FORK_NAME = "Refuse a fork's pull request on a machine that outlives the job"
+
+#: Where it refuses: a `pull_request` run whose head is another repository, on a machine that is not GitHub's.
+#: Decided at RUN time, as `REAP_CONDITION` is and for its reason: `runs-on: <label>` names a self-hosted machine
+#: as often as `runner:` does. `!=` again, so a runner too old to set `runner.environment` errs toward refusing. A
+#: deleted fork's head repository is null, which is not this repository either. The decision is the `if:` and
+#: the `run:` only says it, so the step refuses on a Windows runner as well, whose default shell is not bash.
+FORK_CONDITION = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+                  "github.repository && runner.environment != 'github-hosted'")
+
+FORK_SCRIPT = ("echo \"::error::this pull request comes from a fork, and this job runs on a self-hosted machine that "
+               "outlives it and runs this repository's later jobs, so the fork's code is not checked out here "
+               "(si#1139). A maintainer who has read the change pushes its head to a branch of this repository and "
+               "opens the pull request from there; jobs on GitHub-hosted runners run as before.\"\n"
+               "exit 1")
+
+FORK_NOTE = """si#1139: a `pull_request` run checks out the pull request's code, and on a self-hosted runner that
+code runs on a machine that outlives the job: as the runner's user, beside its docker daemon, its caches
+and its workspace, which this repository's later pushes and releases run on. GitHub keeps a fork's run
+from the repository's secrets, not from that machine. So a run whose head is another repository stops
+here, red and named, before the checkout. A pull request from a branch of this repository runs: whoever
+can push a branch can change this workflow too. A GitHub-hosted machine is destroyed after the job, so
+this step is skipped there."""
+
+#: The kernel's own steps ahead of the checkout, in the order they are emitted (si#756, si#991). The fork refusal
+#: (si#1139) follows them, in a workflow a pull request starts only, so it is not one of them.
 PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
+#: Every step the kernel puts ahead of the checkout, the fork refusal included: what a reader of a job's own steps
+#: looks past.
+KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, FORK_NAME)
+
+
+def _fork_step() -> Step:
+    """The step before the checkout in a workflow `pull_request` starts (si#1139): refuses a fork's head."""
+    return Step(verbatim={"name": FORK_NAME, "if": FORK_CONDITION, "run": FORK_SCRIPT + "\n"}, note=FORK_NOTE)
+
+
+def pull_request_starts(on: object) -> bool:
+    """Whether a workflow's `on:` names `pull_request`, in any of GitHub's three spellings (si#1139)."""
+    if isinstance(on, str):
+        return on == "pull_request"
+    if isinstance(on, Mapping):
+        return "pull_request" in on
+    return isinstance(on, (list, tuple)) and "pull_request" in on
 
 
 def _reclaim_step() -> Step:
@@ -1816,7 +1860,8 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         lines += _render_job(job, expanded=expanded[job.name], crossing=handoffs[job.name],
                              artifacts=artifacts or {}, manifest=manifest, product=product, workflow=workflow.key,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
-                             declared_sources=workflow.sources, estate=estate)
+                             declared_sources=workflow.sources, estate=estate,
+                             pull_request=pull_request_starts(workflow.on))
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -2015,7 +2060,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
                 workflow_extras: "Mapping[str, object]",
                 declared_sources: "Sequence[sources.Source]" = (),
-                estate: "_CiEstate | None" = None) -> list[str]:
+                estate: "_CiEstate | None" = None, pull_request: bool = False) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     steps: list[Step] = []
     pending: list[str] = []
@@ -2050,6 +2095,12 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reclaim = _reclaim_step()
         lines += _comment(reclaim.note, "      ")
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
+    # si#1139: after the two above, which run only the kernel's own script, and before anything of the pull
+    # request's: the checkout, or a job's own that declines it.
+    if pull_request and (job.reap or job.checkout):
+        fork = _fork_step()
+        lines += _comment(fork.note, "      ")
+        lines += _dumped_step(fork.verbatim or {}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest

@@ -197,6 +197,26 @@ under the same `if:`. The product writes nothing for it.
   after the chown. It fails here and names the way out, rather than three steps later in the checkout. A
   workspace `find` cannot read fails too: that is not "nothing to reclaim". The step has a 5-minute limit.
 
+### A fork's pull request on a machine that outlives the job (si#1139)
+
+A `pull_request` run checks out the pull request's code. On a self-hosted runner that code runs on the
+machine the repository's later pushes and releases run on, as the runner's user and beside its docker
+daemon and caches. GitHub withholds the repository's secrets from a fork's run, but it does not withhold
+that machine.
+
+So in a workflow that `pull_request` starts, **every job refuses a fork's head before its checkout**, after
+the reap and the reclaim. The product writes nothing for it.
+
+- **Where it refuses:** `if: github.event_name == 'pull_request' &&
+  github.event.pull_request.head.repo.full_name != github.repository && runner.environment != 'github-hosted'`.
+  A deleted fork's head repository is null, which is not this repository either. A runner too old to set
+  `runner.environment` refuses. The decision is the `if:`, so the step refuses on a Windows runner as well.
+- **What it says:** the job goes red with an `::error::` that names the way out: a maintainer who has read
+  the change pushes its head to a branch of this repository and opens the pull request from there.
+- **What it lets through:** a pull request from a branch of this repository. Whoever can push a branch can
+  change the workflow too, so refusing it would protect nothing. Jobs on GitHub-hosted runners run a fork's
+  pull request as before.
+
 ## Verifying it
 
 ```bash
