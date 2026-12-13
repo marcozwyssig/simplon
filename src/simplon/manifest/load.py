@@ -160,7 +160,16 @@ class Manifest(NamedTuple):
         if owner is None or (" " not in word.strip() and flat_alias(*owner) == word
                              and not taxonomy.is_ambiguous(word)):
             return (word,)
-        group, name = owner
+        return self.cli_words(*owner)
+
+    def cli_words(self, group: str, name: str) -> tuple[str, ...]:
+        """The words the assembled CLI registers command `name` of `group` under, without a flat alias: its
+        group path and name (`build toolchain`, `support tasks generate`), except the two shapes the CLI does
+        not register under their group - a collapsed flat group's one member is a top-level command of its
+        own name (`build`, not `build build`), and a group-default namesake is its group's bare token
+        (`clitaxonomy.is_flat_command_group` / `is_group_default_command`). A derived workflow's run line is
+        spelt in these words (si#1169)."""
+        taxonomy = self.taxonomy()
         if taxonomy.is_flat_command_group(group):
             return (name,)
         if taxonomy.is_group_default_command(group) and name == group.rsplit(".", 1)[-1]:
