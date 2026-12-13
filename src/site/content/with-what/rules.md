@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 586 | nothing - the declaration had no working meaning |
+| diagnosis | 588 | nothing - the declaration had no working meaning |
 | expression rule | 76 | something it could otherwise have said |
-| **all load-time refusals** | **662** | |
+| **all load-time refusals** | **664** | |
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the

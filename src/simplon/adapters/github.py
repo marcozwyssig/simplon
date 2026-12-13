@@ -250,6 +250,22 @@ def rename_branch(repo: Repository, branch: str, new_name: str) -> None:
         raise Unanswered(f"could not ask GitHub to rename {branch}: {unreachable}") from None
 
 
+def check_run(repo: Repository, name: str, head_sha: str, conclusion: str, title: str, summary: str,
+              text: str) -> str:
+    """`POST /repos/{owner}/{repo}/check-runs` (si#1112): one completed check run named `name` on `head_sha`, with
+    its `output`; answers the check run's `html_url`. A refusal (a token without `checks: write`, a sha GitHub does
+    not know) is Unanswered with GitHub's words, as is a transport failure: either way the verdict did not reach the
+    pull request."""
+    try:
+        made = repo.create_check_run(name=name, head_sha=head_sha, status="completed", conclusion=conclusion,
+                                     output={"title": title, "summary": summary, "text": text})
+    except GithubException as refused:
+        raise Unanswered(f"GitHub refused the check run {name!r} on {head_sha}: {said(refused)}") from None
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not write the check run {name!r}: {unreachable}") from None
+    return made.html_url or ""
+
+
 def said(refused: GithubException) -> str:
     """HTTP status and GitHub's own words, `message` and `errors`, out of a refusal."""
     data = refused.data if isinstance(refused.data, dict) else {}

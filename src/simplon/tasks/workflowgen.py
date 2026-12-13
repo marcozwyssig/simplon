@@ -1561,12 +1561,16 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
             report_upload(reports)), ""
 
 
-def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
+def report_upload(reports: str, name: str = RELEASE_ARCHIVE, also: "Sequence[str]" = ()) -> Step:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
     derived CI (si#858): `if: always()` and `if-no-files-found: error`, so "no archive" is never green. `name`
-    differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml)."""
+    differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml). `also` are the other
+    paths the archive carries beside the HTML (si#1114, a derived gate's: the junit, the failure list, the logs),
+    one per line after it; with none the path is the HTML's alone, as it always was. A failed upload stays red
+    whatever it carries (si#1114, Marco 2026-12-12): a lost report is a missing verdict."""
+    html = f"{reports.rstrip('/')}/*.html"
     return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
-                          "with": {"name": name, "path": f"{reports.rstrip('/')}/*.html",
+                          "with": {"name": name, "path": "\n".join((html, *also)) + "\n" if also else html,
                                    "if-no-files-found": "error", "retention-days": 90}})
 
 

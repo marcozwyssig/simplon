@@ -198,9 +198,10 @@ tasks:
     unattended: true
     after_all: true
   test:failures:
-    help: "List the failing tests of every suite in `suites:` from the junit each left; red only when a suite has no report."
+    help: "List the failing tests of every suite in `suites:` from the junit each left, and on GitHub Actions write one check run per suite; red only when a suite has no report or a check run could not be written."
     unattended: true
     after_all: true
+    token: github
     params:
       filtered: { help: "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones" }
       not_started: { help: "the skip reason that marks a test not started (default 'simplon: not started'); pin the product's own wording with `with:`" }

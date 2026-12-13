@@ -210,6 +210,7 @@ COMPARES_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
 #: `permissions:` spells them. A derived promotion job (`releasepipeline`) carries them as its own, and the
 #: release job the union over the tasks it runs (si#984); a task with none is no entry.
 PERMISSIONS: dict[str, dict[str, str]] = {
+    "test:failures": {"checks": "write"},
     "release:artifact": {"packages": "write"},
     "release:asset": {"contents": "write"},
     "release:nuget": {"packages": "write"},

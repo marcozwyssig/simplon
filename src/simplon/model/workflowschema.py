@@ -108,6 +108,7 @@ class Step:
     step_id: str = ""
     command_words: str = ""
     artifact: str = ""
+    tolerated: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -81,12 +81,14 @@ def _product(monkeypatch, tmp_path, gates: str):
         f"suites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    # si#1112: a derived workflow's step sets it; a test that wants check runs sets it itself.
+    monkeypatch.delenv(junitsummary.CHECK_SHA_ENV, raising=False)
 
 
 def _listed(capsys) -> str:
     """What the task printed as the list, without the log line naming where it was written."""
     return "".join(line for line in capsys.readouterr().out.splitlines(keepends=True)
-                   if "failure list written to" not in line)
+                   if "failure list written to" not in line and "no check run written" not in line)
 
 
 PYTEST_GATES = """\
@@ -522,3 +524,144 @@ def test_an_xml_file_that_is_not_junit_is_not_read_as_an_empty_one(monkeypatch, 
 
     # assert
     assert "== unit: NOT READ - build/test-results holds no JUnit XML (found: .xml)" in _listed(capsys)
+
+
+# --- si#1112: one check run per suite, from the same reading --------------------------------------------------
+
+HEAD = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.fixture
+def standin(monkeypatch):
+    """The GitHub stand-in, with the variables Actions sets pointed at it and the head commit handed over as the
+    derived step hands it (`junitsummary.CHECK_SHA_ENV`)."""
+    import githubstandin
+    shared = githubstandin.state()
+    base, stop = githubstandin.serve(shared)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("GITHUB_API_URL", base)
+    monkeypatch.setenv("GITHUB_REPOSITORY", githubstandin.REPO)
+    try:
+        yield shared
+    finally:
+        stop()
+
+
+THREE_GATES = PYTEST_GATES + """\
+- name: acceptance
+  suite: suite
+  junit: acceptance.xml
+"""
+
+
+def test_each_suite_with_a_verdict_is_one_check_run_named_after_its_gate(monkeypatch, tmp_path, capsys, standin):
+    # arrange: unit red, system green, acceptance cut short
+    _product(monkeypatch, tmp_path, THREE_GATES)
+    _real_junit(tmp_path, "unit.xml", MIXED.replace('pytest.skip("{mark}: suite budget")', "pass"))
+    _real_junit(tmp_path, "system.xml", GREEN)
+    _real_junit(tmp_path, "acceptance.xml", BUDGET)
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert: failures alone stay green, as without check runs; each run is on the handed commit, completed
+    assert rc == 0
+    runs = {run["name"]: run for run in standin["check_runs"]}
+    assert list(runs) == ["unit", "system", "acceptance"]
+    assert {run["head_sha"] for run in runs.values()} == {HEAD}
+    assert {run["status"] for run in runs.values()} == {"completed"}
+    assert {name: run["conclusion"] for name, run in runs.items()} == {
+        "unit": "failure", "system": "success", "acceptance": "neutral"}
+    unit = runs["unit"]["output"]
+    assert unit["title"].startswith("FAILED - 1 failed, 0 errors, 2 passed")
+    assert "FAILED unit: test_it::test_red" in unit["text"]
+    assert "XFAIL unit: test_it::test_excused - known" in unit["text"]
+    assert "system" not in unit["text"] and "overall" not in unit["text"]
+    assert runs["acceptance"]["output"]["title"].startswith("INCOMPLETE - ")
+    assert "check run `unit`: failure on 0123456789ab https://github.example/o/n/runs/1" in capsys.readouterr().out
+
+
+def test_a_suite_without_a_report_gets_no_check_run_and_the_log_says_so(monkeypatch, tmp_path, capsys, standin):
+    """netctl#1380: a check run for a suite that never ran was published green. Absent, said, and red as before."""
+    # arrange
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 1
+    assert [run["name"] for run in standin["check_runs"]] == ["unit"]
+    assert "no check run for `system`: NO VERDICT - no report at build/reports/system.xml" in "".join(capsys.readouterr())
+
+
+def test_a_check_run_github_refuses_is_red_and_names_the_refusal(monkeypatch, tmp_path, capsys, standin):
+    """A token without `checks: write` (a fork's pull request, a job without the scope): the verdict did not reach
+    the pull request, and this exit code is the only thing that can say so."""
+    # arrange
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    _real_junit(tmp_path, "system.xml", GREEN)
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+    standin["fail"][("POST", "/repos/o/n/check-runs")] = 403
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 1
+    out = "".join(capsys.readouterr())
+    assert "the check run of `unit` was not written: GitHub refused the check run 'unit'" in out
+    assert "HTTP 403, forced 403" in out
+
+
+def test_a_repository_that_cannot_be_asked_is_red(monkeypatch, tmp_path, capsys, standin):
+    # arrange
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    _real_junit(tmp_path, "system.xml", GREEN)
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+    standin["repo"] = None
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 1
+    assert standin["check_runs"] == []
+    assert "no check run was written, the repository could not be asked" in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_without_the_commit_or_on_a_filtered_run_no_check_run_is_written_and_the_log_says_why(
+        monkeypatch, tmp_path, capsys, standin, filtered):
+    """A workstation, a hand-written workflow that did not ask, a partial run: nothing is asked of GitHub."""
+    # arrange
+    _product(monkeypatch, tmp_path, PYTEST_GATES)
+    suffix = "-filtered" if filtered else ""
+    _real_junit(tmp_path, f"unit{suffix}.xml", GREEN)
+    _real_junit(tmp_path, f"system{suffix}.xml", GREEN)
+    if filtered:
+        monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+
+    # act
+    rc = junitsummary.summary(filtered=filtered)
+
+    # assert
+    assert rc == 0
+    assert standin["requests"] == []
+    why = "a filtered run is partial" if filtered else f"{junitsummary.CHECK_SHA_ENV} is not set"
+    assert f"no check run written: {why}" in capsys.readouterr().out
+
+
+def test_a_list_past_githubs_limit_is_cut_visibly():
+    suite = junitsummary.Suite("unit", junitsummary.FAILED, failed=[f"t::case_{n:06d}_" + "x" * 80 for n in range(900)])
+
+    title, said, text = junitsummary._check_output(suite)
+
+    assert len(text) <= junitsummary.TEXT_MAX
+    assert text.endswith("the whole list is in the step's log and failures.txt\n")
+    assert title.startswith("FAILED - 900 failed")

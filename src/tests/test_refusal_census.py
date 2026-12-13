@@ -841,6 +841,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_strict_bool", "'publishes' is true or false, got"): DIAGNOSIS,
     # si#858: the task field a derived CI job reads to put a leaf last; a written value with no reading is refused.
     ("load", "_strict_after_all", "'after_all' is true or false, got"): DIAGNOSIS,
+    # si#1113: the command field a derived CI job reads to run a leaf first as well; the quoted string "false" is
+    # true to Python and would run a teardown ahead of the job it tears down.
+    ("load", "_strict_before_all", "'before_all' is true or false, got"): DIAGNOSIS,
     # si#858: a command's `ci: { skip: "<reason>" }`. An empty reason and a boolean `ci:` are expression rules:
     # the bare `ci: false` spelling would have worked and said why nowhere. The rest name a declaration with
     # no working reading (not a mapping, a key nothing reads, a skip on an aggregate or on a command a derived
@@ -1585,6 +1588,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "order", "_cycle(leaves, before, done)"): DIAGNOSIS,
     ("cipipeline", "_job", "_nothing_to_run(manifest, selection, path)"): DIAGNOSIS,
     ("cipipeline", "_refuse_producers_moved_last", "runs after all the other leaves (`after_all`)"): DIAGNOSIS,
+    # si#1113, its mirror: a `before_all` leaf runs ahead of every other leaf, so one consuming what another leaf of the
+    # run produces would run before its producer and fail on the missing file, tolerated and unsaid.
+    ("cipipeline", "_refuse_consumers_moved_first", "runs ahead of all the other leaves (`before_all`)"): DIAGNOSIS,
     ("cipipeline", "_reports", "archives `suites: reports:`, and it cannot be read"): DIAGNOSIS,
     # si#860 final review: with `workflows: ci:` declared, ci.yml is the product's own, so a variant key on a
     # push leaf shapes nothing - the reasoning of a `ci:` key on a command no derived CI selects (si#858).

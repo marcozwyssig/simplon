@@ -2180,7 +2180,12 @@ ci:
   cannot say that nothing matched.
 - **Members** are the aggregate's plan leaves, so a member aggregate contributes its leaves once. Each runs
   as a step of the gated job and not also in ci.yml. The gated job is built like ci.yml's main job:
-  preparation, the members in plan order, the report upload, cleanup. An `after_all` member (the report)
+  preparation, the members in plan order, the report upload, cleanup. **The gate's report upload** carries,
+  beside the HTML, what the manifest says the run left (si#1114): every pytest gate's `junit:` in the reports
+  dir, the JUnit XML at the top of every `results_from:`, `failures.txt` where the job runs `test:failures`,
+  and the directory `suites: logs:` names (netctl's container logs). A file the run did not leave is not
+  found and not an error; an archive with nothing at all in it is, and a failed upload stays red (si#509):
+  a lost report is a missing verdict. ci.yml's upload carries the HTML alone, as before. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
   `after_all` members is refused. A member that consumes an artifact a leaf in another file produces is
   refused, naming both files: artifacts do not cross workflow files, unless the artifact has a `registry:`.
@@ -2193,8 +2198,16 @@ ci:
   `after_all: true` (`teardown: { task: <the down task>, unattended: true, after_all: true }` in the
   env-first group, named in the gate's `depends_on:`): in the gated job it prepares nothing and runs with
   the other `after_all` members (the report), after every member, in plan order and with `if: always()`,
-  so it runs after a red member too. A command named twice in one plan runs once, so a pre-clean `down` at
-  the start and a teardown at the end are two commands. The gated job reads `stop_on_failure` as ci.yml's
+  so it runs after a red member too. **One command at both ends** (si#1113): `before_all: true` on a
+  command runs it first as well, after the preparation and ahead of every other member, its red tolerated
+  (`continue-on-error`) and said by the next step, as a run annotation and in the job summary; nothing waits
+  for its success, so a pre-clean that finds no deployment, or a half-gone one, does not skip the run. With
+  `after_all: true` beside it the same command is also the teardown, and it runs last of the `after_all`
+  members, so the report, the failure list and the collected logs read what it destroys first:
+  `down: { task: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
+  gate's `depends_on:` - netctl's `./netctl.sh down || true` before the build and `if: always()` at the end.
+  `before_all` is the command's own and never inherited from its task; a `before_all` leaf that consumes
+  what another leaf of the job produces is refused, as it would run before its producer. The gated job reads `stop_on_failure` as ci.yml's
   main job does (si#1013): a member of a `stop_on_failure: true` aggregate waits for the success of the
   member before it, so CI skips what a local run of that aggregate skips, and the job's note names the
   members it binds. Without the flag the verifying members stay independent.

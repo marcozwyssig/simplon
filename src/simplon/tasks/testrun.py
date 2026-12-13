@@ -304,14 +304,19 @@ class Suites:
     merge: tuple[str, ...]
     parent_suite: str
     precondition: str = ""
+    #: si#1114: the directory a run leaves its logs in (netctl's container logs, `test/reports/logs`), relative to
+    #: the product root; "" when the manifest names none. Only the derived gate's report upload reads it: the
+    #: kernel has no task that writes logs yet (si#684), so the one who writes them says where.
+    logs: str = ""
 
     @property
     def outputs(self) -> tuple[str, ...]:
         """Every directory a test run writes, relative to the product root, in declaration order and once
-        each: the reports dir, the quarantined results under it, each gate's `results_from:` and what the
-        report step merges. si#964: `build:image` keeps them out of an image's build context."""
+        each: the reports dir, the quarantined results under it, each gate's `results_from:`, what the
+        report step merges and (si#1114) the logs dir. si#964: `build:image` keeps them out of an image's build
+        context."""
         named = [self.reports, posixpath.join(self.reports, self.filtered_results),
-                 *(gate.results_from for gate in self.gates), *self.merge]
+                 *(gate.results_from for gate in self.gates), *self.merge, self.logs]
         return tuple(dict.fromkeys(path for path in named if path))
 
     def gate(self, name: str) -> Gate:
@@ -501,7 +506,8 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
     return Suites(reports=reports, filtered_results=filtered, gates=gates,
                   merge=tuple(entry.strip() for entry in merge),
                   parent_suite=_str(report, "parent_suite", f"{source}: '{SECTION}.report'") or "Unit",
-                  precondition=_str(section, "precondition", f"{source}: '{SECTION}'"))
+                  precondition=_str(section, "precondition", f"{source}: '{SECTION}'"),
+                  logs=_str(section, "logs", f"{source}: '{SECTION}'"))
 
 
 def config() -> Suites:
