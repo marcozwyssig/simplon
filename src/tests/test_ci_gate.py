@@ -1152,15 +1152,20 @@ def _evidenced(failures: bool = True, logs: bool = True) -> str:
     return text
 
 
+def _uploads(doc: dict, job: str = "test-lab") -> list[dict]:
+    return [step for step in doc["jobs"][job]["steps"] if str(step.get("uses", "")).startswith(
+        "actions/upload-artifact")]
+
+
 def _upload(doc: dict, job: str = "test-lab") -> dict:
-    return next(step for step in doc["jobs"][job]["steps"] if str(step.get("uses", "")).startswith(
-        "actions/upload-artifact"))
+    """The evidence upload of a gate's file, the last one; ci.yml's only one."""
+    return _uploads(doc, job)[-1]
 
 
 def test_a_gates_upload_carries_every_path_the_manifest_names():
     upload = _upload(_lab_doc(_evidenced()))
     assert upload["with"]["path"].splitlines() == [
-        "tests/reports/*.html", "tests/reports/junit.xml", "tests/reports/junit-dataplane.xml",
+        "tests/reports/junit.xml", "tests/reports/junit-dataplane.xml",
         "build/test-results/*.xml", "tests/reports/failures.txt", "tests/reports/logs/"]
 
 
@@ -1169,11 +1174,17 @@ def test_the_failure_list_is_archived_where_the_job_writes_it_and_the_logs_where
     assert "tests/reports/failures.txt" not in paths and not any("logs" in path for path in paths)
 
 
-def test_a_failed_upload_stays_red():
-    """si#1114, Marco 2026-12-12 (si#509): a lost report is a missing verdict; netctl#1894's warning is not taken."""
-    upload = _upload(_lab_doc(_evidenced()))
-    assert upload["with"]["if-no-files-found"] == "error"
-    assert "continue-on-error" not in upload and upload["if"] == "always()"
+def test_a_failed_upload_stays_red_and_the_html_stays_required_on_its_own():
+    """si#1114, Marco 2026-12-12 (si#509): a lost report is a missing verdict; netctl#1894's warning is not taken.
+    Review of #1179: one upload with the junit beside the HTML would go green on a run that rendered no report, so
+    the HTML keeps its own upload, `if-no-files-found: error`, exactly as before; the evidence is a second one."""
+    html, evidence = _uploads(_lab_doc(_evidenced()))
+    assert html["with"] == {"name": "allure-report-test-lab", "path": "tests/reports/*.html",
+                            "if-no-files-found": "error", "retention-days": 90}
+    assert evidence["with"]["name"] == "allure-report-test-lab-evidence"
+    assert "tests/reports/*.html" not in evidence["with"]["path"].splitlines()
+    for upload in (html, evidence):
+        assert "continue-on-error" not in upload and upload["if"] == "always()"
 
 
 def test_the_ci_yml_upload_stays_the_html_alone():

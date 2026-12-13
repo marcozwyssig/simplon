@@ -56,9 +56,10 @@ OUTPUT: stdout, `failures.txt` (`failures-filtered.txt`) in the reports dir so t
 ONE CHECK RUN PER SUITE, FROM THE SAME READING (si#1112, Marco 2026-12-12). Where the step is handed the commit
 to report on in `CHECK_SHA_ENV` - a derived workflow's step is, with the pull request's head - each suite with a
 verdict becomes one completed check run named after its gate, written through the Checks API with the run's own
-token (`token: github`, `checks: write` on that job alone): PASSED is `success`, FAILED `failure`, INCOMPLETE
-`neutral` - not green, since tests were not started. The per-level verdict on the pull request's checks tab and
-the list in the log are one reading, not two tools that could disagree. A suite with NO VERDICT gets NO check run
+token (`token: github`, `checks: write` on that job alone): PASSED is `success`, FAILED `failure`, and INCOMPLETE
+`failure` too - tests were not started, and GitHub counts `neutral` as passing for a required check. The
+per-level verdict on the pull request's checks tab and the list in the log are one reading, not two tools that
+could disagree. A suite with NO VERDICT gets NO check run
 (netctl#1380: a check run for a suite that never ran was published green, "No test results found!"; absence is
 the safe direction, and this task is red for it anyway); neither does one NOT READ. Both are said in the log. A
 check run that could not be written is red: the verdict did not reach the pull request, and nothing else says so.
@@ -103,8 +104,9 @@ CHECK_SHA_ENV = "DELIVERY_CHECK_RUN_SHA"
 #: What the derived step sets it to.
 CHECK_SHA_EXPRESSION = "${{ github.event.pull_request.head.sha || github.sha }}"
 
-#: si#1112: a verdict's check run conclusion; a verdict missing here gets no check run.
-CONCLUSIONS = {PASSED: "success", FAILED: "failure", INCOMPLETE: "neutral"}
+#: si#1112: a verdict's check run conclusion; a verdict missing here gets no check run. INCOMPLETE is `failure`: GitHub
+#: counts `neutral` as passing for a required check, so "tests were not started" would satisfy one (review of #1179).
+CONCLUSIONS = {PASSED: "success", FAILED: "failure", INCOMPLETE: "failure"}
 
 #: GitHub refuses an `output.text` past 65535 characters; a longer list is cut, visibly, and stays whole in the log.
 TEXT_MAX = 65535

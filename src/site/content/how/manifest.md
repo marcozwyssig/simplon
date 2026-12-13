@@ -2180,12 +2180,13 @@ ci:
   cannot say that nothing matched.
 - **Members** are the aggregate's plan leaves, so a member aggregate contributes its leaves once. Each runs
   as a step of the gated job and not also in ci.yml. The gated job is built like ci.yml's main job:
-  preparation, the members in plan order, the report upload, cleanup. **The gate's report upload** carries,
-  beside the HTML, what the manifest says the run left (si#1114): every pytest gate's `junit:` in the reports
-  dir, the JUnit XML at the top of every `results_from:`, `failures.txt` where the job runs `test:failures`,
-  and the directory `suites: logs:` names (netctl's container logs). A file the run did not leave is not
-  found and not an error; an archive with nothing at all in it is, and a failed upload stays red (si#509):
-  a lost report is a missing verdict. ci.yml's upload carries the HTML alone, as before. An `after_all` member (the report)
+  preparation, the members in plan order, the report upload, cleanup. **The gate's evidence upload**
+  follows the HTML's (si#1114) as `<report name>-evidence`, with what the manifest says the run left: every
+  pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:`, `failures.txt`
+  where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
+  HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
+  since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
+  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
   `after_all` members is refused. A member that consumes an artifact a leaf in another file produces is
   refused, naming both files: artifacts do not cross workflow files, unless the artifact has a `registry:`.
@@ -2206,7 +2207,9 @@ ci:
   members, so the report, the failure list and the collected logs read what it destroys first:
   `down: { task: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
   gate's `depends_on:` - netctl's `./netctl.sh down || true` before the build and `if: always()` at the end.
-  `before_all` is the command's own and never inherited from its task; a `before_all` leaf that consumes
+  Its red is tolerated **by design**, so `before_all` belongs on a pre-clean and never on a command whose
+  failure must fail the run: a real check marked `before_all` reports its red as a warning and lets the job
+  go green. `before_all` is the command's own and never inherited from its task; a `before_all` leaf that consumes
   what another leaf of the job produces is refused, as it would run before its producer. The gated job reads `stop_on_failure` as ci.yml's
   main job does (si#1013): a member of a `stop_on_failure: true` aggregate waits for the success of the
   member before it, so CI skips what a local run of that aggregate skips, and the job's note names the

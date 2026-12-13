@@ -572,7 +572,7 @@ def test_each_suite_with_a_verdict_is_one_check_run_named_after_its_gate(monkeyp
     assert {run["head_sha"] for run in runs.values()} == {HEAD}
     assert {run["status"] for run in runs.values()} == {"completed"}
     assert {name: run["conclusion"] for name, run in runs.items()} == {
-        "unit": "failure", "system": "success", "acceptance": "neutral"}
+        "unit": "failure", "system": "success", "acceptance": "failure"}
     unit = runs["unit"]["output"]
     assert unit["title"].startswith("FAILED - 1 failed, 0 errors, 2 passed")
     assert "FAILED unit: test_it::test_red" in unit["text"]
@@ -665,3 +665,21 @@ def test_a_list_past_githubs_limit_is_cut_visibly():
     assert len(text) <= junitsummary.TEXT_MAX
     assert text.endswith("the whole list is in the step's log and failures.txt\n")
     assert title.startswith("FAILED - 900 failed")
+
+
+def test_a_gate_this_task_cannot_read_gets_no_check_run_and_the_log_says_so(monkeypatch, tmp_path, capsys, standin):
+    """NOT READ is not a verdict: an `impl` gate without `results_from` leaves nothing to rule on, so no check run."""
+    # arrange
+    _product(monkeypatch, tmp_path, PYTEST_GATES + '- name: ui\n  impl: "simplon.test_impls:nullary"\n')
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    _real_junit(tmp_path, "system.xml", GREEN)
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 0
+    assert [run["name"] for run in standin["check_runs"]] == ["unit", "system"]
+    assert "no check run for `ui`: NOT READ - an 'impl' gate without 'results_from' leaves no junit" in "".join(
+        capsys.readouterr())

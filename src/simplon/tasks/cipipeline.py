@@ -987,11 +987,12 @@ FAILURES_TASK = "test:failures"
 
 
 def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, ...]:
-    """What a gate's report upload carries beside the HTML (si#1114), each path one the manifest already names:
+    """What a gate's evidence upload carries beside the HTML's (si#1114), each path one the manifest already names:
     every pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:` directory
     (the reach `test:failures` reads, si#679), the failure list where the job runs `test:failures`, and the
-    `suites: logs:` directory where the manifest names one. A file the run did not leave is not found and not an
-    error - `test:failures` says NO VERDICT for its suite - but an archive with nothing in it at all still is."""
+    `suites: logs:` directory where the manifest names one. A file the run did not leave is a warning of that upload
+    and not an error - `test:failures` says NO VERDICT for its suite; the HTML keeps its own upload, where a missing
+    report is red (`workflowgen.evidence_upload`)."""
     from simplon.tasks import junitsummary, testrun  # lazy, as `workflowgen.report_dir`: only an archive needs them
     cfg = testrun.declared(data)
     reports = cfg.reports.rstrip("/")
@@ -2295,9 +2296,12 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
             named = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
-            # si#1114: a gate's archive also carries what its run's declarations say it left beside the HTML.
+            steps.append(workflowgen.report_upload(_reports(data), named))
+            # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
+            # upload of its own so the HTML stays required on its own.
             also = _evidence(data, leaves) if run is not None else ()
-            steps.append(workflowgen.report_upload(_reports(data), named, also))
+            if also:
+                steps.append(workflowgen.evidence_upload(named, also))
         elif step.kernel_step == ARCH_CHECK:
             steps.append(workflowgen.Step(note=ARCH_CHECK_NOTE, verbatim={
                 "name": ARCH_CHECK_NAME, **({"id": PREPARE["arch"]} if chain is not None else {}), "shell": "bash",

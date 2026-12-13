@@ -1561,17 +1561,25 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
             report_upload(reports)), ""
 
 
-def report_upload(reports: str, name: str = RELEASE_ARCHIVE, also: "Sequence[str]" = ()) -> Step:
+def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
     derived CI (si#858): `if: always()` and `if-no-files-found: error`, so "no archive" is never green. `name`
-    differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml). `also` are the other
-    paths the archive carries beside the HTML (si#1114, a derived gate's: the junit, the failure list, the logs),
-    one per line after it; with none the path is the HTML's alone, as it always was. A failed upload stays red
-    whatever it carries (si#1114, Marco 2026-12-12): a lost report is a missing verdict."""
-    html = f"{reports.rstrip('/')}/*.html"
+    differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml)."""
     return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
-                          "with": {"name": name, "path": "\n".join((html, *also)) + "\n" if also else html,
+                          "with": {"name": name, "path": f"{reports.rstrip('/')}/*.html",
                                    "if-no-files-found": "error", "retention-days": 90}})
+
+
+def evidence_upload(name: str, paths: "Sequence[str]") -> Step:
+    """si#1114: the second upload of a derived gate's file, after `report_upload`: the other files the run's
+    declarations say it left (the junit, the failure list, the logs), one path per line, as `<name>-evidence`.
+    Its own step, so the HTML stays required on its own (review of #1179): one upload over both would go green on a
+    run that rendered no report as long as a junit was there. A file of these that is missing is a warning here, not
+    a red: `test:failures` already says NO VERDICT for a missing junit. A failed upload stays red (Marco 2026-12-12):
+    a lost report is a missing verdict."""
+    return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
+                          "with": {"name": f"{name}-evidence", "path": "\n".join(paths) + "\n",
+                                   "if-no-files-found": "warn", "retention-days": 90}})
 
 
 def report_dir(data: Mapping[str, object]) -> str:

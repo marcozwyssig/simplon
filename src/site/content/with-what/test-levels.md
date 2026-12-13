@@ -808,7 +808,8 @@ pull request's head commit - the same reading also writes one completed check ru
 GitHub's Checks API, named after the gate (`system`, `acceptance-dataplane`), with the run's own
 `GITHUB_TOKEN`: the catalogue gives the task `token: github` and `checks: write`, and the derived job that
 runs it, and no other, carries that scope. PASSED is `success`, FAILED `failure` with the gate's lines of
-the list, INCOMPLETE `neutral`. A gate with NO VERDICT or NOT READ gets no check run, and the log says
+the list, INCOMPLETE `failure` as well: tests were not started, and GitHub counts a `neutral` check as passing
+where the check is required. A gate with NO VERDICT or NOT READ gets no check run, and the log says
 why: a check run for a suite that never ran would be a verdict without a subject, and the
 third-party reporter this replaces published exactly that, green. A check run GitHub refuses (a token
 without the scope, a fork's pull request) is red: the verdict did not reach the pull request. Without the
