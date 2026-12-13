@@ -97,13 +97,14 @@ def ci_preflight() -> int:
     THE BOOTSTRAP COMES FIRST (si#1141). A runner kind that sets DELIVERY_DOCKER_BOOTSTRAP=1 is one whose
     docker arrives inside the job, and this is the job's first docker step: refusing on a missing `docker`
     here meant the bootstrap the kind asks for never got its chance (cleon-firn on ghr-9, simplon 0.57.0,
-    red in 25 s). So with the flag on Linux the probe runs after `docker.provision`, which installs the
-    engine or fetches the static client and dies naming why when neither could be had; a daemon that still
-    does not answer is left to the probe below, whose report names more than the gate's. Without the flag
-    a missing `docker` stays red with the facts.
+    red in 25 s). So with the flag on Linux the probe runs after `docker.provide_client`, which installs the
+    engine or fetches the static client and dies naming why when neither could be had. It does NOT fix
+    daemon access (Marco, 2026-12-13): no service start, group join or socket ACL before the probe, so a
+    socket that refuses the runner's process stays red here with the report below, and the self-fix is left
+    to `ensure_docker` in the steps after. Without the flag a missing `docker` stays red with the facts.
     """
     if docker.bootstrap_here():
-        docker.provision()
+        docker.provide_client()
         _hand_static_client_to_the_job()
     elif shutil.which("docker") is None:
         log.error(f"no `docker` on PATH, so no job step here can start a container: {docker.way_out()}")

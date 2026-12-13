@@ -16,7 +16,9 @@ red with "no `docker` on PATH"; root without the socket installs the engine with
 `systemctl enable --now docker` failed (no systemd in a container), and is red naming the socket NOT MOUNTED;
 uid 65534 fetches the static client and is red the same way; with `--network none` root is red naming the
 install script's download and uid 65534 the static bundle's; with the host's socket mounted both ran the probe
-container and were green. LIMITS: an install script that exits non-zero and a host that is not Linux were
+container and were green. The preflight provides the CLIENT only and fixes no daemon access (Marco, 2026-12-13):
+`test_the_preflight_does_not_fix_daemon_access_so_a_refused_socket_stays_red` holds it with stubbed host tools.
+LIMITS: an install script that exits non-zero and a host that is not Linux were
 staged here, not run; an engine that installs AND starts (a VM with systemd) was not measured, and in a
 container the engine never starts, so there the daemon is still the host's socket.
 """
@@ -202,11 +204,10 @@ def test_with_the_bootstrap_flag_a_runner_without_docker_gets_one_and_the_probe_
     # act
     rc = dockerpreflight.ci_preflight()
 
-    # assert: the client was provisioned, the daemon asked, and green came from the container probe
+    # assert: the client was provisioned, and green came from the container probe and nothing before it
     assert rc == 0, _out(capsys)
     calls = [line.split() for line in asked.read_text().splitlines()]
-    assert calls[0] == ["version"]
-    assert calls[-1] == ["run", "--rm", "--network", "none", dockerpreflight.PROBE_IMAGE, "true"]
+    assert calls == [["run", "--rm", "--network", "none", dockerpreflight.PROBE_IMAGE, "true"]]
 
 
 def test_a_static_client_is_handed_to_the_jobs_later_steps_through_github_path(tmp_path, monkeypatch, capsys):
@@ -270,8 +271,8 @@ def test_a_bootstrap_that_cannot_download_is_red_naming_the_download_not_a_missi
 
 
 def test_a_bootstrapped_client_with_no_daemon_gets_the_probes_report_not_the_gates(tmp_path, monkeypatch, capsys):
-    # arrange: the client is there (the static path, no root), and the daemon refuses: the bootstrap cannot
-    # self-fix without privilege, so it hands over, and the probe's report names the socket
+    # arrange: the client is there and the daemon refuses: the preflight fixes no daemon access, so the probe's
+    # report names the socket, and not `unreachable()`
     _bootstrapping(tmp_path, monkeypatch)
     _refusing_docker(tmp_path, monkeypatch)
     monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/absent.sock")
@@ -283,6 +284,36 @@ def test_a_bootstrapped_client_with_no_daemon_gets_the_probes_report_not_the_gat
     out = _out(capsys)
     assert rc == 1
     assert _DENIED in out and "NOT MOUNTED" in out
+
+
+def test_the_preflight_does_not_fix_daemon_access_so_a_refused_socket_stays_red(tmp_path, monkeypatch, capsys):
+    # arrange (si#1141 review, Marco 2026-12-13): the flag set, passwordless sudo, docker on PATH, the socket
+    # refusing this process - and a `setfacl` that WOULD open it. The gate's self-fix (systemctl, groupadd,
+    # usermod, setfacl) is for the steps after the preflight; here it would turn green the si#623/si#87 class,
+    # a membership that never reached the runner's process. Every host tool is a real stub that records itself.
+    _bootstrapping(tmp_path, monkeypatch)
+    opened = tmp_path / "acl-granted"
+    ran = tmp_path / "ran"
+    bindir = docker_on_path(tmp_path, f'[ -e {opened} ] && exit 0\necho \'{_DENIED}\' >&2\nexit 1\n')
+    for tool in ("sudo", "systemctl", "groupadd", "usermod", "setfacl", "chmod"):
+        stub = bindir / tool
+        body = {"setfacl": f"exec /usr/bin/touch {opened}\n", "sudo": '[ "$1" = -n ] && shift\nexec "$@"\n'}.get(tool, "")
+        stub.write_text(f"#!/bin/sh\necho {tool} >> {ran}\n{body}")
+        stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setattr(docker, "_sudo_prefix", lambda: ["sudo", "-n"])
+    monkeypatch.setattr(docker, "_invoking_user", lambda: "runner")
+    sock = _socket(tmp_path, monkeypatch, 0o660)
+    _as(monkeypatch, 5000, 5000, [5000])
+
+    # act
+    rc = dockerpreflight.ci_preflight()
+
+    # assert: red with the si#623 report, and no host tool was run to make it green
+    out = _out(capsys)
+    assert rc == 1, out
+    assert _DENIED in out and f"{sock} uid" in out
+    assert not ran.exists(), ran.read_text()
 
 
 def test_the_bootstrap_flag_off_linux_is_red_naming_the_host_not_the_flag(tmp_path, monkeypatch, capsys):

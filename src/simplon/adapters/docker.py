@@ -207,9 +207,10 @@ def _install_engine(pfx: list) -> None:
     except fetch.DownloadError as exc:
         log.die(f"docker bootstrap: {exc} Nothing was run.")
     if not installed.ok:
+        # Still started and joined below: a script can fail after the packages went in, and a group join or a
+        # service start on a host without the engine fails harmlessly and says so.
         log.warn(f"docker bootstrap: Docker's install script failed (rc {installed.rc}; its output is above), "
-                 "so the engine is not installed")
-        return
+                 "so the engine may not be installed")
     started = run([*pfx, "systemctl", "enable", "--now", "docker"])
     if not started.ok:
         log.warn(f"docker bootstrap: the engine is installed, but `systemctl enable --now docker` failed "
@@ -268,51 +269,55 @@ def ensure_docker() -> None:
     """The gate every docker-consuming command calls instead of a bare which() check. Without the
     bootstrap flag: no-op when docker is on PATH, die naming the fixes otherwise (unchanged for dev
     hosts - on macOS the daemon may legitimately come up later via colima). With
-    DELIVERY_DOCKER_BOOTSTRAP=1 on Linux the gate makes docker WORK end to end (#477/#488): `provision`,
-    and die with the socket's state when no daemon answers after it."""
+    DELIVERY_DOCKER_BOOTSTRAP=1 on Linux the gate makes docker WORK end to end (#477/#488): `provide_client`,
+    then verify the daemon and self-fix what privileges allow (start the service, grant socket access)."""
     bootstrap = bootstrap_here()
     if shutil.which("docker") and not bootstrap:
         return
     if not bootstrap:
         log.die(f"missing required tool: docker ({way_out()})")
-    if not provision():
-        log.die(unreachable())
-
-
-def provision() -> bool:
-    """The bootstrap half of the gate (DELIVERY_DOCKER_BOOTSTRAP=1 on Linux; the caller asks `bootstrap_here`):
-    install the engine when root/sudo is available, else fetch the static CLI; then verify the daemon and
-    self-fix what privileges allow (start the service, grant socket access).
-
-    True when a daemon answers, False when a client is there and no daemon answers even after the self-fix:
-    that half is left to the caller, because `support:ci-docker-preflight` (si#1141) reports it with more
-    facts than `unreachable` has. A host where no client could be had at all dies here, naming why."""
-    if not shutil.which("docker"):
-        pfx = _sudo_prefix()
-        if pfx is not None:
-            _install_engine(pfx)
-        else:
-            log.info("docker bootstrap: no root and no passwordless sudo here, so the engine cannot be "
-                     "installed; the static client is all this host can be given")
-        if not shutil.which("docker"):
-            # Unprivileged (or the engine install failed): the static CLIENT still enables the
-            # docker-outside-of-docker shape where a daemon socket is provided by the host.
-            cli = tools_bin() / "docker"
-            if not cli.is_file():
-                _fetch_static_cli(cli)
-            tools.prepend_to_path(cli.parent)
-        if shutil.which("docker") is None:
-            log.die("docker bootstrap failed: no usable docker CLI after engine install / static fetch")
+    provide_client()
+    # Bootstrap mode verifies the daemon end to end and self-fixes what privileges allow.
     if _daemon_reachable():
-        return True
+        return
     pfx = _sudo_prefix()
     if pfx is not None:
         run([*pfx, "systemctl", "enable", "--now", "docker"])
         sock = _socket_path()
         if sock is not None and sock.exists() and not os.access(sock, os.W_OK):
             _grant_socket_access(pfx)
-        return _daemon_reachable()
-    return False
+        if _daemon_reachable():
+            return
+    log.die(unreachable())
+
+
+def provide_client() -> None:
+    """The CLIENT half of the bootstrap (DELIVERY_DOCKER_BOOTSTRAP=1 on Linux; the caller asks `bootstrap_here`):
+    when no `docker` is on PATH, install the engine with root/sudo, else fetch the static client. A no-op when
+    docker is there; dies naming why when no client could be had.
+
+    IT DOES NOT TOUCH DAEMON ACCESS, and `support:ci-docker-preflight` (si#1141) calls this half alone for that
+    reason: Marco decided 2026-12-13, after the review measured that the whole gate - `systemctl`, `groupadd`,
+    `usermod`, `setfacl` - turned the preflight green on a socket that refused the runner's process, which is
+    exactly the si#623/si#87 class the preflight exists to show. The self-fix stays in `ensure_docker`, for the
+    steps after it."""
+    if shutil.which("docker"):
+        return
+    pfx = _sudo_prefix()
+    if pfx is not None:
+        _install_engine(pfx)
+    else:
+        log.info("docker bootstrap: no root and no passwordless sudo here, so the engine cannot be "
+                 "installed; the static client is all this host can be given")
+    if not shutil.which("docker"):
+        # Unprivileged (or the engine install failed): the static CLIENT still enables the
+        # docker-outside-of-docker shape where a daemon socket is provided by the host.
+        cli = tools_bin() / "docker"
+        if not cli.is_file():
+            _fetch_static_cli(cli)
+        tools.prepend_to_path(cli.parent)
+    if shutil.which("docker") is None:
+        log.die("docker bootstrap failed: no usable docker CLI after engine install / static fetch")
 
 
 def unreachable() -> str:

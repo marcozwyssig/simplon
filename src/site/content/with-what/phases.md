@@ -738,7 +738,8 @@ where the KIND OF MACHINE, not the manifest, decides whether a command ends up i
 `support:ci-docker-preflight` (si#623) is the third in-job half and goes first: it runs a pinned container
 from where the kernel uses docker and, on a refusal, names the uid and groups, the socket's uid, gid and
 mode, the `--group-add` gids and the way out. The same runner kinds get it, placed on its own. Where the
-runner kind sets `DELIVERY_DOCKER_BOOTSTRAP` it provisions docker before it probes (si#1141), so the
+runner kind sets `DELIVERY_DOCKER_BOOTSTRAP` it provisions a docker client before it probes (si#1141), and
+leaves daemon access unfixed so a refused socket stays red; the
 bootstrap the kind asks for runs in the job's first docker step instead of after a refusal.
 
 `support:docker-preflight` (si#564) asks whether docker answers on this host's **active context** - the
