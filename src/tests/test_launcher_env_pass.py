@@ -264,8 +264,13 @@ def test_a_launcher_from_before_the_derived_names_is_refused_with_the_way_out(tm
     done = _kernel(root, {"DELIVERY_ROUTE": "inside"})
 
     # assert
+    said = " ".join((done.stdout + done.stderr).split())
     assert done.returncode == 1
-    assert "does not forward GH_APP_TOKEN, RELEASE_TAG_TOKEN" in done.stdout + done.stderr
+    assert "does not forward GH_APP_TOKEN, RELEASE_TAG_TOKEN" in said
+    # the sentence names where derived names come from, `release:tag` and `release:open-vsx` among them, and the one
+    # way out the kernel documents
+    assert "`release:tag`" in said and "`release:open-vsx`" in said
+    assert f"`{launcherenv.FIX}`" in said
 
 
 def test_the_stale_sentence_names_a_name_still_forwarded_after_it_left_the_manifest():

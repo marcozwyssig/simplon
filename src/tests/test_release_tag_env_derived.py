@@ -140,7 +140,10 @@ def test_release_tag_told_app_without_a_token_refuses_and_pushes_nothing(monkeyp
     out = capsys.readouterr()
     assert rc == 1
     assert cut == []
-    assert APP in out.out + out.err and "GITHUB_TOKEN" in out.out + out.err
+    said = " ".join((out.out + out.err).split())
+    assert APP in said and "GITHUB_TOKEN" in said
+    # the same way out the stale-launcher sentence gives (`launcherenv.FIX`)
+    assert f"`{launcherenv.FIX}`" in said
 
 
 @pytest.mark.parametrize("said, token", [("app", SECRET), ("github", ""), ("", "")])

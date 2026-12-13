@@ -396,8 +396,9 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
     if extra:
         said.append(f"still forwards {', '.join(extra)}")
     return (f"{launcher} was rendered for different names than the manifest declares (the commands' `env: "
-            f"pass:` lists, and what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
-            f"carriers and environments): it {' and '.join(said)}. A variable it does not forward would "
+            f"pass:` lists, what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its carriers "
+            f"and environments, what `release:open-vsx` reads off its vsix entry, and the App token and decision "
+            f"the release job hands `release:tag`): it {' and '.join(said)}. A variable it does not forward would "
             f"arrive here unset, which looks exactly like one the host never set. Re-render the launchers "
             f"at the product root with `{FIX}` and run again. (Only the container route checks this: the "
             f"venv route has no container and inherits the whole environment.)")

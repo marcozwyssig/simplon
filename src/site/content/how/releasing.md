@@ -485,7 +485,7 @@ The setup, done once:
    For `marcozwyssig/simplon` these are `SIMPLON_CLIENT_ID` and `SIMPLON_APP_KEY`.
 
 Nothing in the manifest, and no regeneration: the next release finds the secrets. (The launchers are
-re-rendered once, with `./simplon.sh support launchers`, after the kernel that brought this: they forward the
+re-rendered once, with `simplon init --dir . --launchers-only`, after the kernel that brought this: they forward the
 token into the kernel's container on the container route. `release tag` refuses when the job says `app` and no
 token arrived, rather than pushing with `GITHUB_TOKEN`.) Without them nothing changes:
 the run's token tags, and a commit whose workflows differ is refused up front by a message that names this

@@ -42,7 +42,7 @@ import os
 import re
 
 from simplon.adapters import github
-from simplon.manifest import context
+from simplon.manifest import context, launcherenv
 from simplon.manifest.load import MAIN_QUEUE_SINGLE
 from simplon.kernel import log, secrets
 from simplon.tasks import gitops, workflowgen
@@ -243,7 +243,7 @@ def tag(tag: str) -> int:
         log.error(f"{tag.strip()} was NOT cut: the release job says the GitHub App cuts the tag ({TAG_TOKEN_ENV}=app), "
                   f"and {workflowgen.APP_TOKEN_ENV} is empty here, so its token did not reach this step. Nothing was "
                   f"pushed with GITHUB_TOKEN in its place. On the container route the launcher forwards it once it is "
-                  f"re-rendered (`support launchers`); check that the mint step before this one ran (si#1170)")
+                  f"re-rendered with `{launcherenv.FIX}`; check that the mint step before this one ran (si#1170)")
         return 1
     with gitops.authenticated(token):
         return _tag(tag)

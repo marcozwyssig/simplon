@@ -2634,7 +2634,8 @@ refuse an empty secret under Actions). They join the launcher's list and a comma
 the GitHub App token it mints when the repository holds the App's secrets, and `RELEASE_TAG_TOKEN`, the job's
 decision (`app` or `github`); see [releasing](../releasing/#a-github-app-cuts-the-tag-one-time-setup). Both
 join the launcher's list, and a command bound to `release:tag` keeps them; no other command does. The token is
-secret. Every product with a `release tag` re-renders its launchers once after the kernel that derives them:
+secret. Every product with a `release tag` re-renders its launchers once (`simplon init --dir . --launchers-only`)
+after the kernel that derives them:
 an older launcher is refused on the container route with the names it does not forward.
 
 ### `carriers:` - what an environment is realised on
