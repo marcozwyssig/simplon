@@ -203,7 +203,9 @@ def test_the_stale_check_agrees_with_the_rendered_launcher(tmp_path):
 
     # act
     stale = launcherenv.stale_launcher(launcherenv.declared(data, derive=_derive(data)),
-                                       {launcherenv.EXPORTED: rendered}, "democtl.sh")
+                                       {launcherenv.EXPORTED: rendered,
+                                        launcherenv.FORWARDED_EXPORTED: " ".join(launcherenv.FORWARDED)},
+                                       "democtl.sh")
 
     # assert: and the list is the carrier's, so the agreement is not two empty lists
     assert rendered.split() == list(CARRIER)

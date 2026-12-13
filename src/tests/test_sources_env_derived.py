@@ -2,8 +2,8 @@
 
 The launcher forwards only names somebody declared, and `support sources` is placed by the catalogue, so no
 product command carries them. They are derived straight from the `sources:` section (ruled 2026-11-24, option
-C): every `secret:`, and `GITHUB_ACTIONS` when at least one source declares a secret - the only case
-`support sources` reads it (its empty-secret guard). The in-kernel keep holds them for a command bound to
+C): every `secret:`. `GITHUB_ACTIONS`, which its empty-secret guard reads, was derived here too until si#1156
+put it on every launcher's fixed list. The in-kernel keep holds them for a command bound to
 `support:sources` and for no other.
 """
 from pathlib import Path
@@ -31,12 +31,13 @@ def _simplon():
     return yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
 
 
-def test_a_secret_source_puts_its_secret_and_github_actions_on_the_pass_list():
+def test_a_secret_source_puts_its_secret_on_the_pass_list_and_github_actions_crosses_as_a_fixed_name():
     document = {**_simplon(), **SECRET_SOURCE}
 
     names = _declared(document)
 
-    assert "PLATFORM_REPO_TOKEN" in names and "GITHUB_ACTIONS" in names
+    assert "PLATFORM_REPO_TOKEN" in names and "GITHUB_ACTIONS" not in names
+    assert "GITHUB_ACTIONS" in launcherenv.FORWARDED
     assert names[:len(_declared(_simplon()))] == _declared(_simplon())
 
 
@@ -46,9 +47,9 @@ def test_a_public_source_derives_nothing_because_nothing_reads_github_actions():
     assert _declared(document) == _declared(_simplon())
 
 
-def test_the_roles_say_the_token_is_secret_and_github_actions_is_not():
-    assert declared_sources.variable_roles(SECRET_SOURCE) == {"PLATFORM_REPO_TOKEN": secrets.SECRET,
-                                                               "GITHUB_ACTIONS": secrets.PLAIN}
+def test_the_roles_say_the_token_is_secret_and_github_actions_is_plain_on_the_fixed_list():
+    assert declared_sources.variable_roles(SECRET_SOURCE) == {"PLATFORM_REPO_TOKEN": secrets.SECRET}
+    assert launcherenv.FORWARDED_ROLES["GITHUB_ACTIONS"] == secrets.PLAIN
 
 
 def test_without_sources_the_rendered_launchers_are_byte_identical(tmp_path):
@@ -64,8 +65,7 @@ def test_without_sources_the_rendered_launchers_are_byte_identical(tmp_path):
     with_sources.mkdir()
     (with_sources / "simplon.yaml").write_text(yaml.safe_dump({**_simplon(), **SECRET_SOURCE}), encoding="utf-8")
     added = bootstrap.launcher_env_pass("simplon", with_sources)
-    assert set(added) - set(bootstrap.launcher_env_pass("simplon", plain)) == {"PLATFORM_REPO_TOKEN",
-                                                                              "GITHUB_ACTIONS"}
+    assert set(added) - set(bootstrap.launcher_env_pass("simplon", plain)) == {"PLATFORM_REPO_TOKEN"}
 
 
 def _context(monkeypatch, tmp_path, document):
@@ -77,14 +77,13 @@ def _context(monkeypatch, tmp_path, document):
 def test_the_kernel_keeps_the_names_for_support_sources_only(monkeypatch, tmp_path):
     _context(monkeypatch, tmp_path, {"product": "sample", **SECRET_SOURCE})
 
-    assert set(cli._derived("support:sources")) == {"PLATFORM_REPO_TOKEN", "GITHUB_ACTIONS"}
+    assert set(cli._derived("support:sources")) == {"PLATFORM_REPO_TOKEN"}
     assert cli._derived("support:install") == ()
 
 
 def test_confine_unsets_the_token_for_every_other_command(monkeypatch, tmp_path):
     _context(monkeypatch, tmp_path, {"product": "sample", **SECRET_SOURCE})
-    environ = {"DELIVERY_ENV_PASS": "PLATFORM_REPO_TOKEN GITHUB_ACTIONS", "PLATFORM_REPO_TOKEN": "t",
-               "GITHUB_ACTIONS": "true"}
+    environ = {"DELIVERY_ENV_PASS": "PLATFORM_REPO_TOKEN", "PLATFORM_REPO_TOKEN": "t", "GITHUB_ACTIONS": "true"}
 
     kept = dict(environ)
     launcherenv.confine(cli._derived("support:sources"), kept)
@@ -92,7 +91,7 @@ def test_confine_unsets_the_token_for_every_other_command(monkeypatch, tmp_path)
     launcherenv.confine(cli._derived("support:install"), other)
 
     assert kept["PLATFORM_REPO_TOKEN"] == "t" and kept["GITHUB_ACTIONS"] == "true"
-    assert "PLATFORM_REPO_TOKEN" not in other and "GITHUB_ACTIONS" not in other
+    assert "PLATFORM_REPO_TOKEN" not in other and other["GITHUB_ACTIONS"] == "true"   # a fixed name, never confined
 
 
 def test_github_actions_is_never_masked(monkeypatch, tmp_path):
@@ -198,12 +197,12 @@ def test_an_aggregate_whose_plan_reaches_support_sources_keeps_the_names():
 
 def test_a_secret_the_launcher_already_forwards_stays_off_the_pass_list():
     """`secret: GH_TOKEN` is forwarded by every launcher already; on DELIVERY_ENV_PASS confine would unset it
-    for every other command, so the derivation leaves it off (and GITHUB_ACTIONS, read for it, on)."""
+    for every other command, so the derivation leaves it off - as it does GITHUB_ACTIONS, forwarded since si#1156."""
     document = {**_simplon(), "sources": [{"submodule": "lib/platform", "secret": "GH_TOKEN"}]}
 
     names = _declared(document)
 
-    assert "GH_TOKEN" not in names and "GITHUB_ACTIONS" in names
+    assert "GH_TOKEN" not in names and "GITHUB_ACTIONS" not in names
     for secret in ("GITHUB_TOKEN", "DELIVERY_X_TOKEN", "SIMPLON_PLATFORM_TOKEN"):
         document = {**_simplon(), "sources": [{"submodule": "lib/platform", "secret": secret}]}
         assert secret not in _declared(document)

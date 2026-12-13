@@ -341,6 +341,7 @@ PLAIN: dict[str, str] = {
     "COLIMA_PROFILE": _DOCKER,
     "DELIVERY_DEGRADED_FILE": _PATH,
     "DELIVERY_DIR_CACHE": _PATH,
+    "DELIVERY_FORWARDED": "the fixed names the launcher was rendered to forward, as a list (si#1156)",
     "DELIVERY_DIR_CACHE_HOST": _PATH,
     "DELIVERY_DIST_CACHE": _PATH,
     "DELIVERY_DOCKER_BOOTSTRAP": _SWITCH,

@@ -343,7 +343,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_PASS=()
     while read -r _name; do
         case "$_name" in
-            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_FORWARDED|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
             "$LAUNCH_ESTATES_VAR") ;;   # set above, mounted or as it was said
             DELIVERY_*|CI|NO_COLOR|TERM|TZ|GITHUB_TOKEN|GH_TOKEN|GITHUB_ACTIONS|GITHUB_ACTOR|GITHUB_API_URL|GITHUB_REF|GITHUB_REPOSITORY|GITHUB_RUN_ID|GITHUB_SERVER_URL) DOCKER_RUN+=(-e "$_name") ;;
             "$ENV_PREFIX"_*) DOCKER_RUN+=(-e "$_name") ;;
@@ -361,6 +361,9 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # that forwards what the manifest declares from one rendered before the list changed - without it, an
     # out-of-date launcher would look exactly like a variable the host never set.
     DOCKER_RUN+=(-e "DELIVERY_ENV_PASS=$LAUNCH_ENV_PASS")
+    # AND THE FIXED NAMES IT WAS RENDERED TO FORWARD (si#1156), so a launcher from before a name joined that
+    # list is told it is stale rather than dropping the name unseen.
+    DOCKER_RUN+=(-e "DELIVERY_FORWARDED=CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL")
 
     # EACH KERNEL CONTAINER IS NAMED AND LABELLED FOR THE PRODUCT (si#412): `simplon.run=<product>`, the
     # label the kernel puts on every container it starts itself, so one `docker ps --filter

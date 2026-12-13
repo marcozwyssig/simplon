@@ -251,7 +251,11 @@ def test_the_runner_names_the_kernel_reads_cross_and_nothing_secret_or_unasked_d
 
 def _runner_names_read() -> set[str]:
     """Every `GITHUB_*` / `RUNNER_*` string constant in the kernel's own code - the names it may read off a
-    runner. Read off the AST, so a docstring or comment that mentions one is not a read."""
+    runner. Read off the AST, so a docstring or comment that mentions one is not a read.
+
+    THE LIMIT: only a whole constant counts. A name built at run time (`f"GITHUB_{x}"`, `"GITHUB_" + x`) or
+    read through `os.environ` iteration is not seen, so such a read escapes this census. None exists today;
+    write the name out whole and it is held."""
     import ast
     found: set[str] = set()
     for path in (ROOT / "src" / "simplon").rglob("*.py"):

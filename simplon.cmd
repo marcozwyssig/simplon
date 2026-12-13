@@ -192,6 +192,8 @@ for %%N in (%LAUNCH_ENV_PASS%) do call :pass %%N
 rem What this file was rendered to pass, as names, so the kernel can tell a stale launcher from an unset
 rem variable (si#467).
 set "DOCKER_ENV=%DOCKER_ENV% -e "DELIVERY_ENV_PASS=%LAUNCH_ENV_PASS%""
+rem And the fixed names it was rendered to forward (si#1156).
+set "DOCKER_ENV=%DOCKER_ENV% -e "DELIVERY_FORWARDED=CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL""
 
 rem THE PRODUCT'S OWN ORCHESTRATOR DEPENDENCIES, on the same condition the venv route uses. The image
 rem carries the KERNEL and nothing of any product (si#200/si#121), so this checkout still provides its
@@ -217,6 +219,7 @@ if /i "%~1"=="DELIVERY_ROUTE" goto :eof
 if /i "%~1"=="DELIVERY_HOST_ROOT" goto :eof
 if /i "%~1"=="DELIVERY_MOUNT_ROOT" goto :eof
 if /i "%~1"=="DELIVERY_ENV_PASS" goto :eof
+if /i "%~1"=="DELIVERY_FORWARDED" goto :eof
 if /i "%~1"=="DELIVERY_DIST_CACHE" goto :eof
 if /i "%~1"=="DELIVERY_DIR_CACHE" goto :eof
 if /i "%~1"=="DELIVERY_DIR_CACHE_HOST" goto :eof

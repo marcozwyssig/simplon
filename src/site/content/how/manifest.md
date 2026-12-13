@@ -2602,7 +2602,10 @@ write (si#690), so it can stand in a pre-commit hook or a CI step.
 
 A launcher you forgot to re-render is **refused, not silent**. The launcher also exports the list it was
 rendered with (`DELIVERY_ENV_PASS`), and on the container route the kernel compares that with the union
-of the commands' lists and the names it derives (below). It refuses the run, naming the variables the launcher does not forward or still forwards, and
+of the commands' lists and the names it derives (below). It also exports the fixed names it forwards
+(`DELIVERY_FORWARDED`) and the kernel compares those with its own list, so a launcher rendered by an older
+kernel, before a fixed name was added, is refused too (si#1156): after a kernel bump that adds one,
+re-render the launchers. It refuses the run, naming the variables the launcher does not forward or still forwards, and
 the command above. Without that check a missing variable would look exactly like one your host never
 set. The venv route has no container and inherits your whole environment, so nothing is compared there.
 
@@ -2610,7 +2613,7 @@ What a command's `env:` refuses at load, on either route:
 
 - a name that is not an environment variable name (a letter or `_`, then letters, digits and `_`);
 - a name the launcher sets on the kernel's container itself - `HOME`, `PYTHONPATH`, `PYTHONUSERBASE`,
-  `DELIVERY_ROUTE`, `DELIVERY_HOST_ROOT`, `DELIVERY_MOUNT_ROOT`, `DELIVERY_ENV_PASS`,
+  `DELIVERY_ROUTE`, `DELIVERY_HOST_ROOT`, `DELIVERY_MOUNT_ROOT`, `DELIVERY_ENV_PASS`, `DELIVERY_FORWARDED`,
   `DELIVERY_DIST_CACHE` and anything in
   `LAUNCH_*`. The list is read off the launcher templates, and forwarding your host's value over one of
   them would break the container;
@@ -2643,9 +2646,9 @@ They reach the carrier command and no other.
 
 **`support sources` needs none either** (si#873). The kernel places it, so no command of yours could carry
 its names; they are derived from the [`sources:` section](#sources---submodules-every-job-checks-out-at-their-pins) itself:
-every `secret:`, and `GITHUB_ACTIONS` when at least one source declares a secret (the command reads it only to
-refuse an empty secret under Actions). They join the launcher's list and a command bound to
-`support:sources` keeps them; no other command does. The token is secret and masked, `GITHUB_ACTIONS` is not.
+every `secret:`. They join the launcher's list and a command bound to `support:sources` keeps them; no
+other command does. The token is secret and masked. `GITHUB_ACTIONS`, which the command reads to refuse an
+empty secret under Actions, is one of the fixed names every launcher forwards (si#1156), plain.
 
 ### `carriers:` - what an environment is realised on
 

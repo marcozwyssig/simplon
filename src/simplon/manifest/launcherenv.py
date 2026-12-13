@@ -120,6 +120,11 @@ FORWARDED_ROLES = {"CI": secrets.PLAIN, "NO_COLOR": secrets.PLAIN, "TERM": secre
                    "GITHUB_RUN_ID": secrets.PLAIN, "GITHUB_SERVER_URL": secrets.PLAIN}
 FORWARDED = tuple(FORWARDED_ROLES)
 
+#: The variable the launcher exports the FIXED list it was rendered with through (si#1156), beside
+#: `EXPORTED`. The stale check used to compare only the `env: pass:` union, so a launcher rendered before
+#: a name joined `FORWARDED_ROLES` agreed with the manifest and still dropped that name, unseen.
+FORWARDED_EXPORTED = "DELIVERY_FORWARDED"
+
 #: The `GITHUB_*`/`RUNNER_*` names a kernel task reads that the launchers do NOT forward, and why (si#1156).
 #: On the container route they are unset, so the reader's own unset branch runs.
 HELD_BACK = {
@@ -407,12 +412,19 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
     or None when they agree.
 
     Asked on the container route only - the caller decides that - because only there does a launcher stand
-    between the host's environment and the kernel. A launcher from before si#467 exports nothing, which
-    reads as the empty list: a product that declares nothing is not refused for running one.
+    between the host's environment and the kernel. A launcher from before si#467 exports no `env: pass:`
+    list, which reads as the empty one.
+
+    THE FIXED NAMES ARE COMPARED TOO (si#1156): the launcher exports the `FORWARDED` list it was rendered
+    with as `FORWARDED_EXPORTED`, and one rendered before that export reads as forwarding none of them - so a
+    launcher from before a name joined `FORWARDED_ROLES` is told it is stale instead of dropping the name.
     """
     rendered = tuple(environ.get(EXPORTED, "").split())
     missing = [n for n in declared_names if n not in rendered]
     extra = [n for n in rendered if n not in declared_names]
+    fixed = tuple(environ.get(FORWARDED_EXPORTED, "").split())
+    missing += [n for n in FORWARDED if n not in fixed and n not in missing]
+    extra += [n for n in fixed if n not in FORWARDED and n not in extra]
     if not missing and not extra:
         return None
     said = []
@@ -420,9 +432,10 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
         said.append(f"does not forward {', '.join(missing)}")
     if extra:
         said.append(f"still forwards {', '.join(extra)}")
-    return (f"{launcher} was rendered for different names than the manifest declares (the commands' `env: "
-            f"pass:` lists, and what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
-            f"carriers and environments): it {' and '.join(said)}. A variable it does not forward would "
+    return (f"{launcher} was rendered for different names than this kernel forwards (the commands' `env: "
+            f"pass:` lists, what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
+            f"carriers and environments, and the fixed names every launcher forwards): it "
+            f"{' and '.join(said)}. A variable it does not forward would "
             f"arrive here unset, which looks exactly like one the host never set. Re-render the launchers "
             f"at the product root with `{FIX}` and run again. (Only the container route checks this: the "
             f"venv route has no container and inherits the whole environment.)")
