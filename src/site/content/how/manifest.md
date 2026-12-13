@@ -287,10 +287,19 @@ all:
   stop_on_failure: false
 ```
 
-`impl` and `depends_on` are mutually exclusive. A command is either a leaf with a body or an aggregate
-that plans other commands - never both. The reason is mechanical: plan steps execute as subprocesses, so
-an impl-bearing command that also carried dependencies would re-expand them in the child and break the
-run-each-once guarantee.
+A leaf may carry `depends_on` too (si#1126): it then plans its dependencies before its own task. Plan steps
+execute as subprocesses, so such a leaf, run as a step, would re-expand its dependencies in the child and
+break the run-each-once guarantee. The plan therefore marks the step of such a leaf with its command words
+(`DELIVERY_PLANNED=release tag`), and a leaf whose mark names it runs its task alone and says so in its
+output. A mark that names another command, or a value exported by hand, is ignored with a warning, so the
+worst a stray value does is run the plan. The mark is taken out when it is read, so nothing the step starts
+inherits it.
+
+**A product step factory must keep every `DELIVERY_*` name** in the environment it starts a step with.
+`StepFactoryContext.for_shim` and `for_module` do. A factory that scrubs the environment drops the mark, so the
+leaf plans again in its own step, and again in that plan's step. The plan counts how deep it runs
+(`DELIVERY_PLAN_DEPTH`) and refuses past six plans inside one another with a message that names this rule,
+rather than recursing without end.
 
 The plan is a post-order depth-first walk over `depends_on`, deduplicated by command, so a command reached
 along several paths appears exactly once. **List order is execution order** among siblings, and that is

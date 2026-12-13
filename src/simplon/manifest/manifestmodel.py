@@ -175,18 +175,23 @@ class _Export:
                                f"group {self.paths[f'{path}.{sub}'].rsplit('.', 1)[1]}")
         return _block(f"{head} typeOf simplon.pipeline.Group", body)
 
+    def depends_on(self, group: str, name: str, deps: tuple[str, ...]) -> list[str]:
+        out: list[str] = []
+        for dep in deps:
+            # the kernel's own resolution: a dependency is one command's plan word (rule 4, #895, si#580)
+            path = self.manifest.path_by_name(dep)
+            if path is None:
+                raise ModelExportError(
+                    f"command '{group}.{name}': member '{dep}' is not one unambiguous command")
+            owner, _, member = path.rpartition(".")
+            out.append(f"depends_on = {self.paths[owner]}.{mangle(member)}")
+        return out
+
     def command(self, group: str, name: str) -> list[str]:
         spec = self.manifest.spec_for(group, name)
         body = [f"key = {_q(name)}"]
         if isinstance(spec, AggregateCommand):
-            for dep in spec.depends_on:
-                # the kernel's own resolution: a dependency is one command's plan word (rule 4, #895, si#580)
-                path = self.manifest.path_by_name(dep)
-                if path is None:
-                    raise ModelExportError(
-                        f"command '{group}.{name}': member '{dep}' is not one unambiguous command")
-                owner, _, member = path.rpartition(".")
-                body.append(f"depends_on = {self.paths[owner]}.{mangle(member)}")
+            body += self.depends_on(group, name, spec.depends_on)
             kind = "AggregateCommand"
             if isinstance(spec, ReleaseCommand):
                 bundle = spec.release
@@ -209,6 +214,7 @@ class _Export:
                 body.append(f"task = {self.root}.{self.tasks[spec.task][0]}")
             for key, side in (("produces", spec.produces), ("consumes", spec.consumes)):
                 body += [f"{key} = {self.root}.a_{mangle(artifact)}" for names in side.values() for artifact in names]
+            body += self.depends_on(group, name, spec.depends_on)    # si#1126: a leaf that plans
             kind = "TaskCommand"
         return _block(f"command {mangle(name)} typeOf simplon.pipeline.{kind}", body)
 

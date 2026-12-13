@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-from collections.abc import Mapping, Sequence
+import os
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -29,7 +30,8 @@ import sys
 
 from simplon.kernel import log, steplog
 from simplon.kernel.plan import Plan, aggregate_of
-from simplon.kernel.steps import Pipeline, Step, argv_step, dispatch
+from simplon.kernel.run import step_environment
+from simplon.kernel.steps import Outcome, Pipeline, Step, TaskRefused, argv_step, dispatch
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,77 @@ class StepFactoryContext:
 ProductContext = StepFactoryContext
 
 
+#: si#1126: set on the step of a leaf that plans, to that leaf's command words (`release tag`), and read - and taken
+#: out - by the command the step runs. Such a leaf (`depends_on` beside its task) runs its whole plan when a person
+#: types it; as a STEP of a plan its dependencies have already run before it, in that plan, so it runs its task
+#: alone. This is the "child-side skip-deps env guard" the v1 lock named as its forward path. It counts only where
+#: it names the command reading it: a stray export (`DELIVERY_PLANNED=0`, a value left in a shell) or a mark meant
+#: for another command is ignored, so the worst a wrong value does is run the plan. Set per STEP, not for the whole
+#: plan (`simplon.kernel.run.step_environment`), and taken out on reading, so nothing a step starts - a body that
+#: calls the launcher again - inherits it. Also written by a derived workflow on the step of such a leaf
+#: (`cipipeline.leaf_env`): a derived job runs leaves one by one, so it is a plan of its own.
+PLANNED = "DELIVERY_PLANNED"
+
+#: si#1126: how many plans this process runs inside of, counted by `run_command` across processes. A plan's step
+#: that loses its `PLANNED` mark - a product step factory that starts it with a scrubbed environment - plans again,
+#: and its step plans again, without end; this bound turns that into a refusal that says so. Nesting is legitimate
+#: (a step's body may run another plan), and no reachable manifest nests more than two deep.
+PLAN_DEPTH = "DELIVERY_PLAN_DEPTH"
+PLAN_DEPTH_MAX = 6
+
+
+def planned_step(command: str | None = None, environ: MutableMapping[str, str] | None = None) -> bool:
+    """Whether this process runs `command` (its words, `release tag`) as a step of a plan (`PLANNED`), taking the
+    variable out either way. A mark that names another command, or `command` None, is not this command's."""
+    env = os.environ if environ is None else environ
+    mark = env.pop(PLANNED, None)
+    if mark is None or command is None:
+        return False
+    if mark == command:
+        return True
+    log.warn(f"{PLANNED}={mark!r} names another command than `{command}`, so it is ignored and `{command}` runs "
+             f"its plan; the kernel sets it only on a plan's own step")
+    return False
+
+
+@contextlib.contextmanager
+def _one_plan_deeper(name: str) -> Iterator[None]:
+    """`PLAN_DEPTH` one higher for what runs inside, and put back as it was after; refused past `PLAN_DEPTH_MAX`."""
+    before = os.environ.get(PLAN_DEPTH)
+    if before is not None and not before.isdigit():
+        raise TaskRefused(f"{PLAN_DEPTH}={before!r} is not a count; the kernel sets it on a plan's steps - unset it")
+    depth = int(before or 0) + 1
+    if depth > PLAN_DEPTH_MAX:
+        raise TaskRefused(
+            f"`{name}` would be plan {depth} inside one another (more than {PLAN_DEPTH_MAX}), which is a plan "
+            f"running itself: a leaf that plans has run as a step without its {PLANNED} mark, and so planned "
+            f"again. A product step factory must start each step with the environment it is handed - every "
+            f"DELIVERY_* name kept - or build it with StepFactoryContext.for_shim/for_module")
+    os.environ[PLAN_DEPTH] = str(depth)
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(PLAN_DEPTH, None)
+        else:
+            os.environ[PLAN_DEPTH] = before
+
+
+def _marked(step: Step, words: str) -> Step:
+    """`step`, run with `PLANNED` naming `words` in its own environment and no other step's."""
+    stream, action = step.stream, step.action
+    if stream is not None:
+        step.stream = lambda emit: _within_step(words, lambda: stream(emit))
+    if action is not None:
+        step.action = lambda: _within_step(words, action)
+    return step
+
+
+def _within_step(words: str, run: Callable[[], Outcome]) -> Outcome:
+    with step_environment({PLANNED: words}):
+        return run()
+
+
 def _takes_args(factory: Callable[..., Step]) -> bool:
     """Whether `factory` accepts the `args=` keyword `run_command` hands a leaf's arguments in (si#433)."""
     try:
@@ -188,6 +261,10 @@ def run_command(name: str, manifest: Plan, ctx: StepFactoryContext, *, group: st
     steps = [ctx.step_factory(leaf.name, args=given[leaf.name]) if leaf.name in given
              else ctx.step_factory(leaf.name)
              for leaf in tree.leaves()]
+    # si#1126: a leaf that plans gets its mark on its own step, so it runs its task there and not its plan again.
+    steps = [_marked(step, leaf.path.replace(".", " "))
+             if getattr(leaf.spec, "is_leaf", False) and getattr(leaf.spec, "depends_on", ()) else step
+             for step, leaf in zip(steps, tree.leaves())]
     aggregate = aggregate_of(spec)
     pipeline = Pipeline(name=name, steps=steps,
                         stop_on_failure=aggregate is not None and aggregate.stop_on_failure,
@@ -200,7 +277,8 @@ def run_command(name: str, manifest: Plan, ctx: StepFactoryContext, *, group: st
     # (#42). The verdict is computed once and remembered, so asking early changes nothing but WHERE the
     # warning lands: above the run, where it is still actionable.
     pipeline.usable_tree()
-    with (keep_awake() if aggregate is not None and aggregate.keep_awake else contextlib.nullcontext()):
+    with (keep_awake() if aggregate is not None and aggregate.keep_awake else contextlib.nullcontext()), \
+            _one_plan_deeper(name):
         rc = dispatch(pipeline)
     # Where the output went, said once per plan. Each step also wrote its own file (simplon.kernel.steplog),
     # which is the only way to read a long step's output back: the TUI that showed it holds the mouse,

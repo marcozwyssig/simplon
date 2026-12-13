@@ -216,7 +216,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
                 f"command, or give it a `registry:` it is fetched from")
     for group, members in manifest.commands.items():
         for name, spec in members.items():
-            if isinstance(spec, AggregateCommand):
+            if isinstance(spec, AggregateCommand) or (isinstance(spec, TaskCommand) and spec.depends_on):
                 _check_plan(manifest, f"{group} {name}", manifest.plan_tree_for(name, group=group))
     _check_bundles(manifest, declared, kinds)
     _check_release_first(manifest, release_commands or {})
@@ -411,7 +411,7 @@ def _check_fans(manifest: "Manifest", aggregate: str, node: PlanNode, made: Mapp
     refuses exactly what the runner races. Children first, so the message names the innermost fan."""
     for child in node.children:
         _check_fans(manifest, aggregate, child, made)
-    if not (isinstance(node.spec, AggregateCommand) and node.spec.parallel):
+    if not (isinstance(node.spec, (AggregateCommand, TaskCommand)) and node.spec.parallel):
         return
     leaves = [leaf.name for leaf in node.leaves()]
     for at, beside in sorted(parallel_siblings(schedule_of(node)).items()):

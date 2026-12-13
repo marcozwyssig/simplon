@@ -641,10 +641,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
                 f"command '{where}' declares neither `task:` nor `depends_on:`. A command either "
                 f"instantiates a task or is an aggregate that plans other commands")
         return spec
-    if spec.get("depends_on"):
-        raise ValueError(
-            f"command '{where}' declares both `task:` and `depends_on:`. A command either instantiates "
-            f"a task or plans other commands, never both - split it into two")
+    # si#1126: `task:` beside `depends_on:` is a leaf that plans its dependencies before its own task.
 
     with_ = spec.get("with")
     if with_ is not None and not isinstance(with_, dict):

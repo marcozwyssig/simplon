@@ -73,6 +73,7 @@ ci:
       typo:    {{ task: toolchain, with: {{ rc: 0, tagg: "unit" }}, help: "A `with:` key with a typo in it." }}
       mistyped: {{ task: toolchain, with: {{ rc: 0, tag: true }}, help: "A `with:` value YAML typed as a bool." }}
       all:     {{ depends_on: ["compile"], help: "Plans other commands, runs none of its own." }}
+      planned: {{ task: toolchain, with: {{ rc: 0, tag: "planned" }}, depends_on: ["compile"], help: "Plans, then runs." }}
   test:
     commands:
       unit:   {{ task: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
@@ -318,6 +319,23 @@ def test_an_aggregate_cannot_back_a_gate(monkeypatch, tmp_path):
 
     # assert
     assert "plans other commands and runs no body of its own" in str(refused.value)
+
+
+def test_a_leaf_that_plans_cannot_back_a_gate(monkeypatch, tmp_path):
+    """si#1126: a leaf with `depends_on:` runs its plan when it is typed; a gate calls its body in process, without
+    that plan, so its rc would be about a different thing than the command a person runs. Refused before the body
+    is called."""
+    # arrange
+    _product(monkeypatch, tmp_path)
+    gate = testrun.Gate(name="unit", command="build planned", results="clear")
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+
+    # assert
+    assert "plans compile before its own task" in str(refused.value)
+    assert test_impls.CALLS == []
 
 
 @pytest.mark.parametrize("path", ["test unit", "test accept"])
