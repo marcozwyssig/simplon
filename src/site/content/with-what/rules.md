@@ -160,7 +160,8 @@ read the blank key as github-ubuntu and moved the job off the product's runner w
 to name a runner or drop the key.
 
 si#1049 added one diagnosis with `ci: runner:` beside a gate, the machine of the gate's gated job: on an aggregate
-without a gate, alone or beside a matrix axis, no derived job reads it, so it would shape nothing.
+without a gate, alone or beside a matrix axis, no derived job reads it, so it would shape nothing. Since si#1167
+`runner:` beside `cadence:` alone is read too, the machine of the scheduled aggregate's job.
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
@@ -248,7 +249,10 @@ were not written), and any of them on a command no derived CI selects (outside `
 and `ci test`): there the key would do nothing, since a derived CI runs only those leaves. On an aggregate si#861
 reads `gate:`, `cadence:` and `timeout_minutes:`, si#993 adds a matrix axis (`platforms:` or `python:`, and
 si#1018 `routes:`) in place of `gate:`, si#1018 `env:` beside either, si#1049 `runner:` beside a gate, and any
-other key does nothing.
+other key does nothing. si#1167 struck the refusal of `cadence:` alone on an aggregate (with neither a gate nor
+an axis): it now derives the aggregate's own scheduled file, the nightly every product runs, and `runner:` stands
+beside it as beside a gate. What stays refused is `timeout_minutes:`, `env:` or `runner:` with none of the three,
+a diagnosis: no job of the aggregate's own exists for them to shape.
 **Rejected: accepting `ci: false`.** It reopens if a product shows a skip whose reason is the same on every
 line.
 
@@ -294,7 +298,8 @@ Since si#860 a declared `workflows:` key switches off only the derived workflow 
 nothing would read it.
 So is a leaf with `python:` or `platforms:` that produces an artifact another leaf consumes: its cells would
 produce it once each, and one run hands an artifact over once.
-Since si#861 a gate's members leave the main and cadence runs for the gate's own file, and these
+Since si#861 a gate's members leave the main and cadence runs for the gate's own file (since si#1167 a
+scheduled aggregate's members theirs, under the same diagnoses), and these
 are diagnoses too: a member that may not run with nobody watching, a member with `ci: skip:` (its membership
 already keeps it out of the main job), a member with `cadence:`, `platforms:` or `python:` (the gate's file
 decides when and where it runs), and an artifact handed between a gate member and a leaf of another file in

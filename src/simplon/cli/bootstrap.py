@@ -436,6 +436,15 @@ ci:
       # `test system`, `test typecheck-python`. The kernel's `test:gate` runs a declared pytest suite,
       # `test:typecheck-python` runs mypy - declare a command for either the day you have its config.
       check: { task: check }
+      # THREE WORKFLOWS, DERIVED (si#1167): `ci` runs on every check-in, `release` cuts a version, tests it
+      # and publishes it, and a NIGHTLY runs the complete test once a night. Unit and integration levels
+      # are plain leaves here, so ci.yml runs them per push; the system and acceptance levels go into one
+      # aggregate with `ci: { cadence: nightly }`, which takes them out of ci.yml and into a file of their
+      # own (ci-test-nightly.yml), run at 02:17 UTC and on dispatch, never on a pull request:
+      #   nightly:
+      #     help: "The complete test: system and acceptance."
+      #     depends_on: [system, acceptance]
+      #     ci: { cadence: nightly, timeout_minutes: 90 }
   release:
     commands:
       # WHAT YOU HAND OVER. `tag` is the catalogue's own `release:tag`: the BODY lives in the kernel,

@@ -107,7 +107,7 @@ def test_an_unknown_platform_on_an_aggregate_has_the_leafs_message():
 @pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
 def test_a_leaf_key_beside_platforms_on_an_aggregate_is_refused(written):
     with pytest.raises(ValueError, match=r"aggregate 'build build' declares `ci: " + written.split(":")[0]
-                                         + r":`.*holds `gate:` or a matrix axis"):
+                                         + r":`.*holds `gate:`, a matrix axis"):
         _load(_text(_CELLS + ", " + written))
 
 

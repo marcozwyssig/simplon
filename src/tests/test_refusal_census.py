@@ -855,12 +855,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_skip", "but `ci:` on a command is a mapping"): DIAGNOSIS,
     ("load", "_ci_skip", "The keys this kernel reads under a command's `ci:` are"): DIAGNOSIS,
     # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis (decision F1), with `cadence:` and `timeout_minutes:`
-    # beside either. Any other key (a leaf's variant key, `skip:`) or a `cadence:` with neither shapes nothing on
-    # an aggregate, and so would one of `gate:` and `platforms:` together, since no derived workflow runs a gated
-    # matrix: diagnoses.
+    # beside either. Any other key (a leaf's variant key, `skip:`) or a `timeout_minutes:` or `env:` with neither
+    # shapes nothing on an aggregate, and so would one of `gate:` and `platforms:` together, since no derived
+    # workflow runs a gated matrix: diagnoses. si#1167 struck the refusal of `cadence:` alone: it is a scheduled
+    # aggregate now, the nightly, so the raise below refuses only the keys with no job of the aggregate's to shape.
     ("load", "_ci_skip", "a derived CI runs leaves, so declare any other key"): DIAGNOSIS,
     ("load", "_ci_skip", "a release aggregate's `ci:` holds"): DIAGNOSIS,
-    ("load", "_ci_skip", "without `gate:` or a matrix axis, and an aggregate's `ci:`"): DIAGNOSIS,
+    ("load", "_ci_skip", "without `gate:`, a matrix axis or `cadence:`, and an"): DIAGNOSIS,
     ("load", "_ci_skip", "no derived workflow runs a gated matrix"): DIAGNOSIS,
     # si#1049 (Marco, 2026-12-10, option 2): `ci: runner:` on an aggregate is its gated job's machine; with no gate,
     # beside an axis or alone, no derived job reads it.

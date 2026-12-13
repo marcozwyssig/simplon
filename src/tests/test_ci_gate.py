@@ -60,13 +60,23 @@ def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
                            "      all: { depends_on: [lab], help: \"All.\", %s }\n")
 
 
-@pytest.mark.parametrize("written", ["cadence: nightly", "timeout_minutes: 5", "env: { A: b }"])
-def test_cadence_or_timeout_on_an_aggregate_without_a_gate_is_refused(written):
-    """si#1018: `env:` too - an aggregate without a gate has no job of its own its env could be."""
-    with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:` or a matrix axis.*holds `gate:` or "
-                                         r"a matrix axis \(`platforms:`, `python:`, `routes:`\), with `cadence:`, "
-                                         r"`timeout_minutes:` and `env:` beside either"):
+@pytest.mark.parametrize("written", ["timeout_minutes: 5", "env: { A: b }"])
+def test_timeout_or_env_on_an_aggregate_without_a_gate_an_axis_or_a_cadence_is_refused(written):
+    """si#1018: `env:` too - an aggregate without a gate has no job of its own its env could be. si#1167: a
+    `cadence:` alone gives it one, so only the keys with nothing to shape are refused."""
+    with pytest.raises(ValueError, match=r"aggregate 'test all'.*without `gate:`, a matrix axis or `cadence:`.*holds "
+                                         r"`gate:`, a matrix axis \(`platforms:`, `python:`, `routes:`\) or "
+                                         r"`cadence:`, with `timeout_minutes:` and `env:` beside any of them"):
         _loaded(f"ci: {{ {written} }}")
+
+
+def test_a_cadence_alone_on_an_aggregate_is_a_scheduled_aggregate():
+    """si#1167 (Marco, 2026-12-13): the nightly of every product is `ci: { cadence: nightly }` on an aggregate, with
+    `timeout_minutes:`, `env:` and `runner:` beside it; si#861/si#993 refused it without a gate or an axis."""
+    assert _gate("ci: { cadence: nightly }") == CiMatrix(cadence="nightly")
+    ci = _gate("ci: { cadence: \"5 3 * * MON\", timeout_minutes: 75, env: { A: b }, runner: github-ubuntu }")
+    assert ci == CiMatrix(cadence="5 3 * * MON", timeout_minutes=75, env={"A": "b"},
+                          runner=CiRunner(kind="github-ubuntu", labels=("ubuntu-latest",)))
 
 
 @pytest.mark.parametrize("written", ["emulates: [linux/arm64]", 'skip: "no"'])
@@ -125,13 +135,19 @@ def test_a_gate_runner_written_with_no_value_is_refused_naming_the_way_out(blank
 
 
 @pytest.mark.parametrize("written", ["runner: github-ubuntu", "routes: [direct], runner: github-ubuntu",
-                                     "platforms: [linux], runner: github-ubuntu", "cadence: nightly, runner: github-ubuntu"])
+                                     "platforms: [linux], runner: github-ubuntu",
+                                     "platforms: [linux], cadence: nightly, runner: github-ubuntu"])
 def test_a_runner_on_an_aggregate_without_a_gate_is_refused(written):
     """si#1049: only a gate's file has a job of the aggregate's own on a machine the product does not name; a matrix
     job's cells run where their axis puts them, so `runner:` there would shape nothing."""
     with pytest.raises(ValueError, match=r"aggregate 'test all' declares `ci: runner:` without `gate:`.*"
                                          r"would shape nothing"):
         _loaded(f"ci: {{ {written} }}")
+
+
+def test_a_runner_on_an_aggregate_without_a_gate_or_a_cadence_alone_names_both():
+    with pytest.raises(ValueError, match=r"the machine of its own job, a gate's or a scheduled aggregate's"):
+        _loaded("ci: { runner: github-ubuntu }")
 
 
 def test_a_gated_matrix_refusal_names_the_gates_machine_and_not_only_the_products():
@@ -1027,3 +1043,77 @@ def test_a_members_env_param_the_gate_does_not_set_is_guarded_on_the_runner():
     text = yaml.safe_load(_lab_rendered(_lab_with_env_param("NOPE")))
     runs = [str(step.get("run", "")) for job in text["jobs"].values() for step in job["steps"]]
     assert any(f'"${{NOPE?{workflowgen.UNSET_NOTE}}}"' in run for run in runs), runs
+
+
+# --- a scheduled aggregate's own file (si#1167) ------------------------------------------------------------
+
+#: The lab of `_LAB` with its gate taken off: `ci: { cadence: nightly }` alone, the nightly of every product.
+def _nightly_text(more: str = "timeout_minutes: 75") -> str:
+    return _lab_text(more=more).replace("          gate: { %s }\n" % _LAB_GATE, "          cadence: nightly\n")
+
+
+def _nightly_doc(more: str = "timeout_minutes: 75") -> dict:
+    import yaml
+    return yaml.safe_load(_lab_rendered(_nightly_text(more)))
+
+
+def test_a_scheduled_aggregate_derives_its_file_on_the_schedule_and_a_dispatch_alone():
+    assert "gate:" not in _nightly_text()
+    on = _nightly_doc()[True]  # YAML 1.1 reads the bare key `on` as a bool
+    assert on == {"schedule": [{"cron": "17 2 * * *"}], "workflow_dispatch": None}
+
+
+def test_a_scheduled_aggregates_job_has_no_decide_job_and_keeps_the_gated_jobs_shape():
+    doc = _nightly_doc()
+    assert list(doc["jobs"]) == ["test-lab"]
+    job = doc["jobs"]["test-lab"]
+    assert "needs" not in job and "if" not in job
+    assert job["timeout-minutes"] == 75
+    assert job["env"]["NETCTL_MGMT_SUBNET"] == "10.128.0.0/24"
+    assert job["concurrency"] == {"group": "ci-test-lab-${{ github.ref }}", "cancel-in-progress": False}
+    runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
+    assert runs == ["support ci-docker-preflight", "support ci-disk-preflight", "support install", "deploy down",
+                    "deploy up", "deploy seed", "test system", "test acceptance-dataplane", "test report",
+                    "support ci-disk-cleanup"]
+    # decision 6 holds here too: a Deploy member prepares, every later member waits for its success
+    system = _lab_step(doc, "test system")
+    assert all(f"steps.{_lab_step(doc, f'deploy {n}')['id']}.outcome == 'success'" in system["if"]
+               for n in ("down", "up", "seed"))
+
+
+def test_a_scheduled_aggregates_members_leave_ci_yml_naming_its_file():
+    import yaml
+    ci = yaml.safe_load(_lab_rendered(_nightly_text(), path=".github/workflows/ci.yml"))
+    runs = [step.get("run", "") for job in ci["jobs"].values() for step in job["steps"]]
+    assert "exec ./netctl.sh test unit" in runs and "exec ./netctl.sh test system" not in runs
+    assert "it runs in ci-test-lab.yml, with `test lab` (`cadence: nightly`)" in _lab_rendered(
+        _nightly_text(), path=".github/workflows/ci.yml")
+
+
+def test_a_scheduled_aggregates_runner_moves_its_job():
+    doc = _nightly_doc("runner: github-ubuntu")
+    assert doc["jobs"]["test-lab"]["runs-on"] == "ubuntu-latest"
+
+
+@pytest.mark.parametrize(("cadence", "on"), [
+    ("manual", {"workflow_dispatch": None}),
+    ('"5 3 * * MON"', {"schedule": [{"cron": "5 3 * * MON"}], "workflow_dispatch": None})])
+def test_a_scheduled_aggregates_other_cadences(cadence, on):
+    import yaml
+    text = _nightly_text().replace("cadence: nightly", f"cadence: {cadence}")
+    assert yaml.safe_load(_lab_rendered(text))[True] == on
+
+
+def test_a_scheduled_aggregates_member_with_a_cadence_of_its_own_is_refused():
+    text = _nightly_text().replace("system: { task: ship, unattended: true }",
+                                   "system: { task: ship, unattended: true, ci: { cadence: manual } }")
+    with pytest.raises(ValueError, match=r"'test system' is a member of `test lab` \(`cadence: nightly`\), so it "
+                                         r"runs in ci-test-lab.yml, and declares `ci: cadence:`"):
+        _lab_workflows(text)
+
+
+def test_the_merge_does_not_listen_to_a_scheduled_aggregates_file():
+    """si#1167: its run says nothing about a pull request's commit, as a cadence file's does not."""
+    _, files = _lab_workflows(_nightly_text() + "merge: auto\n")
+    merge = next(wf for path, wf in files.items() if path.endswith("auto-merge.yml"))
+    assert "ci-test-lab" not in str(merge)

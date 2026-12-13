@@ -309,26 +309,33 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
     out: list[GateRun] = []
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
-            if (gated_ci := gate_of(spec)) is None:
+            if (gated_ci := gate_of(spec) or scheduled_of(spec)) is None:
                 continue
             words = _words(group, name)
             path = GATE_PATH.format(stem=words.replace(" ", "-"))
+            held = _held_by(words, gated_ci)
             members: dict[str, Leaf] = {}
             tree = manifest.plan_tree_for(name, group=group)
-            _refuse_axis_in_gate(tree, words)
+            _refuse_axis_in_gate(tree, words, held)
             for node in tree.leaves():
                 assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
                 member = Leaf(node.path.replace(".", " "), node.spec)
-                _refuse_member(member, words, path)
+                _refuse_member(member, words, path, held)
                 members.setdefault(member.words, member)
             if all(member.spec.after_all for member in members.values()):
+                key = "gate" if gated_ci.gate is not None else "cadence"
                 raise ValueError(
-                    f"derived CI: the gate of `{words}` has no member that runs in order - "
+                    f"derived CI: {held} has no member that runs in order - "
                     f"{', '.join(f'`{m}`' for m in members)} all run after all the others (`after_all`), so its "
                     f"gated job in {_key_of(path)}.yml would verify nothing and only report on it. Make a command "
-                    f"that runs in order a member of `{words}`, or take `ci: gate:` off it")
+                    f"that runs in order a member of `{words}`, or take `ci: {key}:` off it")
             out.append(GateRun(words, gated_ci, tuple(members.values()), path))
     return tuple(out)
+
+
+def _held_by(words: str, ci: CiMatrix) -> str:
+    """What runs a member in its own file, in a message: a gate (si#861) or a scheduled aggregate (si#1167)."""
+    return f"the gate of `{words}`" if ci.gate is not None else f"`{words}` (`cadence: {ci.cadence}`)"
 
 
 def glob_pattern(globs: Sequence[str]) -> str:
@@ -365,10 +372,11 @@ def _glob_re(glob: str) -> str:
     return "".join(out)
 
 
-def _refuse_member(member: Leaf, gate: str, path: str) -> None:
-    where = f"derived CI, the gate of `{gate}`"
+def _refuse_member(member: Leaf, gate: str, path: str, held: str = "") -> None:
+    held = held or f"the gate of `{gate}`"
+    where = f"derived CI, {held}"
     workflowgen.require_unattended(member.spec, member.words, where)
-    said = f"derived CI: '{member.words}' is a member of the gate of `{gate}`, so it runs in {_key_of(path)}.yml"
+    said = f"derived CI: '{member.words}' is a member of {held}, so it runs in {_key_of(path)}.yml"
     if not member.spec.unattended:
         raise ValueError(
             f"{said} with nobody watching, and it declares `unattended: false`. Take it out of `{gate}`, or "
@@ -397,7 +405,10 @@ def _gated(runs: Sequence[GateRun]) -> dict[str, GateRun]:
 
 
 def _behind(run: GateRun) -> str:
-    """Why a gate member is not in a main or cadence run, naming the file it runs in (si#861)."""
+    """Why a gate member is not in a main or cadence run, naming the file it runs in (si#861); a scheduled
+    aggregate's member (si#1167) is not behind a gate, it runs on that aggregate's cadence."""
+    if run.ci.gate is None:
+        return f"it runs in {_key_of(run.path)}.yml, with {_held_by(run.words, run.ci)}"
     return f"it runs in {_key_of(run.path)}.yml, behind the gate of `{run.words}`"
 
 
@@ -499,11 +510,22 @@ def gate_of(spec: object) -> CiMatrix | None:
     return ci if isinstance(ci, CiMatrix) and ci.gate is not None else None
 
 
-def matrix_of(spec: object) -> CiMatrix | None:
-    """The `ci:` of an aggregate that writes a matrix axis (si#993), else None. A `CiMatrix` holds a gate or an
-    axis, never both (`load._ci_skip`)."""
+def scheduled_of(spec: object) -> CiMatrix | None:
+    """The `ci:` of a scheduled aggregate (si#1167): `cadence:` with neither a gate nor a matrix axis, else None.
+    Its members run in a file of their own, as a gate's do, on its cadence alone and never on a pull request."""
     ci = spec.ci if isinstance(spec, AggregateCommand) else None
-    return ci if isinstance(ci, CiMatrix) and ci.gate is None else None
+    return ci if isinstance(ci, CiMatrix) and ci.gate is None and not _has_axis(ci) else None
+
+
+def matrix_of(spec: object) -> CiMatrix | None:
+    """The `ci:` of an aggregate that writes a matrix axis (si#993), else None. A `CiMatrix` holds a gate, an
+    axis or (si#1167) a cadence alone, never a gate and an axis (`load._ci_skip`)."""
+    ci = spec.ci if isinstance(spec, AggregateCommand) else None
+    return ci if isinstance(ci, CiMatrix) and ci.gate is None and _has_axis(ci) else None
+
+
+def _has_axis(ci: CiMatrix) -> bool:
+    return bool(ci.platforms or ci.python or ci.routes)
 
 
 def _axis(matrix: CiMatrix) -> str:
@@ -511,7 +533,7 @@ def _axis(matrix: CiMatrix) -> str:
     return "platforms" if matrix.platforms else "routes" if matrix.routes else "python"
 
 
-def _refuse_axis_in_gate(tree: "PlanNode", gate: str) -> None:
+def _refuse_axis_in_gate(tree: "PlanNode", gate: str, held: str = "") -> None:
     """Marco's ruling on #1025 (option a): an aggregate with a matrix axis is no member of a gate aggregate. Its
     leaves would run in the gated job and again, ungated, in its own matrix job on every run of its file, so the
     gate would not decide when they run. A DIAGNOSIS, `_refuse_nested_axis`'s for a gate."""
@@ -522,7 +544,7 @@ def _refuse_axis_in_gate(tree: "PlanNode", gate: str) -> None:
             words = node.path.replace(".", " ")
             axis = _axis(found_matrix)
             raise ValueError(
-                f"derived CI: '{words}' is a member of the gate of `{gate}`, and declares `ci: {axis}:` - its "
+                f"derived CI: '{words}' is a member of {held or f'the gate of `{gate}`'}, and declares `ci: {axis}:` - its "
                 f"leaves would run in the gated job and again, ungated, in its own matrix job, so the gate would "
                 f"not decide when they run. Take `ci: {axis}:` off '{words}', or take it out of `{gate}`")
         stack.extend(node.children)
@@ -1147,6 +1169,27 @@ GATED_NOTE = (
     "gate skipped only ever shares a group with skipped runs and never replaces a pending run that would have run.")
 
 
+#: si#1167: the note of a scheduled aggregate's job, `{when}` its cadence's (`_scheduled_when`).
+SCHEDULED_NOTE = (
+    "si#1167: the members of `{words}`, on its `cadence:` alone: this job runs {when}, never on a push or a pull "
+    "request. It runs the members in plan order, a consumer after its producer, and the ones that run after all "
+    "the others (the report, a teardown) last and always. A Deploy member in plan order (a command of an "
+    "env-first group) runs like a preparation step: every later member waits for its success. Every other member "
+    "after the first runs unless the run is cancelled or a preparation step or a Deploy member went red, so one "
+    "red member hides none of the others.",
+    "A run in progress is never cancelled by the next one: GitHub keeps one pending run per group, and a newer one "
+    "replaces it.")
+
+
+def _scheduled_when(cadence: str) -> str:
+    """When a scheduled aggregate's file runs, in its note (si#1167)."""
+    if cadence == "nightly":
+        return f"every night at `{NIGHTLY_CRON}` (UTC) and when dispatched"
+    if cadence == "manual":
+        return "only when dispatched"
+    return f'on the schedule "{cadence}" and when dispatched'
+
+
 def _gate_cron(cadence: str) -> tuple[str, ...]:
     """The `schedule` a gate's `cadence:` adds to its own file: none for `manual` or no cadence."""
     return (NIGHTLY_CRON,) if cadence == "nightly" else () if cadence in ("", "manual") else (cadence,)
@@ -1182,13 +1225,24 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
     runner, labels = runner_of(data)
     ci = run.ci
     gate = ci.gate
-    assert gate is not None  # `gates` keeps an aggregate that writes one
     # si#1049 (Marco, 2026-12-10): the gated job runs on the aggregate's `ci: runner:` where it names one, with the
     # kernel steps of that machine; the decide job stays on the product's.
     own = None if ci.runner is None else runners.resolve(
         {"kind": ci.runner.kind, "labels": list(ci.runner.labels)}, f"the gate of `{run.words}` ci:")
     gated_runner, gated_labels = own or (runner, labels)
     kernel, _ = _kernel_steps(manifest, data, gated_runner)
+    own_env = tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in ci.env.items())
+    if gate is None:
+        # si#1167: a scheduled aggregate - no pull request reaches this file, so no decide job stands in front: its
+        # cadence's schedule and a dispatch run the job, and nothing else does.
+        job = dataclasses.replace(
+            _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
+                 own_machine=own is not None),
+            timeout_minutes=ci.timeout_minutes, env=own_env)
+        events = (*(workflowschema.Trigger(event="schedule", cron=cron) for cron in _gate_cron(ci.cadence)),
+                  workflowschema.Trigger(event="dispatch"))
+        model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(job,), trigger=events)
+        return Derivation(model, selection, run)
     decide = workflowschema.Job(
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
@@ -1198,8 +1252,7 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
     gated = dataclasses.replace(
         _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
              own_machine=own is not None),
-        needs=(decide,), condition=GATE_OPEN, timeout_minutes=ci.timeout_minutes,
-        env=tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in ci.env.items()))
+        needs=(decide,), condition=GATE_OPEN, timeout_minutes=ci.timeout_minutes, env=own_env)
     # si#1058: `synchronize: false` takes that event off the gate's pull request types, so a push starts no run.
     types = (tuple(kind for kind in _GATE_TYPES if kind != "synchronize") if gate.synchronize is False else ())
     events = (workflowschema.Trigger(event="pull_request_gate", types=types),
@@ -2164,7 +2217,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     # si#1013: a member of a `stop_on_failure` aggregate waits for the member before it, as the plan runner skips it.
     stops = _stops(leaves, _stopping(manifest))
     # si#861 decision 6, in a gated job only: the loader's `Deploy` is the command of an env-first group.
-    deploys = {leaf.words for leaf in leaves if job.needs and isinstance(leaf.spec, Deploy) and not leaf.spec.after_all}
+    # si#1167: so in a scheduled aggregate's job, which has no decide job to need but is a gate's job otherwise.
+    own_file = bool(job.needs) or (run is not None and run.ci.gate is None)
+    deploys = {leaf.words for leaf in leaves if own_file and isinstance(leaf.spec, Deploy) and not leaf.spec.after_all}
     leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.words in deploys),
                                              *(maker for makers in producers.values() for maker in makers),
                                              *(member for members in stops.values() for member in members)])))
@@ -2242,6 +2297,12 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         verdict = f"needs.{DECIDE_JOB}.outputs.run"
         gated["concurrency"] = {"group": f"{key}-${{{{ github.ref }}}}-${{{{ {verdict} }}}}",
                                 "cancel-in-progress": False}
+    elif own_file:
+        # si#1167: a scheduled aggregate's job, run by the schedule or a dispatch: it queues behind a run in
+        # progress and never cancels it, as a cadence file does.
+        if job.timeout_minutes is not None:
+            gated["timeout-minutes"] = job.timeout_minutes
+        gated["concurrency"] = {"group": f"{key}-${{{{ github.ref }}}}", "cancel-in-progress": False}
     if job.env:
         gated["env"] = {env.env_name: env.env_value for env in job.env}
     where = f"derived workflow '{key}', job '{job.key}'"
@@ -2290,7 +2351,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                entry="${{ matrix.entry }}" if platform else "",
                                extras=workflowgen._with_runner_env(runner, cell, where))
     if run is not None:
-        said = "\n\n".join(textwrap.fill(part.format(words=run.words), width=95) for part in GATED_NOTE)
+        notes = GATED_NOTE if run.ci.gate is not None else SCHEDULED_NOTE
+        said = "\n\n".join(textwrap.fill(part.format(words=run.words, when=_scheduled_when(run.ci.cadence)), width=95)
+                           for part in notes)
         said += _left_out(selection, "")
     else:
         said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
