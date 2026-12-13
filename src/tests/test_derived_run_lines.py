@@ -11,10 +11,15 @@ product, its environments and its estate files: `help` becomes `--help`, and `--
 group is taken off (`cli.consume_estate`). `--no-tui` is not written by any derived line and is dropped the same
 way. A line that pipes or chains is read up to the first shell operator.
 
+The notes are held to the same CLI: a backquoted span in a comment line that starts with a command's step key
+(`group name`) must name that command the way the CLI resolves it, or a reader typing what the file says gets
+the same rc 2 (asbundle's "Left out: `build build`").
+
 AAA throughout.
 """
 from __future__ import annotations
 
+import re
 import shlex
 from pathlib import Path
 
@@ -58,6 +63,44 @@ def _launcher_lines(text: str, product: str, root: Path) -> list[tuple[str, str,
                         bare = bare.split(operator)[0]
                     out.append((workflow.path, line.strip(), shlex.split(bare)[1:]))
     return out
+
+
+def _notes(text: str, product: str, root: Path) -> list[tuple[str, str, list[str]]]:
+    """(workflow path, comment line, the command words) for every backquoted span in a comment line of every
+    generated workflow that starts with a command's step key; the words are that key, the rest is prose."""
+    manifest, data = _load(text, product), yaml.safe_load(text)
+    keys = [f"{group.replace('.', ' ')} {name}".split() for group, members in manifest.commands.items()
+            for name in members]
+    out = []
+    for workflow in workflows.assemble(manifest, data, product=product, root=root):
+        if not workflow.generated:
+            continue
+        rendered = workflowgen.render(workflow, manifest=manifest, product=product, source=f"{product}.yaml",
+                                      environments=data, artifacts=artifactsection.declared(data))
+        for line in rendered.splitlines():
+            if not line.lstrip().startswith("#"):
+                continue
+            for span in re.findall(r"`([^`]*)`", line):
+                tokens = span.removeprefix("exec ").split()
+                tokens = tokens[1:] if tokens[:1] == [f"./{product}.sh"] else tokens
+                out += [(workflow.path, line.strip(), tokens[:len(key)]) for key in keys
+                        if tokens[:len(key)] == key]
+    return out
+
+
+def _resolves(root: click.Group, words: list[str]) -> bool:
+    """Whether `words`, and nothing after them, name a command of `root`: each a subcommand of the group before
+    it, ending on a command or on a group that runs without one. Parameters are not parsed - a note names a
+    command, it does not run it."""
+    command: click.Command = root
+    ctx = click.Context(root)
+    for word in words:
+        if not isinstance(command, click.Group) or command.get_command(ctx, word) is None:
+            return False
+        found = command.get_command(ctx, word)
+        assert found is not None
+        command = found
+    return not isinstance(command, click.Group) or command.invoke_without_command
 
 
 def _assembled(text: str, product: str) -> click.Group:
@@ -214,6 +257,72 @@ def test_every_derived_run_line_of_simplons_own_manifest_is_a_command_its_cli_ta
     # assert: a population, and none of it refused
     assert lines, "no launcher line found in simplon's derived workflows - the oracle checked nothing"
     assert refused == []
+
+
+_LEFT_OUT = """
+product: app
+tasks:
+  ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
+ci:
+  build:
+    commands:
+      build: { task: ship, ci: { skip: "a reason" } }
+      other: { task: ship }
+  test:
+    commands:
+      test: { task: ship, ci: { skip: "a reason" } }
+"""
+"""asbundle's shape, both kinds: a group-default namesake (`build`) and a collapsed group's member (`test`) left
+out of CI, so the file's "Left out" note names them."""
+
+
+def test_a_left_out_namesake_is_named_as_the_cli_types_it(tmp_path):
+    # arrange
+    root = _assembled(_LEFT_OUT, "app")
+
+    manifest, data = _load(_LEFT_OUT, "app"), yaml.safe_load(_LEFT_OUT)
+    ci = next(w for w in workflows.assemble(manifest, data, product="app", root=tmp_path) if w.key == "ci")
+
+    # act
+    comments = [line.strip() for line in workflowgen.render(ci, manifest=manifest, product="app", source="app.yaml",
+                                                            artifacts={}).splitlines() if line.lstrip().startswith("#")]
+    unresolved = [line for _, line, words in _notes(_LEFT_OUT, "app", tmp_path) if not _resolves(root, words)]
+
+    # assert: the note names both, and both by words the CLI takes
+    assert {"# `build` - a reason", "# `test` - a reason"} <= set(comments)
+    assert unresolved == []
+
+
+def test_the_notes_oracle_refuses_a_key_the_cli_does_not_take():
+    # arrange
+    root = _assembled(_LEFT_OUT, "app")
+
+    # act / assert
+    assert not _resolves(root, ["build", "build"])
+    assert not _resolves(root, ["test", "test"])
+    assert _resolves(root, ["build"]) and _resolves(root, ["test"]) and _resolves(root, ["build", "other"])
+
+
+@pytest.mark.parametrize("text", [_COLLAPSED, _GROUP_DEFAULT], ids=["collapsed", "group-default"])
+def test_every_note_of_a_derived_file_names_a_command_the_cli_takes(text, tmp_path):
+    # arrange
+    root = _assembled(text, "app")
+
+    # act / assert
+    assert [line for _, line, words in _notes(text, "app", tmp_path) if not _resolves(root, words)] == []
+
+
+def test_every_note_of_simplons_own_derived_files_names_a_command_its_cli_takes():
+    # arrange
+    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    root = _assembled(text, "simplon")
+
+    # act
+    notes = _notes(text, "simplon", ROOT)
+
+    # assert
+    assert notes, "no note names a command in simplon's derived workflows - the oracle checked nothing"
+    assert [line for _, line, words in notes if not _resolves(root, words)] == []
 
 
 @pytest.mark.parametrize("text", [_COLLAPSED, _GROUP_DEFAULT], ids=["collapsed", "group-default"])

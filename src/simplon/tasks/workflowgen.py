@@ -1817,7 +1817,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              artifacts=artifacts or {}, manifest=manifest, product=product, workflow=workflow.key,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
                              declared_sources=workflow.sources, estate=estate)
-    text = "\n".join(lines).rstrip("\n") + "\n"
+    text = "\n".join(_respelt(lines, manifest)).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
     return text
@@ -2268,6 +2268,36 @@ def _plain(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
     return value
+
+
+#: A backquoted span in a comment line, with the launcher (`./<product>.sh `, `exec` first or not) kept apart.
+_QUOTED = re.compile(r"`((?:exec )?\./\S+\.sh )?([^`]*)`")
+
+
+def _respelt(lines: list[str], manifest: Manifest) -> list[str]:
+    """The comment lines with every backquoted command spelt as the CLI types it (si#1169).
+
+    A note names a command by its step key, `group name` (`cipipeline._words`), and twenty-odd note writers
+    build that key into their prose. For two shapes the key is not what the CLI takes: a collapsed group's one
+    member is the top-level `build`, not `build build`, and a group-default namesake is its group's bare token
+    (`Manifest.cli_words`). Respelt here, at the one seam every note passes, rather than at each writer: a
+    writer added later is covered without knowing. Only those two shapes' keys are rewritten, and only inside
+    backquotes on a comment line; a run line is spelt by the CLI's words where it is rendered, and a key that is
+    not a command is not touched."""
+    spelt = {key: words for group, members in manifest.commands.items() for name in members
+             for key, words in ((f"{group.replace('.', ' ')} {name}", " ".join(manifest.cli_words(group, name))),)
+             if key != words}
+    if not spelt:
+        return lines
+
+    def one(match: "re.Match[str]") -> str:
+        launcher, span = match.group(1) or "", match.group(2)
+        for key, words in spelt.items():
+            if span == key or span.startswith(key + " "):
+                return f"`{launcher}{words}{span[len(key):]}`"
+        return match.group(0)
+
+    return [_QUOTED.sub(one, line) if line.lstrip().startswith("#") else line for line in lines]
 
 
 def _comment(note: str, indent: str) -> list[str]:
