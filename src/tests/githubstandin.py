@@ -21,6 +21,11 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
     POST  /repos/o/n/check-runs              create a check run (si#1112): 201 with the body, an `id` and an
                                              `html_url`, kept in `state["check_runs"]`; 422 without `name` or
                                              `head_sha`, as GitHub answers a body missing a required field
+    GET   /users/<owner>/packages/container/<name>
+                                             a container package (si#1127): `state["packages"]` maps
+                                             "<owner>/<name>" to the body GitHub answers; any other is 404
+                                             "Package not found." - measured 2026-12-14, the answer both for
+                                             a package that does not exist and for one this token cannot read
     GET   /repos/o/n/contents/<path>?ref=<r> a file (base64 `content`, blob `sha`), or a JSON list when
                                              `path` is a directory of stored paths; `r` is a branch
                                              (default `main`) or a commit sha a PUT answered; 404 for a
@@ -68,7 +73,7 @@ def state(**overrides: Any) -> dict:
                              "auth": [], "keep_draft": False,
                              "files": {}, "branches": {"main"}, "commits": {}, "race": None,
                              "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real",
-                             "check_runs": []}
+                             "check_runs": [], "packages": {}}
     fresh.update(overrides)
     return fresh
 
@@ -127,6 +132,12 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                     return
             if uploading:
                 self._upload(split.path, parse_qs(split.query), raw)
+                return
+            if method == "GET" and path.startswith("/users/") and "/packages/container/" in path:
+                owner, _, name = path[len("/users/"):].partition("/packages/container/")
+                found = shared["packages"].get(f"{owner}/{unquote(name)}")
+                self._send(200 if found is not None else 404, found if found is not None else
+                           {"message": "Package not found.", "status": "404"})
                 return
             repo_path = f"/repos/{REPO}"
             if not path.startswith(repo_path) or shared["repo"] is None:

@@ -807,6 +807,31 @@ one back against that digest. Nothing is built or tested a second time, so `late
 index; a second build under the other tag would not, because a multi-platform bake changes the platform
 digests (si#789).
 
+**On ghcr.io, `release:image` then asks GitHub about the package (si#1127).** It must be linked to the
+repository the release runs for (`GITHUB_REPOSITORY`, else origin's), because a package takes the access of
+the repository it is linked to. A package linked to another repository, or to none the run's token can see,
+is red after the push. The usual cause is an `org.opencontainers.image.source` label inherited from a base
+image: an image built `FROM` firn's claims firn's repository unless it sets its own. The way out is one
+setting on the package (Package settings, connect the repository), and so that a new package links itself,
+the label in your Dockerfile:
+
+```dockerfile
+LABEL org.opencontainers.image.source="https://github.com/<owner>/<repository>"
+```
+
+The visibility is reported, and held only when the entry declares it, as `private` or `public`:
+
+```yaml
+artifacts:
+  app:
+    kind: image
+    # ... registry, repository, dockerfile, context as above
+    visibility: private       # optional, ghcr.io only; red after the push when the package is not
+```
+
+A question GitHub does not answer (a token without `read:packages` by hand, a package that does not grant
+the repository access in a workflow) is red too: a push nobody could check is not reported as published.
+
 If `registry:` does not name `ghcr.io`, no GitHub token is minted for it. The push then uses whatever
 credential your own `docker login <host>` stored, and a rejection says so instead of pointing at
 `gh auth refresh`, which would mean nothing on someone else's registry.

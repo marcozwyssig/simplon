@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 591 | nothing - the declaration had no working meaning |
+| diagnosis | 593 | nothing - the declaration had no working meaning |
 | expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **668** | |
+| **all load-time refusals** | **670** | |
+
+si#1127 added two diagnoses: an image entry's `visibility:`, which `release:image` holds the ghcr.io package to
+after the push, is `private` or `public`, the two GitHub answers, and is declared only where the registry is
+ghcr.io, since anywhere else no package could be asked and the key would stand unheld.
 
 si#1155 moved two diagnoses and counted four. The generated task module renders `passes:` and a leaf that plans
 now, so its two refusals that sent such a command to the reflective assembly are gone; what the assembly refuses

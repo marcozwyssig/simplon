@@ -1420,6 +1420,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # takes one, so as written one declaration would be dropped unsaid. Over the 8 reachable manifests
     # (GitHub API, 2026-11-14) only biz-cockpit declares `build_contexts:`, and its name is in no `contexts:`.
     ("image", "_directory_contexts", "is named by both `contexts:` and `build_contexts:`"): DIAGNOSIS,
+    # si#1127 (Marco, 2026-12-14): `visibility:` is what `release:image` holds the ghcr.io package to after the
+    # push. DIAGNOSIS, both. GitHub's packages API answers `private` or `public` and nothing else (measured
+    # 2026-12-14), so any other value is a check that could never hold; and on a registry that is not ghcr.io
+    # there is no package to ask, so the key would stand unheld with no word said - a declared check silently
+    # skipped is the missing capability faked. Neither forbids a working publish: drop the key and it publishes
+    # as before. Over the ten reachable manifests (GitHub API, 2026-12-14) none declares the key, which is new.
+    ("image", "_visibility", "is not private or public"): DIAGNOSIS,
+    ("image", "_visibility", "can be held only on {GHCR}"): DIAGNOSIS,
 
     # --- artifactsection.py and the generated artifactschema.py (si#344 B2) --------------------------------
     # DIAGNOSIS, all of them. An `artifacts:` that is not a mapping, an entry that is not one, a kind the

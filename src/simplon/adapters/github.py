@@ -266,6 +266,57 @@ def check_run(repo: Repository, name: str, head_sha: str, conclusion: str, title
     return made.html_url or ""
 
 
+class Package(NamedTuple):
+    """A container package on ghcr.io as GitHub's packages API answers it (si#1127). `repository` is the full name
+    of the repository it is linked to, None when the answer names none - which GitHub answers both for a package
+    linked to nothing and for one linked to a repository the token cannot see (measured 2026-12-14: ghcr.io's
+    `firn` package, linked to the private marcozwyssig/firn, read with simplon's GITHUB_TOKEN). None therefore
+    means "not a repository this token sees", never "not linked"."""
+    visibility: Literal["private", "public"]
+    repository: str | None
+    html_url: str
+
+
+def container_package(owner: str, name: str, api: str) -> Package:
+    """`GET /users/{owner}/packages/container/{name}` (si#1127), with the kernel's token.
+
+    `/users/` and not `/orgs/`: measured 2026-12-14, the users route answers for an organisation's package too
+    (ghcr.io/super-linter/super-linter), while the orgs route answers 404 for a user's. A 404 is Unanswered, never
+    "no package": GitHub gives it for a package that does not exist and for one this token may not read alike
+    (measured with simplon's GITHUB_TOKEN against cleon-firn and agile-cockpit), and the caller asks only about a
+    package it has just pushed. So is an answer without a visibility this kernel can compare."""
+    try:
+        token = githubpackages.token()
+    except githubpackages.PackageError as missing:
+        raise Unanswered(str(missing)) from None
+    url = f"{api.rstrip('/')}/users/{quote(owner, safe='')}/packages/container/{quote(name, safe='')}"
+    try:
+        answer = requests.get(url, timeout=TIMEOUT_S, headers={"Authorization": f"Bearer {token}",
+                                                                "Accept": "application/vnd.github+json"})
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not reach {api}: {unreachable}") from None
+    try:
+        data = answer.json()
+    except ValueError:
+        data = None
+    if answer.status_code == 404:
+        raise Unanswered(
+            f"{api} answers 404 for the container package {owner}/{name}: it does not exist, or the token "
+            f"(GITHUB_TOKEN, else `gh auth token`) may not read it - in a workflow the package has to grant this "
+            f"repository access (Package settings, Manage Actions access); by hand the token needs read:packages")
+    if answer.status_code != 200:
+        message = data.get("message") if isinstance(data, dict) else None
+        raise Unanswered(f"{api} refused the container package {owner}/{name}: HTTP {answer.status_code}, "
+                         f"{message or answer.text.strip() or 'no message'}")
+    visibility = data.get("visibility") if isinstance(data, dict) else None
+    if visibility not in ("private", "public"):
+        raise Unanswered(f"{api} answered for the container package {owner}/{name} without a visibility of "
+                         f"private or public ({visibility!r}), so nothing about it can be compared")
+    linked = data.get("repository")
+    full_name = linked.get("full_name") if isinstance(linked, dict) else None
+    return Package(visibility, str(full_name) if full_name else None, str(data.get("html_url") or ""))
+
+
 def said(refused: GithubException) -> str:
     """HTTP status and GitHub's own words, `message` and `errors`, out of a refusal."""
     data = refused.data if isinstance(refused.data, dict) else {}

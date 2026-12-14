@@ -138,6 +138,18 @@ def cli(monkeypatch):
     return fake
 
 
+#: si#1127's check as the module defines it, before `_the_package_is_not_this_tests_question` replaces it.
+_REAL_PACKAGE_HOLDS = image._package_holds
+
+
+@pytest.fixture(autouse=True)
+def _the_package_is_not_this_tests_question(monkeypatch):
+    """After the push `release` asks GitHub which repository the package is linked to (si#1127), which no unit
+    test may do; here it answers "holds". `test_image_package.py` tests the check itself, and the tests below
+    that are about its place in the release put the real one back."""
+    monkeypatch.setattr(image, "_package_holds", lambda cfg, ref: 0)
+
+
 #: The rule as the module defines it, before `_evidence_is_not_this_tests_question` replaces it.
 _REAL_UNTESTED = image._untested
 
@@ -909,6 +921,51 @@ def test_a_release_logs_in_pushes_and_then_asks_the_registry(cli, logins):
     # daemon would say yes for the image that never left the machine, and `docker manifest inspect` says
     # yes for a tag that only exists in ~/.docker/manifests/
     assert cli.argv_starting("oras", "manifest", "fetch")
+
+
+def _package_linked_to(monkeypatch, linked):
+    """The real si#1127 check, with GitHub answering that the package is linked to `linked`; the questions."""
+    from simplon.adapters import github
+    asked: list = []
+    monkeypatch.setattr(image, "_package_holds", _REAL_PACKAGE_HOLDS)
+    monkeypatch.setattr(github, "where", lambda origin="": ("owner/demo", "https://api.github.com"))
+    monkeypatch.setattr(image.gitops, "origin_url", lambda: "")
+    monkeypatch.setattr(github, "container_package",
+                        lambda owner, name, api: asked.append((owner, name)) or github.Package("private", linked, "u"))
+    return asked
+
+
+def test_a_release_whose_package_is_linked_elsewhere_is_red_after_the_push(cli, logins, monkeypatch, capsys):
+    # arrange: si#1127 - the package claims another repository's access
+    asked = _package_linked_to(monkeypatch, "owner/firn")
+
+    # act
+    rc = image.release(name="app", tag="1.0")
+
+    # assert: pushed and read back, then asked about the package, and red
+    assert rc == 1
+    assert cli.argv_starting("docker", "push") and cli.argv_starting("oras", "manifest", "fetch")
+    assert asked == [("owner", "demo-app")]
+    assert "linked to owner/firn, not owner/demo" in capsys.readouterr().err
+
+
+def test_a_rehearsal_asks_nothing_about_the_package(cli, logins, monkeypatch):
+    # arrange: nothing is pushed, so there is no package of this push to ask about
+    asked = _package_linked_to(monkeypatch, "owner/firn")
+
+    # act / assert
+    assert image.release(name="app", tag="1.0", dry_run=True) == 0
+    assert asked == []
+
+
+def test_a_push_that_failed_asks_nothing_about_the_package(cli, logins, monkeypatch):
+    # arrange
+    asked = _package_linked_to(monkeypatch, "owner/demo")
+    cli.verdict[("docker", "push")] = 1
+
+    # act / assert: the push's own red stands, unmixed with a question about a package it did not reach
+    assert image.release(name="app", tag="1.0") == 1
+    assert asked == []
 
 
 # --- si#439: the evidence must be about what is pushed ------------------------------------------------
@@ -3596,6 +3653,22 @@ def test_an_archive_release_pushes_the_recorded_index_with_oras_and_reads_it_bac
         ["oras", "manifest", "fetch", "--descriptor", "ghcr.io/owner/demo-multi:1.0"]]
     assert cli.argv_starting("docker") == []
     assert oras_logins == ["ghcr.io/owner"] and logins == []
+
+
+def test_an_archive_release_whose_package_is_linked_to_nothing_is_red(cli, oras_logins, _no_provenance, _multi,
+                                                                     monkeypatch, capsys):
+    # arrange: si#1127 on the archive path, cleon-firn's shape - pushed and read back, linked to no repository
+    written = _oci_archive(_multi / "build" / "image")
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor(written["index"])
+    asked = _package_linked_to(monkeypatch, None)
+
+    # act
+    rc = _from_archive(written)
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("oras", "cp") and asked == [("owner", "demo-multi")]
+    assert "linked to no repository this run's token can see" in capsys.readouterr().err
 
 
 def test_an_archive_without_its_record_is_refused_by_name(cli, oras_logins, _no_provenance, _multi, capsys):
