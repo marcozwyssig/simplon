@@ -1679,7 +1679,7 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
 release_nuget typeOf simplon.pipeline.CatalogueTask {
   key = "release:nuget"
   body = "simplon.tasks.nuget:push"
-  help = "Push the packed NuGet package to GitHub's feed"
+  help = "Push the packed package to GitHub's NuGet feed"
   details = "The package build:nuget-pack wrote for this version."
   unattended = true
   publishes = true
