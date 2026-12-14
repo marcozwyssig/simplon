@@ -89,6 +89,18 @@ BRANCHED: Mapping[str, Mapping[str, tuple[str, str]]] = {
     "test:homebrew-formula": {"online": ("false", "true")},
 }
 
+#: si#1183: the release job's own branching, narrower than `BRANCHED`: a leaf that reads what an EARLIER leaf of the
+#: plan publishes, and so reads nothing on a rehearsal, which skips the publish. task -> (parameter, the rehearsal's
+#: value, the real run's). `build:image-file` handed the version reads the registry (`imagefile.SOURCE_REGISTRY`), and
+#: on a rehearsal the build this job made under the version (`imagefile.SOURCE_LOCAL`), the bytes the push would send.
+#: Bound where the body takes the parameter, `with:` pins neither it nor `tag`, and a `release:image` before it in the
+#: plan consumes the image it consumes; the leaf then runs once under each switch.
+REHEARSED_FROM_THE_BUILD: Mapping[str, tuple[str, str, str]] = {
+    "build:image-file": ("source", "local", "registry"),
+}
+#: The publishing task whose skip on a rehearsal `REHEARSED_FROM_THE_BUILD` answers, and the port both consume.
+PUBLISHES_THE_IMAGE = ("release:image", "image")
+
 #: si#916 (Marco, 2026-12-08, decision 1): a promotion whose upload is a kernel step after its body, on a real run
 #: only, and the GitHub environment its job runs in. PyPI's Trusted Publishing binds the publisher to the
 #: workflow file, the environment and an OIDC token, so the upload is the pypa action and the environment a
@@ -695,7 +707,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
                          or registry_of(leaf.spec, data) != vsix.OPEN_VSX
                          for leaf in _promotions(manifest, (words, spec), entry))
-    for line, leaf in leaves:
+    for index, (line, leaf) in enumerate(leaves):
         if leaf.unattended is not True:
             raise ValueError(
                 f"{where}: '{line}' cannot run in the release job unattended - it declares `unattended: "
@@ -704,7 +716,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                 f"take it out of '{words}'")
         step = _with_registry(_leaf_step(leaf, line, where), registry_of(leaf, data))
         passes_secrets = passes_secrets or _passes_secrets(step)
-        steps.append(step)
+        steps += _rehearsed_from_the_build(step, leaf, [each for _, each in leaves[:index]], where, line)
         if leaf.task == "release:notes" and not notes:
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
@@ -835,6 +847,28 @@ def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
                                env=env, params=params)
+
+
+def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, before: Sequence[TaskCommand],
+                              where: str, line: str) -> list[workflowschema.Step]:
+    """si#1183: `step` as the release job runs it - once, or, for a leaf `REHEARSED_FROM_THE_BUILD` names that reads
+    the image a `release:image` in `before` publishes, twice: on a rehearsal reading this job's build, which is all
+    there is since the push is skipped, and on the real run reading the published image. A rehearsal that ran the
+    copy against the registry was red whatever the order (si#1182 holds the order of the real run)."""
+    branch = REHEARSED_FROM_THE_BUILD.get(leaf.task or "")
+    if branch is None:
+        return [step]
+    name, dry, wet = branch
+    task_name, port = PUBLISHES_THE_IMAGE
+    takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
+    read = set(leaf.consumes.get(port, ()))
+    pushed = any(each.task == task_name and read & set(each.consumes.get(port, ())) for each in before)
+    if name not in takes or name in leaf.with_ or "tag" in leaf.with_ or not pushed:
+        return [step]
+    return [replace(step, condition=_DRY_RUN, params=(*step.params, workflowschema.StepParam(param_name=name,
+                                                                                             param_value=dry))),
+            replace(step, condition=_NOT_DRY_RUN, params=(*step.params, workflowschema.StepParam(param_name=name,
+                                                                                                 param_value=wet)))]
 
 
 def _passes_secrets(step: workflowschema.Step) -> bool:

@@ -1570,3 +1570,97 @@ def test_the_job_token_reaches_check_tag_and_publish_and_no_build_step():
         (step,) = [s for s in steps if str(s.get("run", "")).startswith(f"exec ./app.sh {words}")]
         assert "env" not in step and "secrets." not in str(step), words
 
+
+
+# --- si#1183: a rehearsal reads the image it built, the real run the one it pushed -----------------------------
+# `release:image` publishes, so a rehearsal skips it, and a `build:image-file` after it handed the version read the
+# registry, where nothing was pushed: red on the default dispatch whatever the order (si#1182 holds the order).
+
+IMAGE_FILE = """
+product: app
+artifacts:
+  app: { kind: image, registry: ghcr.io, repository: o/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64] }
+  app-checked: { kind: test-result, path: build/test/app.json }
+  app-bin: { kind: file, path: build/release/app, platform: linux/amd64 }
+  app-bin-checked: { kind: test-result, path: build/test/app-bin.json }
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+  app-tag: { kind: tag }
+  app-release: { kind: release }
+ci:
+  build:
+    commands:
+      image: { task: "build:image", produces: { image: app }, unattended: true }
+      bin: { task: "build:image-file", consumes: { image: app }, produces: { file: app-bin }, with: { inside: /app__PIN__ } }
+  test:
+    commands:
+      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      bin: { task: "test:file", consumes: { file: app-bin }, produces: { test-result: app-bin-checked }, with: { timeout: 60 } }
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+      ship: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
+      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      all:
+        depends_on: [check, notes, build image, test image, ship, build bin, test bin, tag]
+        passes: [tag]
+        produces: { release: app-release }
+        stop_on_failure: true
+        help: "The release."
+"""
+
+
+def _release_runs(pin: str = "") -> list[tuple[str, str]]:
+    doc = _rendered(IMAGE_FILE.replace("__PIN__", pin))
+    return [(step.get("if", ""), step["run"]) for step in doc["jobs"]["release"]["steps"]
+            if "./app.sh" in str(step.get("run", ""))]
+
+
+def test_a_rehearsal_copies_the_file_out_of_the_build_and_the_real_run_out_of_the_push():
+    # act
+    runs = _release_runs()
+
+    # assert: the push is skipped on a rehearsal, and the copy after it reads what is there on each branch
+    assert ("${{ !inputs.dry_run }}", 'exec ./app.sh release ship --tag "$RELEASE_VERSION"') in runs
+    copies = [each for each in runs if "build bin" in each[1]]
+    assert copies == [
+        ("${{ inputs.dry_run }}", 'exec ./app.sh build bin --tag "$RELEASE_VERSION" --source local'),
+        ("${{ !inputs.dry_run }}", 'exec ./app.sh build bin --tag "$RELEASE_VERSION" --source registry')]
+    # the file's test runs on both branches, after the copy each made
+    assert ("", 'exec ./app.sh test bin --tag "$RELEASE_VERSION"') in runs
+    assert runs.index(copies[-1]) < runs.index(("", 'exec ./app.sh test bin --tag "$RELEASE_VERSION"'))
+
+
+@pytest.mark.parametrize("pin", [", source: local", ", tag: v1.0.0"], ids=["source-local", "tag-pinned"])
+def test_a_copy_that_does_not_read_the_handed_tag_from_the_registry_runs_once(pin):
+    # act
+    runs = _release_runs(pin)
+
+    # assert: `with:` decided where it reads, so nothing is bound per branch
+    copies = [each for each in runs if "build bin" in each[1]]
+    assert len(copies) == 1 and copies[0][0] == "" and "--source" not in copies[0][1]
+
+
+def test_a_copy_of_an_image_the_plan_does_not_push_runs_once():
+    # arrange: the image is published by nothing in this plan, so the registry is where it is on either branch
+    text = (IMAGE_FILE.replace("__PIN__", "").replace(" ship, build bin,", " build bin,")
+            .replace('      ship: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }\n', ""))
+
+    # act
+    doc = _rendered(text)
+
+    # assert
+    copies = [step for step in doc["jobs"]["release"]["steps"] if "build bin" in str(step.get("run", ""))]
+    assert len(copies) == 1 and "if" not in copies[0] and "--source" not in copies[0]["run"]
+
+
+def test_the_branch_values_are_the_ones_the_body_and_the_load_read():
+    # A second source for two strings: the body's sources, and the pin `ports._check_plan_order` lets stand.
+    from simplon.manifest import ports
+    from simplon.tasks import imagefile
+
+    name, dry, wet = releasepipeline.REHEARSED_FROM_THE_BUILD[imagefile.COORDINATE]
+    assert (dry, wet) == (imagefile.SOURCE_LOCAL, imagefile.SOURCE_REGISTRY)
+    assert ports.READS_THE_BUILD == (name, imagefile.SOURCE_LOCAL)
+    assert ports.READS_THE_PUBLISHED_IMAGE == imagefile.COORDINATE
+    assert releasepipeline.PUBLISHES_THE_IMAGE[0] == ports.PUBLISHES_THE_IMAGE
