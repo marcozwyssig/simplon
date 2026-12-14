@@ -107,7 +107,7 @@ def test_a_rendered_launcher_forwards_the_url_variable_and_the_token_by_name(tmp
     assert done.returncode == 0, done.stderr
     kernel = done.docker[-1]
     assert f" -e {URL} " in f" {kernel} " and f" -e {TOKEN} " in f" {kernel} "
-    assert f"-e DELIVERY_ENV_PASS={URL} {TOKEN}" in kernel
+    assert f"-e DELIVERY_ENV_PASS=GH_APP_TOKEN RELEASE_TAG_TOKEN {URL} {TOKEN}" in kernel   # the scaffold's tag
     for line in done.docker:
         assert SECRET not in line
 

@@ -363,6 +363,7 @@ PLAIN: dict[str, str] = {
     "GITHUB_PATH": "set by GitHub Actions: the path of the file a step appends directories to for the job's later "
                    "steps' PATH (si#1141)",
     "GITHUB_STEP_SUMMARY": "set by GitHub Actions: the path of the step summary file the list is appended to",
+    "DELIVERY_CHECK_RUN_SHA": "set by a derived workflow's `test:failures` step: the commit its check runs go on (si#1112)",
     "GITHUB_USERNAME": "the account name a registry login is made as",
     "GIT_CONFIG_COUNT": "git's count of `GIT_CONFIG_*` pairs",
     "HOME": _PATH,
@@ -374,6 +375,7 @@ PLAIN: dict[str, str] = {
     "PORTAINER_ENDPOINT_ID": "Portainer's endpoint number",
     "PORTAINER_STACK": "a stack name",
     "PORTAINER_URL": "the URL half, plain by `portainer.target_roles`",
+    "RELEASE_TAG_TOKEN": "si#1170: the release job's decision which token cuts the tag, `app` or `github`; a word",
     "RUNNER_TOOL_CACHE": _PATH,
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",

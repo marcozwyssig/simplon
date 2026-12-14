@@ -917,6 +917,19 @@ def render(name: str, *, orch_dir: str = DEFAULT_ORCH_DIR, env_pass: tuple[str, 
     }
 
 
+def starter_env_pass(name: str) -> tuple[str, ...]:
+    """The names the starter manifest's launchers forward, derived as `--launchers-only` derives them for a grown
+    manifest (`launchers.launcher_env_pass`). si#1170: its `release tag` derives the App token and the release job's
+    decision, so a fresh scaffold rendered with an empty list would be refused by its own stale-launcher check on
+    the container route. Not in `render`, which stays pure."""
+    import yaml
+
+    from simplon.tasks import deploy
+
+    data = yaml.safe_load(manifest_yaml(name))
+    return launcherenv.declared(data, derive=lambda task: deploy.variables_read(data, task), product=name)
+
+
 def manifest_yaml(name: str) -> str:
     """Just the rendered starter manifest text (the piece a test feeds to simplon.manifest.load.load)."""
     return render(name)[f"{validate_product_name(name)}.yaml"]
@@ -990,7 +1003,7 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     product = validate_product_name(name)
     # render() validates `orch_dir`, and it does so before any directory is created: a refused path must
     # leave no half-scaffold behind.
-    files = render(product, orch_dir=orch_dir, templated=templated)
+    files = render(product, orch_dir=orch_dir, templated=templated, env_pass=starter_env_pass(product))
     # Taken OUT of the clobber rule and out of the write loop both, because it is the one rendered path
     # the product may already own - see `apply_ignore_block`. Leaving it in would mean a scaffold into
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.

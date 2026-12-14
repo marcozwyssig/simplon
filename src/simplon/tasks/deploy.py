@@ -347,8 +347,10 @@ _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, vers
 #: and `deploy:carrier` are bound to.
 #: si#1122 (Marco, 2026-12-13): `release:open-vsx` reads its vsix entry's `open_vsx:` names, derived the same way.
 _VSIX_PUBLISH = "simplon.tasks.vsix:publish"
+#: si#1170 decision 8: `release:tag` reads the App token and the job's decision the release job hands it.
+_RELEASE_TAG = f"{release.__name__}:{release.tag.__name__}"
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH)}
+                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
@@ -382,6 +384,8 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
         return carrier.variable_roles(dict(data))
     if body == _VSIX_PUBLISH:
         return vsixregistry.variable_roles(data)
+    if body == _RELEASE_TAG:
+        return release.variable_roles()
     if body is None or environments.matrix_section(data)["environments"] is None:
         return {}
     deploying = body == _UP

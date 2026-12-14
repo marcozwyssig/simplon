@@ -17,6 +17,11 @@ on:
         required: true
         type: boolean
         default: true
+      commit:
+        description: 'The commit to release (its sha); empty: the newest commit with a green ci.yml run
+          on the default branch for vX.Y.0, on release/vX.Y for a patch'
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -29,6 +34,8 @@ jobs:
   # (`report: { task: "test:report" }` under `test`) and the job archives them.
   release:
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     permissions:
       contents: write
       actions: read
@@ -192,10 +199,130 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing in the manifest): `release tag`
+      # pushes the tag and release/vX.Y with a GitHub App token where this repository holds the secrets
+      # <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY (PREFIX: the repository's name, as `token: app` names its secrets),
+      # because GitHub refuses the run's token every tag and branch at a commit whose workflows differ from the
+      # default branch's. Both absent: the run's GITHUB_TOKEN, as before - an absent App is absent, never faked. One
+      # of the two alone is a broken setup, and red here. `secrets.X != ''` hands this step true or false, never the
+      # value; it runs on a dry run too.
+      - name: Name the GitHub App secrets of this repository
+        id: app-prefix
+        run: |
+          prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+      - name: Ask whether a GitHub App cuts the tag
+        id: app
+        env:
+          PREFIX: ${{ steps.app-prefix.outputs.prefix }}
+          SET_CLIENT_ID: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] != '' }}
+          SET_APP_KEY: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] != '' }}
+        run: |
+          if [ "$SET_CLIENT_ID" = true ] && [ "$SET_APP_KEY" = true ]; then
+            echo "token=app" >> "$GITHUB_OUTPUT"
+            echo "${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY are set: release tag pushes with the GitHub App token"
+          elif [ "$SET_CLIENT_ID" != true ] && [ "$SET_APP_KEY" != true ]; then
+            echo "token=github" >> "$GITHUB_OUTPUT"
+            echo "no ${PREFIX}_CLIENT_ID and no ${PREFIX}_APP_KEY: release tag pushes with the run's GITHUB_TOKEN (si#1170)"
+          else
+            echo "::error::only one of ${PREFIX}_CLIENT_ID and ${PREFIX}_APP_KEY is set in this repository's Actions secrets, so the GitHub App that cuts the tag can mint no token - store both (the App's client id and a private key), or remove both to release with the run's GITHUB_TOKEN (si#1170)"
+            exit 1
+          fi
+      # si#1170: the release is cut from ONE commit, fixed here before anything else runs, and the
+      # default branch's tip is never asked again. The dispatch's `commit:` names it; else it is the commit origin's
+      # tag of this version already names (a re-run finishes that release); else the newest commit, on the branch's
+      # first-parent line, with a green ci.yml run started by a push or a dispatch - on the default branch for vX.Y.0,
+      # on the line's branch `release/vX.Y` (or the default branch) for a patch. It is checked out here, before the
+      # launcher is provisioned, and handed to every later job's checkout through this job's output `commit`, so a
+      # merge to the default branch while the release runs changes nothing. `release check` then rules on it. A named
+      # commit the branch it is cut from does not carry is refused here, before any of its code runs: the launcher and
+      # `release check` come from the checkout, as they came from the run's own commit before. So is a commit whose
+      # .github/workflows differs from the default branch's: GitHub refuses the run's token every tag and branch at such a
+      # commit (measured for si#1170), so the release could never be tagged - unless the repository holds the GitHub
+      # App's secrets, whose token has `workflows` (decision 8, `APP_NOTE`): then it is said as a notice. A skipped newer
+      # commit without a green run is said as a warning.
+      - name: Fix the commit the release is cut from, and check it out
+        id: commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_TAG_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a release version - a release started from the button is spelled vX.Y.Z (no leading zero, no suffix). Nothing was chosen or cut"
+            exit 1
+          fi
+          line="release/v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          if [ "${BASH_REMATCH[3]}" = 0 ]; then source="$RELEASE_DEFAULT_BRANCH"; else source="$line"; fi
+          if ! git rev-parse -q --verify "refs/remotes/origin/$source^{commit}" >/dev/null; then
+            echo "::error::origin has no branch $source, which $RELEASE_VERSION is cut from (si#1170). A patch is cut from its line's branch, which the line's .0 release creates; for a line released before that, push the branch at the line's newest release tag, pick the fixes onto it, let ci.yml go green there, then start the release again"
+            exit 1
+          fi
+          tagged="$(git rev-parse -q --verify "refs/tags/$RELEASE_VERSION^{commit}" || true)"
+          skipped=""
+          if [ -n "$RELEASE_COMMIT" ]; then
+            if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+              echo "::error::commit: '$RELEASE_COMMIT' is not a commit sha (7 to 40 hex digits)"
+              exit 1
+            fi
+            if ! sha="$(git rev-parse -q --verify "$RELEASE_COMMIT^{commit}")"; then
+              echo "::error::commit: $RELEASE_COMMIT is no commit origin's branches carry"
+              exit 1
+            fi
+            how="the commit the dispatch named"
+          elif [ -n "$tagged" ]; then
+            sha="$tagged"
+            how="the commit origin's $RELEASE_VERSION already names, so this run finishes that release"
+          else
+            green=""
+            for branch in $(printf '%s\n' "$source" "$RELEASE_DEFAULT_BRANCH" | sort -u); do
+              for event in push workflow_dispatch; do
+                if ! found="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$branch&event=$event&status=success&per_page=100" --jq '.workflow_runs[].head_sha')"; then
+                  echo "::error::could not ask GitHub for the green ci.yml runs on $branch, so no commit was chosen and none is guessed. Start the release again, or name the commit"
+                  exit 1
+                fi
+                green="$green $found"
+              done
+            done
+            sha=""
+            for candidate in $(git rev-list --first-parent --max-count=100 "refs/remotes/origin/$source"); do
+              case " $green " in *" $candidate "*) sha="$candidate"; break ;; esac
+            done
+            if [ -z "$sha" ]; then
+              echo "::error::none of the newest 100 commits on $source has a green ci.yml run started by a push or a workflow_dispatch, so there is no commit to release. Let ci.yml go green on $source, or name the commit"
+              exit 1
+            fi
+            newer="$(git rev-list --count "$sha..refs/remotes/origin/$source")"
+            how="the newest commit on $source with a green ci.yml run, $newer newer without one"
+            if [ "$newer" != 0 ]; then
+              skipped="HEAD $(git rev-parse "refs/remotes/origin/$source") has no green ci.yml run yet ($newer newer skipped)"
+              echo "::warning::$skipped: $RELEASE_VERSION is cut from $sha"
+            fi
+          fi
+          if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then
+            echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source (si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"
+            exit 1
+          fi
+          changed="$(git diff --name-only "$sha" "refs/remotes/origin/$RELEASE_DEFAULT_BRANCH" -- .github/workflows)"
+          if [ -n "$changed" ] && [ "$RELEASE_TAG_TOKEN" = app ]; then
+            echo "::notice::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed); \`release tag\` pushes with its GitHub App token, which has \`workflows\` (si#1170)"
+          elif [ -n "$changed" ]; then
+            prefix="$(printf '%s' "${GITHUB_REPOSITORY#*/}" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
+            echo "::error::$sha differs from origin/$RELEASE_DEFAULT_BRANCH in $(echo $changed), and GitHub refuses the run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update workflow ... without \`workflows\` permission; measured for si#1170), so the release could not be tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a GitHub App cut it: install an App with Contents and Workflows read and write on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and ${prefix}_APP_KEY; nothing in the manifest (how/releasing.md)"
+            exit 1
+          fi
+          git checkout --quiet --detach "$sha"
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "$RELEASE_VERSION is cut from $sha: $how"
+          echo "- **commit**: $RELEASE_VERSION is cut from \`$sha\` ($source): $how" >> "$GITHUB_STEP_SUMMARY"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
       # manifest and prints the command list; a launcher that cannot provision is red here, before the cut.
+      # The commit step before it (si#1170) holds the token for its `gh api` question and
+      # installs and runs nothing of the checkout.
       - name: Provision the launcher before any step holds a token
         run: ./app.sh help
       - env:
@@ -231,9 +358,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./app.sh release publish --tag "$RELEASE_VERSION"
+      # si#1170 decision 8: the App token for `release tag`, for this repository alone, with contents: write
+      # and workflows: write - only here; the tap's token keeps contents. It runs only when both secrets are set, and a
+      # failed mint is red: the push never falls back to the run's token behind a broken secret.
+      - id: app-token-tag
+        if: ${{ steps.app.outputs.token == 'app' && !inputs.dry_run }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}
+          private-key: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
       - if: ${{ !inputs.dry_run }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_APP_TOKEN: ${{ steps.app-token-tag.outputs.token }}
+          RELEASE_TAG_TOKEN: ${{ steps.app.outputs.token }}
         run: exec ./app.sh release tag -- "$RELEASE_VERSION"
       - if: ${{ !inputs.dry_run }}
         env:
@@ -393,6 +535,15 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
+      - name: The commit to check out is named
+        env:
+          CHECKOUT_REF: ${{ needs.release.outputs.commit }}
+        run: |
+          if [ -z "$CHECKOUT_REF" ]; then
+            echo "::error::no commit to check out: the job that names it handed on nothing, and an empty ref would check out the run's own commit instead. Re-run the whole run"
+            exit 1
+          fi
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
@@ -401,6 +552,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: '${{ needs.release.outputs.commit }}'
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false

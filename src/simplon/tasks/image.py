@@ -130,7 +130,7 @@ from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
-from simplon.adapters import docker, githubpackages, hostpath, labinstance, systempackages
+from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, systempackages
 from simplon.kernel import limits, log
 from simplon.tasks import gitops, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
@@ -181,6 +181,15 @@ class Image:
     #: derives, one per declared manager. Set by `declared` alone: an image read as a context of another
     #: carries none of its own, and its bake target gets them from the top image's `derived_arguments`.
     system_packages: dict[str, str] = field(default_factory=dict)
+    #: si#1127. `private` or `public`: what `release:image` holds the ghcr.io package's visibility to after the
+    #: push. Empty: reported, not judged.
+    visibility: str = ""
+
+
+#: si#1127: the one registry whose packages have a linked repository and a visibility to ask about.
+GHCR = "ghcr.io"
+#: The values GitHub's packages API answers for `visibility`, and so the only ones a declaration can be held to.
+VISIBILITIES = ("private", "public")
 
 
 def _image_names(section: Mapping) -> list[str]:
@@ -233,6 +242,23 @@ def _platforms(declared: tuple[str, ...], where: str) -> tuple[str, ...]:
             raise ValueError(f"{where}: platform {entry!r} is not '<os>/<arch>[/<variant>]', "
                              f"e.g. linux/arm64 or linux/arm/v7")
     return declared
+
+
+def _visibility(value: str, registry: str, where: str) -> str:
+    """The declared `visibility:` (si#1127), "" when there is none.
+
+    Refused when it names a visibility GitHub's packages API never answers (it answers `private` or `public`,
+    measured 2026-12-14), and on a registry that is not ghcr.io: there is no package there to ask, so the
+    declaration would stand unheld with no word said."""
+    if not value:
+        return ""
+    if value not in VISIBILITIES:
+        raise ValueError(f"{where}: `visibility: {value}` is not private or public, the two visibilities GitHub "
+                         f"answers for a ghcr.io package")
+    if githubpackages.registry_host(registry) != GHCR:
+        raise ValueError(f"{where}: `visibility: {value}` can be held only on {GHCR}, and the registry is "
+                         f"{registry} - there is no package there whose visibility could be asked; drop the key")
+    return value
 
 
 def _bake_name(name: str, where: str) -> str:
@@ -368,6 +394,7 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
         contexts=_contexts(section, entry.contexts or (), (*chain, name), where, source, coordinate),
         files=_file_contexts(section, entry.contexts or (), where),
         directories=_directory_contexts(entry.build_contexts or {}, entry.contexts or (), where),
+        visibility=_visibility(entry.visibility or "", entry.registry or "", where),
     )
 
 
@@ -1303,7 +1330,8 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
                + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
     pushed = _credentialed(cfg, ref, githubpackages.docker_login,
-                           lambda: _push(cfg, name, root, ref, derived) or _also(cfg, ref, aliases))
+                           lambda: _push(cfg, name, root, ref, derived) or _also(cfg, ref, aliases)
+                           or _package_holds(cfg, ref))
     if pushed != 0 or out is None:
         return pushed
     return _recorded(out, ref, _read_back_digest(ref), rehearsal=False)
@@ -1393,6 +1421,62 @@ def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
             return 1
     log.ok(f"{', '.join(reference(cfg, alias) for alias in aliases)} name {digest}, the bytes of {ref}")
 
+    return 0
+
+
+def _package_holds(cfg: Image, ref: str) -> int:
+    """si#1127 (Marco, 2026-12-14): after the push, ask GitHub which repository the ghcr.io package is linked to
+    and what its visibility is; 0, or 1 after saying why.
+
+    THE LINK, ALWAYS, with no manifest key. A package takes the access of the repository it is linked to, and
+    GHCR links it through `org.opencontainers.image.source` - which an image built FROM another inherits (firn's
+    names marcozwyssig/firn). The package must be linked to THIS repository: `GITHUB_REPOSITORY`, else origin's,
+    as `github.where` reads it. An answer naming no repository is refused too: GitHub gives none for a package
+    linked to nothing (cleon-firn, measured 2026-12-12) and for one linked to a repository the token cannot see,
+    and this repository the run's token always sees.
+
+    THE VISIBILITY only when the entry declares `visibility:`; without it the visibility is reported and not
+    judged. A question GitHub did not answer is red, never fine: the publish is unproven.
+
+    Asked with GitHub's packages API and not with ghcr.io's anonymous token endpoint (`portainer.ghcr_visibility`):
+    the link is only in the API, and the one answer that carries it carries the visibility too, so a second probe
+    would be a second source that could disagree. Measured 2026-12-14 with simplon's GITHUB_TOKEN in Actions
+    (`packages: write`): 200 with `visibility` and `repository` for its own package.
+
+    A registry that is not ghcr.io has no such package: said, and 0."""
+    host = githubpackages.registry_host(cfg.registry)
+    if host != GHCR:
+        log.info(f"{host} is not {GHCR}, so {ref} has no GitHub package whose linked repository or visibility "
+                 f"could be checked")
+        return 0
+    path = f"{cfg.registry.rstrip('/')}/{cfg.repository.strip('/')}".split("/", 1)[1]
+    owner, _, package = path.partition("/")
+    try:
+        expected, api = github.where(gitops.origin_url())
+        found = github.container_package(owner, package, api)
+    except github.Unanswered as why:
+        log.error(f"{ref} is published, but which repository the package {GHCR}/{path} is linked to could not be "
+                  f"read, so the publish is unproven: {why}")
+        return 1
+    page = found.html_url or f"the package {GHCR}/{path} on GitHub"
+    label = f"org.opencontainers.image.source=https://github.com/{expected}"
+    if (found.repository or "").lower() != expected.lower():
+        said = (f"linked to {found.repository}, not {expected} - a label naming another repository is usually "
+                f"inherited from a base image" if found.repository else
+                f"linked to no repository this run's token can see, and this release is {expected}'s")
+        log.error(f"{ref} is published, but the package {GHCR}/{path} is {said}. A package takes the access of the "
+                  f"repository it is linked to.\n"
+                  f"  connect it once: open {page}, Package settings, and connect the repository {expected}.\n"
+                  f"  so the image names its repository itself: set `LABEL {label}` in the Dockerfile, or pass "
+                  f"`--label {label}` at build")
+        return 1
+    if cfg.visibility and found.visibility != cfg.visibility:
+        log.error(f"{ref} is published, but the package {GHCR}/{path} is {found.visibility}, and the entry declares "
+                  f"`visibility: {cfg.visibility}` - open {page}, Package settings, and change its visibility to "
+                  f"{cfg.visibility}, or change the entry if {found.visibility} is meant")
+        return 1
+    judged = "as declared" if cfg.visibility else "not judged: declare `visibility:` on the entry to hold it"
+    log.ok(f"the package {GHCR}/{path} is linked to {found.repository} and {found.visibility} ({judged})")
     return 0
 
 
@@ -2210,7 +2294,8 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
                f"tested, and oras is here to push it; nothing was pushed to {ref}" + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
     pushed = _credentialed(cfg, ref, githubpackages.login,
-                           lambda: _push_archive(cfg, root, ref, tar, index) or _also(cfg, ref, aliases))
+                           lambda: _push_archive(cfg, root, ref, tar, index) or _also(cfg, ref, aliases)
+                           or _package_holds(cfg, ref))
     # `_push_archive` read the index back and held it equal to this one, so it is what the registry serves.
     return pushed if pushed != 0 else _recorded(out, ref, index, rehearsal=False)
 

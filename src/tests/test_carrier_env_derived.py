@@ -187,7 +187,7 @@ def test_a_rendered_launcher_forwards_the_carriers_names_by_name(tmp_path):
     kernel = done.docker[-1]
     for name in CARRIER:
         assert f" -e {name} " in f" {kernel} ", name
-    assert f"-e DELIVERY_ENV_PASS={' '.join(CARRIER)}" in kernel
+    assert f"-e DELIVERY_ENV_PASS=GH_APP_TOKEN RELEASE_TAG_TOKEN {' '.join(CARRIER)}" in kernel   # the scaffold's tag
     for line in done.docker:
         assert SECRET not in line
 
@@ -208,7 +208,7 @@ def test_the_stale_check_agrees_with_the_rendered_launcher(tmp_path):
                                        "democtl.sh")
 
     # assert: and the list is the carrier's, so the agreement is not two empty lists
-    assert rendered.split() == list(CARRIER)
+    assert rendered.split() == ["GH_APP_TOKEN", "RELEASE_TAG_TOKEN", *CARRIER]   # si#1170: the scaffold's tag
     assert stale is None
 
 

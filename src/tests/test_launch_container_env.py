@@ -205,6 +205,9 @@ def test_both_launchers_forward_the_one_list_the_kernel_keeps():
 # skipped, and `secrets.register` never wrote `::add-mask::` (it asks `GITHUB_ACTIONS`). netctl found
 # `GITHUB_ACTOR` missing. Measured against a recording docker with the real rendered launcher.
 
+#: A token step's minted App token: distinctive, so its absence from every docker line means something.
+_APP_TOKEN = "fake-app-token-value-1156"
+
 #: What a runner sets, plus what a workflow's `env:` and the kernel's own steps add. Values are stand-ins.
 _RUNNER = {
     "CI": "true", "GITHUB_ACTIONS": "true", "GITHUB_ACTOR": "someone", "GITHUB_API_URL": "https://api.example",
@@ -214,7 +217,7 @@ _RUNNER = {
     "GITHUB_ENV": "/runner/_temp/env", "GITHUB_OUTPUT": "/runner/_temp/out",
     "GITHUB_EVENT_PATH": "/runner/_temp/event.json", "GITHUB_WORKSPACE": "/runner/work",
     "RUNNER_TEMP": "/runner/_temp", "RUNNER_TOOL_CACHE": "",
-    "ACTIONS_RUNTIME_TOKEN": "s1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "s2", "GH_APP_TOKEN": "s3",
+    "ACTIONS_RUNTIME_TOKEN": "s1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "s2", "GH_APP_TOKEN": _APP_TOKEN,
     "DOCKER_REGISTRY": "ghcr.io", "DOCKER_NAMESPACE": "owner", "DEMOCTL_DOCKER_REGISTRY": "ghcr.io",
 }
 
@@ -225,13 +228,17 @@ def _crossed(line: str) -> set[str]:
 
 
 def test_the_runner_names_the_kernel_reads_cross_and_nothing_secret_or_unasked_does(tmp_path):
-    """si#1156. The plain `GITHUB_*` names a kernel task reads reach it on the container route as they do on
-    the venv route. A runner's own tokens, a token step's `GH_APP_TOKEN` and a workflow `env:` name outside
-    the product's namespace do not; nor does a runner path, which names a file outside the mounted tree."""
+    """si#1156, si#1170. The plain `GITHUB_*` names a kernel task reads reach it on the container route as they
+    do on the venv route. A runner's own tokens and a workflow `env:` name outside the product's namespace do
+    not; nor does a runner path, which names a file outside the mounted tree. A token step's `GH_APP_TOKEN`
+    crosses only because the scaffold's `release:tag` derives it (si#1170 decision 8), and only by name: its
+    value is on no docker line. `test_the_app_token_does_not_cross_for_a_product_without_release_tag` holds
+    the other half, and the tag command alone keeping it is `test_release_tag_env_derived`'s."""
     from test_launch_container import _product, _run
 
-    # arrange
+    # arrange: the scaffold binds `release:tag`
     root = _product(tmp_path)
+    assert "release:tag" in (root / "democtl.yaml").read_text(encoding="utf-8")
 
     # act
     done = _run(root, "help", env=_RUNNER)
@@ -243,10 +250,43 @@ def test_the_runner_names_the_kernel_reads_cross_and_nothing_secret_or_unasked_d
             "GITHUB_RUN_ID", "GITHUB_SERVER_URL"}
     assert read <= crossed, sorted(read - crossed)
     assert "DEMOCTL_DOCKER_REGISTRY" in crossed
-    unasked = {"ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "GH_APP_TOKEN", "DOCKER_REGISTRY",
+    unasked = {"ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "DOCKER_REGISTRY",
                "DOCKER_NAMESPACE", "GITHUB_SHA", "GITHUB_STEP_SUMMARY", "GITHUB_PATH", "GITHUB_ENV",
                "GITHUB_OUTPUT", "GITHUB_EVENT_PATH", "GITHUB_WORKSPACE", "RUNNER_TEMP"}
     assert not unasked & crossed, sorted(unasked & crossed)
+    # si#1170: by name where `release:tag` derives it, never by value
+    assert "GH_APP_TOKEN" in crossed
+    assert "-e GH_APP_TOKEN=" not in done.docker[-1]
+    assert not [line for line in done.docker if _APP_TOKEN in line]
+
+
+def test_the_app_token_does_not_cross_for_a_product_without_release_tag(tmp_path):
+    """si#1156, si#1170. Without a `release:tag` command nothing derives `GH_APP_TOKEN`, so a launcher rendered
+    for that manifest does not forward it, whatever the runner set."""
+    import yaml
+
+    from simplon.cli import bootstrap
+    from test_launch_container import _product, _run
+
+    # arrange: the scaffold with its tag command taken out, and the launchers rendered for that manifest
+    root = _product(tmp_path)
+    path = root / "democtl.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    commands = document["ci"]["release"]["commands"]
+    tags = [name for name, spec in commands.items() if isinstance(spec, dict) and spec.get("task") == "release:tag"]
+    assert tags, "the scaffold binds no release:tag - this test has lost its subject"
+    for name in tags:
+        del commands[name]
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0
+
+    # act
+    done = _run(root, "help", env=_RUNNER)
+
+    # assert
+    assert done.returncode == 0, done.stderr
+    assert "GH_APP_TOKEN" not in _crossed(done.docker[-1])
+    assert not [line for line in done.docker if _APP_TOKEN in line]
 
 
 def _runner_names_read() -> set[str]:

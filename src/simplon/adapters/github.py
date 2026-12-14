@@ -156,9 +156,11 @@ class CiVerdict(NamedTuple):
 #: token (that push starts no workflow) and then dispatches ci.yml on the base (si#874, netctl#964). Measured on
 #: netctl main: commits 8a98dade and 5ab5316a carry a green dispatch run and no push run.
 CI_EVENTS: tuple[str, ...] = ("push", "workflow_dispatch")
+#: The workflow file whose green run speaks for a commit (si#789), by name, whoever writes it.
+CI_WORKFLOW = "ci.yml"
 
 
-def main_ci_verdict(sha: str, branch: str, workflow: str = "ci.yml", origin: str = "") -> CiVerdict:
+def main_ci_verdict(sha: str, branch: str, workflow: str = CI_WORKFLOW, origin: str = "") -> CiVerdict:
     """The verdict on `sha` from `workflow`'s runs on `branch` started by one of `CI_EVENTS` (si#789, si#899). Every
     run asked for is one whose head is `sha`: a run of another commit never speaks for this one. The runs list
     reports each run with its NEWEST attempt's status and conclusion, so a re-run that went green replaces the red
@@ -246,6 +248,73 @@ def rename_branch(repo: Repository, branch: str, new_name: str) -> None:
                                            input={"new_name": new_name})
     except requests.exceptions.RequestException as unreachable:
         raise Unanswered(f"could not ask GitHub to rename {branch}: {unreachable}") from None
+
+
+def check_run(repo: Repository, name: str, head_sha: str, conclusion: str, title: str, summary: str,
+              text: str) -> str:
+    """`POST /repos/{owner}/{repo}/check-runs` (si#1112): one completed check run named `name` on `head_sha`, with
+    its `output`; answers the check run's `html_url`. A refusal (a token without `checks: write`, a sha GitHub does
+    not know) is Unanswered with GitHub's words, as is a transport failure: either way the verdict did not reach the
+    pull request."""
+    try:
+        made = repo.create_check_run(name=name, head_sha=head_sha, status="completed", conclusion=conclusion,
+                                     output={"title": title, "summary": summary, "text": text})
+    except GithubException as refused:
+        raise Unanswered(f"GitHub refused the check run {name!r} on {head_sha}: {said(refused)}") from None
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not write the check run {name!r}: {unreachable}") from None
+    return made.html_url or ""
+
+
+class Package(NamedTuple):
+    """A container package on ghcr.io as GitHub's packages API answers it (si#1127). `repository` is the full name
+    of the repository it is linked to, None when the answer names none - which GitHub answers both for a package
+    linked to nothing and for one linked to a repository the token cannot see (measured 2026-12-14: ghcr.io's
+    `firn` package, linked to the private marcozwyssig/firn, read with simplon's GITHUB_TOKEN). None therefore
+    means "not a repository this token sees", never "not linked"."""
+    visibility: Literal["private", "public"]
+    repository: str | None
+    html_url: str
+
+
+def container_package(owner: str, name: str, api: str) -> Package:
+    """`GET /users/{owner}/packages/container/{name}` (si#1127), with the kernel's token.
+
+    `/users/` and not `/orgs/`: measured 2026-12-14, the users route answers for an organisation's package too
+    (ghcr.io/super-linter/super-linter), while the orgs route answers 404 for a user's. A 404 is Unanswered, never
+    "no package": GitHub gives it for a package that does not exist and for one this token may not read alike
+    (measured with simplon's GITHUB_TOKEN against cleon-firn and agile-cockpit), and the caller asks only about a
+    package it has just pushed. So is an answer without a visibility this kernel can compare."""
+    try:
+        token = githubpackages.token()
+    except githubpackages.PackageError as missing:
+        raise Unanswered(str(missing)) from None
+    url = f"{api.rstrip('/')}/users/{quote(owner, safe='')}/packages/container/{quote(name, safe='')}"
+    try:
+        answer = requests.get(url, timeout=TIMEOUT_S, headers={"Authorization": f"Bearer {token}",
+                                                                "Accept": "application/vnd.github+json"})
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not reach {api}: {unreachable}") from None
+    try:
+        data = answer.json()
+    except ValueError:
+        data = None
+    if answer.status_code == 404:
+        raise Unanswered(
+            f"{api} answers 404 for the container package {owner}/{name}: it does not exist, or the token "
+            f"(GITHUB_TOKEN, else `gh auth token`) may not read it - in a workflow the package has to grant this "
+            f"repository access (Package settings, Manage Actions access); by hand the token needs read:packages")
+    if answer.status_code != 200:
+        message = data.get("message") if isinstance(data, dict) else None
+        raise Unanswered(f"{api} refused the container package {owner}/{name}: HTTP {answer.status_code}, "
+                         f"{message or answer.text.strip() or 'no message'}")
+    visibility = data.get("visibility") if isinstance(data, dict) else None
+    if visibility not in ("private", "public"):
+        raise Unanswered(f"{api} answered for the container package {owner}/{name} without a visibility of "
+                         f"private or public ({visibility!r}), so nothing about it can be compared")
+    linked = data.get("repository")
+    full_name = linked.get("full_name") if isinstance(linked, dict) else None
+    return Package(visibility, str(full_name) if full_name else None, str(data.get("html_url") or ""))
 
 
 def said(refused: GithubException) -> str:

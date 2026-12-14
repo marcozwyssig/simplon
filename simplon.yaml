@@ -559,7 +559,7 @@ ci:
         # that cannot register emulation (#722). The job no longer runs the suite (si#789); the line stays
         # because the producers that follow the tag need the same machine.
         ci: { runner: github-ubuntu, emulates: [linux/arm64] }
-        help: "The release: the release check (which refuses a commit without a green main CI run), then the notes, then the tag. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
+        help: "The release: the release check (which refuses a commit without a green ci.yml run), then the notes, then the tag. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
 
 support:
   commands:
@@ -980,10 +980,14 @@ workflows:
   release:
     name: release
     note: |
-      The release, started from the button with the version and a rehearsal switch (si#491). The
-      derived `release` job runs `release all`: the release check, which refuses a commit without a
-      green `ci.yml` run on `main`, then the notes, then the tag - so a commit without green main CI
-      gets no tag. The derived `artifacts` job then builds on the tag what the release consumes
+      The release, started from the button with the version, a rehearsal switch (si#491) and the
+      commit (si#1170). The derived `release` job first fixes the commit the release is cut from - the one
+      `commit:` names, else the newest commit with a green `ci.yml` run on `main` (for vX.Y.0) or on
+      `release/vX.Y` (for a patch) - and every job checks out that commit, so a merge to `main` while the
+      release runs changes nothing. It then runs `release all`: the release check, which refuses a commit
+      without a green `ci.yml` run, then the notes, then the tag - so a commit without green CI gets no
+      tag. vX.Y.0's tag push creates the line's branch `release/vX.Y` at the same commit; a patch is cut
+      from that branch, its fixes picked onto it. The derived `artifacts` job then builds on the tag what the release consumes
       (si#789): the wheel, the image and the image's test, whose arm64 half runs only here, after the
       tag is pushed. What follows publishes, each in a job the kernel derives (si#916): the wheel to
       PyPI (`pypi`), then the site and the image, each of which describes the version PyPI now serves,
@@ -996,9 +1000,10 @@ workflows:
       run's own tests go red nothing is published. Rerun the failed job, or cut the next patch version
       for a real defect; never cut a second tag for the same version. A rerun of one job works only
       while the hand-off still holds what it takes, the `retention-days` of its upload steps below;
-      after that the whole run reruns and rebuilds. A commit `main` does not carry is refused by `release tag`, and there is no other
-      route - a hotfix merges first. The release job archives no report, because the green `main` run
-      it relies on holds it.
+      after that the whole run reruns and rebuilds. A commit neither `main` nor the line's branch carries
+      is refused by `release tag`, and there is no other route - a fix merges first, to `main`, and is
+      picked onto `release/vX.Y` for a patch. The release job archives no report, because the green
+      `ci.yml` run it relies on holds it.
 
 
 # NO `claude:` SECTION, since si#525: simplon's own plugin set is exactly the kernel's default for the

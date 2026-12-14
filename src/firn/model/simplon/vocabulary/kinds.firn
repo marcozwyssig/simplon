@@ -60,6 +60,12 @@ image typeOf simplon.pipeline.ArtifactKind {
     key = "build_contexts"
     shape = "table"
   }
+  // si#1127 (Marco, 2026-12-14): `private` or `public`, the visibility `release:image` holds the ghcr.io package
+  // to after the push. Without it the visibility is reported, not judged.
+  field f_visibility typeOf simplon.pipeline.ArtifactField {
+    key = "visibility"
+    shape = "text"
+  }
 }
 directory typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact

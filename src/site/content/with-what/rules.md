@@ -71,9 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 587 | nothing - the declaration had no working meaning |
+| diagnosis | 593 | nothing - the declaration had no working meaning |
 | expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **664** | |
+| **all load-time refusals** | **670** | |
+
+si#1127 added two diagnoses: an image entry's `visibility:`, which `release:image` holds the ghcr.io package to
+after the push, is `private` or `public`, the two GitHub answers, and is declared only where the registry is
+ghcr.io, since anywhere else no package could be asked and the key would stand unheld.
+
+si#1155 moved two diagnoses and counted four. The generated task module renders `passes:` and a leaf that plans
+now, so its two refusals that sent such a command to the reflective assembly are gone; what the assembly refuses
+of `passes:` is reached when the module is generated as well, and so is counted: a passed name no planned leaf
+takes, or one a leaf that plans does not take itself, a flag, and a passed parameter spelled in a Typer default.
 
 si#1024 narrowed two expression rules si#1010 counted to their cause. An artifact name crossing between jobs is now refused
 exactly where upload-artifact refuses it, its own list of characters pinned against the action's source, and the
@@ -622,9 +631,11 @@ commands into a new subgroup the list did not name, the module dropped them, and
 the list it was rendered from. The first fix was a guard: refuse a group the list leaves out. Review found
 it locked a renderable subgroup out behind a migrating parent and still dropped a group whose body did not
 import. What replaced it is derivation: `support tasks generate` registers every group holding commands,
-minus the ones held back, and a group added by the catalogue is in it with no manifest edit. Two things
-hold a group back: a body whose sole blocker is a default with no literal form (the migration state the list
-was made for), and an aggregate that `passes:` a value, which binds only at assembly. Either holds back its
+minus the ones held back, and a group added by the catalogue is in it with no manifest edit. One thing
+holds a group back: a body whose sole blocker is a default with no literal form (the migration state the list
+was made for). An aggregate that `passes:` a value, and a leaf that plans, held a group back too until
+[#1155](https://github.com/marcozwyssig/simplon/issues/1155) rendered them; the module's dispatcher then takes
+a `leaf_args` keyword, and a dispatcher without one is refused at `register`. Such a body holds back its
 whole top-level tree (`support` with everything under it) and nothing beside it, because a tree split
 between the generated module and the reflective assembly loses a parent or registers one twice. Each
 held-back group is named with its reason on every run. Every other reason a command cannot be rendered

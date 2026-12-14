@@ -358,12 +358,21 @@ test_report typeOf simplon.pipeline.CatalogueTask {
 // its failing tests on the run page. `after_all`, so a derived job runs it last and `if: always()` - a list
 // that ran only when every gate was green would list nothing. Red only on NO VERDICT (a suite with no report):
 // a failure alone already made its gate's step red, and the missing report is what nothing else says.
+// si#1112 (Marco, 2026-12-12): on GitHub Actions the same reading also writes one check run per suite through the
+// Checks API, with the run's own token - one source for the list and the per-level verdict on the pull request,
+// and no third-party action in a derived workflow.
 test_failures typeOf simplon.pipeline.CatalogueTask {
   key = "test:failures"
   body = "simplon.tasks.junitsummary:summary"
-  help = "List the failing tests of every suite in `suites:` from the junit each left; red only when a suite has no report."
+  help = "List the failing tests of every suite in `suites:` from the junit each left, and on GitHub Actions write one check run per suite; red only when a suite has no report or a check run could not be written."
   unattended = true
   after_all = true
+  token = "github"
+  permission checks typeOf simplon.pipeline.TaskPermission {
+    scope = "checks"
+    access = "write"
+    reason = "it writes one check run per suite with the run's GITHUB_TOKEN"
+  }
   params p_filtered typeOf simplon.pipeline.TaskParam {
     key = "filtered"
     help = "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones"
@@ -2175,7 +2184,7 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
 release_check typeOf simplon.pipeline.CatalogueTask {
   key = "release:check"
   body = "simplon.tasks.release:check"
-  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched and carrying HEAD, a green ci.yml run on the default branch for HEAD, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
+  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched, HEAD carried by the default branch (vX.Y.0, whose line branch release/vX.Y must not be elsewhere) or by release/vX.Y (a patch, si#1170), a green ci.yml run for HEAD on either, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
   unattended = true
   token = "github"
   permission actions typeOf simplon.pipeline.TaskPermission {
@@ -2204,7 +2213,7 @@ release_check typeOf simplon.pipeline.CatalogueTask {
 release_tag typeOf simplon.pipeline.CatalogueTask {
   key = "release:tag"
   body = "simplon.tasks.release:tag"
-  help = "Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`)."
+  help = "Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`); a vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same commit (si#1170)."
   unattended = true
   publishes = true
   token = "github"

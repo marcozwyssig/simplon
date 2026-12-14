@@ -129,10 +129,15 @@ def test_every_release_task_says_whether_it_publishes():
 
 def test_token_is_declared_exactly_where_a_release_body_authenticates_to_github():
     """Scoped to `release:` (ruling of si#490 Task 1): a build or vcs body imports the packages adapter too,
-    for a pull or a scope grant, and a release job's build step is exactly where the token must NOT go."""
+    for a pull or a scope grant, and a release job's build step is exactly where the token must NOT go.
+
+    Outside `release:` the check runs one way only (si#1112): a task that DECLARES a token must have a body
+    that authenticates with it - `test:failures` writes one check run per suite with the run's token - while
+    a task that declares none is not asked, so si#490's ruling on build and vcs bodies stands."""
     tasks = catalogue.load().tasks
     for key, spec in sorted(tasks.items()):
-        source = _body_source(spec["impl"]) if key.startswith("release:") else ""
+        asked = key.startswith("release:") or spec.get("token") is not None
+        source = _body_source(spec["impl"]) if asked else ""
         wanted = ("app" if _READS_APP_TOKEN.search(source)
                   else "github" if _AUTHENTICATES.search(source) else None)
         assert spec.get("token") == wanted, (

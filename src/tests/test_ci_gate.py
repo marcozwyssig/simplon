@@ -1045,6 +1045,203 @@ def test_a_members_env_param_the_gate_does_not_set_is_guarded_on_the_runner():
     assert any(f'"${{NOPE?{workflowgen.UNSET_NOTE}}}"' in run for run in runs), runs
 
 
+# --- si#1113: one command first (tolerated) and last ----------------------------------------------------------
+
+_BRACKETED = "down: { task: ship, unattended: true, after_all: true, before_all: true }"
+
+
+def _bracketed(text: str | None = None) -> str:
+    return (text or _lab_text()).replace("down: { task: ship, unattended: true }", _BRACKETED)
+
+
+def _gated_runs(doc: dict) -> list[str]:
+    return [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc)
+            if str(step.get("run", "")).startswith("exec ./netctl.sh")]
+
+
+def test_a_before_all_after_all_command_runs_first_tolerated_and_last_always():
+    """netctl's lab.yml: `./netctl.sh down || true` before the build, and again `if: always()` at the end. One
+    command; the first run's red is tolerated and said, the last one brackets the job after every other leaf."""
+    doc = _lab_doc(_bracketed())
+    steps = _gated_steps(doc)
+    assert _gated_runs(doc) == ["support ci-docker-preflight", "support ci-disk-preflight", "support install",
+                                "deploy down", "deploy up", "deploy seed", "test system", "test acceptance-dataplane",
+                                "test report", "deploy down", "support ci-disk-cleanup"]
+    early, late = [step for step in steps if step.get("run") == "exec ./netctl.sh deploy down"]
+    assert early["continue-on-error"] is True and "if" not in early
+    said = steps[steps.index(early) + 1]
+    assert said["if"] == f"steps.{early['id']}.outcome == 'failure'"
+    assert "::warning" in said["run"] and said["env"] == {"WORDS": "deploy down"}
+    assert late["if"] == "always()" and "id" not in late and "continue-on-error" not in late
+
+
+def test_a_red_pre_clean_holds_no_member_and_a_red_member_still_reaches_the_teardown():
+    """The two halves of si#1113's done-when, read off the conditions GitHub evaluates: no member waits for the
+    pre-clean's step (its outcome is in no `if:`, and `continue-on-error` makes its conclusion success, which the
+    first member's default `success()` reads), and the teardown is `always()`."""
+    doc = _lab_doc(_bracketed())
+    early = next(step for step in _gated_steps(doc) if step.get("continue-on-error") is True and "run" in step
+                 and "deploy down" in step["run"])
+    members = [step for step in _gated_steps(doc) if step.get("run", "").startswith("exec ./netctl.sh ")
+               and step is not early and not step.get("continue-on-error")]
+    assert all(early["id"] not in str(step.get("if", "")) for step in members)
+    # the Deploy members still prepare: the verifying members wait for up and seed, not for the pre-clean
+    assert "steps.leaf_deploy_up.outcome == 'success'" in _lab_step(doc, "test system")["if"]
+    assert [step["if"] for step in members if step["run"].endswith("deploy down")] == ["always()"]
+
+
+def test_before_all_alone_runs_first_only():
+    doc = _lab_doc(_lab_text().replace("down: { task: ship, unattended: true }",
+                                       "down: { task: ship, unattended: true, before_all: true }"))
+    assert _gated_runs(doc).count("deploy down") == 1
+    assert _gated_runs(doc)[3] == "deploy down"
+    assert next(step for step in _gated_steps(doc) if step.get("run") == "exec ./netctl.sh deploy down")[
+        "continue-on-error"] is True
+
+
+def test_before_all_reads_false_when_unwritten_and_the_file_is_as_before():
+    from simplon.model.command import TaskCommand
+    loaded = manifest.load(_lab_text(), catalogue=catalogue.load(), manifest_path="netctl.yaml")
+    down = loaded.commands["deploy"]["down"]
+    assert isinstance(down, TaskCommand) and down.before_all is False
+    assert _lab_rendered() == _GOLDEN.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", ['"false"', "1", "yes please"])
+def test_a_before_all_that_is_no_boolean_is_refused(value):
+    with pytest.raises(ValueError, match=r"'before_all' is true or false, got"):
+        manifest.load(_lab_text().replace("down: { task: ship, unattended: true }",
+                                          f"down: {{ task: ship, unattended: true, before_all: {value} }}"),
+                      catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
+def test_a_before_all_consumer_of_a_run_artifact_is_refused_naming_both():
+    """It would run before its producer and fail on the missing file - tolerated, so nothing would say so."""
+    text = (_lab_text()
+            .replace('tasks:\n', 'tasks:\n'
+                     '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
+                     '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
+            .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
+            .replace("down: { task: ship, unattended: true }",
+                     "down: { task: take, unattended: true, before_all: true, consumes: { source: bundle } }")
+            .replace("up: { task: ship, unattended: true }",
+                     "up: { task: make, unattended: true, produces: { target: bundle } }")
+            .replace("depends_on: [down, up, seed,", "depends_on: [up, down, seed,"))
+    with pytest.raises(ValueError, match=r"'deploy down' consumes 'bundle', which 'deploy up' produces, and "
+                                         r"'deploy down' runs ahead of all the other leaves \(`before_all`\)"):
+        _lab_workflows(text)
+    _lab_workflows(text.replace("before_all: true, ", ""))
+
+
+def test_the_first_leaf_waits_for_a_before_all_producer_whose_red_is_tolerated():
+    """Review of si#1113: `continue-on-error` makes the producer's conclusion success, so the first leaf's default
+    `success()` would run it on a missing file; it reads the producer's outcome instead."""
+    text = (_lab_text()
+            .replace('tasks:\n', 'tasks:\n'
+                     '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
+                     '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
+            .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
+            .replace("down: { task: ship, unattended: true }",
+                     "down: { task: make, unattended: true, before_all: true, produces: { target: bundle } }")
+            .replace("system: { task: ship, unattended: true }",
+                     "system: { task: take, unattended: true, consumes: { source: bundle } }")
+            .replace("depends_on: [down, up, seed, system,", "depends_on: [down, system, up, seed,"))
+    doc = _lab_doc(text)
+    early = next(step for step in _gated_steps(doc) if step.get("continue-on-error") is True and "run" in step)
+    assert f"steps.{early['id']}.outcome == 'success'" in _lab_step(doc, "test system")["if"]
+
+
+# --- si#1114: a gate's report upload carries the junit, the failure list and the logs --------------------------
+
+def _evidenced(failures: bool = True, logs: bool = True) -> str:
+    text = _lab_text().replace(
+        '    - { name: unit, command: "test unit", results: clear }',
+        '    - { name: unit, command: "test unit", results: clear, results_from: build/test-results/ }\n'
+        '    - { name: system, suite: tests/system, junit: junit.xml }\n'
+        '    - { name: dataplane, suite: tests/acceptance, junit: junit-dataplane.xml }')
+    if logs:
+        text = text.replace("  reports: tests/reports\n", "  reports: tests/reports\n  logs: tests/reports/logs\n")
+    if failures:
+        text = (text.replace('      report: { task: "test:report" }',
+                             '      report: { task: "test:report" }\n      failures: { task: "test:failures" }')
+                .replace("acceptance-dataplane, report]", "acceptance-dataplane, report, failures]"))
+    return text
+
+
+def _uploads(doc: dict, job: str = "test-lab") -> list[dict]:
+    return [step for step in doc["jobs"][job]["steps"] if str(step.get("uses", "")).startswith(
+        "actions/upload-artifact")]
+
+
+def _upload(doc: dict, job: str = "test-lab") -> dict:
+    """The evidence upload of a gate's file, the last one; ci.yml's only one."""
+    return _uploads(doc, job)[-1]
+
+
+def test_a_gates_upload_carries_every_path_the_manifest_names():
+    upload = _upload(_lab_doc(_evidenced()))
+    assert upload["with"]["path"].splitlines() == [
+        "tests/reports/junit.xml", "tests/reports/junit-dataplane.xml",
+        "build/test-results/*.xml", "tests/reports/failures.txt", "tests/reports/logs/"]
+
+
+def test_the_failure_list_is_archived_where_the_job_writes_it_and_the_logs_where_the_manifest_names_them():
+    paths = _upload(_lab_doc(_evidenced(failures=False, logs=False)))["with"]["path"].splitlines()
+    assert "tests/reports/failures.txt" not in paths and not any("logs" in path for path in paths)
+
+
+def test_a_failed_upload_stays_red_and_the_html_stays_required_on_its_own():
+    """si#1114, Marco 2026-12-12 (si#509): a lost report is a missing verdict; netctl#1894's warning is not taken.
+    Review of #1179: one upload with the junit beside the HTML would go green on a run that rendered no report, so
+    the HTML keeps its own upload, `if-no-files-found: error`, exactly as before; the evidence is a second one."""
+    html, evidence = _uploads(_lab_doc(_evidenced()))
+    assert html["with"] == {"name": "allure-report-test-lab", "path": "tests/reports/*.html",
+                            "if-no-files-found": "error", "retention-days": 90}
+    assert evidence["with"]["name"] == "allure-report-test-lab-evidence"
+    assert "tests/reports/*.html" not in evidence["with"]["path"].splitlines()
+    for upload in (html, evidence):
+        assert "continue-on-error" not in upload and upload["if"] == "always()"
+
+
+def test_the_ci_yml_upload_stays_the_html_alone():
+    """Only a gate's file carries the rest; ci.yml's archive is as it was (every reachable manifest measured byte-
+    identical)."""
+    import yaml
+    text = _evidenced().replace("      unit: { task: ship, unattended: true }",
+                                '      unit: { task: ship, unattended: true }\n'
+                                '      main-report: { task: "test:report" }')
+    ci = yaml.safe_load(_lab_rendered(text, ".github/workflows/ci.yml"))
+    assert _upload(ci, "ci")["with"]["path"] == "tests/reports/*.html"
+
+
+def test_the_logs_dir_is_read_and_is_a_test_output():
+    from simplon.tasks import testrun
+    import yaml
+    cfg = testrun.declared(yaml.safe_load(_evidenced()))
+    assert cfg.logs == "tests/reports/logs"
+    assert "tests/reports/logs" in cfg.outputs
+    assert testrun.declared(yaml.safe_load(_lab_text())).logs == ""
+
+
+# --- si#1112: the failure list's job writes the check runs ---------------------------------------------------
+
+def test_the_failures_step_gets_the_token_and_the_head_commit_and_only_its_job_may_write_checks():
+    from simplon.tasks import junitsummary
+    doc = _lab_doc(_evidenced())
+    step = _lab_step(doc, "test failures")
+    assert step["if"] == "always()"
+    assert step["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+                           junitsummary.CHECK_SHA_ENV: "${{ github.event.pull_request.head.sha || github.sha }}"}
+    assert doc["jobs"]["test-lab"]["permissions"] == {"contents": "read", "checks": "write"}
+    assert "permissions" not in doc["jobs"]["decide"] or "checks" not in doc["jobs"]["decide"]["permissions"]
+    assert doc["permissions"] == {"contents": "read"}
+    assert not any("GITHUB_TOKEN" in str(other.get("env", {})) for other in _gated_steps(doc) if other is not step)
+
+
+def test_a_job_without_the_failure_list_names_no_scope_of_its_own():
+    assert "permissions" not in _lab_doc(_evidenced(failures=False))["jobs"]["test-lab"]
+
+
 # --- a scheduled aggregate's own file (si#1167) ------------------------------------------------------------
 
 #: The lab of `_LAB` with its gate taken off: `ci: { cadence: nightly }` alone, the nightly of every product.

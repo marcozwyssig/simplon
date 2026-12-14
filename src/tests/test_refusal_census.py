@@ -841,6 +841,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_strict_bool", "'publishes' is true or false, got"): DIAGNOSIS,
     # si#858: the task field a derived CI job reads to put a leaf last; a written value with no reading is refused.
     ("load", "_strict_after_all", "'after_all' is true or false, got"): DIAGNOSIS,
+    # si#1113: the command field a derived CI job reads to run a leaf first as well; the quoted string "false" is
+    # true to Python and would run a teardown ahead of the job it tears down.
+    ("load", "_strict_before_all", "'before_all' is true or false, got"): DIAGNOSIS,
     # si#858: a command's `ci: { skip: "<reason>" }`. An empty reason and a boolean `ci:` are expression rules:
     # the bare `ci: false` spelling would have worked and said why nowhere. The rest name a declaration with
     # no working reading (not a mapping, a key nothing reads, a skip on an aggregate or on a command a derived
@@ -1417,6 +1420,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # takes one, so as written one declaration would be dropped unsaid. Over the 8 reachable manifests
     # (GitHub API, 2026-11-14) only biz-cockpit declares `build_contexts:`, and its name is in no `contexts:`.
     ("image", "_directory_contexts", "is named by both `contexts:` and `build_contexts:`"): DIAGNOSIS,
+    # si#1127 (Marco, 2026-12-14): `visibility:` is what `release:image` holds the ghcr.io package to after the
+    # push. DIAGNOSIS, both. GitHub's packages API answers `private` or `public` and nothing else (measured
+    # 2026-12-14), so any other value is a check that could never hold; and on a registry that is not ghcr.io
+    # there is no package to ask, so the key would stand unheld with no word said - a declared check silently
+    # skipped is the missing capability faked. Neither forbids a working publish: drop the key and it publishes
+    # as before. Over the ten reachable manifests (GitHub API, 2026-12-14) none declares the key, which is new.
+    ("image", "_visibility", "is not private or public"): DIAGNOSIS,
+    ("image", "_visibility", "can be held only on {GHCR}"): DIAGNOSIS,
 
     # --- artifactsection.py and the generated artifactschema.py (si#344 B2) --------------------------------
     # DIAGNOSIS, all of them. An `artifacts:` that is not a mapping, an entry that is not one, a kind the
@@ -1588,6 +1599,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "order", "_cycle(leaves, before, done)"): DIAGNOSIS,
     ("cipipeline", "_job", "_nothing_to_run(manifest, selection, path)"): DIAGNOSIS,
     ("cipipeline", "_refuse_producers_moved_last", "runs after all the other leaves (`after_all`)"): DIAGNOSIS,
+    # si#1113, its mirror: a `before_all` leaf runs ahead of every other leaf, so one consuming what another leaf of the
+    # run produces would run before its producer and fail on the missing file, tolerated and unsaid.
+    ("cipipeline", "_refuse_consumers_moved_first", "runs ahead of all the other leaves (`before_all`)"): DIAGNOSIS,
     ("cipipeline", "_reports", "archives `suites: reports:`, and it cannot be read"): DIAGNOSIS,
     # si#860 final review: with `workflows: ci:` declared, ci.yml is the product's own, so a variant key on a
     # push leaf shapes nothing - the reasoning of a `ci:` key on a command no derived CI selects (si#858).
@@ -1791,17 +1805,22 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # with no Python literal (or a YAML-typed date, which needs an import the module lacks), give source that
     # does not run. Two commands rendering one function shadow each other silently. A parameter pinned by
     # `with:` and described in `params:` has no command line for the description: rendered nowhere. A group
-    # selection naming an undeclared group generates nothing for it, and a `passes:` aggregate's dispatcher
-    # in a generated module takes a command name only, so the values passed would be dropped.
+    # selection naming an undeclared group generates nothing for it.
     ("signatures", "identifier", "does not yield a legal Python identifier"): DIAGNOSIS,
     ("signatures", "literal", "cannot be written into generated source"): DIAGNOSIS,
     ("signatures", "literal", "has no literal form in Python source"): DIAGNOSIS,
     ("taskgen", "_function_names", "so one would silently shadow the other"): DIAGNOSIS,
     ("taskgen", "_params", "is fixed by `with:` and also described in `params:`"): DIAGNOSIS,
     ("taskgen", "_selected", "cannot generate group(s) the manifest does not declare"): DIAGNOSIS,
-    ("taskgen", "render", "which a generated module cannot render"): DIAGNOSIS,
-    # si#1126: a leaf that plans binds at assembly; `held_back` keeps its tree out, so this is a caller that selected it.
-    ("taskgen", "render", "which a generated module does not bind"): DIAGNOSIS,
+    # si#1155: the generated module renders `passes:` and a leaf that plans, so the two refusals that sent them to
+    # `simplon.cli.assemble` are gone, and what the assembly refuses of `passes:` is reached here as well. Each is
+    # a diagnosis: a passed name no planned leaf takes unpinned, or one a leaf that plans does not take itself,
+    # would be handed to nobody; a flag has no value to hand on; a Typer default holds the spelling the hand-off
+    # needs where the manifest cannot see it.
+    ("taskgen", "receivers", "no leaf it plans takes it unpinned"): DIAGNOSIS,
+    ("taskgen", "receivers", "a flag has none to hand"): DIAGNOSIS,
+    ("taskgen", "receivers", "declares in a Typer default"): DIAGNOSIS,
+    ("taskgen", "planning_receivers", "which its own task does not take on its command line"): DIAGNOSIS,
     # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
     # a top-level group would put two registrations on one root word; Click keeps one and drops the other
     # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
@@ -3248,15 +3267,16 @@ def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
     # arrange: neither seam alone reaches them, which is why the third starting point exists
     seams = {site[:2] for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))}
     assert ("handoff", "plan") not in seams
-    assert ("taskgen", "render") not in seams
+    assert ("taskgen", "receivers") not in seams
 
     # act
     population = {site[:2] for site in _all_refusals()}
 
-    # assert: the hand-off, the workflow rendering and the task-module rendering are counted
+    # assert: the hand-off, the workflow rendering and the task-module rendering are counted - si#1155 took the
+    # two refusals `taskgen.render` raised itself away, and what it reaches of `passes:` stands for it here
     assert ("handoff", "plan") in population
     assert ("workflowgen", "render") in population
-    assert ("taskgen", "render") in population
+    assert ("taskgen", "receivers") in population
 
 
 def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk():

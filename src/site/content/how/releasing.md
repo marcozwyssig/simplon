@@ -126,7 +126,8 @@ decided something. A `--force` flag gets set once, in a script, and is never loo
 **In a repository whose release starts from the button, there is no such hatch.** simplon's own
 `release.yml` is derived from its release aggregate `release all` (si#491, si#862) and starts from `workflow_dispatch` and
 nothing else, so a hand-pushed tag releases nothing, and the cut is `release tag` itself, inside the
-run. The guard is then a refusal rather than a choice: a hotfix merges first. Until si#491 that same
+run. The guard is then a refusal rather than a choice: a fix merges to `main` first, and for a patch is
+picked onto the line's branch ([below](#the-commit-a-release-is-cut-from)). Until si#491 that same
 workflow triggered on any `v*` tag and only *reported* an off-`main` one in its log; the report went
 with the trigger, because nothing is left for it to report.
 
@@ -326,7 +327,7 @@ So before you type a version whose **minor** changes, read `simplon.cli.surface`
 * `MOVED_DUE_AFTER` — the release they were promised to survive.
 
 The kernel's own test suite goes red once a version past that pair is built, and `release check` refuses a
-commit without a green `main` CI run (si#789) — so a minor that still carries tombstones costs a red run
+commit without a green `ci.yml` run (si#789) - so a minor that still carries tombstones costs a red run
 before the tag, and neither a tag number nor a publication. That is the backstop, not the plan: it fires at the last possible moment,
 because the version cannot know what you are about to type. This heading is the first one.
 
@@ -393,6 +394,111 @@ needs the App token.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 
+## The commit a release is cut from
+
+**Policy (Marco, 2026-12-13, [si#1170](https://github.com/marcozwyssig/simplon/issues/1170)), the kernel's
+default for every product, with no manifest key:** a dispatch release is cut from one fixed commit whose
+`ci.yml` run is green, and check, build, tag and every artifact come from that commit - never from the
+default branch's moving tip. Every release line `vX.Y` has a branch of its own, `release/vX.Y`, and the
+branch outlives the release: patches of the line are cut from it.
+
+| The version | Cut from | The commit, when `commit:` is empty |
+| --- | --- | --- |
+| `vX.Y.0` | the default branch | the newest commit on the default branch with a green `ci.yml` run |
+| `vX.Y.Z`, Z > 0 | `release/vX.Y` | the newest commit on `release/vX.Y` with a green `ci.yml` run (on that branch or on the default branch) |
+
+"Newest" walks the branch's first-parent line, and "green" is a `ci.yml` run of exactly that commit,
+started by a push or a dispatch - the question `release check` asks. If origin already carries the
+version's tag, the empty `commit:` means the tag's commit instead: a re-run finishes that release.
+
+**Every release is dispatched on the default branch, and a patch goes through the same `release.yml` flow
+as a minor** - a fixed commit, now on `release/vX.Y` - so nothing about publishing differs; the version says
+which line it belongs to:
+
+```text
+$ gh workflow run release.yml --ref main -f version=v1.5.0 -f dry_run=false          # newest green main commit
+$ gh workflow run release.yml --ref main -f version=v1.5.0 -f commit=1b3d99e -f dry_run=false
+$ gh workflow run release.yml --ref main -f version=v1.5.1 -f dry_run=false          # newest green release/v1.5 commit
+```
+
+What the derived `release.yml` does with that:
+
+- A step of the `release` job, before the launcher is provisioned, fixes the commit, checks it out and
+  hands it on as the job's output `commit`. Every later job that checks the repository out checks out
+  that commit and needs `release` for it. **A merge to `main` while the release runs changes nothing**:
+  no job asks `main`'s tip again, and `release check` asks for the green run of the commit it was handed.
+- `release check` refuses a `vX.Y.0` commit the default branch does not carry, or one whose line branch
+  `release/vX.Y` already exists at another commit; and a patch commit `release/vX.Y` does not carry, or a
+  patch of a line that has no branch.
+- `release tag` pushes `vX.Y.0` and `release/vX.Y` at the same commit in **one atomic push**: both land,
+  or neither does. A patch tag is pushed alone; the branch already carries its commit.
+
+**A patch, step by step.** The fix merges to `main` first, as every change does. Then it is picked onto
+the line's branch, through a pull request against `release/vX.Y` or a push to it; the derived `ci.yml`
+runs on a push to `release/v*` as on a push to `main`, and its green run is what the release needs. Then
+the dispatch above, with the patch version. A line released before si#1170 has no branch yet; create it
+once at the line's newest release, `git push origin vX.Y.Z^{commit}:refs/heads/release/vX.Y`, and the
+check says so when it is missing.
+
+{{< callout type="warning" >}}
+**The run's token cannot tag a commit whose workflows differ from the default branch's.** Measured with a real
+Actions `GITHUB_TOKEN` on a scratch repository (si#1170): GitHub refuses that token every tag and branch at a
+commit whose `.github/workflows` differs from the default branch's - `refusing to allow a GitHub App to create
+or update workflow ... without workflows permission` - by `git push`, atomic or not, and by the refs and
+releases APIs alike; a commit whose workflows equal the default branch's is accepted, on the default branch or
+not. The `GITHUB_TOKEN` cannot be given that permission. So the commit step refuses such a commit up front,
+naming the files, instead of the tag push failing at the end of the job. In practice: a `vX.Y.0` whose newest
+green commit predates a merged workflow change waits for that change's green run, as before si#1170; and **a
+patch of a line whose workflows main has since changed cannot be tagged by the run's token at all**. The way
+out is a GitHub App, below; the refusal names it, with this repository's secret names.
+{{< /callout >}}
+
+### A GitHub App cuts the tag (one-time setup)
+
+Decided by Marco on 2026-12-13 (si#1170, decision 8): the tag and `release/vX.Y` are pushed by a GitHub App
+token with the `workflows` permission wherever the repository holds the App's two secrets. **This is the kernel's
+default, and the manifest declares nothing.** Every derived release job that cuts a tag:
+
+- asks first, before the commit is chosen, whether `<PREFIX>_CLIENT_ID` and `<PREFIX>_APP_KEY` are set. The
+  step receives `true` or `false`, never the value. Both set: the App cuts the tag. Neither set: the run's
+  `GITHUB_TOKEN` does, as before. One without the other is a broken setup, and the run is red right there;
+- mints the token right before `release tag`, for this repository only, with `contents: write` and
+  `workflows: write`. `workflows` is asked for here alone; the Homebrew tap's token keeps `contents`. A mint
+  that fails (a wrong key, an App not installed) is red. The push never falls back to `GITHUB_TOKEN` behind a
+  broken secret;
+- lets the commit step pass a commit whose workflows differ from the default branch's, said as a notice;
+- has `release tag` do its fetch and its atomic push with that token instead of `GITHUB_TOKEN`.
+
+The setup, done once:
+
+1. **The App.** Use a GitHub App you own (the Homebrew tap's App is fine) and give it the repository permissions
+   **Contents: Read and write** and **Workflows: Read and write**. Changing an App's permissions needs each
+   installation to accept them.
+2. **Its installation.** Install the App on each repository that releases with it, for example
+   `marcozwyssig/simplon`.
+3. **Two secrets in each such repository** (Settings, Secrets and variables, Actions). The names follow the rule
+   `token: app` uses for its secrets: the repository's name, with every character outside `A-Za-z0-9` written as
+   `_`, in upper case (`workflowgen.secret_prefix`):
+   - `<PREFIX>_CLIENT_ID`: the App's client id;
+   - `<PREFIX>_APP_KEY`: a private key of the App (the `.pem` file's content).
+
+   For `marcozwyssig/simplon` these are `SIMPLON_CLIENT_ID` and `SIMPLON_APP_KEY`.
+
+Nothing in the manifest, and no regeneration: the next release finds the secrets. (The launchers are
+re-rendered once, with `simplon init --dir . --launchers-only`, after the kernel that brought this: they forward the
+token into the kernel's container on the container route. `release tag` refuses when the job says `app` and no
+token arrived, rather than pushing with `GITHUB_TOKEN`.) Without them nothing changes:
+the run's token tags, and a commit whose workflows differ is refused up front by a message that names this
+repository's two secrets and the App's permissions.
+
+{{< callout type="warning" >}}
+**What a patch of an older line publishes is not yet decided.** The publish jobs do not ask whether the
+version is the newest release: a patch of an older line, cut after a newer minor, would move the website,
+the Homebrew formula and the image pin back to the older line. The releases page gate has the same gap:
+the untagged section it accepts is the one above the highest tag. Until that is decided, cut
+patches of the newest line only.
+{{< /callout >}}
+
 ## A dispatch release that stopped half-way
 
 A workflow declared with [`release:`](../manifest/) runs the release as one job, started by dispatch. It
@@ -404,9 +510,10 @@ published once, at the end.
 - **The tag was pushed, then `release:image` failed.** Re-run.
 - **The image was pushed, then the publish failed.** Re-run: the image is rebuilt and pushed again,
   which costs a full release's runner time. Running only the publish command by hand avoids that.
-- **The default branch moved after the tag was pushed.** Re-run the same run: it finishes on its own
-  commit. A *new* dispatch is refused, because the tag is at another commit. Alternatively, delete the
-  tag and the draft.
+- **The default branch moved after the tag was pushed.** Nothing to do about it: the run is on the commit
+  it fixed first and never asks the default branch's tip again (si#1170). Re-run it; a *new* dispatch
+  without `commit:` finds the tag on origin and finishes the release at its commit. A new dispatch that
+  names another commit is refused, because the tag is taken there.
 - **A check fails only after the tag was pushed** (flaky, or dependent on the environment). The re-run
   fails the same way. Delete the tag and the draft, or release the next version.
 - **The run was cancelled between the tag push and the publish.** Re-run.
@@ -426,7 +533,10 @@ refuses, each with its reason and the way out:
 - a run started from any ref but the default branch (a feature branch, a tag, a pull request). Outside
   Actions there is no `GITHUB_REF`, and the check says that it did not look;
 - an origin it cannot fetch, or cannot ask about the tag. Neither is read as "nothing there";
-- a commit the default branch on origin does not carry;
+- for `vX.Y.0`, a commit the default branch on origin does not carry, or a line branch `release/vX.Y`
+  at another commit; for a patch, a line with no branch, or a commit `release/vX.Y` does not carry
+  ([si#1170](#the-commit-a-release-is-cut-from));
+- a commit with no green `ci.yml` run, on the default branch or the line's branch;
 - another version tag on the same commit, which `git describe` would stamp the build with;
 - a tag origin carries at **another** commit: the version is taken, choose the next one.
 

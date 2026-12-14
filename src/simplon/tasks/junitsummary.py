@@ -52,6 +52,19 @@ the run's own; on a workstation, the file's age is the reader's to judge.
 
 OUTPUT: stdout, `failures.txt` (`failures-filtered.txt`) in the reports dir so two runs diff with plain
 `diff`, and `$GITHUB_STEP_SUMMARY` when it is set.
+
+ONE CHECK RUN PER SUITE, FROM THE SAME READING (si#1112, Marco 2026-12-12). Where the step is handed the commit
+to report on in `CHECK_SHA_ENV` - a derived workflow's step is, with the pull request's head - each suite with a
+verdict becomes one completed check run named after its gate, written through the Checks API with the run's own
+token (`token: github`, `checks: write` on that job alone): PASSED is `success`, FAILED `failure`, and INCOMPLETE
+`failure` too - tests were not started, and GitHub counts `neutral` as passing for a required check. The
+per-level verdict on the pull request's checks tab and the list in the log are one reading, not two tools that
+could disagree. A suite with NO VERDICT gets NO check run
+(netctl#1380: a check run for a suite that never ran was published green, "No test results found!"; absence is
+the safe direction, and this task is red for it anyway); neither does one NOT READ. Both are said in the log. A
+check run that could not be written is red: the verdict did not reach the pull request, and nothing else says so.
+Without the variable - a workstation, a hand-written workflow that did not ask - no check run is written, and the
+log says that too. A filtered run writes none: it is partial by definition.
 """
 from __future__ import annotations
 
@@ -61,9 +74,10 @@ import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from simplon.adapters import github
 from simplon.kernel import log
 from simplon.manifest import context
-from simplon.tasks import testrun
+from simplon.tasks import gitops, testrun
 
 #: THE SKIP REASON A PRODUCT GIVES A TEST IT NO LONGER STARTS, and the kernel's contract with it: a test
 #: skipped with a reason containing this string is NOT STARTED, and its suite is INCOMPLETE rather than
@@ -82,6 +96,20 @@ OUT = "failures.txt"
 
 #: The heading of the block appended to `$GITHUB_STEP_SUMMARY`.
 SUMMARY_HEADING = "## Test failures per suite"
+
+#: si#1112: the commit the check runs are written on. A derived workflow's step sets it to the pull request's head
+#: (GitHub's `GITHUB_SHA` is the merge commit there, whose checks no pull request shows) or the pushed commit. A
+#: `DELIVERY_*` name because the launcher's container route hands those across and not `GITHUB_*`.
+CHECK_SHA_ENV = "DELIVERY_CHECK_RUN_SHA"
+#: What the derived step sets it to.
+CHECK_SHA_EXPRESSION = "${{ github.event.pull_request.head.sha || github.sha }}"
+
+#: si#1112: a verdict's check run conclusion; a verdict missing here gets no check run. INCOMPLETE is `failure`: GitHub
+#: counts `neutral` as passing for a required check, so "tests were not started" would satisfy one (review of #1179).
+CONCLUSIONS = {PASSED: "success", FAILED: "failure", INCOMPLETE: "failure"}
+
+#: GitHub refuses an `output.text` past 65535 characters; a longer list is cut, visibly, and stays whole in the log.
+TEXT_MAX = 65535
 
 
 @dataclass
@@ -275,6 +303,42 @@ def fenced(text: str) -> str:
     return f"{fence}\n{text}{fence}\n"
 
 
+def _check_output(suite: Suite) -> tuple[str, str, str]:
+    """(title, summary, text) of one suite's check run: the verdict and its tally, and the suite's lines of the list."""
+    tally = _tally(suite)
+    text = render([suite]).split("\n\n== overall:", 1)[0] + "\n"
+    if len(text) > TEXT_MAX:
+        cut = "\n... cut here: GitHub takes 65535 characters; the whole list is in the step's log and failures.txt\n"
+        text = text[:TEXT_MAX - len(cut)] + cut
+    return f"{suite.verdict} - {tally}", f"`{suite.name}`: {tally}", text
+
+
+def publish(suites: list[Suite], sha: str) -> int:
+    """One check run per suite with a verdict, on `sha` (si#1112, see the module docstring); 1 when one could not be
+    written or the repository could not be asked, 0 otherwise. Every suite is said, a written one with its link."""
+    try:
+        gitops.configure(context.current().root)
+        repo = github.repository(gitops.origin_url())
+    except github.Unanswered as unanswered:
+        log.error(f"test:failures: no check run was written, the repository could not be asked: {unanswered}")
+        return 1
+    rc = 0
+    for suite in suites:
+        conclusion = CONCLUSIONS.get(suite.verdict)
+        if conclusion is None:
+            log.warn(f"test:failures: no check run for `{suite.name}`: {suite.verdict} - {suite.why}")
+            continue
+        title, said, text = _check_output(suite)
+        try:
+            url = github.check_run(repo, suite.name, sha, conclusion, title, said, text)
+        except github.Unanswered as unanswered:
+            log.error(f"test:failures: the check run of `{suite.name}` was not written: {unanswered}")
+            rc = 1
+            continue
+        log.info(f"check run `{suite.name}`: {conclusion} on {sha[:12]} {url}".rstrip())
+    return rc
+
+
 def summary(filtered: bool = False, not_started: str = NOT_STARTED) -> int:
     """Print the failures of every suite in `suites:` from the junit each left behind, write them to the
     reports dir and to `$GITHUB_STEP_SUMMARY`; red only when a suite has no verdict.
@@ -302,4 +366,11 @@ def summary(filtered: bool = False, not_started: str = NOT_STARTED) -> int:
     if step_summary:
         with open(step_summary, "a", encoding="utf-8") as stream:
             stream.write(f"{SUMMARY_HEADING}\n\n{fenced(text)}")
-    return 1 if no_verdict(suites) else 0
+    sha = os.environ.get(CHECK_SHA_ENV, "").strip()
+    if filtered or not sha:
+        log.info(f"no check run written: {'a filtered run is partial' if filtered else f'{CHECK_SHA_ENV} is not set'}"
+                 " (a derived workflow's step sets it to the commit the checks belong to)")
+        published = 0
+    else:
+        published = publish(suites, sha)
+    return 1 if no_verdict(suites) or published else 0

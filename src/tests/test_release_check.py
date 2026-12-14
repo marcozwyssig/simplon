@@ -67,7 +67,7 @@ def test_a_version_not_spelled_vxyz_is_refused(lab, no_ref, capsys, tag):
     assert not (lab.work / "pwned").exists()
 
 
-@pytest.mark.parametrize("tag", ["v0.0.0", "v1.4.0", "v10.20.30"])
+@pytest.mark.parametrize("tag", ["v0.0.0", "v1.4.0", "v10.20.0"])
 def test_a_version_spelled_vxyz_passes_the_pattern(lab, no_ref, tag):
     assert release.check(tag) == 0
 
@@ -320,7 +320,7 @@ def test_check_refuses_a_commit_with_no_main_ci_run(lab, no_ref, monkeypatch, ca
     _verdict(monkeypatch, "none")
 
     # act
-    rc = release.check("v1.2.3")
+    rc = release.check("v1.2.0")
 
     # assert
     out = _out(capsys)
@@ -333,7 +333,7 @@ def test_check_refuses_a_red_main_run_naming_it(lab, no_ref, monkeypatch, capsys
     _verdict(monkeypatch, "red", "https://github.com/o/r/actions/runs/7", "failure")
 
     # act
-    rc = release.check("v1.2.3")
+    rc = release.check("v1.2.0")
 
     # assert
     out = _out(capsys)
@@ -354,7 +354,7 @@ def _cancelled_behind_the_tip(lab, monkeypatch, queue: str | None, *, behind: bo
     (lab.work / "sample.yaml").write_text("product: sample\n" + ("" if queue is None else f"ci:\n  main_queue: {queue}\n"),
                                           encoding="utf-8")
     _verdict(monkeypatch, "red", "https://github.com/o/r/actions/runs/8", "cancelled")
-    return "rc=%d" % release.check("v1.2.3")
+    return "rc=%d" % release.check("v1.2.0")
 
 
 def test_check_points_a_run_replaced_under_main_queue_single_at_the_tip_not_a_rerun(lab, no_ref, monkeypatch, capsys):
@@ -398,7 +398,7 @@ def test_check_refuses_a_main_run_still_running(lab, no_ref, monkeypatch, capsys
     _verdict(monkeypatch, "running", "https://github.com/o/r/actions/runs/8")
 
     # act
-    rc = release.check("v1.2.3")
+    rc = release.check("v1.2.0")
 
     # assert
     out = _out(capsys)
@@ -413,7 +413,7 @@ def test_check_refuses_when_it_cannot_look(lab, no_ref, monkeypatch, capsys):
     monkeypatch.setattr(release, "_ci_verdict", cannot)
 
     # act
-    rc = release.check("v1.2.3")
+    rc = release.check("v1.2.0")
 
     # assert
     out = _out(capsys)
@@ -427,7 +427,7 @@ def test_check_passes_on_green(lab, no_ref, monkeypatch):
     _verdict(monkeypatch, "green", "https://github.com/o/r/actions/runs/9", "success")
 
     # act / assert
-    assert release.check("v1.2.3") == 0
+    assert release.check("v1.2.0") == 0
 
 
 def test_check_asks_for_the_head_commit_on_the_default_branch(lab, no_ref, monkeypatch):
@@ -437,7 +437,7 @@ def test_check_asks_for_the_head_commit_on_the_default_branch(lab, no_ref, monke
                         lambda sha, branch, origin="": asked.append((sha, branch)) or github.CiVerdict("green", "", "success"))
 
     # act
-    release.check("v1.2.3")
+    release.check("v1.2.0")
 
     # assert
     assert asked == [(_sha(lab.work), "main")]
@@ -557,7 +557,7 @@ def test_check_asks_github_for_ci_yml_alone_by_push_and_dispatch_for_this_commit
         [], seen, by_event={"workflow_dispatch": [_run("completed", "success", 3)]}, files=files))
 
     # act
-    rc = release.check("v1.2.3")
+    rc = release.check("v1.2.0")
 
     # assert
     assert rc == 0

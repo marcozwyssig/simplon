@@ -83,6 +83,34 @@ cli.assemble(app, mf, product="demo", step_context=product.StepFactoryContext(pr
 app()
 '''
 
+#: si#1155: the same two CLIs from the GENERATED module (`support tasks generate`, `taskgen.render`) - the module is
+#: rendered once per test into `plan_generated.py`, as a product commits it, and registered with the dispatcher a
+#: product hands it. Every subprocess test below runs against both, so the two mechanisms are held to one behaviour.
+_GEN_CLI = '''
+import os, sys
+import typer
+from simplon.kernel import product
+from simplon.kernel.steps import argv_step
+from simplon.manifest import load as manifest
+import plan_generated
+
+mf = manifest.load(open(os.environ["PLAN_MANIFEST"], encoding="utf-8").read())
+if __spec__.name == "plan_gen_scrub":
+    def factory(cmd, args=()):
+        return argv_step(cmd, ["env", "-u", product.PLANNED, sys.executable, "-u", "-m", "plan_gen_scrub",
+                               *mf.argv_for(cmd), *args], command=mf.path_by_name(cmd) or cmd)
+    context = product.StepFactoryContext(product="demo", step_factory=factory)
+else:
+    context = product.StepFactoryContext.for_module("demo", "plan_gen", mf)
+app = typer.Typer(add_completion=False, no_args_is_help=True)
+plan_generated.register(app, aggregate=lambda name, group, leaf_args=None: product.run_command(
+    name, mf, context, group=group, leaf_args=leaf_args))
+app()
+'''
+
+#: Each CLI, and the one whose step factory scrubs the mark.
+_SCRUBBING = {"plan_cli": "plan_scrub", "plan_gen": "plan_gen_scrub"}
+
 _MANIFEST = """
 product: demo
 tasks:
@@ -115,11 +143,35 @@ def _product(tmp_path: Path, text: str = _MANIFEST) -> tuple[Path, dict[str, str
     (tmp_path / "plan_cli.py").write_text(_CLI, encoding="utf-8")
     (tmp_path / "plan_scrub.py").write_text(_SCRUBBING_CLI, encoding="utf-8")
     (tmp_path / "demo.yaml").write_text(text, encoding="utf-8")
+    (tmp_path / "plan_gen.py").write_text(_GEN_CLI, encoding="utf-8")
+    (tmp_path / "plan_gen_scrub.py").write_text(_GEN_CLI, encoding="utf-8")
+    (tmp_path / "plan_generated.py").write_text(_generated(text), encoding="utf-8")
     log = tmp_path / "plan.log"
     env = {k: v for k, v in os.environ.items() if k not in (product.PLANNED, product.PLAN_DEPTH)}
     env.update({"PYTHONPATH": f"{tmp_path}{os.pathsep}{SRC}", "PLAN_LOG": str(log),
                 "PLAN_MANIFEST": str(tmp_path / "demo.yaml"), "SIMPLON_NO_TUI": "1"})
     return log, env
+
+
+def _generated(text: str) -> str:
+    """The module `support tasks generate` writes for `text`, rendered against the real bodies."""
+    from simplon.tasks import taskgen
+
+    saved = sys.modules.get("plan_impls")
+    sys.modules["plan_impls"] = _impls_module()
+    try:
+        return taskgen.render(manifest.load(text), source="demo.yaml", product="demo")
+    finally:
+        if saved is None:
+            sys.modules.pop("plan_impls", None)
+        else:
+            sys.modules["plan_impls"] = saved
+
+
+@pytest.fixture(params=["plan_cli", "plan_gen"])
+def mechanism(request) -> str:
+    """The CLI a subprocess test runs: `cli.assemble`, or the generated module (si#1155)."""
+    return request.param
 
 
 def _run(tmp_path: Path, env: dict[str, str], *argv: str, module: str = "plan_cli") -> subprocess.CompletedProcess:
@@ -131,12 +183,12 @@ def _lines(log: Path) -> list[str]:
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 
-def test_a_leaf_that_plans_runs_its_dependencies_once_and_then_its_own_task(tmp_path):
+def test_a_leaf_that_plans_runs_its_dependencies_once_and_then_its_own_task(tmp_path, mechanism):
     # arrange
     log, env = _product(tmp_path)
 
     # act: `release tag v1.3.0` is the catalogue leaf's own command line
-    done = _run(tmp_path, env, "release", "tag", "v1.3.0")
+    done = _run(tmp_path, env, "release", "tag", "v1.3.0", module=mechanism)
 
     # assert: every step once, in plan order, the tag last - `release image` plans `build image` too, and
     # neither it nor `release tag` planned anything a second time in its own step
@@ -144,12 +196,12 @@ def test_a_leaf_that_plans_runs_its_dependencies_once_and_then_its_own_task(tmp_
     assert _lines(log) == ["build", "push v1.3.0", "check", "cut v1.3.0 mark=-"]
 
 
-def test_a_leaf_run_as_a_plans_step_runs_its_task_alone(tmp_path):
+def test_a_leaf_run_as_a_plans_step_runs_its_task_alone(tmp_path, mechanism):
     # arrange: what a plan's step, or a derived workflow's, hands the process - the mark naming this command
     log, env = _product(tmp_path)
 
     # act
-    done = _run(tmp_path, {**env, product.PLANNED: "release tag"}, "release", "tag", "v1.3.0")
+    done = _run(tmp_path, {**env, product.PLANNED: "release tag"}, "release", "tag", "v1.3.0", module=mechanism)
 
     # assert: no dependency ran, the body did not inherit the mark, and the run says why it ran alone
     assert done.returncode == 0, done.stdout + done.stderr
@@ -158,12 +210,12 @@ def test_a_leaf_run_as_a_plans_step_runs_its_task_alone(tmp_path):
 
 
 @pytest.mark.parametrize("stray", ["1", "0", "", "true"])
-def test_a_stray_mark_runs_the_plan_and_says_it_was_ignored(stray, tmp_path):
+def test_a_stray_mark_runs_the_plan_and_says_it_was_ignored(stray, tmp_path, mechanism):
     # arrange: a value exported in a shell, not one a plan set on this command's step
     log, env = _product(tmp_path)
 
     # act
-    done = _run(tmp_path, {**env, product.PLANNED: stray}, "release", "tag", "v1.3.0")
+    done = _run(tmp_path, {**env, product.PLANNED: stray}, "release", "tag", "v1.3.0", module=mechanism)
 
     # assert: the whole plan, as if nothing were exported, and the run names what it ignored
     assert done.returncode == 0, done.stdout + done.stderr
@@ -171,27 +223,27 @@ def test_a_stray_mark_runs_the_plan_and_says_it_was_ignored(stray, tmp_path):
     assert f"{product.PLANNED}={stray!r} names another command" in done.stdout + done.stderr
 
 
-def test_a_mark_leaked_from_another_commands_step_is_not_this_commands(tmp_path):
+def test_a_mark_leaked_from_another_commands_step_is_not_this_commands(tmp_path, mechanism):
     # arrange: a grandchild of `release image`'s step that inherited that step's mark and runs `release tag`
     log, env = _product(tmp_path)
 
     # act
-    done = _run(tmp_path, {**env, product.PLANNED: "release image"}, "release", "tag", "v1.3.0")
+    done = _run(tmp_path, {**env, product.PLANNED: "release image"}, "release", "tag", "v1.3.0", module=mechanism)
 
     # assert: `release tag` plans, and no process it starts reads the mark it took out
     assert done.returncode == 0, done.stdout + done.stderr
     assert _lines(log) == ["build", "push v1.3.0", "check", "cut v1.3.0 mark=-"]
 
 
-def test_a_step_factory_that_drops_the_mark_is_refused_and_not_left_to_recurse(tmp_path):
+def test_a_step_factory_that_drops_the_mark_is_refused_and_not_left_to_recurse(tmp_path, mechanism):
     # arrange: every step starts under `env -u DELIVERY_PLANNED`, so `release image` plans itself again in its step
     log, env = _product(tmp_path)
 
     # act: from the top, and from one plan below the bound, so the refusal is the step's own and not cut from
     # the tail of six nested step reports (a CI run shows fewer lines of a failed step)
-    deep = _run(tmp_path, env, "release", "tag", "v1.3.0", module="plan_scrub")
+    deep = _run(tmp_path, env, "release", "tag", "v1.3.0", module=_SCRUBBING[mechanism])
     near = _run(tmp_path, {**env, product.PLAN_DEPTH: str(product.PLAN_DEPTH_MAX - 1)},
-                "release", "tag", "v1.3.0", module="plan_scrub")
+                "release", "tag", "v1.3.0", module=_SCRUBBING[mechanism])
 
     # assert: red and bounded both times, with the reason; the tag was never cut
     assert deep.returncode != 0 and near.returncode != 0
@@ -201,26 +253,26 @@ def test_a_step_factory_that_drops_the_mark_is_refused_and_not_left_to_recurse(t
     assert not any(line.startswith("cut") for line in _lines(log))
 
 
-def test_a_failed_dependency_leaves_the_leafs_own_task_unrun(tmp_path):
+def test_a_failed_dependency_leaves_the_leafs_own_task_unrun(tmp_path, mechanism):
     # arrange: `stop_on_failure` on the leaf scopes its plan as it does an aggregate's
     log, env = _product(tmp_path, _MANIFEST.replace("depends_on: [release image, test image]",
                                                     "depends_on: [release image, test broken]"))
 
     # act
-    done = _run(tmp_path, env, "release", "tag", "v1.3.0")
+    done = _run(tmp_path, env, "release", "tag", "v1.3.0", module=mechanism)
 
     # assert
     assert done.returncode != 0
     assert _lines(log) == ["build", "push v1.3.0", "fail"]
 
 
-def test_an_aggregate_over_a_leaf_that_plans_runs_each_command_once(tmp_path):
+def test_an_aggregate_over_a_leaf_that_plans_runs_each_command_once(tmp_path, mechanism):
     # arrange: the leaf is a step of a plan it does not root
     log, env = _product(tmp_path, _MANIFEST + "      all: { help: \"All.\", depends_on: [tag, build image], "
                                               "passes: [tag] }\n")
 
     # act
-    done = _run(tmp_path, env, "release", "all", "--tag", "v2.0.0")
+    done = _run(tmp_path, env, "release", "all", "--tag", "v2.0.0", module=mechanism)
 
     # assert
     assert done.returncode == 0, done.stdout + done.stderr
@@ -334,8 +386,8 @@ def test_a_workflow_step_naming_a_leaf_that_plans_runs_its_plan():
     assert [words for words, _ in leaves] == ["build image", "release image", "test image", "release tag"]
 
 
-def test_a_generated_module_leaves_a_leaf_that_plans_to_the_assembly(monkeypatch):
-    # arrange: the generated dispatcher runs a body or a plan, and this command is both
+def test_a_generated_module_keeps_the_tree_of_a_leaf_that_plans(monkeypatch):
+    # arrange: si#1155 - the generated module binds a leaf that plans, so its tree is no longer held back
     from simplon.tasks import taskgen
 
     monkeypatch.setitem(sys.modules, "plan_impls", _impls_module())
@@ -343,9 +395,9 @@ def test_a_generated_module_leaves_a_leaf_that_plans_to_the_assembly(monkeypatch
     # act
     chosen = taskgen.selection(manifest.load(_MANIFEST))
 
-    # assert: its whole top-level tree is held back, with the reason; the others are generated
-    assert "release" not in chosen.groups and {"build", "test"} <= chosen.groups
-    assert any("plans" in reason for reason in chosen.held_back["release"])
+    # assert
+    assert {"build", "test", "release"} <= chosen.groups
+    assert chosen.held_back == {}
 
 
 def test_a_root_that_plans_is_its_own_step_under_its_plan_word():

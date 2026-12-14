@@ -807,6 +807,31 @@ one back against that digest. Nothing is built or tested a second time, so `late
 index; a second build under the other tag would not, because a multi-platform bake changes the platform
 digests (si#789).
 
+**On ghcr.io, `release:image` then asks GitHub about the package (si#1127).** It must be linked to the
+repository the release runs for (`GITHUB_REPOSITORY`, else origin's), because a package takes the access of
+the repository it is linked to. A package linked to another repository, or to none the run's token can see,
+is red after the push. The usual cause is an `org.opencontainers.image.source` label inherited from a base
+image: an image built `FROM` firn's claims firn's repository unless it sets its own. The way out is one
+setting on the package (Package settings, connect the repository), and so that a new package links itself,
+the label in your Dockerfile:
+
+```dockerfile
+LABEL org.opencontainers.image.source="https://github.com/<owner>/<repository>"
+```
+
+The visibility is reported, and held only when the entry declares it, as `private` or `public`:
+
+```yaml
+artifacts:
+  app:
+    kind: image
+    # ... registry, repository, dockerfile, context as above
+    visibility: private       # optional, ghcr.io only; red after the push when the package is not
+```
+
+A question GitHub does not answer (a token without `read:packages` by hand, a package that does not grant
+the repository access in a workflow) is red too: a push nobody could check is not reported as published.
+
 If `registry:` does not name `ghcr.io`, no GitHub token is minted for it. The push then uses whatever
 credential your own `docker login <host>` stored, and a rejection says so instead of pointing at
 `gh auth refresh`, which would mean nothing on someone else's registry.
@@ -2245,7 +2270,13 @@ ci:
   cannot say that nothing matched.
 - **Members** are the aggregate's plan leaves, so a member aggregate contributes its leaves once. Each runs
   as a step of the gated job and not also in ci.yml. The gated job is built like ci.yml's main job:
-  preparation, the members in plan order, the report upload, cleanup. An `after_all` member (the report)
+  preparation, the members in plan order, the report upload, cleanup. **The gate's evidence upload**
+  follows the HTML's (si#1114) as `<report name>-evidence`, with what the manifest says the run left: every
+  pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:`, `failures.txt`
+  where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
+  HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
+  since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
+  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
   `after_all` members is refused. A member that consumes an artifact a leaf in another file produces is
   refused, naming both files: artifacts do not cross workflow files, unless the artifact has a `registry:`.
@@ -2258,8 +2289,18 @@ ci:
   `after_all: true` (`teardown: { task: <the down task>, unattended: true, after_all: true }` in the
   env-first group, named in the gate's `depends_on:`): in the gated job it prepares nothing and runs with
   the other `after_all` members (the report), after every member, in plan order and with `if: always()`,
-  so it runs after a red member too. A command named twice in one plan runs once, so a pre-clean `down` at
-  the start and a teardown at the end are two commands. The gated job reads `stop_on_failure` as ci.yml's
+  so it runs after a red member too. **One command at both ends** (si#1113): `before_all: true` on a
+  command runs it first as well, after the preparation and ahead of every other member, its red tolerated
+  (`continue-on-error`) and said by the next step, as a run annotation and in the job summary; nothing waits
+  for its success, so a pre-clean that finds no deployment, or a half-gone one, does not skip the run. With
+  `after_all: true` beside it the same command is also the teardown, and it runs last of the `after_all`
+  members, so the report, the failure list and the collected logs read what it destroys first:
+  `down: { task: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
+  gate's `depends_on:` - netctl's `./netctl.sh down || true` before the build and `if: always()` at the end.
+  Its red is tolerated **by design**, so `before_all` belongs on a pre-clean and never on a command whose
+  failure must fail the run: a real check marked `before_all` reports its red as a warning and lets the job
+  go green. `before_all` is the command's own and never inherited from its task; a `before_all` leaf that consumes
+  what another leaf of the job produces is refused, as it would run before its producer. The gated job reads `stop_on_failure` as ci.yml's
   main job does (si#1013): a member of a `stop_on_failure: true` aggregate waits for the success of the
   member before it, so CI skips what a local run of that aggregate skips, and the job's note names the
   members it binds. Without the flag the verifying members stay independent.
@@ -2709,6 +2750,14 @@ its names; they are derived from the [`sources:` section](#sources---submodules-
 every `secret:`. They join the launcher's list and a command bound to `support:sources` keeps them; no
 other command does. The token is secret and masked. `GITHUB_ACTIONS`, which the command reads to refuse an
 empty secret under Actions, is one of the fixed names every launcher forwards (si#1156), plain.
+
+**A `release tag` command needs none either** (si#1170). The derived release job hands it `GH_APP_TOKEN`,
+the GitHub App token it mints when the repository holds the App's secrets, and `RELEASE_TAG_TOKEN`, the job's
+decision (`app` or `github`); see [releasing](../releasing/#a-github-app-cuts-the-tag-one-time-setup). Both
+join the launcher's list, and a command bound to `release:tag` keeps them; no other command does. The token is
+secret. Every product with a `release tag` re-renders its launchers once (`simplon init --dir . --launchers-only`)
+after the kernel that derives them:
+an older launcher is refused on the container route with the names it does not forward.
 
 ### `carriers:` - what an environment is realised on
 

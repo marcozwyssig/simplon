@@ -620,6 +620,11 @@ Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // si#1114: the directory a run leaves its logs in; a derived gate's report upload archives it.
+  property logs typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // `suites: report:`.

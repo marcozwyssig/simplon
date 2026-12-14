@@ -434,7 +434,8 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
         said.append(f"still forwards {', '.join(extra)}")
     return (f"{launcher} was rendered for different names than this kernel forwards (the commands' `env: "
             f"pass:` lists, what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
-            f"carriers and environments, and the fixed names every launcher forwards): it "
+            f"carriers and environments, what `release:open-vsx` reads off its vsix entry, the App token and "
+            f"decision the release job hands `release:tag`, and the fixed names every launcher forwards): it "
             f"{' and '.join(said)}. A variable it does not forward would "
             f"arrive here unset, which looks exactly like one the host never set. Re-render the launchers "
             f"at the product root with `{FIX}` and run again. (Only the container route checks this: the "

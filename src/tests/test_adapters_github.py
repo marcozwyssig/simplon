@@ -300,3 +300,77 @@ def test_asset_calls_that_do_not_get_through_are_unanswered(tmp_path, monkeypatc
         github.upload(release, blob, "b")
     with pytest.raises(github.Unanswered):
         github.delete(asset)
+
+
+# --- si#1127: a container package's linked repository and visibility ----------------------------------
+
+def test_a_package_answers_its_visibility_and_the_repository_it_is_linked_to(standin):
+    # arrange: the shape GitHub answers, measured 2026-12-14 for ghcr.io/marcozwyssig/simplon
+    standin["packages"]["o/app"] = {"visibility": "private", "repository": {"full_name": "o/n"},
+                                    "html_url": "https://github.com/users/o/packages/container/package/app"}
+
+    # act
+    found = github.container_package("o", "app", standin_base(standin))
+
+    # assert
+    assert found == github.Package("private", "o/n", "https://github.com/users/o/packages/container/package/app")
+
+
+def test_a_package_linked_to_no_repository_the_token_sees_answers_none_not_a_name(standin):
+    # arrange: measured 2026-12-14 - `repository: null` for a package linked to nothing (cleon-firn) AND for one
+    # linked to a private repository this token cannot read (firn, read with simplon's GITHUB_TOKEN)
+    standin["packages"]["o/app"] = {"visibility": "public", "repository": None, "html_url": "h"}
+
+    # act / assert
+    assert github.container_package("o", "app", standin_base(standin)).repository is None
+
+
+def test_a_package_name_with_a_slash_is_asked_for_encoded(standin):
+    standin["packages"]["o/team/app"] = {"visibility": "public", "repository": None, "html_url": "h"}
+    assert github.container_package("o", "team/app", standin_base(standin)).visibility == "public"
+    assert ("GET", "/users/o/packages/container/team%2Fapp", None) in standin["requests"]
+
+
+def test_a_package_the_token_cannot_read_is_unanswered_not_absent(standin):
+    # arrange: no such package - GitHub's answer for a package this token may not read, too
+
+    # act / assert
+    with pytest.raises(github.Unanswered) as refused:
+        github.container_package("o", "app", standin_base(standin))
+    assert "404" in str(refused.value) and "read:packages" in str(refused.value)
+
+
+def test_a_refused_package_read_is_unanswered_with_githubs_words(standin):
+    # arrange
+    standin["fail"][("GET", "/users/o/packages/container/app")] = 403
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="HTTP 403, forced 403"):
+        github.container_package("o", "app", standin_base(standin))
+
+
+@pytest.mark.parametrize("body", [{"repository": None}, {"visibility": "internal", "repository": None}, ["x"]])
+def test_a_package_answer_without_a_visibility_is_unanswered(standin, body):
+    # arrange: an answer that names no visibility this kernel can compare is no answer about it
+    standin["packages"]["o/app"] = body
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="visibility"):
+        github.container_package("o", "app", standin_base(standin))
+
+
+def test_an_unreachable_api_is_unanswered_for_a_package(monkeypatch):
+    # arrange: a port nothing listens on
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="could not reach"):
+        github.container_package("o", "app", f"http://127.0.0.1:{port}")
+
+
+def standin_base(standin) -> str:
+    import os
+    return os.environ["GITHUB_API_URL"]
