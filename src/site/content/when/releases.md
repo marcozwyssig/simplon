@@ -23,6 +23,24 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.64.1
+
+A patch for the commit step 0.64.0 brought into every derived release.yml (si#1170), and the first release cut
+from a line's branch, `release/v0.64`.
+
+**The commit step finds a green commit among several green runs** (si#1198). Without `-f commit=`, the step
+asks GitHub for the green `ci.yml` runs and takes the newest commit among them. GitHub lists one sha per line,
+and the step matched them as if they were separated by spaces, so with two or more green runs no commit matched
+and every release was refused with "none of the newest 100 commits on main has a green ci.yml run". biz-cockpit
+found it in its dry run of v0.2.0; no tag or branch was created. The list is now split into words before the
+match. A dispatch that names its commit with `-f commit=<sha>` never reached the match, which is how 0.64.0
+itself was cut, and remains the way out on a 0.64.0 pin.
+
+**What a product has to do:** regenerate the workflows with the new pin (`support github workflows`). Nothing
+in the manifest changes.
+
+Also in this release: the fix lands on main through #1199 and on the line through #1200.
+
 ## 0.64.0
 
 **What a product has to do:**
