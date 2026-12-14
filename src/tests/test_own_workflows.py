@@ -191,7 +191,7 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
         # nor does si#756's reap, which runs before the checkout the launcher lives in
         runs = [step["run"] for job in doc["jobs"].values() for step in job["steps"]
                 if "run" in step and HANDOFF_PREFIX not in step["run"]
-                and step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES
+                and step.get("name") not in workflowgen.KERNEL_STEP_NAMES
                 and step.get("name") != cipipeline.REGISTRY_LOGIN_NAME]
 
         # Assert
