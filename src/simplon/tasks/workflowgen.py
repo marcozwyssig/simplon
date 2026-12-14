@@ -71,7 +71,7 @@ import yaml
 
 from simplon.manifest import artifactsection, context, runners, signatures, sources
 from simplon.model import task, workflowschema
-from simplon.adapters import disk, docker, estates, tools
+from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import handoff
@@ -196,6 +196,24 @@ rule instead of somebody having to remember it."""
 NO_PERSIST_NOTE = """si#622: the job's token is not left in .git/config for every step, build and tests
 included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself."""
 
+#: si#1140: the head of both steps ahead of the checkout. Before actions/checkout has cleaned it the workspace holds
+#: what the last job left, a pull request's included, so no program either step runs may be looked up there: PATH is
+#: rebuilt from its absolute entries whose resolved directory lies outside the workspace. A relative entry is
+#: dropped because the step's working directory IS the workspace. Shell builtins only (`read`, `cd`, `pwd`, `case`),
+#: so nothing is run before PATH is safe.
+TRUSTED_PATH = """ws="${GITHUB_WORKSPACE:?}"
+here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+trusted=""
+IFS=: read -r -a entries <<< "$PATH" || true
+for entry in "${entries[@]}"; do
+  case "$entry" in /*) ;; *) continue ;; esac
+  real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+  case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+  trusted="${trusted:+$trusted:}$real"
+done
+# An empty PATH would make bash search the working directory, which is the workspace.
+PATH=${trusted:-/nonexistent}"""
+
 #: si#756: the step every generated job starts with, ahead of its checkout. Named, because it is the one step
 #: in the file whose `run:` is not a line a developer types, and the Actions UI shows the name.
 REAP_NAME = "Remove the containers a cancelled job left running"
@@ -226,17 +244,19 @@ container is an orphan by definition; a container of another checkout or of a de
 same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
 
 Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
-look - no docker client yet, or a daemon `docker ps` cannot reach - which is a warning, because the job's
-own first docker step meets the same daemon and says why. An orphan that is still there after
+look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+because the job's own first docker step meets the same daemon and says why.
+
+si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+request's included, so the step first drops from PATH every entry that is relative or resolves into the
+workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+the reap with the warning. An orphan that is still there after
 `rm --force` fails the step: it would be writing into this job's checkout."""
 
-REAP_SCRIPT = """ws="${GITHUB_WORKSPACE:?}"
-if command -v docker >/dev/null 2>&1; then
-  d=docker
-elif [ -x "$ws/@BIN_DIR@/docker" ]; then
-  d="$ws/@BIN_DIR@/docker"
-else
-  echo "::warning::orphaned containers were NOT looked for: no docker on PATH and none at $ws/@BIN_DIR@/docker"
+REAP_SCRIPT = """@TRUSTED_PATH@
+if ! d="$(command -v docker)"; then
+  echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
   exit 0
 fi
 err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
@@ -295,9 +315,12 @@ gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a li
 what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
 names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
 path still foreign after the chown - which fails here, naming the way out, rather than three steps
-later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too."""
+later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
 
-RECLAIM_SCRIPT = """ws="${GITHUB_WORKSPACE:?}"
+si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them."""
+
+RECLAIM_SCRIPT = """@TRUSTED_PATH@
 me="$(id -u):$(id -g)"
 uid="$(id -u)"
 if [ ! -e "$ws" ]; then
@@ -305,7 +328,7 @@ if [ ! -e "$ws" ]; then
   exit 0
 fi
 # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
-ws="$(cd -P -- "$ws" && pwd)"
+ws="$(CDPATH= cd -P -- "$ws" && pwd)"
 err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
 # A `find` that fails before it names anything is not an empty answer.
 if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
@@ -341,15 +364,14 @@ PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
 def _reclaim_step() -> Step:
     """The step after the reap and before the checkout (si#991): gives the workspace back to the runner's user."""
     return Step(verbatim={"name": RECLAIM_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
-                          "shell": "bash", "run": RECLAIM_SCRIPT + "\n"},
+                          "shell": "bash", "run": RECLAIM_SCRIPT.replace("@TRUSTED_PATH@", TRUSTED_PATH) + "\n"},
                 note=RECLAIM_NOTE)
 
 
 def _reap_step(product: str) -> Step:
     """The step every generated job starts with (si#756), valued with the product its label names."""
     label = f"{docker.RUN_LABEL}={product}"
-    script = (REAP_SCRIPT.replace("@BIN_DIR@", tools.BIN_DIR)
-              .replace("@FILTER@", shlex.quote(f"label={label}"))
+    script = (REAP_SCRIPT.replace("@TRUSTED_PATH@", TRUSTED_PATH).replace("@FILTER@", shlex.quote(f"label={label}"))
               .replace("@WAIT@", str(REAP_WAIT_SECONDS)))
     return Step(verbatim={"name": REAP_NAME, "if": REAP_CONDITION, "timeout-minutes": REAP_TIMEOUT_MINUTES,
                           "shell": "bash", "run": script + "\n"},
