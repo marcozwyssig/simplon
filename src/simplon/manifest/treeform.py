@@ -614,6 +614,22 @@ def resolve(flat: dict, product_tasks: dict, catalogue_tasks: dict,
     return out
 
 
+def _refuse_a_folded_release(where: str, ref: str, spec: dict, task_ports: tuple) -> None:
+    """si#1181: a leaf that plans (si#1126, `task:` beside `depends_on:`) binding `produces: release` that its task
+    has no port for. Only a command without `task:` names the release bundle and derives release.yml, and a leaf
+    that plans runs its own task last. Refused before `ports.bindings` says only that the task has no such port,
+    which named no way out, so the two-word form is named here. A DIAGNOSIS: the manifest loads in no form."""
+    produced = spec.get("produces")
+    if not spec.get("depends_on") or not isinstance(produced, dict) or "release" not in produced \
+            or any(p.name == "release" and p.direction == "output" for p in task_ports):
+        return
+    raise ValueError(
+        f"command '{where}' runs task '{ref}' and plans `depends_on:`, and binds `produces: release` - only a "
+        f"command without `task:` names the release bundle and derives release.yml, and a leaf that plans runs "
+        f"its own task last. Put `task: \"{ref}\"` on a command of its own, list it in `depends_on:`, and take "
+        f"`task:` off '{where}'")
+
+
 def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: dict,
                  section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]]) -> dict:
     if "impl" in spec:
@@ -662,6 +678,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
     template = dict((source or {})[ref])
     check_task(ref, template)
     task_ports = ports.of(ref, product_tasks)
+    _refuse_a_folded_release(where, ref, spec, task_ports)
     bound = ports.bindings(where, ref, spec, task_ports)
     # Rule 7 (spec C.5, si#344 C.2): a binding hands the artifact's name to its port's parameter, so `with:`
     # on that same parameter is a second source for one fact.

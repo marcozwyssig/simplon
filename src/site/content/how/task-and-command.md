@@ -241,6 +241,16 @@ task alone, because its dependencies have already run before it in that plan. A 
 since it runs leaves one by one. What the leaf `passes:` is one of its own parameters, handed to the leaves it
 plans that take it. A generated task module does not bind such a command; `simplon.cli.assemble` does.
 
+Such a leaf is no release aggregate (si#1181): it names no bundle, so it derives no release.yml, and its own
+task runs last, after everything it plans. A release that drafts, attaches and publishes a GitHub Release, or
+that wants its release.yml, stays two words - `cut: { task: "release:tag" }` and an aggregate that lists `release
+cut` before `release:github-publish` and names the bundle. The load refuses the fold that tries either:
+
+> command 'release tag' runs task 'release:tag' and plans `depends_on:`, and binds `produces: release` - only a
+> command without `task:` names the release bundle and derives release.yml, and a leaf that plans runs its own
+> task last. Put `task: "release:tag"` on a command of its own, list it in `depends_on:`, and take `task:` off
+> 'release tag'
+
 An aggregate is still a command - it has a name, a group, a help text and a place in the tree. What it
 does not have is a template, which is why `depends_on` is a command key and could never be a task key.
 The rest of the mechanics - post-order walk, dedup, list order as execution order - are in [the

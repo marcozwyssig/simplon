@@ -1148,7 +1148,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # after it announces a push that has not happened - the same kind as "a tag cut before" above - and a
     # tag after it is a release `release:github-publish` refuses to publish at run time: both DIAGNOSIS.
     ("ports", "_check_bundles", "with a draft release the published release is the public statement"): DIAGNOSIS,
-    ("ports", "_check_bundles", "refuses a tag origin does not carry"): DIAGNOSIS,
+    # si#1181 moved it to `_check_plan_order` and widened it from a release aggregate to every command that plans:
+    # the publish refuses the missing tag at run time whatever planned it, and a leaf that plans (si#1126) runs its
+    # own `release:tag` last, so a fold over the publish was always in this order and loaded green. Still DIAGNOSIS.
+    # Measured 2026-12-14 over the ten reachable manifests: the widening refuses none of them.
+    ("ports", "_check_plan_order", "refuses a tag origin does not carry"): DIAGNOSIS,
+    # si#1182: a `build:image-file` handed the release tag before the `release:image` of its image reads only the
+    # published image, and nothing is published yet - red on every real release, and no reading of the refused
+    # plan works: DIAGNOSIS. Measured 2026-12-14 over the ten reachable manifests: none plans it so today; cleon-firn
+    # did in its PR #123 and moved it after the push in PR #125, by hand, after a red local run.
+    ("ports", "_check_plan_order", "reads only the image published under it"): DIAGNOSIS,
     # si#489: the aggregate makes its bundle, so no member produces it. The plan would RUN - only the model
     # export breaks - so a product loses a way to say something that worked: EXPRESSION. Measured before it
     # shipped: of the eight reachable manifests only simplon's declares a release aggregate, and its bundle
@@ -1167,6 +1176,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): EXPRESSION,
     # `manifest.results` (si#344 C.3) raises too, at RUN time around a body; it is in READS_INLINE, so the walk
     # does not follow it and its three refusals are in neither count - measured: keys for them matched nothing.
+    # si#1181: a leaf that plans (si#1126) binding `produces: release` its task has no port for. It was refused
+    # already, by `ports.bindings` ("task 'release:tag' has no output port 'release'"), which named no way out; this
+    # refuses it first and names the two-word form. No manifest that loaded before is refused: DIAGNOSIS.
+    ("treeform", "_refuse_a_folded_release", "only a command without `task:` names the release bundle"): DIAGNOSIS,
     ("treeform", "check_no_old_form", "is written in the flat command form"): EXPRESSION,
     # si#344, the cut. DIAGNOSIS, all of them: `_ManifestModel` ignores an unknown top-level key, so each of
     # these would otherwise load as a product with no commands, a deploy with no matrix or a site that is

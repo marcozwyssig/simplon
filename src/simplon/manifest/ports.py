@@ -220,6 +220,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
             if isinstance(spec, AggregateCommand) or (isinstance(spec, TaskCommand) and spec.depends_on):
                 _check_plan(manifest, f"{group} {name}", manifest.plan_tree_for(name, group=group))
     _check_bundles(manifest, declared, kinds)
+    _check_plan_order(manifest)
     _check_release_first(manifest, release_commands or {})
     about = _check_results(manifest, declared, kinds)
     _check_release(manifest, declared, kinds, about)
@@ -263,7 +264,11 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
     `release`; it sets `stop_on_failure: true`, so a failed member stops the plan; no member produces its
     bundle; and its plan cuts no `release:tag` before a publish member - unless it plans
     `release:github-publish`, which then comes after every publish member and the tag (si#489). A publish member is one whose
-    task takes evidence - an input port accepting `test-result` - so the set is derived, not listed."""
+    task takes evidence - an input port accepting `test-result` - so the set is derived, not listed.
+
+    The two orders a run would refuse whatever the command's kind - the tag after `release:github-publish`, and a
+    `build:image-file` handed the tag before the `release:image` it reads - are `_check_plan_order`'s, which holds
+    every command that plans (si#1181, si#1182)."""
     for group, members in manifest.commands.items():
         for name, spec in members.items():
             if not isinstance(spec, ReleaseCommand):
@@ -315,11 +320,7 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
                             f"aggregate '{where}' plans '{step}' after '{plan[first]}' - with a draft release the "
                             f"published release is the public statement, and it would announce a push that has "
                             f"not happened; list every publish before it in `depends_on`")
-                    if s.task == "release:tag":
-                        raise ValueError(
-                            f"aggregate '{where}' plans '{step}' after '{plan[first]}' - `release:github-publish` "
-                            f"refuses a tag origin does not carry, so the release would never publish; list the "
-                            f"tag before it in `depends_on`")
+                # The tag after the publish is `_check_plan_order`'s, over every command that plans (si#1181).
                 continue
             for at, (step, s) in enumerate(zip(plan, specs)):
                 if s and s.task == "release:tag" and publishes and at < max(publishes):
@@ -327,6 +328,61 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
                         f"aggregate '{where}' plans '{step}' before '{plan[max(publishes)]}' - a tag cut before "
                         f"the push it announces is a public statement that is false if the push fails; list "
                         f"the tag after every publish in `depends_on`")
+
+
+#: si#1182: the task that, handed a tag, reads only the image published under it (`imagefile.extract`), and the
+#: parameter and value that make it read this checkout's build instead (`imagefile.SOURCE_LOCAL`).
+READS_THE_PUBLISHED_IMAGE = "build:image-file"
+PUBLISHES_THE_IMAGE = "release:image"
+READS_THE_BUILD = ("source", "local")
+
+
+def _check_plan_order(manifest: "Manifest") -> None:
+    """Two orders a plan cannot run in, decided over every command that plans - a release aggregate, any other
+    aggregate and a leaf that plans (si#1126) - because the run refuses them whatever the planning command is.
+    Both DIAGNOSIS: the release is red on every real run, and the refused manifest had no working reading.
+
+    - si#489, widened by si#1181: `release:tag` after `release:github-publish`. The publish refuses a tag origin
+      does not carry, so the release never publishes. A leaf that plans runs its own task last, so a fold of
+      `release:tag` over a plan holding the publish is always in this order, and the way out is the two-word form.
+    - si#1182: a `build:image-file` handed the tag before the `release:image` of the image it consumes. With a tag
+      it reads only the published image (`imagefile`, "WHERE IT READS FROM"), and nothing is published yet. The
+      tag is handed where the command `passes: [tag]`, and always to a release aggregate, whose derived release.yml
+      binds the version to every leaf that takes it unpinned. A `with:` that pins `tag` (another version, perhaps
+      published already) or `source: local` (this checkout's build) reads something that is there."""
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, (AggregateCommand, TaskCommand)) or not spec.depends_on:
+                continue
+            words = f"{group.replace('.', ' ')} {name}"
+            kind = "command" if isinstance(spec, TaskCommand) else "aggregate"
+            plan = manifest.plan_for(name, group=group)
+            specs = [s if isinstance(s := manifest.spec_by_name(step), TaskCommand) else None for step in plan]
+            announces = [at for at, s in enumerate(specs) if s and s.task == "release:github-publish"]
+            for at, (step, s) in enumerate(zip(plan, specs)):
+                if announces and at > min(announces) and s and s.task == "release:tag":
+                    folded = (" - a leaf that plans runs its own task last, so put the tag on a command of its own "
+                              "and list it before the publish in `depends_on`" if s is spec else
+                              "; list the tag before it in `depends_on`")
+                    raise ValueError(
+                        f"{kind} '{words}' plans '{step}' after '{plan[min(announces)]}' - `release:github-publish` "
+                        f"refuses a tag origin does not carry, so the release would never publish{folded}")
+            handed = isinstance(spec, ReleaseCommand) or "tag" in spec.passes
+            for at, (step, s) in enumerate(zip(plan, specs)):
+                if not handed or s is None or s.task != READS_THE_PUBLISHED_IMAGE or "tag" in s.with_ \
+                        or s.with_.get(READS_THE_BUILD[0]) == READS_THE_BUILD[1]:
+                    continue
+                for image in s.consumes.get("image", ()):
+                    later = next((plan[after] for after, pushed in enumerate(specs) if after > at and pushed
+                                  and pushed.task == PUBLISHES_THE_IMAGE
+                                  and image in pushed.consumes.get("image", ())), None)
+                    if later is not None:
+                        raise ValueError(
+                            f"{kind} '{words}' plans '{step}' before '{later}' - `{READS_THE_PUBLISHED_IMAGE}` handed "
+                            f"the tag reads only the image published under it, and '{later}' publishes '{image}' "
+                            f"after it, so '{step}' finds nothing to read on every release. List '{step}' after "
+                            f"'{later}' in `depends_on`, or pin `{READS_THE_BUILD[0]}: {READS_THE_BUILD[1]}` in its "
+                            f"`with:` to copy from this checkout's build")
 
 
 def _first_leaf_task(manifest: "Manifest", group: str, name: str) -> str | None:

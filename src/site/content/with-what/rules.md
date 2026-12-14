@@ -71,9 +71,16 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 584 | nothing - the declaration had no working meaning |
+| diagnosis | 586 | nothing - the declaration had no working meaning |
 | expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **661** | |
+| **all load-time refusals** | **663** | |
+
+si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
+bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
+The tag after `release:github-publish` was refused for a release aggregate only; it is refused for every command
+that plans, because the publish refuses the missing tag whatever planned it, and a fold of `release:tag` runs its
+own task last. And a `build:image-file` handed the release tag before the `release:image` it reads is refused: with
+a tag it reads only the published image, so it was red on every real release.
 
 si#1180 removed ten diagnoses and added one, nine fewer: the kernel derives no publish.yml any more, so the
 refusals of `ci: { publish: }`'s derivation went with its generator (si#994's eight, si#1098's two), and the key
