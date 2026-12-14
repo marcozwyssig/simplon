@@ -76,7 +76,7 @@ it is the one section held only to existing.
 
 **Also in this release:** the commit step's fix of 0.64.1 (si#1198), merged on main through #1199 and picked onto
 `release/v0.64` for 0.64.1, so it is counted here again; the 0.64.1 notes on main (#1203). The kernel pins its
-own 0.64.0 and 0.64.1 images (#1197, #1202). The changes land through #1201, #1204 and #1205.
+own 0.64.0 and 0.64.1 images (#1197, #1202). The changes land through #1201, #1204 and #1205. These notes came through #1206.
 
 ## 0.64.1
 
