@@ -283,7 +283,7 @@ jobs:
                   echo "::error::could not ask GitHub for the green ci.yml runs on $branch, so no commit was chosen and none is guessed. Start the release again, or name the commit"
                   exit 1
                 fi
-                green="$green $found"
+                green="$green $(printf '%s ' $found)"
               done
             done
             sha=""
