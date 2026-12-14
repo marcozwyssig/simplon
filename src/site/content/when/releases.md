@@ -23,6 +23,68 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.63.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (si#1169). A derived run line now names a command in the
+  words the assembled CLI registers it under. A collapsed one-command group's member, and a group-default
+  namesake, run as their group's bare token: agile-cockpit's `exec ./agile-cockpit.sh build build` in ci.yml
+  becomes `exec ./agile-cockpit.sh build`, and its publish.yml line with `--tag` likewise. The old line was
+  refused by the CLI with `Got unexpected extra argument (build)`. The notes in a derived file name commands the
+  same way, so asbundle's Left out note in ci.yml and ci-manual.yml says `build` where it said `build build`. No
+  other reachable manifest's workflows change. Step ids such as `leaf_build_build` and the producer, consumer and
+  gate matching keep the step key and do not move.
+
+**What a product can now do:**
+
+- **A nightly with no pull request trigger** (si#1167, part: the nightly). `ci: { cadence: nightly }` alone on an
+  aggregate under `ci build` or `ci test`, with no gate and no matrix axis, derives a scheduled workflow,
+  `ci-<aggregate words>.yml`, the file naming a gate uses. Its members leave ci.yml. The file has one job, built
+  as a gate's gated job is, and no decide job; it runs on the cadence's `schedule` and on `workflow_dispatch`,
+  never on `pull_request`. `timeout_minutes:`, `env:` and `runner:` sit beside the cadence, and `manual` and cron
+  cadences work the same way. The refusal of `cadence:` alone on an aggregate (si#861, si#993) is struck; what
+  stays refused is `timeout_minutes:`, `env:` or `runner:` written without a gate, an axis or a cadence.
+  - **The nightly publishes nothing.** By construction the file has no publish or promotion job, and its token is
+    `contents: read` (plus `packages: read` where a pinned image is pulled). A member that could still write is
+    refused, an expression rule: a task that `publishes:`, a task the catalogue gives a write scope, or
+    `token: app` bound to one repository. A `ci: prepare:` command runs as a step of the same job and is held to
+    the same refusal. An owner-wide App token is read-only and stays allowed. `env: pass:` is not enforced: what
+    a secret can write is not visible in the manifest.
+  - **An empty `cadence:`** (YAML null) is no cadence, and alone on an aggregate it is refused by name.
+  - **`merge: auto` does not listen to the scheduled file**: its run says nothing about a pull request's commit.
+  - **The shape is documented** in `how/manifest.md`, "ci, release, nightly: the three workflows every product
+    runs", with which test levels go where, and `simplon init`'s starter manifest carries it as a commented
+    example.
+
+  No reachable manifest writes `cadence:` alone yet, because until now it was refused, so none changes. agile-cockpit
+  can drop `gate: { label: systemtests }` from `test nightly` (agile-cockpit#184): its ci-test-nightly.yml loses the
+  `pull_request` trigger and the decide job, and one note in ci.yml changes.
+
+**Still open:** the release half of si#1167, a release that runs the nightly's complete test before it publishes,
+waits for Marco's decision; no derived release.yml or publish.yml runs a system or acceptance level today. si#1180,
+a product with no publish.yml, is open too.
+
+**Fixed:**
+
+- **`release:image` reads a one-platform archive** (si#1168). With one platform, buildx writes no nested image
+  index: `index.json` lists the platform manifest itself and puts its `platform` on that descriptor. Every such
+  archive was refused with `linux/amd64: the archive holds nothing`, which stopped both `publish-*` jobs of
+  biz-cockpit's dry-run release of v0.1.0. The platform is now read from the `index.json` descriptor when the root
+  is a bare manifest. A descriptor that does not state its platform still holds nothing and pushes nothing; the
+  platform is never inferred from the record. The writer, the record, the push and the read-back are unchanged,
+  and the messages name the archive's root by digest instead of calling it "the index".
+- **`build:image-file` copies from a tag served as one manifest** (si#1168). A one-platform image is now published
+  as a bare manifest, which `build:image-file` refused as "not a multi-platform index". It now places the manifest
+  by its config's os, architecture and variant, and pulls it by the digest the registry serves for the tag. An
+  unreadable config or descriptor, or a config that names no platform, refuses with its reason and pulls nothing;
+  another platform than the one asked refuses, naming the platform the tag holds.
+
+### Also in this release
+
+- si#1168, si#1169 and si#1167 (part) reached main through one batch, folding #1177, #1175 and #1171. The kernel
+  pins its own 0.62.0 image (#1161). These notes came with the batch.
+
 ## 0.62.0
 
 **What a product has to do:**

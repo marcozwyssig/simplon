@@ -131,12 +131,14 @@ def derive(manifest: Manifest, data: Mapping[str, object], ci: workflowgen.Workf
     gated = []
     names = [own.name]
     labels = []
-    runs = cipipeline.gates(manifest)
+    # si#1167: a scheduled aggregate's file runs on no pull request, so its run says nothing about a pull request's
+    # commit, as a cadence file's does not: the merge listens to gates only.
+    runs = [run for run in cipipeline.gates(manifest) if run.ci.gate is not None]
     for run in runs:
         workflow = gate_workflows[cipipeline._key_of(run.path)]
         names.append(_trigger(workflow, f"the workflow of the gate of `{run.words}`", read).name)
         gated.append(workflow)
-        if run.ci.gate is not None and run.ci.gate.label:
+        if run.ci.gate is not None and run.ci.gate.label:  # always a gate here (filtered above); mypy needs it said
             labels.append(workflowschema.GateLabel(workflow=_file(workflow), label=run.ci.gate.label))
     runner, runs_on = cipipeline.runner_of(data)
     given = {name: expression for name, expression, *_ in policy.INPUTS}

@@ -2088,6 +2088,66 @@ machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windo
 native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
 
+#### ci, release, nightly: the three workflows every product runs
+
+**Every product runs three derived workflows, and each test level has one home** (Marco, 2026-12-13, si#1167):
+
+| workflow | runs | test levels | written as |
+| --- | --- | --- | --- |
+| `ci.yml` | on every check-in (push, pull request) | unit, integration | plain leaves under `ci build` and `ci test` |
+| `release.yml` or `publish.yml` | a new version: built once, tested, then published | the checks over the built artefacts | the release aggregate under `ci release` ([below](#a-derived-release-beside-a-ciyml-you-keep)), or `ci: { publish: }` |
+| `ci-<words>.yml` | once a night, and on dispatch | system, acceptance: the complete test | one aggregate with `ci: { cadence: nightly }` |
+
+The nightly is one aggregate under `ci test` whose `ci:` holds `cadence:` alone. Its members leave ci.yml for a
+file of their own, named after the aggregate, run at the kernel's nightly cron `17 2 * * *` (UTC) and on
+dispatch, never on a push or a pull request:
+
+```yaml
+ci:
+  test:
+    commands:
+      unit:       { task: "test:gate", with: { name: "unit" } }
+      system:     { task: "test:gate", with: { name: "system" } }
+      acceptance: { task: "test:gate", with: { name: "acceptance" } }
+      report:     { task: "test:report" }
+      nightly:
+        help: "The complete test: system and acceptance."
+        depends_on: [system, acceptance, report]
+        ci:
+          cadence: nightly
+          timeout_minutes: 75
+          env: { COCKPIT_TESTLAB_READY_MINUTES: "35" }
+          runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }
+```
+
+- **The file** is `.github/workflows/ci-test-nightly.yml` here, the gate's naming (`ci-<aggregate words,
+  dashed>.yml`), and its one job, `test-nightly`, is built as a gate's gated job is ([below](#gate-an-aggregate-that-runs-only-when-it-is-asked-for)):
+  preparation, the members in plan order with a Deploy member preparing, the `after_all` members last and
+  always, the report upload, cleanup. There is no decide job, since no pull request reaches the file. A run in
+  progress is never cancelled by the next (`concurrency: { group: ci-<stem>-<ref>, cancel-in-progress: false }`).
+- **`cadence:`** is `nightly`, `manual` (dispatch only) or a five-field cron string, as on a leaf.
+  **`timeout_minutes:`** is the job's `timeout-minutes`, **`env:`** its literals, **`runner:`** its machine, in
+  the release aggregate's form; unwritten, the product's `runner:`.
+- **Members** obey the gate's rules: unattended, no `ci: skip:`, and no `cadence:` or matrix axis of their own,
+  since the aggregate's file decides when and where they run. ci.yml names each under "Left out", with the file.
+- **It publishes nothing** (Marco, 2026-12-13): the file has one job and no publish or promotion job, and its
+  token is `contents: read` (with `packages: read` where a pinned image is pulled), never a write scope. Only
+  the release publishes. A member that could still write is refused, naming the way out (it belongs to the
+  release under `ci release`): a task that `publishes:`, a task the catalogue gives a write scope, and
+  `token: app` bound to one repository, which mints `contents: write`. An owner-wide App token is read-only and
+  allowed. What the kernel cannot see is not enforced: a secret a member is handed through `env: pass:` writes
+  whatever that secret can.
+- **`merge: auto` does not listen to it**: its run says nothing about a pull request's commit, as a cadence
+  file's does not.
+- **Unit and integration stay in ci.yml**: they are what a check-in is verified by. A level that needs a lab or
+  tens of minutes is a member of the nightly, not a `gate:` with a label - a gate reruns on every push to a pull
+  request carrying its label, which is a different promise. A gate is for the long verdict a specific change
+  asks for; the nightly is the complete test whatever changed.
+
+Until si#1167 an aggregate with `cadence:` alone was refused, and agile-cockpit put a label-only `gate:` on its
+nightly to get it derived. The release does not yet run the nightly's levels on the version it is about to
+publish: that gap is si#1167's open half.
+
 #### `gate:`: an aggregate that runs only when it is asked for
 
 **`ci: { gate: ... }` on an aggregate runs its members in a workflow of their own, and only when a pull
@@ -2154,8 +2214,8 @@ ci:
   refusals: a kind, or `{ kind, labels }`. The gated job takes those labels and that machine's docker and disk
   steps, and no `python:` pin from the product's `runner:`, which describes another machine. The decide job
   stays on the product's `runner:`: it is a path check of seconds. Unwritten, the gated job runs on the
-  product's machine too. `runner:` sits beside a gate only: an aggregate with a matrix axis and no gate runs its
-  cells where the axis puts them, so the load refuses it there.
+  product's machine too. `runner:` sits beside a gate or `cadence:` alone (si#1167): an aggregate with a matrix
+  axis and no gate runs its cells where the axis puts them, so the load refuses it there.
 - **The file** is `.github/workflows/ci-<aggregate words, dashed>.yml`, so `test lab` is `ci-test-lab.yml`;
   its workflow name is the same stem. The one switch of [`workflows:`](#a-product-with-no-workflows-ci)
   holds: a declared `workflows:` key equal to the stem switches off that gate's file and no other, and the

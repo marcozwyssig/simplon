@@ -3505,9 +3505,15 @@ def _blob(layout: dict, document: dict) -> str:
 
 
 def _oci_archive(directory: Path, name: str = "multi", platforms=("linux/amd64", "linux/arm64"), *,
-                 roots: int = 1, record: dict | None = None, tamper: bool = False) -> dict:
+                 roots: int = 1, record: dict | None = None, tamper: bool = False, direct: bool = False,
+                 platformed: bool = True) -> dict:
     """Write `<directory>/<name>.oci.tar` and, unless `record` is {}, its digests record. Returns what was
-    written: the index digest and each platform's (manifest, config) digests."""
+    written: the index digest and each platform's (manifest, config) digests.
+
+    `direct` lays it out the way buildx writes a ONE-platform `type=oci` (si#1168, biz-cockpit's dry-run release,
+    run 49133356713): index.json lists the platform manifest itself, `platform` set on the descriptor, with no
+    nested index - so the record names that manifest as its index and as its one platform. `platformed=False`
+    drops that `platform`, which leaves the archive saying nothing about which platform it holds."""
     import io
     import tarfile
     layout: dict[str, bytes] = {"oci-layout": b'{"imageLayoutVersion": "1.0.0"}'}
@@ -3522,12 +3528,17 @@ def _oci_archive(directory: Path, name: str = "multi", platforms=("linux/amd64",
                         "platform": {"architecture": arch, "os": os_}})
     entries.append({"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "sha256:7d37",
                     "platform": {"architecture": "unknown", "os": "unknown"}})
-    index = _blob(layout, {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
-                           "manifests": entries})
+    if direct:
+        (platform, (index, _)), = children.items()
+        root = {**entries[0]} if platformed else {k: v for k, v in entries[0].items() if k != "platform"}
+    else:
+        index = _blob(layout, {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                               "manifests": entries})
+        root = {"mediaType": "application/vnd.oci.image.index.v1+json", "digest": index}
     if tamper:
         layout[f"blobs/sha256/{index.split(':')[1]}"] += b" "
-    layout["index.json"] = json.dumps({"schemaVersion": 2, "manifests": [
-        {"mediaType": "application/vnd.oci.image.index.v1+json", "digest": index}] * roots}).encode()
+    layout["index.json"] = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+                                       "manifests": [root] * roots}).encode()
     directory.mkdir(parents=True, exist_ok=True)
     with tarfile.open(directory / f"{name}.oci.tar", "w") as tar:
         for member, raw in layout.items():
@@ -3774,6 +3785,80 @@ def test_a_dry_run_from_the_archive_still_refuses_a_broken_one(cli, oras_logins,
     assert _from_archive(written, dry_run=True) == 1
 
 
+@pytest.fixture
+def _amd64_only(_multi):
+    """`multi` declaring the one platform biz-cockpit's images declare (si#1168)."""
+    manifest = _multi / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        "    platforms: [linux/amd64, linux/arm64]\n    contexts: [base]",
+        "    platforms: [linux/amd64]\n    contexts: [base]", 1), encoding="utf-8")
+    return _multi
+
+
+def test_a_one_platform_archive_that_lists_its_manifest_directly_publishes_that_manifest(cli, oras_logins,
+                                                                                        _no_provenance,
+                                                                                        _amd64_only):
+    """si#1168: buildx writes no nested index for one platform; the record's index IS the platform manifest."""
+    # arrange
+    written = _oci_archive(_amd64_only / "build" / "image", platforms=("linux/amd64",), direct=True)
+    manifest, _ = written["children"]["linux/amd64"]
+    assert written["index"] == manifest
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor(manifest)
+
+    # act
+    rc = _from_archive(written)
+
+    # assert: pushed from the tar by that manifest's digest, and read back as it
+    assert rc == 0
+    assert cli.argv_starting("oras", "cp") == [[
+        "oras", "cp", "--to-distribution-spec", "v1.1-referrers-api", "--from-oci-layout",
+        f"{_amd64_only / 'build' / 'image' / 'multi.oci.tar'}@{manifest}", "ghcr.io/owner/demo-multi:1.0"]]
+
+
+def test_a_dry_run_from_a_one_platform_archive_that_lists_its_manifest_directly_passes(cli, oras_logins,
+                                                                                      _no_provenance,
+                                                                                      _amd64_only, capsys):
+    # arrange: biz-cockpit's layout and its run's form
+    written = _oci_archive(_amd64_only / "build" / "image", platforms=("linux/amd64",), direct=True)
+
+    # act
+    rc = _from_archive(written, dry_run=True)
+
+    # assert
+    assert rc == 0
+    assert cli.calls == [] and oras_logins == []
+    assert "nothing was pushed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change, said", [
+    ("unplatformed", "linux/amd64: the archive holds nothing, the record {manifest}"),
+    ("platform", "linux/amd64: the archive holds {manifest}, the record sha256:other"),
+    ("tamper", "does not hash to it"),
+    ("roots", "names 2 manifests"),
+], ids=["no-platform-on-the-descriptor", "another-manifest-recorded", "tamper", "roots"])
+def test_a_one_platform_archive_that_does_not_hold_what_its_record_names_pushes_nothing(
+        cli, oras_logins, _no_provenance, _amd64_only, capsys, change, said):
+    """Absent stays absent (si#1168): accepting a directly listed manifest must not make one pass that does
+    not say it is the recorded platform's."""
+    # arrange
+    where = _amd64_only / "build" / "image"
+    written = _oci_archive(where, platforms=("linux/amd64",), direct=True, platformed=change != "unplatformed",
+                           tamper=change == "tamper", roots=2 if change == "roots" else 1)
+    manifest, _ = written["children"]["linux/amd64"]
+    if change == "platform":
+        record = json.loads((where / "multi.digests.json").read_text(encoding="utf-8"))
+        record["platforms"]["linux/amd64"] = "sha256:other"
+        (where / "multi.digests.json").write_text(json.dumps(record), encoding="utf-8")
+
+    # act
+    rc = _from_archive(written, dry_run=True)
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("oras") == [] and oras_logins == []
+    assert said.format(manifest=manifest) in capsys.readouterr().err
+
+
 def test_a_registry_that_names_another_index_after_the_push_is_red(cli, oras_logins, _no_provenance, _multi,
                                                                    capsys):
     # arrange
@@ -3785,7 +3870,7 @@ def test_a_registry_that_names_another_index_after_the_push_is_red(cli, oras_log
 
     # assert
     assert rc == 1
-    assert f"the registry names the index sha256:else, and the archive's is {written['index']}" in \
+    assert f"the registry names sha256:else, and the archive holds {written['index']}" in \
         capsys.readouterr().err
 
 
