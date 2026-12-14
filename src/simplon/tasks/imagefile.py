@@ -12,7 +12,8 @@ and already the longest module in the kernel. This one READS an image and WRITES
 `image`'s declarations and references unchanged and adds nothing they need. Kept apart, the file side of
 si#552 (this task and `test:file`) has one home and `image.py` does not grow a second subject.
 
-WHERE IT READS FROM. Without `tag`: the platform's reference this checkout's `build:image` recorded
+WHERE IT READS FROM. Without `tag`, or with `source: local` (si#1183, the rehearsal of a release, which builds
+under the release's tag and pushes nothing): the platform's reference this checkout's `build:image` recorded
 (`read_built`), held by the daemon as `platform_reference`. It never pulls then: a platform this checkout did
 not build is a refusal that names the build, not a silent copy of something older. With `tag`: the PUBLISHED
 image - the registry's multi-platform index is read with `oras manifest fetch`, and the platform's own manifest
@@ -60,6 +61,14 @@ from simplon.tasks import image
 SECTION = "artifacts"
 
 COORDINATE = "build:image-file"
+
+#: si#1183: where `build:image-file` reads the image, `source:`. `local` is this checkout's build (under `tag` when
+#: one is given), `registry` the published image under `tag`. Unset, the tag decides: with one the registry, without
+#: one the build. The derived release.yml binds `local` on a rehearsal, which pushes nothing to read, and `registry`
+#: on the real run (`releasepipeline.REHEARSED_FROM_THE_BUILD`).
+SOURCE_LOCAL = "local"
+SOURCE_REGISTRY = "registry"
+SOURCES = (SOURCE_LOCAL, SOURCE_REGISTRY)
 
 #: The kind `name` binds - the image read from, through `tasks.image`'s own reader. `test_generated_schema.py`
 #: holds it to the model's READERS.
@@ -116,13 +125,26 @@ def file_entry(document: Mapping[str, object], name: str, coordinate: str) -> tu
     return entry.model_copy(update={"path": path}), ctx.root
 
 
-def extract(name: str = "", file: str = "", inside: str = "", tag: str = "") -> int:
+def extract(name: str = "", file: str = "", inside: str = "", tag: str = "", source: str = "") -> int:
     """Copy `inside` out of the image `name` declares, for the platform the file entry `file` names, to that
     entry's `path`, mode 0755.
 
     The platform is the FILE ENTRY's `platform:` and nothing else: there is no `platform` param, so one
     command cannot write one platform's bytes under another platform's entry.
+
+    `source` (si#1183) says where the image is read: `local`, this checkout's build under `tag` (or under the tag
+    the checkout derives), or `registry`, the image published under `tag`. Unset, a tag reads the registry and no
+    tag the build, as before. A rehearsal of a release reads `local`: it built the image under the release's tag
+    and pushed nothing, so the build is the one thing there to read, and it holds the bytes the real run pushes.
     """
+    if source and source not in SOURCES:
+        log.error(f"`source:` is {source!r}; it is one of {', '.join(SOURCES)} - `{SOURCE_LOCAL}` reads this "
+                  f"checkout's build, `{SOURCE_REGISTRY}` the image published under `tag`")
+        return 1
+    if source == SOURCE_REGISTRY and not tag:
+        log.error(f"`source: {SOURCE_REGISTRY}` reads the image published under a tag, and no `tag` was given; "
+                  f"pass the tag it was published under, or read this checkout's build with `source: {SOURCE_LOCAL}`")
+        return 1
     cfg, root = image._declared_for(name, COORDINATE)
     planned = _platform_of(context.current().manifest_data(), cfg, name, file)
     if planned is None:
@@ -132,12 +154,12 @@ def extract(name: str = "", file: str = "", inside: str = "", tag: str = "") -> 
         log.error(f"`inside:` is {inside!r}; give the file's absolute path inside the image, e.g. /usr/bin/firn")
         return 1
     docker.ensure_docker()
-    if tag:
+    if tag and source != SOURCE_LOCAL:
         return _copy_published(cfg, tag, platform, inside, str(entry.path), root)
-    source = _built_reference(cfg, name, platform, root)
-    if source is None:
+    built = _built_reference(cfg, name, platform, root, tag)
+    if built is None:
         return 1
-    return _copy(source, inside, str(entry.path), root)
+    return _copy(built, inside, str(entry.path), root)
 
 
 def _platform_of(document: Mapping[str, object], cfg: image.Image, name: str,
@@ -326,12 +348,12 @@ def _by_digest(cfg: image.Image, digest: str) -> str:
     return f"{cfg.registry.rstrip('/')}/{cfg.repository.strip('/')}@{digest}"
 
 
-def _built_reference(cfg: image.Image, name: str, platform: str, root: Path) -> str | None:
+def _built_reference(cfg: image.Image, name: str, platform: str, root: Path, tag: str = "") -> str | None:
     """The daemon reference this checkout's `build:image` loaded `platform` under, or None after saying why.
 
-    The tag is resolved the way `build:image` and `test:image` resolve it without one, so the three cannot
-    name three references."""
-    resolved = image.resolve_tag(cfg, "", image.build_arguments(cfg, root).get(image.VERSION_ARG, ""))
+    The tag is resolved the way `build:image` and `test:image` resolve it, so the three cannot name three
+    references: `tag` when one is given (si#1183, `source: local`), else the section's or the derived one."""
+    resolved = image.resolve_tag(cfg, tag, image.build_arguments(cfg, root, tag).get(image.VERSION_ARG, ""))
     ref = image.reference(cfg, resolved)
     source = image.platform_reference(ref, platform)
     if platform not in image.read_built(name, ref) or not image.present_locally(source):

@@ -159,6 +159,7 @@ def test_the_kernels_own_release_aggregate_stops_on_failure():
 PAGE = ROOT / "src" / "site" / "content" / "how" / "manifest.md"
 PORTS = ROOT / "src" / "simplon" / "manifest" / "ports.py"
 MANIFEST_PY = ROOT / "src" / "simplon" / "manifest" / "load.py"
+TREEFORM = ROOT / "src" / "simplon" / "manifest" / "treeform.py"
 
 
 def _raised_in(*functions):
@@ -195,7 +196,8 @@ def _quoted_under(rule):
 
 @pytest.mark.parametrize("rule, functions", [
     (6, ((PORTS, "_check_release"),)),
-    (8, ((PORTS, "_check_bundles"), (MANIFEST_PY, "_command"))),
+    (8, ((PORTS, "_check_bundles"), (PORTS, "_check_plan_order"), (MANIFEST_PY, "_command"),
+         (TREEFORM, "_refuse_a_folded_release"))),
 ], ids=["6", "8"])
 def test_every_refusal_the_manifest_page_quotes_is_the_real_message(rule, functions):
     # arrange
@@ -372,3 +374,124 @@ def test_a_release_aggregate_ci_names_the_three_keys_it_holds(written):
 def test_a_bad_release_ci_value_gets_the_existing_readers_message(written, message):
     with pytest.raises(ValueError, match=message):
         _release_ci(written)
+
+
+# --- si#1181: a release cannot be folded into the tag's own command word (si#1126) -------------------------
+# A leaf that plans runs its own task LAST, and only a command without `task:` names the release bundle. Both are
+# refused at load with the two-word form as the way out, where the fold used to load and fail at run time (the tag
+# after `release:github-publish`) or lose release.yml (the port refusal, or no ReleaseCommand at all).
+
+def _fold(deps: str, extra: str = "", head: str = GH) -> str:
+    return head + (f"      fold: {{ task: \"release:tag\", consumes: {{ release-notes: app-notes }}, depends_on: [{deps}], "
+                   f"passes: [tag], stop_on_failure: true, help: 'h'{extra} }}\n")
+
+
+def test_a_leaf_that_plans_naming_the_release_bundle_is_refused_with_the_two_word_form():
+    # act / assert: the port refusal ("task 'release:tag' has no output port 'release'") named no way out
+    with pytest.raises(ValueError) as refused:
+        _load(_fold("check, notes, publish", ", produces: { release: app-release }"))
+    message = str(refused.value)
+    assert "command 'release fold' runs task 'release:tag' and plans `depends_on:`" in message
+    assert "only a command without `task:` names the release bundle" in message
+    assert "list it in `depends_on:`" in message
+
+
+def test_a_leaf_that_plans_its_tag_after_a_github_publish_is_refused():
+    # act / assert: the leaf's own task runs after everything it plans, so after the publish, every time
+    with pytest.raises(ValueError) as refused:
+        _load(_fold("check, notes, publish, gh-publish"))
+    message = str(refused.value)
+    assert ("command 'release fold' plans 'fold' after 'gh-publish' - `release:github-publish` refuses a tag origin "
+            "does not carry") in message
+    assert "a leaf that plans runs its own task last" in message
+
+
+def test_an_aggregate_without_a_bundle_planning_its_tag_after_a_github_publish_is_refused():
+    # arrange: no `produces:`, so no ReleaseCommand - the order fails at run time all the same
+    text = GH + "      chain: { depends_on: [check, notes, publish, gh-publish, tag], passes: [tag], help: 'h' }\n"
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"aggregate 'release chain' plans 'tag' after 'gh-publish' - "
+                                         r"`release:github-publish` refuses a tag origin does not carry"):
+        _load(text)
+
+
+def test_a_leaf_that_plans_its_tag_without_a_github_publish_still_loads():
+    # act
+    loaded = _load(_fold("check, notes, publish"))
+
+    # assert
+    assert loaded.plan_for("fold", group="release")[-1] == "fold"
+
+
+# --- si#1182: `build:image-file` handed the tag reads the PUBLISHED image, so it follows `release:image` -------
+
+FILE = (HEAD.replace("  app-release: { kind: release }\n",
+                     "  app-release: { kind: release }\n  app-bin: { kind: file, path: build/app, platform: linux/amd64 }\n")
+        .replace("      image: { task: \"build:image\", produces: { image: app } }\n",
+                 "      image: { task: \"build:image\", produces: { image: app } }\n"
+                 "      bin: { task: \"build:image-file\", consumes: { image: app }, produces: { file: app-bin }, "
+                 "with: { inside: /app__PIN__ } }\n"))
+
+
+def _file_load(deps: str, pin: str = "", extra: str = "produces: { release: app-release }"):
+    return _load(FILE.replace("__PIN__", pin) + f"      all: {{ depends_on: [check, {deps}], help: 'h', "
+                                                  f"stop_on_failure: true, {extra} }}\n")
+
+
+def test_an_image_file_handed_the_tag_before_the_push_of_its_image_is_refused():
+    # act / assert
+    with pytest.raises(ValueError) as refused:
+        _file_load("notes, bin, publish, tag")
+    message = str(refused.value)
+    assert "aggregate 'release all' plans 'bin' before 'publish'" in message
+    assert "reads only the image published under it" in message
+    assert "List 'bin' after 'publish' in `depends_on`" in message and "`source: local`" in message
+
+
+def test_an_image_file_after_the_push_of_its_image_loads():
+    loaded = _file_load("notes, publish, bin, tag")
+
+    plan = loaded.plan_for("all", group="release")
+    assert plan.index("publish") < plan.index("bin")
+
+
+@pytest.mark.parametrize("pin", [", source: local", ", tag: v1.0.0"], ids=["source-local", "tag-pinned"])
+def test_an_image_file_that_does_not_read_the_handed_tag_from_the_registry_loads_before_the_push(pin):
+    # `source: local` reads this checkout's build; a pinned tag is not the release's, and may be published already
+    _file_load("notes, bin, publish, tag", pin=pin)
+
+
+def test_an_aggregate_passing_the_tag_is_held_to_the_order_too():
+    # arrange: no bundle, so no ReleaseCommand - `passes: [tag]` hands the tag all the same
+    text = FILE.replace("__PIN__", "") + "      chain: { depends_on: [bin, publish], passes: [tag], help: 'h' }\n"
+
+    # act / assert
+    with pytest.raises(ValueError, match="aggregate 'release chain' plans 'bin' before 'publish'"):
+        _load(text)
+
+
+def test_an_aggregate_that_hands_no_tag_may_copy_from_the_build_before_the_push():
+    # arrange: without the tag `build:image-file` reads this checkout's build, which is there
+    text = FILE.replace("__PIN__", "") + "      chain: { depends_on: [bin, publish], help: 'h' }\n"
+
+    # act / assert
+    _load(text)
+
+
+def test_the_fold_refusal_the_task_page_quotes_is_the_real_message():
+    # arrange: the page quotes the refusal of cleon-firn's fold, `release tag`
+    text = HEAD.replace(
+        '      tag:   { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }\n',
+        '      tag: { task: "release:tag", consumes: { release-notes: app-notes }, depends_on: [check, notes, publish], '
+        "passes: [tag], stop_on_failure: true, produces: { release: app-release } }\n")
+    page = ROOT / "src" / "site" / "content" / "how" / "task-and-command.md"
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        _load(text)
+
+    # assert
+    said = " ".join(str(refused.value).split())
+    assert said.startswith("command 'release tag' runs task 'release:tag'")
+    assert said in " ".join(page.read_text(encoding="utf-8").replace("> ", "").split())

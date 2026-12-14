@@ -955,7 +955,7 @@ build_image typeOf simplon.pipeline.CatalogueTask {
 // si#552: one file out of an image, for the platform the FILE ENTRY names (`platform:`, required here and one
 // of the image's `platforms:`). No `platform` param: one entry per platform, so no command can write arm64's
 // bytes under amd64's name. Without `tag` it copies what this checkout's `build:image` recorded and never
-// pulls; with `tag` it pulls the published image's platform manifest by digest.
+// pulls; with `tag` it pulls the published image's platform manifest by digest, unless `source: local` (si#1183).
 build_image_file typeOf simplon.pipeline.CatalogueTask {
   key = "build:image-file"
   body = "simplon.tasks.imagefile:extract"
@@ -980,6 +980,13 @@ build_image_file typeOf simplon.pipeline.CatalogueTask {
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
     help = "copy from the PUBLISHED image under this tag, pulled by the file's platform digest; without it, from this checkout's build"
+  }
+  // si#1183: where the image is read, beside `tag`. `local` reads this checkout's build under the tag, which a
+  // release.yml rehearsal needs: it builds under the release's tag and pushes nothing, so no published image is
+  // there to read. The derived release job binds it per branch (`releasepipeline.REHEARSED_FROM_THE_BUILD`).
+  params p_source typeOf simplon.pipeline.TaskParam {
+    key = "source"
+    help = "`local` reads this checkout's build (under `tag` when given), `registry` the image published under `tag`; default: the registry with a tag, the build without one"
   }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.image

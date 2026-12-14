@@ -255,7 +255,12 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   release aggregate names exactly one output", and it refuses a plan that lists `release:tag` before a publish
   ("... a tag cut before the push it announces ..."), because a public tag is false if the push fails. It
   also refuses a release aggregate without `stop_on_failure: true` ("... leaves `stop_on_failure` false"):
-  the order holds at run time only if a failed member stops the plan.
+  the order holds at run time only if a failed member stops the plan. Two orders are refused in every command
+  that plans, release or not: `release:tag` after `release:github-publish` ("... refuses a tag origin does not
+  carry ..."), and a `build:image-file` handed the tag before the `release:image` of its image ("... reads only
+  the image published under it ..."). A leaf that plans (`task:` beside `depends_on:`) runs its own task last
+  and names no bundle ("... only a command without `task:` names the release bundle ..."), so a release stays
+  two words: the tag on a command of its own, and the aggregate that lists it.
 
 `release all` **states** the release - its members, its bundle and their one safe order, checked at load -
 and with `stop_on_failure` a failed leaf stops the plan. With [`passes: [tag]`](#passes-what-an-aggregate-hands-its-leaves)
