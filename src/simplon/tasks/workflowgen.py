@@ -2146,12 +2146,12 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     # request's: the checkout, or a job's own that declines it.
     if pull_request and (job.reap or job.checkout):
         fork = _fork_step()
-        lines += _comment(fork.note, "      ")
+        lines += _comment(fork.note, "      ", manifest)
         lines += _dumped_step(fork.verbatim or {}, "      ")
     if job.checkout and job.checkout_ref:
         # PR #1178 review (si#1170): `ref: ''` is not refused by actions/checkout - it checks out the run's own
         # commit, which is exactly what a handed-on ref exists to avoid. So an empty one is red here first.
-        lines += _comment(EMPTY_REF_NOTE, "      ")
+        lines += _comment(EMPTY_REF_NOTE, "      ", manifest)
         lines += _dumped_step({"name": EMPTY_REF_NAME, "env": {"CHECKOUT_REF": job.checkout_ref},
                                "run": EMPTY_REF_GUARD}, "      ")
     if job.checkout:
