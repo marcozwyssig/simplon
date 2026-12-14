@@ -379,6 +379,19 @@ def test_tag_reads_the_index_from_a_registry(registered, capsys):
             print(f"\nsi552 measure: build:image-file --tag {VERSION} for {platform} took {took:.2f} s")
 
 
+def test_source_local_reads_the_build_under_the_tag_with_no_registry_up(product):
+    """si#1183: a release.yml rehearsal builds under the release's tag and pushes nothing; `source: local` copies the
+    file out of that build. `product` starts no registry, so a read of one would be refused."""
+    for platform in PLATFORMS:
+        # act
+        extracted = imagefile.extract(name="hello-image", file=_entry(platform), inside="/hello", tag=VERSION,
+                                      source=imagefile.SOURCE_LOCAL)
+
+        # assert
+        assert extracted == 0, platform
+        assert _machine(product.root / f"build/files/hello-linux-{platform.split('/')[1]}") == ELF_MACHINE[platform]
+
+
 def test_a_tag_the_registry_does_not_serve_is_refused(registered, capsys):
     # act
     rc = imagefile.extract(name="hello-image", file="hello-amd64", inside="/hello", tag="v9.9.9-never")

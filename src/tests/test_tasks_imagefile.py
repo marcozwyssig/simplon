@@ -312,6 +312,65 @@ def test_extract_refuses_a_directory_and_leaves_nothing(product, cli, built, cap
     assert ["docker", "rm", container] in cli.calls
 
 
+# --- si#1183: `source: local` with a tag - this checkout's build under the release's tag ---------------
+# A release.yml rehearsal builds the image under the release tag and skips `release:image`, so nothing is
+# published to read; the rehearsal reads the build it just made, the bytes the real run would push.
+
+def test_source_local_with_a_tag_copies_this_checkouts_build_under_that_tag(product, cli, monkeypatch):
+    # arrange: `build:image --tag v2.0` recorded arm64 under the tag's reference, and nothing else
+    tagged = "ghcr.io/owner/firn:v2.0"
+    monkeypatch.setattr(image, "read_built",
+                        lambda name, ref: {"linux/arm64": "sha256:aa"} if ref == tagged else {})
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0", source="local")
+
+    # assert: created from the tag's own platform reference, and the registry never asked
+    assert rc == 0
+    created = [c for c in cli.calls if c[:2] == ["docker", "create"]]
+    assert len(created) == 1 and created[0][-2:] == [image.platform_reference(tagged, "linux/arm64"),
+                                                    imagefile.NEVER_STARTED]
+    assert not [c for c in cli.calls if c[:1] == ["oras"] or c[:2] == ["docker", "pull"]]
+    assert (product / "build/firn-linux-arm64").read_bytes() == b"\x7fELF firn"
+
+
+def test_source_local_with_a_tag_this_checkout_did_not_build_is_refused_and_nothing_pulled(
+        product, cli, monkeypatch, capsys):
+    # arrange: the build is recorded under the checkout's own tag, not the one asked for
+    monkeypatch.setattr(image, "read_built", lambda name, ref: {"linux/arm64": "sha256:aa"} if ref == REF else {})
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0", source="local")
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "ghcr.io/owner/firn:v2.0" in err and "nothing was pulled" in err
+    assert not [c for c in cli.calls if c[:1] == ["oras"] or c[:2] in (["docker", "pull"], ["docker", "create"])]
+
+
+def test_source_registry_without_a_tag_is_refused(product, cli, built, capsys):
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", source="registry")
+
+    # assert: a published image is read under a tag; without one there is nothing to name
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "`source: registry`" in err and "`tag`" in err
+    assert not [c for c in cli.calls if c[:2] == ["docker", "create"]]
+
+
+def test_an_unknown_source_is_refused(product, cli, built, capsys):
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0", source="pypi")
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "'pypi'" in err and "local" in err and "registry" in err
+    assert not [c for c in cli.calls if c[:2] == ["docker", "create"]]
+
+
 # --- with a tag: the published image, by the platform's digest -----------------------------------------
 
 PUBLISHED = "ghcr.io/owner/firn:v2.0"
