@@ -512,15 +512,6 @@ CiRelease typeOf firn.core.Class extends simplon.pipeline.CiSection {
   }
 }
 
-// The `ci:` of an aggregate under `ci release` that names no release bundle (si#994): the triggers of the publish
-// workflow derived for it, `push` and `dispatch`, in the order written.
-CiPublish typeOf firn.core.Class extends simplon.pipeline.CiSection {
-  property publish typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..N
-  }
-}
-
 // What a command's `env:` passes (si#492): the names its `toolchain:run` line hands on BY NAME.
 CommandEnv typeOf firn.core.Class extends firn.core.NamedResource {
   property pass typeOf firn.core.Attribute {

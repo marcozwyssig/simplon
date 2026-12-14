@@ -99,9 +99,10 @@ Runner typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // What starts a workflow. `event` is one of `pull_request`, `push_main`, `push` (any branch, si#1058), `dispatch`,
-// `schedule` or `workflow_run`;
+// `schedule`, `workflow_run` or `workflow_call` (si#1167: another workflow's job runs this file, as release.yml
+// runs the nightly);
 // a string, not an enum, so the template needs no enum case. `cron` belongs to `schedule`,
-// `dispatch_input` to `dispatch`, `workflows` to `workflow_run`.
+// `dispatch_input` to `dispatch` and `workflow_call`, `workflows` to `workflow_run`.
 Trigger typeOf firn.core.Class extends firn.core.NamedResource {
   property event typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -113,7 +114,8 @@ Trigger typeOf firn.core.Class extends firn.core.NamedResource {
   }
   // The inputs a `dispatch` asks for, in the order the button shows them (si#862: the release's `version` and
   // `dry_run`; `cipipeline._on` writes them under `workflow_dispatch: inputs:`). It replaces a bare list of input
-  // names that nothing read, which could say neither a type nor a default.
+  // names that nothing read, which could say neither a type nor a default. On a `workflow_call` (si#1167) they are
+  // the inputs the calling job hands over (the nightly's `commit`), written under `workflow_call: inputs:`.
   property dispatch_input typeOf firn.core.Composition {
     range = simplon.workflow.DispatchInput
     subjectCardinality = 0..N
@@ -131,7 +133,7 @@ Trigger typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// One input of a `dispatch` trigger (si#862), as GitHub's `workflow_dispatch: inputs:` spells it: `input_type` is
+// One input of a `dispatch` or `workflow_call` trigger (si#862, si#1167), as GitHub's `workflow_dispatch: inputs:` spells it: `input_type` is
 // GitHub's `type:` (`string`, `boolean`), and `default_value` is GitHub's `default:` as text, which `cipipeline._on`
 // writes as a boolean for a `boolean` input. Read by `cipipeline._on`.
 DispatchInput typeOf firn.core.Class extends firn.core.NamedResource {
@@ -440,11 +442,40 @@ Job typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
-  // The commit the job's checkout takes, as a GitHub expression; unset is the run's own (si#994: a publish
-  // started by `workflow_run` checks out the commit the completed CI run verified, not the default branch's
-  // head, which may have moved since). Read by `publishpipeline.to_workflow`.
+  // The commit the job's checkout takes, as a GitHub expression; unset is the run's own (si#1170: every later job
+  // of a release checks out the commit the `release` job fixed; si#1167: the nightly checks out the commit a
+  // calling release hands it, else its run's own). Read by `releasepipeline.to_workflow` and
+  // `cipipeline.to_workflow`.
   property checkout_ref typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  // si#1167 (Marco, 2026-12-14, option A): the job runs another workflow file of the repository instead of steps of
+  // its own - release.yml's call of the nightly, after the tag and before every publishing job. Such a job has no
+  // step and takes no checkout; its `runner` is not rendered, since the called file's jobs name their own machines.
+  // Read by `releasepipeline.to_workflow`.
+  property call typeOf firn.core.Composition {
+    range = simplon.workflow.WorkflowCall
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+}
+
+// What a job that calls a workflow hands it (si#1167): the called file by its path in the repository (GitHub's
+// `uses: ./.github/workflows/<file>`), the inputs by name and value (GitHub's `with:`; `param_value` an expression
+// such as the release's fixed commit), and whether the caller's secrets reach it (GitHub's `secrets: inherit`).
+WorkflowCall typeOf firn.core.Class extends firn.core.NamedResource {
+  property workflow typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property inputs typeOf firn.core.Composition {
+    range = simplon.workflow.StepParam
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property inherit_secrets typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
 }

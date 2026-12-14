@@ -140,7 +140,7 @@ def test_every_ci_property_is_a_field_of_its_generated_dataclass():
     blocks = re.split(r"^(?=\w+ typeOf firn\.core\.Class)", _PIPELINE.read_text(encoding="utf-8"), flags=re.M)[1:]
     model = {block.split()[0]: re.findall(r"^\s+property (\w+) typeOf", block, re.M) for block in blocks
              if block.startswith("Ci") and block.split()[0] not in _ENTRIES}
-    assert {"CiVariant", "CiMatrix", "CiRelease", "CiPublish", "CiGate", "CiRunner"} <= set(model)
+    assert {"CiVariant", "CiMatrix", "CiRelease", "CiGate", "CiRunner"} <= set(model)
 
     # act
     generated = {name: [f.name for f in dataclasses.fields(getattr(command, name))] for name in model}

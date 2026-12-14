@@ -526,6 +526,9 @@ class Job:
     reap: bool = True
     #: si#994: the commit the generated checkout takes (`ref:`), a GitHub expression; "" is the run's own.
     checkout_ref: str = ""
+    #: si#1167: the workflow file the job runs instead of steps (`uses: ./.github/workflows/<file>`), "" for a job of
+    #: steps. Such a job is written with no `runs-on:` and no steps; its `with:` and `secrets:` are in `extras`.
+    calls: str = ""
 
 
 @dataclass(frozen=True)
@@ -2109,6 +2112,12 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 declared_sources: "Sequence[sources.Source]" = (),
                 estate: "_CiEstate | None" = None, pull_request: bool = False) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
+    if job.calls:
+        # si#1167: a job that runs another workflow file has no machine and no step of its own.
+        called = [""] + _comment(job.note, "  ", manifest) + [f"  {_scalar(job.name)}:", f"    uses: {_scalar(job.calls)}"]
+        for key, value in job.extras.items():
+            called += _key_and_value(key, value, "    ")
+        return called
     steps: list[Step] = []
     pending: list[str] = []
     for at, step in enumerate(expanded):
@@ -2474,6 +2483,8 @@ def validate(text: str, *, where: str) -> dict:
     for name, job in jobs.items():
         if not isinstance(job, dict):
             raise ValueError(f"{where}: job '{name}' is not a mapping")
+        if job.get("uses"):
+            continue  # si#1167: a job that runs another workflow file has no machine and no step of its own
         if not job.get("runs-on"):
             raise ValueError(f"{where}: job '{name}' has no `runs-on`")
         if not job.get("steps"):

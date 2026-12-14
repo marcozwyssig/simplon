@@ -231,7 +231,8 @@ rebuilt when a release is cut, by design: it describes the version it was cut fr
 it ages rather than describing something nobody can install yet.
 
 So: documentation changes go out with the next release, and if a documentation fix is urgent, the way
-to ship it is to cut a release.
+to ship it is to cut a release. The kernel derives no workflow that publishes a commit of `main` between
+releases: there is no publish.yml (si#1180), and its manifest form, `ci: { publish: }`, is refused at load.
 
 **The Homebrew formula follows PyPI, and only after it.** `brew install marcozwyssig/tap/simplon` installs
 the kernel on macOS and Linux from the tap `marcozwyssig/homebrew-tap`. Every release job is derived
@@ -432,6 +433,15 @@ What the derived `release.yml` does with that:
   patch of a line that has no branch.
 - `release tag` pushes `vX.Y.0` and `release/vX.Y` at the same commit in **one atomic push**: both land,
   or neither does. A patch tag is pushed alone; the branch already carries its commit.
+- **The complete test runs between the tag and the publish** (Marco, 2026-12-14,
+  [si#1167](https://github.com/marcozwyssig/simplon/issues/1167)). Where the product derives a nightly - an
+  aggregate under `ci test` with `ci: { cadence: nightly }` alone, the system and acceptance levels
+  ([the three workflows](../manifest/#ci-release-nightly-the-three-workflows-every-product-runs)) - release.yml
+  runs that same file as a job of its own right after `release`, on the commit `release` fixed, and every job
+  that publishes waits for it; `artifacts` builds beside it. **A red complete test leaves the tag without
+  artifacts.** Re-run the release: it takes the tag's commit and tests again. A real defect needs a fix and a
+  new patch version, never a second tag. A product without such a nightly publishes after its own jobs as
+  before, and the `release` job's note says so.
 
 **A patch, step by step.** The fix merges to `main` first, as every change does. Then it is picked onto
 the line's branch, through a pull request against `release/vX.Y` or a push to it; the derived `ci.yml`
@@ -507,6 +517,8 @@ same run is safe**, and that is the answer to most of the cases below. The draft
 is reused. A tag already on origin at this commit is resumed rather than cut again. The release is
 published once, at the end.
 
+- **The tag was pushed, then the complete test went red** (si#1167). Nothing was published. Re-run the
+  failed jobs if the cause was the environment; for a defect, fix it and release the next patch version.
 - **The tag was pushed, then `release:image` failed.** Re-run.
 - **The image was pushed, then the publish failed.** Re-run: the image is rebuilt and pushed again,
   which costs a full release's runner time. Running only the publish command by hand avoids that.

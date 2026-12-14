@@ -515,7 +515,7 @@ def test_a_promotion_limit_where_no_promotion_job_is_derived_is_refused(change, 
     # act / assert
     with pytest.raises(ValueError, match=r"'release open-vsx' declares `ci: timeout_minutes:`, the time limit of "
                                          r"the job the release derives for it \(si#1064\), and no such job is "
-                                         r"derived: " + re.escape(why) + r", and no publish aggregate plans it"):
+                                         r"derived: " + re.escape(why) + r"\. Take the key off"):
         cipipeline.workflows(loaded, data, product="app")
 
 
