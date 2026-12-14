@@ -332,8 +332,8 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
 
 #: si#1182: the task that, handed a tag, reads only the image published under it (`imagefile.extract`), and the
 #: parameter and value that make it read this checkout's build instead (`imagefile.SOURCE_LOCAL`).
-READS_THE_PUBLISHED_IMAGE = "build:image-file"
-PUBLISHES_THE_IMAGE = "release:image"
+READS_THE_PUBLISHED_COORDINATE = "build:image-file"
+PUBLISHES_THE_IMAGE_COORDINATE = "release:image"
 READS_THE_BUILD = ("source", "local")
 
 
@@ -369,16 +369,16 @@ def _check_plan_order(manifest: "Manifest") -> None:
                         f"refuses a tag origin does not carry, so the release would never publish{folded}")
             handed = isinstance(spec, ReleaseCommand) or "tag" in spec.passes
             for at, (step, s) in enumerate(zip(plan, specs)):
-                if not handed or s is None or s.task != READS_THE_PUBLISHED_IMAGE or "tag" in s.with_ \
+                if not handed or s is None or s.task != READS_THE_PUBLISHED_COORDINATE or "tag" in s.with_ \
                         or s.with_.get(READS_THE_BUILD[0]) == READS_THE_BUILD[1]:
                     continue
                 for image in s.consumes.get("image", ()):
                     later = next((plan[after] for after, pushed in enumerate(specs) if after > at and pushed
-                                  and pushed.task == PUBLISHES_THE_IMAGE
+                                  and pushed.task == PUBLISHES_THE_IMAGE_COORDINATE
                                   and image in pushed.consumes.get("image", ())), None)
                     if later is not None:
                         raise ValueError(
-                            f"{kind} '{words}' plans '{step}' before '{later}' - `{READS_THE_PUBLISHED_IMAGE}` handed "
+                            f"{kind} '{words}' plans '{step}' before '{later}' - `{READS_THE_PUBLISHED_COORDINATE}` handed "
                             f"the tag reads only the image published under it, and '{later}' publishes '{image}' "
                             f"after it, so '{step}' finds nothing to read on every release. List '{step}' after "
                             f"'{later}' in `depends_on`, or pin `{READS_THE_BUILD[0]}: {READS_THE_BUILD[1]}` in its "

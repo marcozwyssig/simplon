@@ -99,7 +99,7 @@ REHEARSED_FROM_THE_BUILD: Mapping[str, tuple[str, str, str]] = {
     "build:image-file": ("source", "local", "registry"),
 }
 #: The publishing task whose skip on a rehearsal `REHEARSED_FROM_THE_BUILD` answers, and the port both consume.
-PUBLISHES_THE_IMAGE = ("release:image", "image")
+PUBLISHER_AND_PORT = ("release:image", "image")
 
 #: si#916 (Marco, 2026-12-08, decision 1): a promotion whose upload is a kernel step after its body, on a real run
 #: only, and the GitHub environment its job runs in. PyPI's Trusted Publishing binds the publisher to the
@@ -859,7 +859,7 @@ def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, befo
     if branch is None:
         return [step]
     name, dry, wet = branch
-    task_name, port = PUBLISHES_THE_IMAGE
+    task_name, port = PUBLISHER_AND_PORT
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
     read = set(leaf.consumes.get(port, ()))
     pushed = any(each.task == task_name and read & set(each.consumes.get(port, ())) for each in before)

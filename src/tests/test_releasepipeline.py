@@ -1662,5 +1662,5 @@ def test_the_branch_values_are_the_ones_the_body_and_the_load_read():
     name, dry, wet = releasepipeline.REHEARSED_FROM_THE_BUILD[imagefile.COORDINATE]
     assert (dry, wet) == (imagefile.SOURCE_LOCAL, imagefile.SOURCE_REGISTRY)
     assert ports.READS_THE_BUILD == (name, imagefile.SOURCE_LOCAL)
-    assert ports.READS_THE_PUBLISHED_IMAGE == imagefile.COORDINATE
-    assert releasepipeline.PUBLISHES_THE_IMAGE[0] == ports.PUBLISHES_THE_IMAGE
+    assert ports.READS_THE_PUBLISHED_COORDINATE == imagefile.COORDINATE
+    assert releasepipeline.PUBLISHER_AND_PORT[0] == ports.PUBLISHES_THE_IMAGE_COORDINATE
