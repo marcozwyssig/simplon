@@ -23,6 +23,109 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.64.0
+
+**What a product has to do:**
+
+- **Re-render the launchers once after the bump: `simplon init --dir . --launchers-only`** (si#1156, si#1170).
+  Both launchers now forward the runner's own `GITHUB_ACTIONS`, `GITHUB_ACTOR`, `GITHUB_API_URL`, `GITHUB_REF`,
+  `GITHUB_REPOSITORY`, `GITHUB_RUN_ID` and `GITHUB_SERVER_URL`, named one by one, never as a `GITHUB_*` glob,
+  and export that fixed list as `DELIVERY_FORWARDED`. A launcher rendered by an older kernel exports no such list
+  and is refused on the container route with the names it drops and the command above. Before, it agreed with the
+  manifest and kept dropping them silently: `release:tag` read a missing `GITHUB_REF` as "not started from
+  Actions" and skipped its branch check, `secrets.register` emitted no `::add-mask::`, the registry login lost
+  `GITHUB_ACTOR`, and a pin PR named its run "(by hand)". A product with a `release tag` also needs the
+  re-render for the App token below: its launcher forwards `GH_APP_TOKEN` and `RELEASE_TAG_TOKEN` to that one
+  command. netctl, firn and cleon-firn do not list their launcher under `generated:`, so the drift gate does not
+  remind them.
+  - **A plain name set in a workflow's, job's or step's `env:` still does not reach the body on the container
+    route.** Prefix it with `<PRODUCT>_` or declare it in `env: pass:` (`how/manifest.md`). `{ env: NAME }`
+    params are expanded on the runner and are unaffected. All ten reachable manifests already do one of these.
+- **Regenerate the derived workflows with the new pin.** Every derived release.yml gains a commit step and its
+  later jobs check out that commit (si#1170); every derived ci.yml runs on `push: release/v*` as well (si#1170);
+  every `pull_request` job gains the fork step (si#1139); the pre-checkout reap and reclaim steps change
+  (si#1140). All four are below.
+- **netctl only: its pin PR carries three changes together** (si#1155). Only netctl commits a generated module.
+  (1) Regenerate `_generated_cli.py` with `support tasks generate`: the `release` group comes into it. (2) The
+  dispatcher in `orchestrator/cli.py` takes and forwards the new keyword,
+  `lambda name, group, leaf_args=None: run_command(name, _MANIFEST, steps_mod.NETCTL_CONTEXT, group=group, leaf_args=leaf_args)`,
+  and `_assemble_the_held_back_trees()` goes. Without the lambda change `register` raises at import time, and an
+  import-time raise in `cli.py` takes down netctl's whole CLI. (3) Remove the ratchet
+  `test_only_release_is_held_back_from_the_generated_module_and_only_for_passing_the_tag` and the docstring that
+  names `release` as held back: with this kernel nothing is held back.
+- **cleon-firn: connect its ghcr.io package to its repository before the next release** (si#1127, below). Its
+  package is linked to no repository today, and `release:image` now refuses that after the push. Package
+  settings, connect `marcozwyssig/cleon-firn`, once. Every other reachable product's packages are linked.
+
+**What changed in every release:**
+
+- **A release is cut from one fixed commit, and every line has its branch `release/vX.Y`** (si#1170, Marco's
+  binding policy of 2026-12-13, the kernel's default, no manifest key). The dispatch stays
+  `gh workflow run release.yml --ref main -f version=vX.Y.Z`, with a new optional `-f commit=<sha>`. A commit
+  step before the launcher is provisioned takes the named commit (which must be carried by `origin/main` for
+  vX.Y.0, by `release/vX.Y` for a patch, or it is refused before any of its code runs), else the commit origin's
+  tag of this version names (a rerun finishes that release), else the newest commit with a green `ci.yml` run,
+  and says how many newer ones it skipped. Check, build, tag and every artifact come from that commit; a merge to
+  main during the release changes nothing. vX.Y.0 pushes its tag and `release/vX.Y` at the same commit in one
+  `git push --atomic`, and both are read back. A patch vX.Y.Z+1 is still dispatched on main (the `github-pages`
+  environment allows only main and `v*`) and is cut from `release/vX.Y`. `prune branches --remote` keeps the line
+  branches. `how/releasing.md`, "The commit a release is cut from", has the table and the patch steps.
+- **A GitHub App cuts the tag where the repository holds its secrets** (si#1170, decision 8, nothing declared).
+  With `<PREFIX>_CLIENT_ID` and `<PREFIX>_APP_KEY` set, the release job mints an App token with `contents: write`
+  and `workflows: write` right before `release tag`, and the tag and the line branch are pushed with it: GitHub
+  refuses the run's `GITHUB_TOKEN` every ref at a commit whose workflows differ from the default branch's.
+  Neither secret set: the run's token tags, as before. One without the other, or a mint that fails, is red. Not
+  yet probed against a real App. The one-time setup is in `how/releasing.md`.
+- **A fork's pull request is refused on a machine that outlives the job** (si#1139). Every job a `pull_request`
+  starts, derived or declared under `workflows:`, gets a kernel step after the reap and before the checkout that
+  fails, red and not skipped, when the head repository is not this one and `runner.environment` is not
+  `github-hosted`. Decided at run time, because a label does not say what a machine is. Measured: all nine
+  private reachable repositories already start no run for a fork's PR, so the step only fires on simplon's own
+  ghr-8. Same-repository PRs on a release machine are not closed by it; `ci: { runner: }` on the release
+  aggregate (si#862) puts the release elsewhere.
+- **The pre-checkout reap and reclaim run nothing from the workspace** (si#1140). They used to fall back to
+  `build/tools/bin/docker`, a file a previous job, a pull request's included, could have left on a persistent
+  runner. Both now rebuild PATH from bash builtins alone, keeping only absolute entries outside the workspace. A
+  runner whose only docker is the bootstrap's static client now skips the reap with the existing warning.
+  `how/ci-hosts.md` states what a root job on a persistent machine can still do.
+- **The kernel's help wording is one verb-first line of at most 60 characters** (si#1188). Every catalogue task
+  and group help is rewritten (no trailing period, no ticket numbers, no internal terms), with longer text as a
+  second paragraph that only the command's own `--help` shows. The panels are `Commands` and, for env-first
+  groups, `Per environment`; the footer is `--no-tui: console instead of the UI · simplon <version>`. A
+  product's own `help:` is untouched and not checked, and may use the same two-paragraph shape. Measured over
+  all ten reachable products: every changed row in a listing is kernel wording.
+
+**What a product can now do:**
+
+- **`release:image` holds the package's link and, when declared, its visibility** (si#1127). After the push and
+  the read-back, a ghcr.io package must be linked to this repository; a package linked elsewhere, or to no
+  repository the run's token can see, is red with the package page and the
+  `LABEL org.opencontainers.image.source=...` way out. A new optional `visibility: private|public` on a
+  `kind: image` entry is held the same way; without it the visibility is logged as not judged. A question GitHub
+  does not answer (404, 401/403, no token, unreachable) is red, never fine. A registry that is not ghcr.io is
+  told so and not asked. Measured: the release job's `GITHUB_TOKEN` reads the package it pushes, so no new
+  permission is needed, and a package a workflow's token creates links itself to the pushing repository.
+- **Taskgen renders an aggregate that `passes:` and a leaf that plans** (si#1155), with the same options, help
+  and steps as `cli.assemble`, both proven against one manifest in process and in real subprocesses. A module
+  with neither renders byte-identical.
+- **What a derived lab needs** (si#1112, si#1113, si#1114; none of the reachable manifests uses them yet, so
+  none changes):
+  - `before_all: true` on a command runs it first in a derived CI job, tolerated: a red is a warning annotation
+    and a summary line, and nothing waits for its success. With `after_all: true` beside it, the same command
+    also runs last, after the other `after_all` leaves (netctl's `down || true` before and `if: always()` after).
+  - A gate's file uploads a second artifact, `<name>-evidence`: the pytest junits, `results_from` XML,
+    `failures.txt` and a new `suites: logs:` directory. A missing file is a warning, a failed upload is red.
+  - `test:failures` writes one check run per test level, named after the suite gate, from the same reading that
+    makes the failure list: FAILED and INCOMPLETE are `failure`, NO VERDICT gets no check run. The derived step
+    hands it `DELIVERY_CHECK_RUN_SHA`; the job that runs it, and no other, gets `checks: write`.
+
+**Still open:** the release half of si#1167 and si#1180 (no publish.yml) wait for Marco's decision, as in 0.63.0.
+What a patch of an older line publishes is not decided: cut patches of the newest line only.
+
+Also in this release: the kernel pins its own 0.63.0 image (#1186). The changes land through #1172, #1173,
+#1174, #1176, #1178 and #1179, gathered in the batch #1187 (which merged main in, with 0.63.0's batch #1185),
+and through #1189 and #1191.
+
 ## 0.63.0
 
 **What a product has to do:**
