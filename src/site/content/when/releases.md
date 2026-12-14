@@ -124,7 +124,7 @@ What a patch of an older line publishes is not decided: cut patches of the newes
 
 Also in this release: the kernel pins its own 0.63.0 image (#1186). The changes land through #1172, #1173,
 #1174, #1176, #1178 and #1179, gathered in the batch #1187 (which merged main in, with 0.63.0's batch #1185),
-and through #1189 and #1191.
+and through #1189 and #1191. These notes came through #1192.
 
 ## 0.63.0
 
