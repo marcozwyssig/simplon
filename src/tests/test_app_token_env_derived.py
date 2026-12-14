@@ -236,3 +236,67 @@ def test_the_launchers_reading_of_the_catalogues_tokens_is_the_catalogues_own():
 
     assert dict(launcherenv.catalogue_tokens()) == {coordinate: spec.get("token") for coordinate, spec in tasks.items()}
     assert "app" in launcherenv.catalogue_tokens().values(), "no catalogue task declares `token: app` any more"
+
+
+# --- a leaf that plans, and an aggregate's plan (review of PR #1204) ---------------------------------------------
+
+#: The tap as a leaf that plans (si#1126): its own task, run after `notes`, which it plans first.
+_PLANNING_TAP = _TAP.replace("with: { repository: owner/homebrew-tap }",
+                             "with: { repository: owner/homebrew-tap }\n        depends_on: [notes]").replace(
+    "      homebrew-tap:\n", "      notes: { task: \"release:notes\" }\n      homebrew-tap:\n")
+
+#: An aggregate over the tap and a sibling that holds no App token, and one over the sibling alone.
+_SHIPPING = _TAP.replace("      homebrew-tap:\n", "      notes: { task: \"release:notes\" }\n"
+                         "      ship: { help: \"Notes, then the tap\", depends_on: [notes, homebrew-tap] }\n"
+                         "      quiet: { help: \"Notes alone\", depends_on: [notes] }\n      homebrew-tap:\n")
+
+
+def test_a_leaf_that_plans_and_declares_token_app_derives_it_too(tmp_path, monkeypatch):
+    # arrange: a shape the loader takes
+    path = tmp_path / "demo.yaml"
+    path.write_text(yaml.safe_dump(_document(_PLANNING_TAP)), encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, path))
+    tap = context.current().manifest().commands["release"]["homebrew-tap"]
+    assert (tap.task, tap.depends_on, tap.token) == ("release:homebrew-tap", ("notes",), "app")
+
+    # act / assert
+    assert _declared(_document(_PLANNING_TAP)) == (APP,)
+
+
+def test_a_leaf_that_plans_passes_its_own_env_pass_to_the_launcher_too():
+    document = _document(_PLANNING_TAP.replace("depends_on: [notes]", "depends_on: [notes]\n"
+                                                                    "        env: { pass: [TAP_EXTRA] }"))
+
+    assert _declared(document) == ("TAP_EXTRA", APP)
+
+
+@pytest.fixture
+def shipping(tmp_path, monkeypatch):
+    path = tmp_path / "demo.yaml"
+    path.write_text(yaml.safe_dump(_document(_SHIPPING)), encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, path))
+    return context.current().manifest()
+
+
+def test_an_aggregate_over_the_tap_keeps_the_app_token_and_one_without_it_does_not(shipping):
+    ship = launcherenv.of_plan(shipping.plan_tree_for("ship", group="release"))
+    quiet = launcherenv.of_plan(shipping.plan_tree_for("quiet", group="release"))
+
+    assert (ship, quiet) == ((APP,), ())
+
+
+def test_the_generated_module_confines_the_aggregates_plan_to_the_app_token(shipping):
+    text = taskgen.render(shipping, source="demo.yaml", product="demo")
+
+    assert f"_launcherenv.confined(({APP!r},), lambda: _plan('ship', 'release'))" in text
+    assert "_launcherenv.confined((), lambda: _plan('quiet', 'release'))" in text
+
+
+def test_a_launcher_rendered_without_the_app_token_is_stale_for_a_token_app_command():
+    environ = {launcherenv.EXPORTED: "", launcherenv.FORWARDED_EXPORTED: " ".join(launcherenv.FORWARDED)}
+
+    said = launcherenv.stale_launcher(_declared(_document()), environ, "demo.sh")
+
+    assert said is not None
+    assert f"does not forward {APP}" in said
+    assert "`token: app` command" in said

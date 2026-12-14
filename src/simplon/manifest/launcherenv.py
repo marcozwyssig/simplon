@@ -293,17 +293,21 @@ def _token(spec: Mapping[str, object], data: Mapping[str, object]) -> object:
 def _commands(data: Mapping[str, object], source: str,
               derive: Callable[[str], tuple[str, ...]]) -> Iterator[tuple[tuple[str, ...], tuple[str, ...]]]:
     """Each task command's own `env: pass:` and what the kernel derives for it, in document order: what `derive`
-    answers for its task, and the App token for a `token: app` command (si#1184)."""
+    answers for its task, and the App token for a `token: app` command (si#1184).
+
+    A command with a `task:` counts whether or not it also writes `depends_on:`: since si#1126 such a leaf plans
+    its dependencies and then runs its own task, through the same dispatch (`cli._bound`, the generated module)
+    that keeps its names, so the launcher has to forward them. Only an aggregate, which runs no task, is
+    skipped."""
     check_retired(data, source)
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for group, members in flat.items():
         for name, spec in (members or {}).items():
-            if not isinstance(spec, Mapping) or spec.get("depends_on"):
+            if not isinstance(spec, Mapping) or not isinstance(spec.get("task"), str):
                 continue
             parts = group.split(".")
             where = " ".join([*(parts[1:] if parts[0] in ("ci", "cd") else parts), str(name)])
-            task = spec.get("task")
-            derived = derive(task) if isinstance(task, str) else ()
+            derived = derive(spec["task"])
             yield of_command(spec.get(KEY), where), (*derived, *(n for n in app_token(_token(spec, data))
                                                                   if n not in derived))
 
@@ -509,7 +513,8 @@ def stale_launcher(declared_names: tuple[str, ...], environ: Mapping[str, str], 
     return (f"{launcher} was rendered for different names than this kernel forwards (the commands' `env: "
             f"pass:` lists, what a `deploy:up`/`deploy:down`/`deploy:carrier` command reads off its "
             f"carriers and environments, what `release:open-vsx` reads off its vsix entry, the App token and "
-            f"decision the release job hands `release:tag`, and the fixed names every launcher forwards): it "
+            f"decision the release job hands `release:tag`, the App token a `token: app` command's step mints, "
+            f"and the fixed names every launcher forwards): it "
             f"{' and '.join(said)}. A variable it does not forward would "
             f"arrive here unset, which looks exactly like one the host never set. Re-render the launchers "
             f"at the product root with `{FIX}` and run again. (Only the container route checks this: the "
