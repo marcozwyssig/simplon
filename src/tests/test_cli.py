@@ -148,14 +148,14 @@ def test_a_passthrough_command_carries_the_forwarding_context_settings(assembled
     assert unit.context_settings == {"allow_extra_args": True, "ignore_unknown_options": True}
 
 
-def test_the_cd_panel_reads_in_the_product_voice(assembled):
+def test_the_panels_are_by_purpose_not_by_environment(assembled):
     # arrange
     groups = _groups(assembled)
 
-    # act / assert: the env-first deploy group is panelled with the product name, the agnostic code group is
-    # on the generic CI panel.
-    assert groups["deploy"].rich_help_panel == "CD / env-first (demo <env> <group> <cmd>, default dev)"
-    assert groups["code"].rich_help_panel == "CI / agnostic (no env)"
+    # act / assert (si#1188): the env-first deploy group is on "Per environment", the agnostic code group
+    # among the plain commands.
+    assert groups["deploy"].rich_help_panel == "Per environment"
+    assert groups["code"].rich_help_panel == "Commands"
 
 
 def test_the_assembled_app_compiles_to_a_click_tree_with_the_expected_top_level_nodes(assembled):
@@ -1173,7 +1173,8 @@ def test_a_group_that_declares_no_help_keeps_the_synthesized_blurb(declared_help
     blurb = _blurb(declared_help_app, "code")
 
     # assert
-    assert blurb == "code commands. Environment-agnostic (no env).", blurb
+    # si#1188: no trailing period, and no "Environment-agnostic (no env)" suffix - the panel says it
+    assert blurb == "code commands", blurb
 
 
 def test_a_declared_help_does_not_swallow_the_addressing_hint(declared_help_app):
@@ -1185,8 +1186,9 @@ def test_a_declared_help_does_not_swallow_the_addressing_hint(declared_help_app)
     blurb = _blurb(declared_help_app, "deploy")
 
     # assert
-    assert blurb == ("Put them into an environment. "
-                     "Env-first: `demo <env> deploy <cmd>` (default dev)."), blurb
+    # since si#1188 as the second paragraph, which the group's own --help shows and the listing does not
+    assert blurb == ("Put them into an environment.\n\n"
+                     "Per environment: `demo <env> deploy <cmd>` (default dev)."), blurb
 
 
 def test_every_group_the_shipped_catalogue_describes_renders_that_description():

@@ -27,12 +27,12 @@ The wording below is the catalogue's own - `src/simplon/catalogue.yaml` declares
 
 | group | what it means | takes an environment |
 |---|---|---|
-| `build` | Produce the artefacts. | no |
-| `test` | Verify them. | no |
-| `release` | Publish them. | no |
-| `deploy` | Put them into an environment. | **yes** |
-| `monitor` | Watch what is running there. | **yes** |
-| `support` | Host preflight, environment introspection and host tooling. | no |
+| `build` | Produce the artefacts | no |
+| `test` | Verify the artefacts | no |
+| `release` | Publish the artefacts | no |
+| `deploy` | Put the artefacts into an environment | **yes** |
+| `monitor` | Watch what runs in an environment | **yes** |
+| `support` | Check and set up the host and its tooling | no |
 
 Five verbs and a workbench. The five are what a component *does* on its way from a source tree to
 something running that somebody is watching; `support` is what you need in order to be able to do them
@@ -238,7 +238,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 ### `test`
 
-*Verify them.* Over artefacts that already exist - the phase deliberately does not produce any.
+*Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
 **In the catalogue today: 19 tasks.**
 
@@ -358,7 +358,7 @@ runs pytest from there, and that is the directory to declare. Without that, the 
 
 ### `release`
 
-*Publish them.* The point where a mistake stops being local: a tag can be deleted but not un-seen, and a
+*Publish the artefacts.* The point where a mistake stops being local: a tag can be deleted but not un-seen, and a
 pushed image is somebody else's dependency by the time you notice.
 
 **In the catalogue today: 17 tasks.**
@@ -450,7 +450,7 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 ### `deploy`
 
-*Put them into an environment.* Env-first: the environment is the outer token, before the group.
+*Put the artefacts into an environment.* Env-first: the environment is the outer token, before the group.
 
 **In the catalogue today: 9 tasks.**
 
@@ -636,7 +636,7 @@ what these grow into.
 
 ### `monitor`
 
-*Watch what is running there.* Env-first, for the same reason: "what is running" is a question about one
+*Watch what runs in an environment.* Env-first, for the same reason: "what is running" is a question about one
 environment.
 
 **In the catalogue today: 0 tasks.**
@@ -645,7 +645,7 @@ environment.
 
 ### `support`
 
-*Host preflight, environment introspection and host tooling.* Not a phase - the group the five stand on.
+*Check and set up the host and its tooling.* Not a phase - the group the five stand on.
 
 **In the catalogue today: 22 tasks.**
 

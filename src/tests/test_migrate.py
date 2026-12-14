@@ -958,6 +958,14 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
                                "vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same "
                                "commit (si#1170)."):
         tag["help"] = golden["commands"]["release"]["tag"]["help"]
+    # si#1188 reworded every catalogue task's help: a command that kept its coordinate's own help sees the new
+    # wording, only that - a product's own `help:` matches no catalogue text and is still held to the golden
+    kernel_words = {str(spec.get("help", "")) for spec in catalogue.load().tasks.values()}
+    for group, specs in surface["commands"].items():
+        for name, spec in specs.items():
+            held = golden["commands"].get(group, {}).get(name)
+            if held and spec["help"] in kernel_words:
+                spec["help"] = held["help"]
     assert surface == golden
 
 

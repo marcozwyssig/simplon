@@ -247,15 +247,16 @@ def test_a_product_that_declares_no_instance_section_is_said_rather_than_raised(
     assert "instance:     not declared" in steplog.run_header("bringup", _STARTED)
 
 
-def test_the_header_carries_the_same_provenance_line_the_help_screen_shows():
+def test_the_header_carries_the_provenance_line():
     """si#125 put "which simplon is answering, and from where" into the help epilog. The transcript wants
-    the identical fact, and a second implementation of it would be two answers to one question."""
-    from simplon import cli
+    the identical fact, and a second implementation of it would be two answers to one question. Since
+    si#1188 the help screen shows the shorter `version_line`; the transcript keeps the location."""
+    from simplon.kernel import provenance
 
     # act
     lines = steplog.run_header("bringup", _STARTED)
     # assert
-    assert f"tooling:      {cli.provenance_line()}" in lines
+    assert f"tooling:      {provenance.provenance_line()}" in lines
 
 
 def test_no_registered_product_still_yields_a_header(monkeypatch):

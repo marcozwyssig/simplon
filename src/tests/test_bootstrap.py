@@ -567,7 +567,7 @@ def test_generated_cli_help_runs_end_to_end(tmp_path):
 
     # assert: help renders and exits clean, so a freshly-scaffolded product's `./<name>.sh help` works
     assert res.returncode == 0, res.stderr
-    assert "fooctl orchestrator" in res.stdout
+    assert "Build, test, release, deploy and monitor fooctl." in " ".join(res.stdout.split())
     assert "deploy" in res.stdout
 
 

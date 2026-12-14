@@ -2447,7 +2447,7 @@ support_migrate typeOf simplon.pipeline.CatalogueTask {
   key = "support:migrate"
   body = "simplon.tasks.migrate:migrate"
   help = "Rewrite this manifest into the current form"
-  details = "groups: into ci: / cd: / support:, images: into artifacts:, and with: name into produces: / consumes:."
+  details = "`groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, and `with: name` into `produces:` / `consumes:`."
   unattended = true
   params p_manifest typeOf simplon.pipeline.TaskParam {
     key = "manifest"

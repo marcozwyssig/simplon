@@ -71,22 +71,22 @@ that died with the last container.
 What comes back is the assembled CLI, in two panels:
 
 ```text
-╭─ CI / agnostic (no env) ─────────────────────────────────────────────────────╮
-│ build    Build the product artefacts (placeholder).                          │
-│ release  release commands. Environment-agnostic (no env).                    │
-│ support  support commands. Environment-agnostic (no env).                    │
-│ test     test commands. Environment-agnostic (no env).                       │
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ build    Build the product artefacts (placeholder)                           │
+│ release  Publish the artefacts                                               │
+│ support  Check and set up the host and its tooling                           │
+│ test     Verify the artefacts                                                │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ CD / env-first (myctl <env> <group> <cmd>, default dev) ────────────────────╮
-│ deploy   deploy commands. Env-first: `myctl <env> deploy <cmd>` (default dev)│
-│ monitor  monitor commands. Env-first: `myctl <env> monitor <cmd>` (default   │
-│          dev).                                                               │
+╭─ Per environment ────────────────────────────────────────────────────────────╮
+│ deploy   Put the artefacts into an environment                               │
+│ monitor  Watch what runs in an environment                                   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
 Nobody wrote those panels, and nobody listed the groups in them either. They are the catalogue's own
 `env_first:` rendered: the groups that take an environment and the groups that refuse one, told apart in
-the help because they are told apart in the dispatch. `support` has more under it than your manifest
+the help because they are told apart in the dispatch. `./myctl.sh deploy --help` says how an environment is
+named: `myctl <env> deploy <cmd>`, `dev` by default. `support` has more under it than your manifest
 asked for - `support git commit`, `support tasks catalogue` - because the catalogue places those in
 every product; try `./myctl.sh support tasks catalogue` to see the whole coordinate space.
 

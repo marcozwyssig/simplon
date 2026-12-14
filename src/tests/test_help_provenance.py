@@ -1,4 +1,5 @@
-"""The one line of the top-level `--help` that says which simplon answered (si#125).
+"""Which simplon answered (si#125): the run transcript's `provenance_line`, and the shorter `version_line`
+the top-level `--help` footer ends with since si#1188.
 
 WHY THIS IS A TEST FILE OF ITS OWN. Everything else about `assemble` is a fact about the MANIFEST: this
 group becomes a sub-app, that name gets no flat alias. The epilog is a fact about the INSTALLATION - the
@@ -128,7 +129,7 @@ def test_a_released_wheel_names_the_version_and_the_site_packages_directory(monk
     _install(monkeypatch, version="0.9.0", file=_WHEEL_FILE)
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.9.0 ({_WHEEL_DIR})"
@@ -143,7 +144,7 @@ def test_an_editable_install_is_visibly_different_from_a_wheel(monkeypatch):
              dist=_Dist('{"dir_info": {"editable": true}, "url": "file:///home/marco/git/simplon"}'))
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.9.0 (editable install, {_CHECKOUT_DIR})"
@@ -157,7 +158,7 @@ def test_a_direct_url_install_that_is_not_editable_reads_as_an_ordinary_install(
              dist=_Dist('{"dir_info": {}, "url": "file:///home/marco/git/simplon"}'))
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.9.0 ({_WHEEL_DIR})"
@@ -174,7 +175,7 @@ def test_a_source_tree_with_no_installed_distribution_says_so(monkeypatch):
              dist=provenance.PackageNotFoundError("simplon"))
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.0.0.dev0+unknown (no installed distribution, {_CHECKOUT_DIR})"
@@ -188,7 +189,7 @@ def test_a_distribution_lookup_that_fails_for_any_other_reason_leaves_the_line_s
     _install(monkeypatch, file=_WHEEL_FILE, dist=ValueError("broken dist-info"))
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.9.0 ({_WHEEL_DIR})"
@@ -213,7 +214,7 @@ def test_unusable_direct_url_metadata_does_not_break_the_line(monkeypatch, paylo
     _install(monkeypatch, file=_WHEEL_FILE, dist=_Dist(payload))
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.9.0 ({_WHEEL_DIR})"
@@ -227,7 +228,7 @@ def test_a_version_that_could_not_be_resolved_is_named_as_unresolved(monkeypatch
     _install(monkeypatch, version="", file=_WHEEL_FILE)
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon, version unknown ({_WHEEL_DIR})"
@@ -240,7 +241,7 @@ def test_a_package_with_no_file_falls_back_to_its_search_path(monkeypatch):
     _install(monkeypatch, file=None, path=[_WHEEL_DIR, _CHECKOUT_DIR])
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == f"assembled by simplon 0.9.0 ({_WHEEL_DIR}, {_CHECKOUT_DIR})"
@@ -252,7 +253,7 @@ def test_a_package_with_no_location_at_all_still_renders(monkeypatch):
     _install(monkeypatch, file=None, path=[], dist=provenance.PackageNotFoundError("simplon"))
 
     # act
-    line = cli.provenance_line()
+    line = provenance.provenance_line()
 
     # assert
     assert line == "assembled by simplon 0.9.0 (no installed distribution, location unknown)"
@@ -271,8 +272,9 @@ def test_the_top_level_help_carries_the_line(monkeypatch):
     # act
     out = CliRunner().invoke(app, ["--help"]).output
 
-    # assert
-    assert f"assembled by simplon 0.9.0 ({_SHORT_DIR})" in _unwrapped(out)
+    # assert: one line, the console flag and the version (si#1188); the location stays in the transcript
+    assert f"{cli.NO_TUI_LINE} · simplon 0.9.0" in _unwrapped(out)
+    assert _SHORT_DIR not in _unwrapped(out)
 
 
 def test_a_group_help_does_not_repeat_the_line(monkeypatch):
@@ -286,7 +288,7 @@ def test_a_group_help_does_not_repeat_the_line(monkeypatch):
     out = CliRunner().invoke(app, ["code", "--help"]).output
 
     # assert
-    assert "assembled by simplon" not in _unwrapped(out)
+    assert "simplon 0.9.0" not in _unwrapped(out)
 
 
 def test_a_product_that_wrote_its_own_epilog_keeps_it(monkeypatch):
@@ -300,8 +302,7 @@ def test_a_product_that_wrote_its_own_epilog_keeps_it(monkeypatch):
 
     # assert
     assert app.info.epilog == (f"Docs: https://example.invalid/demo\n\n"
-                               f"{cli.NO_TUI_LINE}\n\n"
-                               f"assembled by simplon 0.9.0 ({_WHEEL_DIR})")
+                               f"{cli.NO_TUI_LINE} · simplon 0.9.0")
 
 
 # --- the console mode (si#517) ----------------------------------------------------------------------
@@ -316,8 +317,7 @@ def test_the_top_level_help_names_the_console_mode(monkeypatch):
     out = _unwrapped(CliRunner().invoke(app, ["--help"]).output)
 
     # assert
-    assert "--no-tui" in out
-    assert "SIMPLON_NO_TUI=1" in out
+    assert "--no-tui: console instead of the UI" in out
 
 
 def test_a_group_help_does_not_repeat_the_console_mode(monkeypatch):
@@ -332,3 +332,34 @@ def test_a_group_help_does_not_repeat_the_console_mode(monkeypatch):
 
     # assert
     assert "--no-tui" not in _unwrapped(out)
+
+
+# --- the footer's version (si#1188) -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("dist", "expected"), [
+    pytest.param(None, "simplon 0.9.0", id="released-wheel"),
+    pytest.param(_Dist('{"dir_info": {"editable": true}}'), "simplon 0.9.0 (editable install)", id="editable"),
+    pytest.param(provenance.PackageNotFoundError("simplon"), "simplon 0.9.0 (no installed distribution)",
+                 id="no-distribution"),
+    pytest.param(ValueError("broken dist-info"), "simplon 0.9.0", id="broken-metadata"),
+])
+def test_the_footer_names_the_version_and_the_install_marker_but_no_location(monkeypatch, dist, expected):
+    """Rule 6 of si#1188 makes the footer one line. The marker stays: it is the half of si#125 a version
+    cannot say (an editable checkout of a tagged tree resolves a clean release version)."""
+    # arrange
+    _install(monkeypatch, file=_WHEEL_FILE, dist=dist)
+
+    # act
+    line = provenance.version_line()
+
+    # assert
+    assert line == expected
+
+
+def test_a_footer_with_no_version_says_so(monkeypatch):
+    # arrange
+    _install(monkeypatch, version="", file=_WHEEL_FILE)
+
+    # act / assert
+    assert provenance.version_line() == "simplon, version unknown"
