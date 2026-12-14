@@ -32,6 +32,8 @@ READ_TO_REFUSE = {
                           "artefact the docs job waits for instead",
     ("workflows", "*", "handwritten"): "si#864 folded `handwritten:` into `exception:`: `workflowgen._workflow` "
                                        "refuses the retired word by name",
+    ("<command>", "ci", "publish"): "si#994's publish.yml, retired by si#1180: `load._ci_skip` refuses it naming "
+                                    "release.yml and the nightly",
 }
 
 
