@@ -259,7 +259,9 @@ def render(manifest: Manifest, *, source: str, product: str,
     # stays as it was; otherwise every command is confined to the names it (or its plan) declares. si#810: a
     # command bound to a task the kernel derives names for (`deploy:up`) makes the launcher forward them, so
     # it counts as passing; what it derives is asked when it runs, so a changed environment needs no render.
-    passes_any = any(isinstance(spec, TaskCommand) and (spec.env_pass or spec.task in deploy.READS)
+    # si#1184: so does a `token: app` command, whose App token the launcher forwards.
+    passes_any = any(isinstance(spec, TaskCommand) and (spec.env_pass or spec.task in deploy.READS
+                                                        or launcherenv.app_token(spec.token))
                      for members in manifest.commands.values() for spec in members.values())
     # si#873: a `sources:` secret is on the launcher's list too, so every command is confined and only
     # `support sources` keeps it; a manifest without one renders as before.
@@ -315,10 +317,15 @@ def render(manifest: Manifest, *, source: str, product: str,
                 if listed:
                     uses_bound = True
                     wrapped = f"_bound.within({listed!r}, lambda: {wrapped})"
+                # si#1184: a `token: app` command is not run in Actions without the App token its step minted.
+                if spec.token == "app":
+                    words = f"{group} {name}".replace(".", " ")
+                    wrapped = f"_launcherenv.app_token_held({words!r}, lambda: {wrapped})"
                 # si#757: every name the launcher forwarded that this command did not declare is unset first;
-                # a body that runs gates calls other commands' bodies here, so it keeps them all.
+                # a body that runs gates calls other commands' bodies here, so it keeps them all. si#1184: a
+                # `token: app` command keeps its App token.
                 if passes_any and not testrun._runs_gates(impl_body):
-                    keep = repr(spec.env_pass)
+                    keep = repr((*spec.env_pass, *launcherenv.app_token(spec.token)))
                     if spec.task in deploy.READS:
                         uses_derived = True
                         keep = f"{keep} + _deploy.variables_kept({spec.task!r})"

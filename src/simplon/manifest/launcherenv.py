@@ -60,7 +60,10 @@ which bash cannot export and the launcher still carries (si#824, `_CARRIED`). On
 left off the list and named - by `simplon init --launchers-only`, and by the kernel when the command that
 reads it runs - rather than arriving unset behind a "not set" that blames the host. `support sources` is
 placed by the catalogue, so no command of the document carries its names: they are read off the `sources:`
-section itself (`sources.variable_roles`, si#873) and appended after every command's.
+section itself (`sources.variable_roles`, si#873) and appended after every command's. A command that declares
+`token: app`, or inherits it from its task, derives `APP_TOKEN`, the GitHub App token its derived step mints
+(si#1184): read off the command's own `token:`, else its task's declaration (`_token`), and kept by that command
+and no other (`app_token`).
 
 THE NAMES THE LAUNCHER SETS ITSELF ARE REFUSED, and they are read off the launcher templates rather than
 typed a second time here: every `-e NAME=...` the container line writes, plus the `LAUNCH_` namespace the
@@ -80,7 +83,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMappin
 from contextvars import ContextVar
 from importlib.resources import files
 
-from simplon.kernel import secrets
+import yaml
+
+from simplon.kernel import log, secrets
 from simplon.manifest import sources, treeform
 
 #: The retired top-level section (si#467's form), refused by name since si#492. Not a `SECTION`: the kernel
@@ -90,6 +95,15 @@ RETIRED = "launcher"
 #: The command key this module owns, and the one key under it.
 KEY = "env"
 PASS = "pass"
+
+#: si#1184: the variable a `token: app` command's derived step hands it the minted GitHub App token in (si#534;
+#: `workflowgen.APP_TOKEN_ENV` is this name). The kernel derives it for every command that declares `token: app`
+#: or inherits it from its task, onto the launcher's list and that command's keep-list, as si#810 derives
+#: `deploy:up`'s names: the declaration says the body reads it, so a product repeats nothing under `env: pass:`.
+APP_TOKEN = "GH_APP_TOKEN"
+
+#: The manifest's own task declarations, a command's `token:` inherited from where it writes none (si#561).
+TASKS = "tasks"
 
 #: The names the running command passes to its `toolchain:run` line; () outside a command.
 _running: ContextVar[tuple[str, ...]] = ContextVar("env_pass", default=())
@@ -243,9 +257,43 @@ def cannot_carry(name: str) -> str:
             f"on the venv route (DELIVERY_ROUTE=venv), which inherits the whole environment")
 
 
+def app_token(token: object) -> tuple[str, ...]:
+    """`(APP_TOKEN,)` for a command whose `token:` is `app`, else () - what it keeps of the launcher's list for
+    the token its derived step mints (si#1184)."""
+    return (APP_TOKEN,) if token == "app" else ()
+
+
+@functools.cache
+def catalogue_tokens() -> Mapping[str, object]:
+    """Each catalogue coordinate's declared `token:`, read off the shipped `catalogue.yaml` as the launcher
+    templates are read. Not through `catalogue.load`: that imports the manifest loader, which imports this
+    module, and what it refuses is the kernel's own file, decided on no manifest. `test_app_token_env_derived`
+    holds this reading to what `catalogue.load` answers."""
+    text = files("simplon").joinpath("catalogue.yaml").read_text(encoding="utf-8")
+    tasks = (yaml.safe_load(text) or {}).get("tasks") or {}
+    return {str(coordinate): spec.get("token") for coordinate, spec in tasks.items() if isinstance(spec, Mapping)}
+
+
+def _token(spec: Mapping[str, object], data: Mapping[str, object]) -> object:
+    """A command's `token:` off the raw document (si#1184): its own where it writes one, else its task's - a
+    coordinate's from the catalogue, a bare name's from this manifest's `tasks:` - as the loader inherits it
+    (`taskkeys.INHERITED`). None where neither says."""
+    if "token" in spec:
+        return spec.get("token")
+    task = spec.get("task")
+    if not isinstance(task, str):
+        return None
+    if ":" in task:
+        return catalogue_tokens().get(task)
+    own = data.get(TASKS)
+    declaration = own.get(task) if isinstance(own, Mapping) else None
+    return declaration.get("token") if isinstance(declaration, Mapping) else None
+
+
 def _commands(data: Mapping[str, object], source: str,
               derive: Callable[[str], tuple[str, ...]]) -> Iterator[tuple[tuple[str, ...], tuple[str, ...]]]:
-    """Each task command's own `env: pass:` and what `derive` answers for its task, in document order."""
+    """Each task command's own `env: pass:` and what the kernel derives for it, in document order: what `derive`
+    answers for its task, and the App token for a `token: app` command (si#1184)."""
     check_retired(data, source)
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for group, members in flat.items():
@@ -255,7 +303,9 @@ def _commands(data: Mapping[str, object], source: str,
             parts = group.split(".")
             where = " ".join([*(parts[1:] if parts[0] in ("ci", "cd") else parts), str(name)])
             task = spec.get("task")
-            yield of_command(spec.get(KEY), where), (derive(task) if isinstance(task, str) else ())
+            derived = derive(task) if isinstance(task, str) else ()
+            yield of_command(spec.get(KEY), where), (*derived, *(n for n in app_token(_token(spec, data))
+                                                                  if n not in derived))
 
 
 def left_out(data: Mapping[str, object], source: str = "manifest", *,
@@ -353,11 +403,12 @@ def confine(keep: Iterable[str], environ: MutableMapping[str, str] | None = None
 
 
 def of_plan(tree: object) -> tuple[str, ...]:
-    """The names an aggregate keeps: every planned leaf's `env: pass:`, in plan order, each once. `tree` is
-    `Manifest.plan_tree_for`'s root; a leaf whose declaration carries no list contributes nothing."""
+    """The names an aggregate keeps: every planned leaf's `env: pass:`, and the App token where a leaf declares
+    `token: app` (si#1184), in plan order, each once. `tree` is `Manifest.plan_tree_for`'s root; a leaf whose
+    declaration carries neither contributes nothing."""
     out: list[str] = []
     for leaf in tree.leaves():      # type: ignore[attr-defined]
-        for name in getattr(leaf.spec, "env_pass", ()):
+        for name in (*getattr(leaf.spec, "env_pass", ()), *app_token(getattr(leaf.spec, "token", ""))):
             if name not in out:
                 out.append(name)
     return tuple(out)
@@ -399,6 +450,29 @@ def confined(keep: tuple[str, ...], body: Callable[[], int]) -> int:
     """`body()`'s rc, run after `confine(keep)` - the form the dispatch wrappers call."""
     confine(keep)
     return body()
+
+
+def app_token_held(words: str, body: Callable[[], int]) -> int:
+    """`body()`'s rc for a command that declares `token: app` - or 1, with nothing run, when this is a GitHub
+    Actions run and the App token is empty (si#1184).
+
+    A derived workflow mints the token in the step right before every `token: app` leaf and hands it over as
+    `APP_TOKEN` (si#534); a mint that fails stops the job there. So in Actions an empty one was lost on the way -
+    a launcher that does not forward it, a keep-list that took it back, a workflow written by hand that mints
+    none - and a body that went on would read it as "no App token", fall back to the run's GITHUB_TOKEN or say
+    "check the App's secrets", and blame what is not broken. The declaration is what tells the kernel the body
+    runs with an App token; nothing else needs to say it. Outside Actions nothing is decided here: a person
+    running the command hands it whatever token they hold, and the body says what it needs (si#1026's census
+    reads the owner's own then). The value is registered as a secret before the body runs (`secrets.read`)."""
+    if secrets.read(APP_TOKEN).strip() or os.environ.get("GITHUB_ACTIONS") != "true":
+        return body()
+    log.error(f"'{words}' was NOT run: it declares `token: app`, so the step before it in this GitHub Actions run "
+              f"mints a GitHub App token and hands it over as {APP_TOKEN}, and {APP_TOKEN} is empty here - its "
+              f"token did not reach this command. Nothing ran with GITHUB_TOKEN in its place. A derived workflow "
+              f"mints it (si#534): re-render the workflows (`support:workflows`) if the step is missing; "
+              f"on the container route a launcher rendered before si#1184 does not forward it, re-render it with "
+              f"`{FIX}`")
+    return 1
 
 
 def running() -> tuple[str, ...]:

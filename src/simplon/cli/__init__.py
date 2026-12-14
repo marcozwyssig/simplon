@@ -295,11 +295,15 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
         # si#492: this command's `env: pass:` reaches its own `toolchain:run` line and no other command's.
         run = (lambda: launcherenv.within(spec.env_pass, guarded)) if spec.env_pass else guarded
         listed_run = (lambda: bound.within(listed, run)) if listed else run
+        # si#1184: a `token: app` command is not run in Actions without the App token its step minted.
+        if spec.token == "app":
+            listed_run = functools.partial(launcherenv.app_token_held, where.replace(".", " "), listed_run)
         # si#757: and every name the launcher forwarded that this command did not declare is unset first;
-        # si#810: beside what the kernel derives for its task (`deploy:up` reads its carrier's names).
+        # si#810: beside what the kernel derives for its task (`deploy:up` reads its carrier's names), and
+        # si#1184: the App token of a `token: app` command.
         if keeps_all:
             raise typer.Exit(code=listed_run())
-        keep = (*spec.env_pass, *_derived(spec.task))
+        keep = (*spec.env_pass, *launcherenv.app_token(spec.token), *_derived(spec.task))
         raise typer.Exit(code=launcherenv.confined(keep, listed_run))
 
     # `_Introspectable` rather than a bare assignment, because `__signature__` is a CPython protocol that

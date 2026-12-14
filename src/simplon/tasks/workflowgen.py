@@ -69,7 +69,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, runners, signatures, sources
+from simplon.manifest import artifactsection, context, launcherenv, runners, signatures, sources
 from simplon.model import task, workflowschema
 from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
@@ -127,7 +127,8 @@ APP_TOKEN_VERSION = "v3.2.0"
 #: binfmt pin, `labhost.BINFMT_IMAGE`, so `support ci-arm64` and the workflow cannot drift apart.
 QEMU_ACTION = "docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1"
 EMULATES_KEY = "emulates"
-APP_TOKEN_ENV = "GH_APP_TOKEN"
+#: The name the minted token reaches its leaf in, written once where the launcher derives it (si#1184).
+APP_TOKEN_ENV = launcherenv.APP_TOKEN
 
 #: si#720: the derived release job's time limit, set by `ci: { timeout_minutes: }` on the ReleaseCommand
 #: (si#862). GitHub has no workflow-level limit and a product job named `release` is refused, so without
