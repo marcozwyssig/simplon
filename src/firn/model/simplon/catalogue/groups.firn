@@ -20,8 +20,9 @@
 // fourteen netctl referenced until the kernel's own loop needed `build:image`, `release:image` and
 // `release:tag` - each added by a ticket that had the case in hand, never in advance.)
 //
-// `help:` here is the fallback wording. A product's own `help:` wins where it declares one, and for a
-// non-shared body the CLI summary comes from the body's DOCSTRING anyway (see simplon.tasks.taskgen).
+// `help:` here is the fallback wording. A product's own `help:` wins where it declares one; the body's docstring
+// is the last resort (see simplon.tasks.taskgen). A group's `help` keeps the wording rules tasks.firn's header
+// states (si#1188).
 //
 // The CI/CD loop, owned by the platform (netctl#1444, netctl#1469). Every *ctl product runs the same
 // build -> test -> release -> deploy -> monitor loop, so declaring it once here beats each product
@@ -69,13 +70,13 @@ package simplon.catalogue
 // environment and nothing under `ci` does (decision 5; `env_groups:` is gone).
 ci typeOf simplon.pipeline.CatalogueGroup {
   transparent = true
-  help = "Produce, verify and publish the artefacts."
+  help = "Produce, verify and publish the artefacts"
   group build typeOf simplon.pipeline.CatalogueGroup {
-    help = "Produce the artefacts."
+    help = "Produce the artefacts"
     phase = true
   }
   group test typeOf simplon.pipeline.CatalogueGroup {
-    help = "Verify them."
+    help = "Verify the artefacts"
     phase = true
   }
   // `release` holds no placed command, and that is a decision rather than an omission (#39).
@@ -94,25 +95,25 @@ ci typeOf simplon.pipeline.CatalogueGroup {
   // It remains a task, and simplon declares it in its own manifest - which is the shape every product
   // that releases by tag should use.
   group release typeOf simplon.pipeline.CatalogueGroup {
-    help = "Publish them."
+    help = "Publish the artefacts"
     phase = true
   }
 }
 cd typeOf simplon.pipeline.CatalogueGroup {
   transparent = true
   env_first = true
-  help = "Put them into an environment and watch them there."
+  help = "Put the artefacts into an environment and watch them"
   group deploy typeOf simplon.pipeline.CatalogueGroup {
-    help = "Put them into an environment."
+    help = "Put the artefacts into an environment"
     phase = true
   }
   group monitor typeOf simplon.pipeline.CatalogueGroup {
-    help = "Watch what is running there."
+    help = "Watch what runs in an environment"
     phase = true
   }
 }
 support typeOf simplon.pipeline.CatalogueGroup {
-  help = "Host preflight, environment introspection and host tooling."
+  help = "Check and set up the host and its tooling"
   // The one command that PROVISIONS rather than inspects. It sits at the support level rather than
   // in a subgroup because it is about the machine as a whole, and a fresh checkout should reach it
   // without knowing which tool is missing.
@@ -162,7 +163,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // `support git`. The words `claude-md` / `claude-plugins` that stood at the support level until then
   // are gone and fail as unknown commands; there is no alias.
   group claude typeOf simplon.pipeline.CatalogueGroup {
-    help = "Claude Code helpers."
+    help = "Set up Claude Code for this product"
     // PLACED since si#525, which made it useful in every product: without the `claude` toolchain it
     // says Claude support is off and exits 0, so a product with no Claude Code pays one help line.
     // Before si#525 it read a `claude:` section every product had to write, and was a task only.
@@ -177,7 +178,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // `support firn editor` (si#930): placed by the same argument as `claude md` - without the `firn` toolchain it
   // says so and exits 0; with it, every product with Java functions needs the aggregate it writes.
   group firn typeOf simplon.pipeline.CatalogueGroup {
-    help = "firn helpers."
+    help = "Work with firn tooling"
     command editor typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.support_firn_editor
     }
@@ -189,13 +190,13 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // answers, and an empty success would give the second for the first. si#858 turns the missing section
   // into the derived case.
   group github typeOf simplon.pipeline.CatalogueGroup {
-    help = "GitHub helpers."
+    help = "Maintain the product's GitHub files"
     command workflows typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.support_workflows
     }
   }
   group git typeOf simplon.pipeline.CatalogueGroup {
-    help = "Version-control helpers."
+    help = "Commit, push and tidy the repository"
     command commit typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.vcs_commit
       // `argument: true` is what keeps `message` a variadic POSITIONAL - without it Typer would
@@ -251,7 +252,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // aliases carry the subgroup since si#1060 (`<product> tasks-generate`, `<product> tasks-catalogue`,
   // like the vcs verbs' `git-commit`): a bare `generate` was generic enough to collide with a product's.
   group tasks typeOf simplon.pipeline.CatalogueGroup {
-    help = "The task machinery itself: regenerate the CLI module, list the tasks."
+    help = "Regenerate the CLI module and list the tasks"
     command catalogue typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.tasks_catalogue
     }
@@ -267,7 +268,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // generate` is placed: it reads no section a product might lack, touches only the product's own
   // root and publishes nothing.
   group manifest typeOf simplon.pipeline.CatalogueGroup {
-    help = "Tools over this product's manifest."
+    help = "Migrate and export the manifest"
     command migrate typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.support_migrate
     }

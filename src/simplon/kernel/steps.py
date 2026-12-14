@@ -1259,6 +1259,16 @@ def render_tree(root: Row, indent: str = "  ",
     return [f"{text:<{width}}  {shown}" if shown else text for text, shown in rows]
 
 
+def summary(help: str) -> str:
+    """A help text's first paragraph, on one line: the line a listing or a step header shows (si#1188).
+
+    A catalogue task's `help` carries its details as a second paragraph, which only the command's own `--help`
+    prints; Typer's listing takes the first paragraph by itself, and everything else that shows one line of a
+    command's help asks here, so the two cannot disagree on where the line ends.
+    """
+    return " ".join(str(help or "").strip().split("\n\n", 1)[0].split())
+
+
 def argv_step(label: str, argv: list[str], command: str | None = None, help: str = "") -> Step:
     """A STREAMING Step that runs an arbitrary command and feeds its output live into the details pane.
     The build pipeline uses it to render each image build (a docker build/run) as its own step.

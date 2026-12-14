@@ -63,6 +63,7 @@ from simplon.manifest import clitaxonomy
 from simplon.manifest import context
 from simplon.model import task
 from simplon.kernel import log
+from simplon.kernel.steps import summary
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model.command import TaskCommand
 from simplon.manifest.load import Manifest
@@ -213,9 +214,8 @@ def _params(cmd: click.Command) -> tuple[Param, ...]:
 
 
 def _summary(text: str) -> str:
-    """The first paragraph of a help text, on one line - the one-liner an index needs."""
-    first = text.strip().split("\n\n", 1)[0]
-    return " ".join(first.split())
+    """The first paragraph of a help text, on one line - the one-liner an index needs (`steps.summary`)."""
+    return summary(text)
 
 
 def _flat_spellings(root: click.Command) -> frozenset[str]:
@@ -301,7 +301,7 @@ def unplaced(mf: Manifest, cat: catalogue_mod.Catalogue) -> tuple[tuple[str, str
     # compared by body, not by spelling: a coordinate names its class, a product task the function (si#400 4c)
     placed = {task.body_identity(spec.impl) for members in mf.commands.values() for spec in members.values()
               if isinstance(spec, TaskCommand)}
-    return tuple((str(coordinate), str((spec or {}).get("help", "")))
+    return tuple((str(coordinate), summary(str((spec or {}).get("help", ""))))
                  for coordinate, spec in sorted((getattr(cat, "tasks", {}) or {}).items())
                  if task.body_identity(str((spec or {}).get("impl", ""))) not in placed)
 

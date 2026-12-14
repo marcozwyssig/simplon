@@ -24,25 +24,25 @@ kinds:
 groups:
   ci:
     transparent: true
-    help: "Produce, verify and publish the artefacts."
+    help: "Produce, verify and publish the artefacts"
     groups:
       build:
-        help: "Produce the artefacts."
+        help: "Produce the artefacts"
       test:
-        help: "Verify them."
+        help: "Verify the artefacts"
       release:
-        help: "Publish them."
+        help: "Publish the artefacts"
   cd:
     transparent: true
     env_first: true
-    help: "Put them into an environment and watch them there."
+    help: "Put the artefacts into an environment and watch them"
     groups:
       deploy:
-        help: "Put them into an environment."
+        help: "Put the artefacts into an environment"
       monitor:
-        help: "Watch what is running there."
+        help: "Watch what runs in an environment"
   support:
-    help: "Host preflight, environment introspection and host tooling."
+    help: "Check and set up the host and its tooling"
     commands:
       install:
         task: "support:install"
@@ -58,24 +58,24 @@ groups:
         task: "support:launchers"
     groups:
       claude:
-        help: "Claude Code helpers."
+        help: "Set up Claude Code for this product"
         commands:
           plugins:
             task: "support:claude-plugins"
           md:
             task: "support:claude-md"
       firn:
-        help: "firn helpers."
+        help: "Work with firn tooling"
         commands:
           editor:
             task: "support:firn-editor"
       github:
-        help: "GitHub helpers."
+        help: "Maintain the product's GitHub files"
         commands:
           workflows:
             task: "support:workflows"
       git:
-        help: "Version-control helpers."
+        help: "Commit, push and tidy the repository"
         commands:
           commit:
             task: "vcs:commit"
@@ -98,7 +98,7 @@ groups:
           auth-scopes:
             task: "vcs:auth-scopes"
       tasks:
-        help: "The task machinery itself: regenerate the CLI module, list the tasks."
+        help: "Regenerate the CLI module and list the tasks"
         commands:
           catalogue:
             task: "tasks:catalogue"
@@ -107,7 +107,7 @@ groups:
             params:
               check: { help: "report drift and write nothing" }
       manifest:
-        help: "Tools over this product's manifest."
+        help: "Migrate and export the manifest"
         commands:
           migrate:
             task: "support:migrate"
@@ -116,65 +116,65 @@ groups:
 
 tasks:
   vcs:commit:
-    help: "git add -A + git commit -m."
+    help: "Stage every change and commit it\n\nRuns git add -A, then git commit -m with the message."
     unattended: true
   vcs:push:
-    help: "git pull --rebase then push (current branch)."
+    help: "Pull with rebase, then push the current branch"
     unattended: true
   vcs:prune-branches:
-    help: "Delete local branches already merged into main (squash-aware via gh)."
+    help: "Delete local branches already merged into main\n\nSquash merges are recognised through gh."
     unattended: true
   vcs:clean:
-    help: "Remove every untracked file, ignored ones included (preview unless --force; nested repositories are kept)."
+    help: "Remove every untracked file, ignored ones included\n\nOnly a preview unless --force is given. Nested repositories are kept."
     unattended: true
   vcs:auth-scopes:
-    help: "Grant the stored gh token the package scopes GHCR needs (interactive, idempotent)."
+    help: "Grant the gh token the package scopes GHCR needs\n\nInteractive; without a terminal it does nothing. Safe to repeat."
     unattended: true
   vcs:submodules:
-    help: "git submodule update --init lib/platform (init the submodule a fresh worktree needs)."
+    help: "Initialise the lib/platform submodule\n\nRuns git submodule update --init lib/platform, which a fresh worktree needs."
     unattended: true
   support:ci-privileges:
-    help: "Give a user passwordless sudo and the docker group on THIS host (needs root; idempotent)."
+    help: "Give a user passwordless sudo and the docker group\n\nChanges this host. Needs root; safe to repeat."
     unattended: true
   support:ci-disk-hygiene:
-    help: "Cap docker logs, bound the build cache and install a daily prune on THIS host (needs root)."
+    help: "Cap docker logs and bound the build cache on this host\n\nAlso installs a daily prune. Needs root."
     unattended: true
     params:
       dry_run: { help: "Show what would change on this host and write nothing.", short: "-n" }
   support:ci-arm64:
-    help: "Check that THIS host can build linux/arm64, and register the emulator if not (VM or LXC; needs root)."
+    help: "Make sure this host can build linux/arm64\n\nRegisters the emulator when the host cannot build linux/arm64 yet. Works on a VM or an LXC container. Needs root."
     unattended: true
     params:
       dry_run: { help: "Show which recipe this host takes and what would run, and change nothing.", short: "-n" }
   support:ci-disk-preflight:
-    help: "Refuse to start a job on a runner whose docker disk is too full to finish one."
+    help: "Stop a job early when the docker disk is too full\n\nRefuses to start a job on a runner whose docker disk is too full to finish one."
     unattended: true
   support:ci-disk-cleanup:
-    help: "Prune build cache older than a day - the step a job runs when it is done, whatever it decided."
+    help: "Prune build cache older than a day\n\nThe step a job runs when it is done, whatever its outcome."
     unattended: true
   support:ci-docker-preflight:
-    help: "Refuse to start a job when docker cannot run a container from where the kernel uses it."
+    help: "Stop a job early when docker cannot run a container\n\nChecks that docker can run a container from where simplon uses it."
     unattended: true
   support:docker-preflight:
-    help: "Check that docker answers on this host's active context, and say what an editor needs to find it."
+    help: "Check that docker answers on this host\n\nUses the active docker context, and says what an editor needs to find it."
     unattended: true
     params:
       editor: { help: "`devcontainer` also checks that VS Code's Dev Containers extension will find docker.", metavar: "EDITOR" }
   test:gate:
-    help: "Run a declared pytest suite against the running lab."
+    help: "Run a declared pytest suite against the running lab"
     unattended: true
     passthrough_args: true
     params:
       name: { help: "the declared suite level to run (normally pinned per command with `with:`)" }
   test:typecheck-python:
-    help: "Type-check the product's Python sources with mypy, in the host venv (no Docker, no lab)."
+    help: "Type-check the product's Python sources with mypy\n\nRuns in the host venv: no Docker, no lab."
     unattended: true
     params:
       config: { help: "path to the mypy configuration, relative to `workdir` (default mypy.ini)" }
       workdir: { help: "directory mypy runs in, relative to the product root (default: the root)" }
       python: { help: "interpreter to run mypy with, relative to `workdir` (default: the host venv the CLI runs in)" }
   test:unit:
-    help: "Run the product's own pytest suite in a kernel-provisioned venv."
+    help: "Run the product's pytest suite in a provisioned venv\n\nsimplon provisions the venv."
     unattended: true
     params:
       paths: { help: "the test directories, a list relative to the product root, run in ONE pytest invocation; a root with no tests is red" }
@@ -182,23 +182,23 @@ tasks:
       config: { help: "optional pytest configuration, relative to the product root, passed as `-c`" }
       timeout: { help: "seconds the pytest run may take (default 1800); a run past it is red" }
   test:generated:
-    help: "Fail if regenerating a generated file changes it, or leaves a file git does not track."
+    help: "Check that every generated file is up to date\n\nFails if regenerating a generated file changes it, or leaves a file git does not track."
     unattended: true
   test:release-notes:
-    help: "Check the product's releases page against the tags and merges its repository carries."
+    help: "Check the releases page against tags and merges\n\nCompares the product's releases page with the tags and merges its repository carries."
     unattended: true
   test:stale-branch:
-    help: "Fail if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
+    help: "Check that HEAD does not undo the default branch's work\n\nFails if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
     unattended: true
   test:kernel-pins:
-    help: "Fail unless the orchestrator's simplon== pin and image.pin's tag name the same simplon version."
+    help: "Check that both simplon pins name the same version\n\nCompares the orchestrator's simplon== pin with the tag in image.pin."
     unattended: true
   test:report:
-    help: "Merge the unit results into the shared Allure results and render the HTML archive."
+    help: "Merge the unit results into one Allure report\n\nRenders the HTML archive from the shared Allure results."
     unattended: true
     after_all: true
   test:failures:
-    help: "List the failing tests of every suite in `suites:` from the junit each left, and on GitHub Actions write one check run per suite; red only when a suite has no report or a check run could not be written."
+    help: "List the failing tests of every declared suite\n\nReads the junit each suite in suites: left. On GitHub Actions it also writes one check run per suite. Red only when a suite has no report or a check run could not be written."
     unattended: true
     after_all: true
     token: github
@@ -206,18 +206,18 @@ tasks:
       filtered: { help: "read the exploratory run's reports (`<junit>-filtered.xml`) instead of the canonical ones" }
       not_started: { help: "the skip reason that marks a test not started (default 'simplon: not started'); pin the product's own wording with `with:`" }
   test:accept:
-    help: "Run the lab-based suites in sequence against the running lab."
+    help: "Run the lab-based suites in turn against the running lab"
     unattended: true
     passthrough_args: true
   test:manifest-model:
-    help: "Validate this product's manifest, exported fresh as a firn model, against the M2 simplon ships."
+    help: "Validate this product's manifest as a firn model\n\nExports the manifest fresh as a firn model and validates it against the metamodel simplon ships."
     unattended: true
     params:
       image: { help: "the pinned firn image" }
       network: { help: "the docker network firn runs on (default 'none')" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   test:walk:
-    help: "Walk the product's acceptance scenarios with a person answering each step."
+    help: "Walk the acceptance scenarios with a person answering"
     unattended: false
     params:
       source: { help: "directory holding the .feature files, relative to the product root (default tests/acceptance)" }
@@ -225,7 +225,7 @@ tasks:
       by: { help: "who is walking it, for the record (default: the checkout's own git identity)" }
       restart: { help: "discard an interrupted walk's recorded answers and ask every step again" }
   test:model:
-    help: "Validate this product's firn model; firn's exit code passes through, named."
+    help: "Validate this product's firn model\n\nfirn's exit code passes through, named."
     unattended: true
     params:
       image: { help: "the pinned firn image" }
@@ -234,7 +234,7 @@ tasks:
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   test:model-format:
-    help: "Check that this product's firn model is formatted as `firn fmt` would write it."
+    help: "Check that the firn model is formatted as firn fmt would"
     unattended: true
     params:
       image: { help: "the pinned firn image" }
@@ -242,86 +242,86 @@ tasks:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   support:nexus:
-    help: "Drive the LAN Sonatype Nexus artefact proxy: up | down | status | repos | cleanup."
+    help: "Drive the LAN Sonatype Nexus artefact proxy\n\nActions: up, down, status, repos, cleanup."
     unattended: true
   support:install:
-    help: "Provision the host tooling the kernel needs; idempotent."
+    help: "Install the host tooling simplon needs\n\nSafe to repeat."
     unattended: true
     params:
       firn_runtime: { help: "how the editor reaches firn's language server: local (the binary) or docker (the image); remembered per host" }
   support:sources:
-    help: "Check out the manifest's `sources:` submodules at their pinned commits, each with its token; idempotent."
+    help: "Check out the sources at their pinned commits\n\nEach submodule under sources: is checked out with its own token. Safe to repeat."
     unattended: true
   support:claude-plugins:
-    help: "Install the Claude Code plugins of the `claude` toolchain: simplon's default plus the manifest's `claude:` additions; idempotent."
+    help: "Install the Claude Code plugins this product uses\n\nsimplon's default plugins plus the manifest's claude: additions. Safe to repeat."
     unattended: true
     params:
       dry_run: { help: "List what is missing, and where each plugin comes from, and install nothing.", short: "-n" }
   support:claude-md:
-    help: "Write CLAUDE.md (simplon's central working agreements, then the product's own region) and .claude/settings.json's enabledPlugins for the `claude` toolchain; --check reports drift and writes nothing."
+    help: "Write CLAUDE.md and the Claude Code plugin settings\n\nCLAUDE.md gets simplon's central working agreements, then the product's own region; .claude/settings.json gets enabledPlugins."
     unattended: true
     params:
       check: { help: "report drift and write nothing" }
   support:firn-editor:
-    help: "Write editor/, the firn editor's aggregate project over every project with Java functions, rendered by the product's pinned firn; --check reports drift and writes nothing."
+    help: "Write editor/, the firn editor's project\n\nOne project over every project with Java functions, rendered by the product's pinned firn."
     unattended: true
     params:
       check: { help: "report drift and write nothing" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   support:environments:
-    help: "List the named environments and the backend each targets, marking the active one."
+    help: "List the environments and the backend each targets\n\nMarks the active one."
     unattended: true
   support:layout:
-    help: "Show where this product's tree follows the directory template and where it declares otherwise."
+    help: "Show where the tree differs from the directory template\n\nSays where this product's tree follows the directory template and where it declares otherwise."
     unattended: true
   support:completion:
-    help: "Regenerate the product's shell completion from its manifest (--check reports drift and writes nothing)."
+    help: "Regenerate the shell completion from the manifest"
     unattended: true
     params:
       check: { help: "report drift and write nothing" }
   support:launchers:
-    help: "Re-render the product's two launchers from the kernel's templates (--check reports drift and writes nothing)."
+    help: "Re-render the two launchers from simplon's templates"
     unattended: true
     params:
       check: { help: "report drift and write nothing" }
   support:workflows:
-    help: "Regenerate the product's GitHub workflows from its manifest (--check reports drift and writes nothing)."
+    help: "Regenerate the GitHub workflows from the manifest"
     unattended: true
     params:
       check: { help: "report drift and write nothing" }
   support:default-branch:
-    help: "Rename origin's default branch to main on GitHub and fix this clone; a check unless --force, which needs a token with admin rights. Lines naming the old branch are reported, never rewritten."
+    help: "Rename origin's default branch to main\n\nOnly checks, unless --force, which needs a token with admin rights and also fixes this clone. Lines naming the old branch are reported, never rewritten."
     unattended: true
     params:
       check: { help: "report what would change and change nothing (the default)" }
       force: { help: "rename on GitHub and fix this clone" }
   docs:render:
-    help: "Render the project docs via docToolchain (generateHTML + generatePDF) in Docker."
+    help: "Render the project docs with docToolchain in Docker\n\nRuns generateHTML and generatePDF."
     unattended: true
   docs:site:
-    help: "Build the product's documentation website with Hugo, in Docker (HTML only)."
+    help: "Build the documentation website with Hugo in Docker\n\nHTML only."
     unattended: true
   docs:reference:
-    help: "Write the product's command reference as Markdown, read off its BUILT command line."
+    help: "Write the command reference as Markdown\n\nRead off the built command line."
     unattended: true
     params:
       output: { help: "where the Markdown page goes, relative to the product root" }
       title: { help: "the page title in the front matter (default: '<product> command reference')" }
   docs:acceptance:
-    help: "Write the product's acceptance document as Markdown, read off its own .feature files."
+    help: "Write the acceptance document as Markdown\n\nRead off the product's own .feature files."
     unattended: true
     params:
       output: { help: "where the Markdown page goes, relative to the product root" }
       source: { help: "the directory holding the .feature files (default: tests/acceptance)" }
       title: { help: "the page title in the front matter (default: '<product> acceptance scenarios')" }
   docs:workflows-census:
-    help: "Measure, per reachable product, which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
+    help: "Measure how each product's workflows are made\n\nPer reachable product: which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
     unattended: true
     params:
       output: { help: "where the JSON data file goes, relative to the product root" }
       owner: { help: "whose repositories are measured (default: the owner of this product's origin)" }
   test:image:
-    help: "Run the product's container image and check that it answers."
+    help: "Run the container image and check that it answers"
     unattended: true
     params:
       name: { help: "the image to run (normally pinned per command with `with:`)" }
@@ -337,7 +337,7 @@ tasks:
       env: { help: "the container's environment, a mapping of names to values; a name with no value (`NAME: ~`) is forwarded from the caller" }
       caches: { help: "caches outlasting the tree, as `toolchain:run` takes them: a list of `{ dir: <name>, path: <path in the container> }` (a directory made as the caller) or `{ volume: <name>, path: ... }`" }
   build:image:
-    help: "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform."
+    help: "Build the container image from its Dockerfile\n\nPasses VERSION, REVISION and the SYSTEM_PACKAGES_<MANAGER> lists that system_packages: declares, for every declared platform."
     unattended: true
     params:
       name: { help: "the image to build (normally pinned per command with `with:`)" }
@@ -345,7 +345,7 @@ tasks:
       platform: { help: "one of the image's declared `platforms:` to build; default every declared one" }
       archive: { help: "the directory artifact an un-narrowed build writes the image's OCI archive and its digests into (normally bound with `produces:`)" }
   build:image-file:
-    help: "Copy one file out of an image, for the platform its file entry names."
+    help: "Copy one file out of an image\n\nFor the platform its file entry names."
     unattended: true
     params:
       name: { help: "the image to copy from (normally bound with `consumes:`)" }
@@ -353,7 +353,7 @@ tasks:
       inside: { help: "the absolute path of the file inside the image; a symlink is followed" }
       tag: { help: "copy from the PUBLISHED image under this tag, pulled by the file's platform digest; without it, from this checkout's build" }
   test:file:
-    help: "Run a bare file in a pinned libc-free container, for the platform its file entry names."
+    help: "Run a bare file in a pinned libc-free container\n\nFor the platform its file entry names."
     unattended: true
     params:
       file: { help: "the file artifact to run, whose `platform:` names the platform (normally bound with `consumes:`)" }
@@ -365,20 +365,20 @@ tasks:
       timeout: { help: "seconds the run may take (required); a run past it is red and its container removed" }
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
   build:vsix-pack:
-    help: "Package the extension's sources into the artifact's path, stamped with the version the tag names."
+    help: "Package the extension into a .vsix\n\nWrites it to the artifact's path, stamped with the version the tag names."
     unattended: true
     params:
       name: { help: "the vsix artifact to write (normally bound with `produces:`)" }
       tag: { help: "the release tag vX.Y.Z to stamp; without it, the committed package.json's version" }
   test:vsix:
-    help: "Check a .vsix the way VS Code reads it on install, at the version the tag names, and write the verdict record."
+    help: "Check a .vsix the way VS Code reads it on install\n\nAt the version the tag names; writes the result record."
     unattended: true
     params:
       file: { help: "the vsix artifact to check (normally bound with `consumes:`)" }
       tag: { help: "the release tag vX.Y.Z whose version the package must carry; without it, the committed package.json's version" }
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
   release:open-vsx:
-    help: "Publish the checked .vsix to Open VSX, or to the server the entry's `open_vsx:` names, and read it back. Needs OVSX_PAT, or the `token_from:` secret."
+    help: "Publish the checked .vsix to Open VSX\n\nOr to the server the entry's open_vsx: names, then reads it back. Needs OVSX_PAT, or the token_from: secret."
     unattended: true
     publishes: true
     params:
@@ -386,34 +386,34 @@ tasks:
       tag: { help: "the release tag vX.Y.Z the package carries" }
       dry_run: { help: "check everything a publish needs, ask the registry what it holds, and publish nothing" }
   build:cmake-files:
-    help: "Write this product's CMakeLists.txt files from its source tree."
+    help: "Write the CMakeLists.txt files from the source tree"
     unattended: true
   build:dotnet-solution:
-    help: "Write this product's .sln and .csproj files from its source tree."
+    help: "Write the .sln and .csproj files from the source tree"
     unattended: true
   build:nuget-config:
-    help: "Write the product's nuget.config naming the GitHub feed (no credential in it)."
+    help: "Write a nuget.config naming the GitHub feed\n\nIt holds no credential."
     unattended: true
     params:
       name: { help: "the artifact whose registry the config names (normally pinned with `with:`)" }
   build:nuget-restore:
-    help: "Restore the declared project inside the SDK image, with the credential the feed needs."
+    help: "Restore the declared project inside the SDK image\n\nWith the credential the feed needs."
     unattended: true
     params:
       name: { help: "the artifact whose project and feed to restore (normally pinned with `with:`)" }
   build:conan-cache:
-    help: "Fetch a published Conan cache archive so a build can restore it."
+    help: "Fetch a published Conan cache archive\n\nSo a build can restore it."
     unattended: true
     params:
       name: { help: "the artifact to fetch (normally pinned per command with `with:`)" }
       tag: { help: "the exact tag to fetch - there is no resolution, so it is named in full" }
   build:fetch:
-    help: "Download a declared file and check its sha256, unless the file is already there with that checksum."
+    help: "Download a declared file and check its sha256\n\nSkipped when the file is already there with that checksum."
     unattended: true
     params:
       name: { help: "the file to fetch, a `kind: file` entry (normally pinned per command with `with:`)" }
   build:model:
-    help: "Generate from this product's firn model, refusing a protected region firn kept or orphaned."
+    help: "Generate from this product's firn model\n\nRefuses when firn kept or orphaned a protected region."
     unattended: true
     params:
       image: { help: "the pinned firn image" }
@@ -422,7 +422,7 @@ tasks:
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   build:model-binary:
-    help: "Build this product's own firn (its Java functions included) in firn-builder, and run it once."
+    help: "Build this product's own firn and run it once\n\nIts Java functions included, built in firn-builder."
     unattended: true
     params:
       image: { help: "the pinned firn-builder image" }
@@ -431,7 +431,7 @@ tasks:
       bootstrap: { help: "true for a product's FIRST binary (firn v0.22.0 on): passes -Pbootstrap=true, so the build goes on past firn's rc 7; false for every other build" }
       timeout: { help: "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed" }
   build:editor-binary:
-    help: "Build the firn editor's product binary (editor/build/firn/firn) over every project with Java functions, in firn-builder."
+    help: "Build the firn editor's product binary\n\neditor/build/firn/firn, over every project with Java functions, built in firn-builder."
     unattended: true
     params:
       image: { help: "the pinned firn-builder image, v0.21.0 or later" }
@@ -439,7 +439,7 @@ tasks:
       jobs: { help: "projects built at once, firn's --jobs (default: firn's bound from memory and cores)" }
       timeout: { help: "seconds the whole run may take (default 900); a run past it is red and its container removed" }
   build:model-decorate:
-    help: "Add and remove decorators with this product's own firn, saying nothing to decorate, changed, or refused."
+    help: "Add and remove decorators with this product's firn\n\nSays whether there was nothing to decorate, something changed, or it refused."
     unattended: true
     params:
       image: { help: "the pinned firn image the product's own firn (build/firn/firn after build:model-binary) runs in" }
@@ -448,31 +448,31 @@ tasks:
       check: { help: "write nothing; rc 1 and the files that would change" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
   deploy:carrier:
-    help: "Make the carrier this environment stands on: the machine, then the Portainer on it."
+    help: "Set up the machine and Portainer for this environment\n\nMakes the machine first, then the Portainer on it."
     unattended: true
     params:
       environment: { help: "the environment whose carrier to make (default: the active one)" }
   deploy:up:
-    help: "Deploy a version - a published one, `latest`, or `local` for the current code base."
+    help: "Deploy a version to this environment\n\nA published version, latest, or local for the current code base."
     unattended: true
     params:
       version: { help: "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`" }
   deploy:down:
-    help: "Remove a deployment - a client's installed version, or a server's environment."
+    help: "Remove a deployment\n\nA client's installed version, or a server's environment."
     unattended: true
     params:
       version: { help: "which installed version to remove (a client install; a server takes none)" }
   deploy:stop:
-    help: "Stop the environment's Portainer stack without removing it; its definition, values and volumes stay."
+    help: "Stop the environment's Portainer stack\n\nWithout removing it: its definition, values and volumes stay."
     unattended: true
   deploy:start:
-    help: "Start the environment's stopped Portainer stack again and wait until it is up."
+    help: "Start the environment's stopped Portainer stack\n\nWaits until it is up."
     unattended: true
   deploy:version:
-    help: "Print the version the environment's Portainer stack runs, read from its SIMPLON_VERSION."
+    help: "Print the version the environment's stack runs\n\nRead from the Portainer stack's SIMPLON_VERSION."
     unattended: true
   deploy:run:
-    help: "Run a one-off command in a new container of one stack service: its image at the running version, its env and mounts; removed afterwards."
+    help: "Run a one-off command in a new service container\n\nThe container has the service's image at the running version, its env and mounts, and is removed afterwards."
     unattended: true
     passthrough_args: true
     params:
@@ -483,19 +483,19 @@ tasks:
       timeout: { help: "seconds the command may run (default 900); a run past it is killed, removed and red" }
       extra: { help: "appended to the bound argv, verbatim", argument: true }
   deploy:dev-servers:
-    help: "Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all."
+    help: "Run the product's dev servers on this host\n\nFrom the source tree, as one group; Ctrl-C stops them all."
     unattended: false
     params:
       servers: { help: "the names of the servers to run, from the active environment's `servers:`; all of them when left out" }
   deploy:compose:
-    help: "Bring a compose stack up (`up -d --wait`) or take it down (`down -v`), naming any container in trouble with its log."
+    help: "Bring a compose stack up or take it down\n\nup runs up -d --wait, down runs down -v; a container in trouble is named with its log."
     unattended: true
     params:
       action: { help: "`up` or `down`; bind it with `with:` (a teardown `down` carries `after_all: true` on its command)" }
       file: { help: "the compose file, relative to the product root" }
       timeout: { help: "seconds `up` waits for the stack to be running and healthy (default 900); past it the run is red" }
   release:artifact:
-    help: "Publish a declared directory to a registry as an OCI artifact."
+    help: "Publish a declared directory as an OCI artifact"
     unattended: true
     publishes: true
     token: github
@@ -503,7 +503,7 @@ tasks:
       name: { help: "the artifact to publish (normally pinned per command with `with:`)" }
       tag: { help: "the tag to publish under, for a version only known after a build" }
   release:asset:
-    help: "Attach declared files to a GitHub release, creating it if it is not there yet."
+    help: "Attach declared files to a GitHub release\n\nCreates the release if it is not there yet."
     unattended: true
     publishes: true
     token: github
@@ -511,13 +511,13 @@ tasks:
       name: { help: "the asset to publish (normally pinned per command with `with:`)" }
       tag: { help: "the release to attach to, for a version only known after a build" }
   build:nuget-pack:
-    help: "Pack the declared project into the artifact's path, as the version the tag names."
+    help: "Pack the declared project as a NuGet package\n\nInto the artifact's path, as the version the tag names."
     unattended: true
     params:
       name: { help: "the artifact to pack (normally bound with `produces:`)" }
       tag: { help: "the package version, for one only known after a build" }
   release:nuget:
-    help: "Push the package `build:nuget-pack` wrote for this version to GitHub's NuGet feed."
+    help: "Push the packed NuGet package to GitHub's feed\n\nThe package build:nuget-pack wrote for this version."
     unattended: true
     publishes: true
     token: github
@@ -525,7 +525,7 @@ tasks:
       name: { help: "the artifact to push (normally bound with `consumes:`)" }
       tag: { help: "the package version to push, for one only known after a build" }
   release:conan:
-    help: "Publish a Conan cache archive to a registry as an OCI artifact (a transport, not a remote)."
+    help: "Publish a Conan cache archive as an OCI artifact\n\nA transport, not a Conan remote."
     unattended: true
     publishes: true
     token: github
@@ -533,13 +533,13 @@ tasks:
       name: { help: "the artifact to publish (normally pinned per command with `with:`)" }
       tag: { help: "the tag to publish under, for a version only known after a build" }
   build:maven-pack:
-    help: "Stage the declared Gradle modules into the artifact's path as a Maven file repository."
+    help: "Stage the declared Gradle modules as a Maven repository\n\nA Maven file repository in the artifact's path."
     unattended: true
     params:
       name: { help: "the artifact to stage (normally bound with `produces:`)" }
       tag: { help: "the version to stage, for one only known after a build" }
   release:maven:
-    help: "Upload what `build:maven-pack` staged to GitHub's Maven registry and read the coordinates back."
+    help: "Upload the staged Maven modules to GitHub's registry\n\nWhat build:maven-pack staged; the coordinates are read back."
     unattended: true
     publishes: true
     token: github
@@ -547,7 +547,7 @@ tasks:
       name: { help: "the artifact to upload (normally bound with `consumes:`)" }
       tag: { help: "the version to upload, for one only known after a build" }
   build:homebrew-formula:
-    help: "Render a Homebrew formula for the wheel, with its install closure as resources, into the artifact's path."
+    help: "Render a Homebrew formula for the wheel\n\nWith its install closure as resources, into the artifact's path."
     unattended: true
     params:
       wheel: { help: "the directory artifact holding exactly one .whl (normally bound with `consumes:`)" }
@@ -559,7 +559,7 @@ tasks:
       env: { help: "extra install environment, a mapping written as ENV lines" }
       test: { help: "the formula's test: {args: [...], expect: <text the output contains>}" }
   test:homebrew-formula:
-    help: "Audit the Homebrew formula in the pinned brew image, check its sha256s, and record the verdict."
+    help: "Audit the Homebrew formula in the pinned brew image\n\nAlso checks its sha256s and records the result."
     unattended: true
     params:
       formula: { help: "the homebrew-formula artifact to check (normally bound with `consumes:`)" }
@@ -567,7 +567,7 @@ tasks:
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
       online: { help: "true on a real run, after the PyPI upload (audit --online --new, sha256 against PyPI); false on a dry run" }
   release:homebrew-tap:
-    help: "Commit the tested Homebrew formula to the tap repository as Formula/<name>.rb."
+    help: "Commit the tested Homebrew formula to the tap\n\nAs Formula/<name>.rb in the tap repository."
     unattended: true
     publishes: true
     token: app
@@ -576,7 +576,7 @@ tasks:
       repository: { help: "the tap repository, as <owner>/<repo> (normally pinned per command with `with:`)" }
       branch: { help: "the tap's branch to commit to (default main)" }
   release:image:
-    help: "Push the product's container image and verify the tag, and every declared platform, is in the registry."
+    help: "Push the container image and verify it in the registry\n\nChecks the tag and every declared platform."
     unattended: true
     publishes: true
     token: github
@@ -588,7 +588,7 @@ tasks:
       also: { help: "further tags set on the digest just published, after its read-back (e.g. latest beside sha-<7>): the same bytes, not a second build" }
       record: { help: "the pushed artifact to write the published reference and its digest to (normally bound with `produces:`)" }
   release:pypi:
-    help: "Check that the distributions carry the tag's version and record them; release.yml then uploads them to PyPI by Trusted Publishing."
+    help: "Check the distributions before the PyPI upload\n\nChecks that they carry the tag's version and records them; release.yml then uploads them to PyPI by Trusted Publishing."
     unattended: true
     publishes: true
     params:
@@ -597,7 +597,7 @@ tasks:
       tag: { help: "the release tag vX.Y.Z every distribution must carry", metavar: "TAG" }
       dry_run: { help: "check and record as a rehearsal; release.yml uploads nothing on a dry run" }
   test:wheel:
-    help: "Install the wheel into a clean venv, run one command from it, and record the verdict."
+    help: "Install the wheel into a clean venv and run it\n\nRuns one command from the venv and records the result."
     unattended: true
     params:
       wheel: { help: "the directory artifact holding exactly one .whl (normally bound with `consumes:`)" }
@@ -605,7 +605,7 @@ tasks:
       argv: { help: "the command to run from the venv, as one string (its first word is looked up in the venv's bin)" }
       expect: { help: "text the output must contain for the run to count as green" }
   release:pin-pr:
-    help: "Move the product's pin to the image just published, on a branch, and open the pull request with CI dispatched on it."
+    help: "Open a pull request that pins the new image\n\nMoves the product's pin to the image just published, on a branch, and dispatches CI on it."
     unattended: true
     publishes: true
     token: github
@@ -617,33 +617,33 @@ tasks:
       base: { help: "the branch the pin branch is made from and the pull request targets (default main)" }
       dry_run: { help: "read the record and say what would be pinned; change, push and open nothing" }
   release:notes:
-    help: "Write the release notes for a tag: the merges and tickets since the previous one, or the tag's section of the releases page."
+    help: "Write the release notes for a tag\n\nThe merges and tickets since the previous tag, or the tag's section of the releases page."
     unattended: true
     params:
       name: { help: "the release-notes artifact to write (normally bound with `produces:`)" }
       tag: { help: "the tag being released, exactly as it will exist (e.g. v1.4.0)", metavar: "TAG" }
       source: { help: "`merges` (default): one line per merge since the previous tag; `page`: the tag's `## X.Y.Z` section of `releases: page:`, red when it is missing or empty (normally pinned per command with `with:`)" }
   release:check:
-    help: "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched, HEAD carried by the default branch (vX.Y.0, whose line branch release/vX.Y must not be elsewhere) or by release/vX.Y (a patch, si#1170), a green ci.yml run for HEAD on either, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
+    help: "Check that a release may be cut from here\n\nChecks before anything is cut: the vX.Y.Z spelling; started from the default branch; origin fetched; HEAD on the default branch (vX.Y.0, whose line branch release/vX.Y must not be elsewhere) or on release/vX.Y (a patch); a green ci.yml run for HEAD on either, started by a push or a dispatch; no other version tag at HEAD; the tag free or at this commit on origin."
     unattended: true
     token: github
     params:
       tag: { help: "the version exactly as its tag will be (e.g. v1.4.0)", metavar: "TAG" }
   release:tag:
-    help: "Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`); a vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same commit (si#1170)."
+    help: "Cut the release tag at HEAD and push it\n\nPushes the tag alone (git push origin <tag>, never --tags). A vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same commit."
     unattended: true
     publishes: true
     token: github
     params:
       tag: { help: "the tag to cut, exactly as it will exist (e.g. v1.4.0)", metavar: "TAG" }
   release:github-unpublished:
-    help: "Answer whether a tag's GitHub Release is still unpublished (a draft or none); red when it is published or GitHub does not answer."
+    help: "Check that a tag's GitHub Release is unpublished\n\nUnpublished means a draft or none. Red when it is published or GitHub does not answer."
     unattended: true
     token: github
     params:
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
   release:github-draft:
-    help: "Create the tag's draft GitHub Release with the release notes as its body, or reuse the draft an earlier run left."
+    help: "Create the tag's draft GitHub Release\n\nThe release notes are its body; a draft an earlier run left is reused."
     unattended: true
     publishes: true
     token: github
@@ -651,43 +651,43 @@ tasks:
       name: { help: "the release-notes artifact whose text is the body (normally bound with `consumes:`)" }
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
   release:github-attach:
-    help: "Attach the tested files and their .sha256 sidecars to the tag's draft GitHub Release; every other asset on the draft is deleted."
+    help: "Attach the tested files to the draft GitHub Release\n\nEach with its .sha256 sidecar; every other asset on the draft is deleted."
     unattended: true
     publishes: true
     token: github
     params:
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
   release:github-publish:
-    help: "Publish the tag's draft GitHub Release, once origin carries the tag."
+    help: "Publish the tag's draft GitHub Release\n\nOnce origin carries the tag."
     unattended: true
     publishes: true
     token: github
     params:
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
   tasks:generate:
-    help: "Regenerate the product's CLI module from its manifest (--check reports drift and writes nothing)."
+    help: "Regenerate the CLI module from the manifest"
     unattended: true
   tasks:catalogue:
-    help: "List the task coordinates the delivery kernel offers, marking the namespaces this product's commands reach."
+    help: "List the tasks simplon offers\n\nOne line per task coordinate, marking the namespaces this product's commands reach."
     unattended: true
   support:migrate:
-    help: "Rewrite this product's manifest into the current form (si#344): `groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, and `with: name` into `produces:` / `consumes:`."
+    help: "Rewrite this manifest into the current form\n\ngroups: into ci: / cd: / support:, images: into artifacts:, and with: name into produces: / consumes:."
     unattended: true
     params:
       manifest: { help: "the manifest to rewrite (default: this product's own)", argument: true }
   support:model:
-    help: "Write this product's validated manifest as a firn model (si#346)."
+    help: "Write the validated manifest as a firn model"
     unattended: true
     params:
       output: { help: "the .firn file to write (default: <output>/model/<product>.firn)", argument: true }
   support:toolchain:
-    help: "Write a ready-made toolchain configuration for a language into this product's manifest."
+    help: "Add a language's toolchain to the manifest"
     unattended: true
     params:
       language: { help: "java | cpp | dotnet | python | firn | firn-binary | claude | gh | brew | uv | node", argument: true }
       version: { help: "the toolchain version the image is pinned to (e.g. 25, 19, 9.0, 3.12); the host toolchains claude, gh, brew, uv and node take none (node's version goes in the manifest's `node:`)", argument: true }
   toolchain:run:
-    help: "Run a pinned toolchain image over the product tree, as the calling user."
+    help: "Run a pinned toolchain image over the product tree\n\nAs the calling user."
     unattended: true
     passthrough_args: true
     params:
@@ -695,4 +695,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,f7e4e7ace39f4e49]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,0ffb2702291a4313]

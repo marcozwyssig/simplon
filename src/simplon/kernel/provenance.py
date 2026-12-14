@@ -1,5 +1,5 @@
-"""Which simplon is answering: the line the top-level `--help` ends with, and the run transcript's header
-repeats (si#125, si#148 item 4).
+"""Which simplon is answering: the run transcript's header, and in a shorter form the line the top-level
+`--help` ends with (si#125, si#148 item 4, si#1188).
 
 KERNEL, NOT CLI (si#391). The help screen is the cli's and the transcript is the kernel's, and the two have
 to answer this question identically or one of them is wrong. The answer depends on nothing but `simplon`
@@ -24,7 +24,9 @@ import simplon
 #
 # WHY THE WORDING NAMES THE TOOL AND NOT A NUMBER. The kernel renders help for the PRODUCT's app, so a bare
 # `simplon 0.9.0` sits under the product's own commands and is read as the product's version. "assembled by"
-# says whose provenance this is, and it is literally what `assemble` below did.
+# says whose provenance this is, and it is literally what `assemble` below did. The help footer dropped those
+# two words in si#1188 (Marco's rule 6: one line, `simplon 0.63.0`), where the console flag beside it already
+# marks the line as the tool's; the transcript header keeps them.
 
 
 def _install_marker() -> str:
@@ -85,3 +87,17 @@ def provenance_line() -> str:
                 else ", ".join(str(entry) for entry in getattr(simplon, "__path__", ())))
     where = ", ".join(part for part in (_install_marker(), location or "location unknown") if part)
     return f"{head} ({where})"
+
+
+def version_line() -> str:
+    """Which simplon answers, as the help screen's footer says it (si#1188): `simplon <version>`, and the
+    install marker in brackets where there is one (`editable install`, `no installed distribution`).
+
+    Shorter than `provenance_line`, which the run transcript keeps: the footer is one line, so the location
+    goes. The marker stays, because it is the half of si#125 a version cannot say - an editable checkout of a
+    tagged tree resolves a clean release version - and it costs nothing on a released install, which has none.
+    """
+    version = str(getattr(simplon, "__version__", "") or "").strip()
+    head = f"simplon {version}" if version else "simplon, version unknown"
+    marker = _install_marker()
+    return f"{head} ({marker})" if marker else head
