@@ -116,9 +116,13 @@ def test_the_nightly_checks_out_the_tagged_commit_when_called_and_writes_nothing
     # a release's run queues apart from the schedule's, so neither displaces the other
     assert job["concurrency"]["group"] == "ci-test-nightly-${{ inputs.commit || github.ref }}"
     # assert: no write scope in the nightly, nor on the job that calls it (which bounds what it may have)
-    scopes = {**nightly.get("permissions", {}), **job.get("permissions", {}),
-              **files["release.yml"]["jobs"]["ci-test-nightly"]["permissions"]}
-    assert scopes and all(access == "read" for access in scopes.values()), scopes
+    # a job's own `permissions:` replaces the workflow's, so the callee asks for the job's when it has them
+    callee = job.get("permissions", nightly.get("permissions", {}))
+    caller = files["release.yml"]["jobs"]["ci-test-nightly"]["permissions"]
+    assert callee and all(access == "read" for access in callee.values()), callee
+    assert caller and all(access == "read" for access in caller.values()), caller
+    # GitHub refuses a called workflow that asks for more than its caller grants, so the caller covers every scope
+    assert set(callee) <= set(caller), (callee, caller)
 
 
 def test_every_nightly_is_run_and_every_publishing_job_waits_for_all(tmp_path):
