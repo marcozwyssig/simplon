@@ -396,6 +396,29 @@ def test_a_rerun_finishes_the_release_at_the_tags_commit(lab, runner):
     assert "finishes that release" in done.stdout
 
 
+@pytest.mark.parametrize("position", ["first", "middle", "last"])
+def test_the_newest_green_commit_is_found_among_several_green_runs(lab, runner, position):
+    """si#1198: GitHub lists one head sha per line. With two or more green runs the list held newlines, which the
+    space-delimited match never saw, so every release without a named commit was refused (biz-cockpit's dry run
+    of v0.2.0). The listing order is GitHub's (newest run first), so the wanted sha is tried at every position."""
+    # arrange: three green commits on main, the newest one is HEAD
+    old = _commit(lab.work, "one")
+    mid = _commit(lab.work, "two")
+    head = _commit(lab.work, "three")
+    _git(lab.work, "push", "-q", "origin", "main")
+    others = [old, mid]
+    listed = {"first": [head, *others], "middle": [old, head, mid], "last": [*others, head]}[position]
+    runner.green[("main", "push")] = listed
+
+    # act
+    done = runner.run("v1.0.0")
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert runner.chosen() == head
+    assert "0 newer without one" in done.stdout
+
+
 def test_no_green_commit_is_refused_and_nothing_is_guessed(lab, runner):
     # arrange: no run at all
     _commit(lab.work, "two")
