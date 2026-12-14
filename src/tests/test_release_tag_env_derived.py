@@ -29,7 +29,7 @@ from simplon.manifest import context, launcherenv
 from simplon.tasks import deploy, release, taskgen, workflowgen
 from test_launch_container import _product, _run
 
-SECRET = "ghs_app-token-1170"
+SECRET = "fake-app-token-value-1170"
 APP = workflowgen.APP_TOKEN_ENV
 SAID = release.TAG_TOKEN_ENV
 
