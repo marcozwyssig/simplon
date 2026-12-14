@@ -282,7 +282,8 @@ def _commit_script() -> str:
         f'chosen and none is guessed. Start the release again, or name the commit"\n'
         "        exit 1\n"
         "      fi\n"
-        '      green="$green $found"\n'
+        # si#1198: GitHub lists one sha per line; the match below is space-delimited, so the newlines go here
+        '      green="$green $(printf \'%s \' $found)"\n'
         "    done\n"
         "  done\n"
         '  sha=""\n'
