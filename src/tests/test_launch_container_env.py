@@ -206,7 +206,7 @@ def test_both_launchers_forward_the_one_list_the_kernel_keeps():
 # `GITHUB_ACTOR` missing. Measured against a recording docker with the real rendered launcher.
 
 #: A token step's minted App token: distinctive, so its absence from every docker line means something.
-_APP_TOKEN = "ghs-app-token-value-1156"
+_APP_TOKEN = "fake-app-token-value-1156"
 
 #: What a runner sets, plus what a workflow's `env:` and the kernel's own steps add. Values are stand-ins.
 _RUNNER = {
