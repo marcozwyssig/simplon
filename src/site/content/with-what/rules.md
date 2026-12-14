@@ -71,9 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 593 | nothing - the declaration had no working meaning |
+| diagnosis | 584 | nothing - the declaration had no working meaning |
 | expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **670** | |
+| **all load-time refusals** | **661** | |
+
+si#1180 removed ten diagnoses and added one, nine fewer: the kernel derives no publish.yml any more, so the
+refusals of `ci: { publish: }`'s derivation went with its generator (si#994's eight, si#1098's two), and the key
+itself is refused at load with the way out - release.yml, which runs the complete test through the nightly
+before anything is published (si#1167).
 
 si#1127 added two diagnoses: an image entry's `visibility:`, which `release:image` holds the ghcr.io package to
 after the push, is `private` or `public`, the two GitHub answers, and is declared only where the registry is
@@ -215,7 +220,7 @@ Each names a manifest from which no run could resolve the estate it asks for.
 si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a commit that is not a release:
 a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
 aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow to wait for, a
-planned leaf a publish would skip, a job name GitHub keeps once, and a `workflows:` entry of the same name.
+planned leaf a publish would skip, a job name GitHub keeps once, and a `workflows:` entry of the same name. si#1180 removed them with the generator.
 
 si#880 added five diagnoses and three expression rules with `backend: docker`: an environment key no reader
 reads (the list is derived from `parse_data`'s reads), and the shape of the `container:` block.

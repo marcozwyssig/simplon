@@ -167,6 +167,7 @@ artifacts:
     platforms: [linux/amd64]
   app-oci: { kind: directory, path: build/image }
   app-checked: { kind: test-result, path: build/test/app-checked.json }
+  app-release: { kind: release }
 ci:
   build:
     commands:
@@ -181,10 +182,14 @@ ci:
         task: "release:image"
         consumes: { image: app, archive: app-oci, evidence: [app-checked] }
         with: { also: [latest] }
-      publish: { depends_on: [release image], passes: [tag], ci: { publish: [push, dispatch] }, help: p }
+      check: { task: "release:check" }
+      tag: { task: "release:tag" }
+      all: { depends_on: [check, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true,
+             help: p }
 """
-"""agile-cockpit's shape (PR agile-cockpit#184): a `build` group whose one member is `build`, which the CLI
-collapses into the top-level command `build`, built in ci.yml and again, tagged, in publish.yml."""
+"""agile-cockpit's shape (PR agile-cockpit#184, since si#1180 with release.yml in place of publish.yml): a `build`
+group whose one member is `build`, which the CLI collapses into the top-level command `build`, built in ci.yml and
+again, tagged, in release.yml's `artifacts` job."""
 
 _GROUP_DEFAULT = """
 product: app
@@ -226,14 +231,14 @@ def test_the_oracle_refuses_a_group_default_namesake_spelt_twice():
 # --- the derived files ---------------------------------------------------------------------------------------
 
 
-def test_a_collapsed_groups_member_runs_by_its_own_name_in_ci_and_publish(tmp_path):
+def test_a_collapsed_groups_member_runs_by_its_own_name_in_ci_and_release(tmp_path):
     # act
     lines = _launcher_lines(_COLLAPSED, "app", tmp_path)
 
     # assert: the build leaf, in both files, as the CLI registers it
     runs = {(path, line) for path, line, _ in lines}
     assert (".github/workflows/ci.yml", "exec ./app.sh build") in runs
-    assert (".github/workflows/publish.yml", 'exec ./app.sh build --tag "$PUBLISH_TAG"') in runs
+    assert (".github/workflows/release.yml", 'exec ./app.sh build --tag "$RELEASE_VERSION"') in runs
     assert _refused(_COLLAPSED, "app", tmp_path) == []
 
 

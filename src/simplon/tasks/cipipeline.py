@@ -856,6 +856,8 @@ _TRIGGERS: Mapping[str, tuple[str, object]] = {
     "workflow_run": ("workflow_run", None),
     # si#995, F3: pages.yml, after a run of the CI workflow on the default branch.
     "workflow_run_main": ("workflow_run", {"branches": [workflowgen.DEFAULT_BRANCH]}),
+    # si#1167: the nightly, run by the release as one of its jobs; its inputs are the model's (`_on`).
+    "workflow_call": ("workflow_call", None),
 }
 
 PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
@@ -1291,6 +1293,28 @@ SCHEDULED_NOTE = (
     "replaces it.")
 
 
+#: si#1167 (Marco, 2026-12-14, option A): the input a calling release hands the nightly, the commit it tagged; and the
+#: commit the nightly's job checks out - that one when called, else its run's own (a schedule's or a dispatch's).
+CALL_INPUT = "commit"
+CALLED_REF = f"${{{{ inputs.{CALL_INPUT} || github.sha }}}}"
+
+CALLED_NOTE = (
+    "si#1167: release.yml runs this file too, as a job of its own after the tag and before anything it publishes, "
+    "handing it the tagged commit as `{input}`; this job checks that commit out, and its run's own commit when the "
+    "schedule or a dispatch starts it. A release's run queues in a group of its own commit, so it never displaces "
+    "a pending nightly, and no nightly displaces it.")
+
+
+def nightly_runs(manifest: Manifest, own: Set[str] = frozenset()) -> tuple[GateRun, ...]:
+    """si#1167: the files release.yml runs as its complete test - every aggregate with `ci: { cadence: nightly }` and
+    no `gate:` (si#1167's nightly), whose file the kernel derives (`own`, the one switch rule: a file the product
+    declares is its own and may not take a call). Several are all run, each as a job of its own, and every
+    publishing job waits for all of them: the complete test is everything a night runs. () where there is none, and
+    the release then publishes after its own job as before, which its note says (`releasepipeline`)."""
+    return tuple(run for run in gates(manifest)
+                 if run.ci.gate is None and run.ci.cadence == "nightly" and _key_of(run.path) not in own)
+
+
 def _scheduled_when(cadence: str) -> str:
     """When a scheduled aggregate's file runs, in its note (si#1167)."""
     if cadence == "nightly":
@@ -1305,7 +1329,7 @@ def _gate_cron(cadence: str) -> tuple[str, ...]:
     return (NIGHTLY_CRON,) if cadence == "nightly" else () if cadence in ("", "manual") else (cadence,)
 
 
-def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) -> Derivation:
+def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun, *, called: bool = False) -> Derivation:
     """A gate's own workflow file (si#861): a decide job, and the gated job behind it.
 
     The decide job runs on the product's machine with no checkout and no preparation (the gated job on the
@@ -1315,6 +1339,9 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
     report upload, cleanup), and it waits for the decide job's verdict, carries the gate's `env:` and the
     aggregate's `timeout_minutes:`. The triggers are the four pull request events the decide table reads, the
     `cadence:`'s schedule where there is one, and dispatch; never a push (decision 2).
+
+    `called` (si#1167): a scheduled aggregate's file that release.yml runs (`nightly_runs`) also takes a
+    `workflow_call` with the input `commit`, and its job checks that commit out (`CALLED_REF`).
     """
     artifacts = artifactsection.declared(data)
     elsewhere = _gated(gates(manifest))
@@ -1348,9 +1375,13 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun) ->
         job = dataclasses.replace(
             _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
                  own_machine=own is not None),
-            timeout_minutes=ci.timeout_minutes, env=own_env)
+            timeout_minutes=ci.timeout_minutes, env=own_env, checkout_ref=CALLED_REF if called else "")
         events = (*(workflowschema.Trigger(event="schedule", cron=cron) for cron in _gate_cron(ci.cadence)),
-                  workflowschema.Trigger(event="dispatch"))
+                  workflowschema.Trigger(event="dispatch"),
+                  *((workflowschema.Trigger(event="workflow_call", dispatch_input=(workflowschema.DispatchInput(
+                      input_name=CALL_INPUT, input_type="string", required=False,
+                      description="The commit to test, as the calling release tagged it; empty is the run's own"),)),)
+                    if called else ()))
         model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(job,), trigger=events)
         return Derivation(model, selection, run)
     decide = workflowschema.Job(
@@ -2481,7 +2512,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         # progress and never cancels it, as a cadence file does.
         if job.timeout_minutes is not None:
             gated["timeout-minutes"] = job.timeout_minutes
-        gated["concurrency"] = {"group": f"{key}-${{{{ github.ref }}}}", "cancel-in-progress": False}
+        # si#1167: a release's call queues per tagged commit, apart from the schedule's runs on the ref.
+        ref = f"inputs.{CALL_INPUT} || github.ref" if job.checkout_ref == CALLED_REF else "github.ref"
+        gated["concurrency"] = {"group": f"{key}-${{{{ {ref} }}}}", "cancel-in-progress": False}
     if job.env:
         gated["env"] = {env.env_name: env.env_value for env in job.env}
     if job.permission:
@@ -2540,6 +2573,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         notes = GATED_NOTE if run.ci.gate is not None else SCHEDULED_NOTE
         said = "\n\n".join(textwrap.fill(part.format(words=run.words, when=_scheduled_when(run.ci.cadence)), width=95)
                            for part in notes)
+        if job.checkout_ref == CALLED_REF:
+            said += "\n\n" + textwrap.fill(CALLED_NOTE.format(input=CALL_INPUT), width=95)
         said += _left_out(selection, "")
     else:
         said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
@@ -2548,7 +2583,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     note = "\n\n".join(part for part in (machine, *unplaced, gap, said) if part)
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
                            note=note, runner=runner, prepared=True, python=python,
-                           extras=workflowgen._with_runner_env(runner, gated, where))
+                           extras=workflowgen._with_runner_env(runner, gated, where), checkout_ref=job.checkout_ref)
 
 
 # --- the switch (si#858 task 7) ----------------------------------------------------------------------------
@@ -2591,6 +2626,9 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     # product declares its key (the one switch rule).
     runs = gates(manifest)
     derived_gates = [run for run in runs if _key_of(run.path) not in own]
+    # si#1167: the nightlies a derived release.yml runs take its call.
+    called = ({run.path for run in nightly_runs(manifest, own)}
+              if any(workflow.release and workflow.derived for workflow in declared) else set())
     derivations: list[Derivation] = []
     _refuse_variants_in_owned_gates([run for run in runs if run not in derived_gates], derived_gates)
     matrices = chains(manifest)
@@ -2612,7 +2650,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
         else:
             derivations.append(derive(manifest, data))
     derivations += _cadence_derivations(manifest, data, own)
-    derivations += [derive_gate(manifest, data, run) for run in derived_gates]
+    derivations += [derive_gate(manifest, data, run, called=run.path in called) for run in derived_gates]
     # si#1130: every one of them runs the product, so each logs in where the manifest pins an image on ghcr.io.
     derivations = [_logged_in(derivation, manifest, data) for derivation in derivations]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
@@ -2622,7 +2660,6 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     site_model = releasepipeline.derive_pages(manifest, data, {w.key: w for w in out}.get(KEY), read)
     if site_model is not None:
         out = (*out, releasepipeline.pages_workflow(site_model, manifest, data, product=product))
-    out = (*out, *_publish_workflows(manifest, data, out, read, product=product))
     if merge.declared(data) and automerge.KEY not in own:
         # si#874: the auto-merge workflow listens to the CI workflow and each gate's, whoever writes them.
         keyed = {workflow.key: workflow for workflow in out}
@@ -2631,26 +2668,6 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
         out = (*out, to_workflow(merging, manifest, data, product=product))
     workflowgen._reject_duplicate_paths(out)
     return out
-
-
-def _publish_workflows(manifest: Manifest, data: Mapping[str, object], out: Sequence[workflowgen.Workflow],
-                       read: "automerge.Reader | None", *, product: str) -> tuple[workflowgen.Workflow, ...]:
-    """si#994: the publish workflow of each aggregate that declares `ci: { publish: }` (`publishpipeline`), after
-    the CI workflow it listens to, derived or declared (`out`); a hand-written one's `name:` is read by `read`, as
-    the auto-merge workflow reads it. () where no aggregate declares one, so no other product's output moves."""
-    from simplon.tasks import automerge, publishpipeline  # both build on this module
-    publishing = publishpipeline.publish_commands(manifest)
-    if not publishing:
-        return ()
-    ci = next((workflow for workflow in out if workflow.key == KEY), None)
-    made = []
-    for words, spec in publishing:
-        publishpipeline.refuse_declared(words, [workflow for workflow in out if not workflow.derived])
-        name = (automerge._trigger(ci, "the CI workflow", read).name
-                if ci is not None and publishpipeline.PUSH in publishpipeline.triggers_of(spec) else "")
-        made.append(publishpipeline.to_workflow(publishpipeline.derive(manifest, data, words, spec, ci, name),
-                                                words, data, product=product))
-    return tuple(made)
 
 
 def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow], *,
@@ -2685,14 +2702,29 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         return tuple(declared)
     releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data)
     releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data)
+    # si#1167 (Marco, 2026-12-14, option A): the nightlies the release runs before it publishes, with the token scopes
+    # each file's jobs ask for, which the calling job must grant (a called workflow can only lower them).
+    nightlies = tuple((run.path, _called_scopes(manifest, data, run))
+                      for run in nightly_runs(manifest, {workflow.key for workflow in declared}))
     release = releasepipeline.to_workflow(
-        releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts)), manifest, data,
-        entry, product=product)
+        releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts), nightlies=nightlies),
+        manifest, data, entry, product=product)
     started = {workflow.key: releasepipeline.started_by_the_release(workflow, release.path) for workflow in rollouts}
     declared = [started.get(workflow.key, workflow) for workflow in declared]
     if entry is None:
         return (*declared, release)
     return tuple(release if workflow.key == entry.key else workflow for workflow in declared)
+
+
+def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun) -> dict[str, str]:
+    """si#1167: every token scope the nightly of `run` asks for, at workflow and at job level, as `to_workflow` writes
+    them - what release.yml's job that runs it must grant, since GitHub lets a called workflow lower its caller's
+    scopes and never raise them."""
+    from simplon.tasks import releasepipeline  # it builds on this module; `_raised` is the one raising rule
+    model = _logged_in(derive_gate(manifest, data, run, called=True), manifest, data).model
+    base = ({p.scope: p.access for p in model.permission} if model.permission
+            else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
+    return releasepipeline._raised(base, *({p.scope: p.access for p in job.permission} for job in model.job))
 
 
 def _refuse_chains_nobody_derives(matrices: Sequence[ChainRun], own: Set[str]) -> None:

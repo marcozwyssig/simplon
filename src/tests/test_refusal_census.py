@@ -1727,29 +1727,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1098 review: where no release.yml is derived (no ReleaseCommand, one declined by `exception:`) `cadence: tag` shapes
     # nothing the kernel derives - `refuse_promotion_limits_nobody_reads`' reading of a key there.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "so the key shapes nothing the kernel"): DIAGNOSIS,
-    # si#1098 review (Marco, 2026-12-11): a publish run never runs a leaf on the tag alone, so what it consumes from
-    # one, with no `registry:`, would be a missing file; `handoff.plan` refused it later without saying why.
-    ("publishpipeline", "_refuse_tag_alone_producers", "runs on the tag alone (`ci: {{ skip: }}`"): DIAGNOSIS,
-    # si#1098 re-review: a publish aggregate that plans a leaf on the tag alone says the leaf runs in a publish run
-    # and that it runs in release.yml only. The two contradict, so the manifest has no one reading to keep; dropping
-    # either silently would decide for the product. DIAGNOSIS: the fix is to say one thing, not a new form.
-    ("publishpipeline", "derive", "the two contradict"): DIAGNOSIS,
     # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
-    # si#994 (Marco, 2026-12-08, option A): `ci: { publish: [push, dispatch] }` derives a publish workflow per
-    # aggregate. Every refusal is a diagnosis: a trigger the derivation has no reading for (or none, or one twice), a
-    # `ci:` key beside `publish:` that would shape nothing, a workflow that would publish nothing or hand no leaf
-    # its tag, a push publish with no CI workflow to wait for, a leaf a publish would skip, two jobs GitHub keeps
-    # one of, and a file a `workflows:` entry already owns (Marco's collision diagnosis).
-    ("load", "_ci_publish", "names the triggers of the publish workflow derived for it"): DIAGNOSIS,
-    ("load", "_ci_skip", "holds `publish:` alone"): DIAGNOSIS,
-    ("publishpipeline", "derive", "passes no `tag`, so the publish tag"): DIAGNOSIS,
-    ("publishpipeline", "derive", "cannot run in the publish workflow unattended"): DIAGNOSIS,
-    ("publishpipeline", "derive", "plans no leaf whose task publishes"): DIAGNOSIS,
-    ("publishpipeline", "derive", "and the product has no CI workflow"): DIAGNOSIS,
-    ("publishpipeline", "_promotion_jobs", "the workflow already has a job of that name"): DIAGNOSIS,
-    ("publishpipeline", "refuse_declared", "one file has one owner"): DIAGNOSIS,
+    # si#1180 (Marco, 2026-12-14): the kernel derives no publish.yml any more, and si#994's `ci: { publish: }` on an
+    # aggregate under `ci release` is refused at load, naming release.yml and the nightly as the way out. DIAGNOSIS,
+    # as Marco chose: no generator reads the key now, so accepting it would publish nothing and say nothing - a
+    # manifest that kept it could not produce the workflow it asks for. The flexibility was spent by deleting the
+    # generator (the decision on the ticket), not by this refusal; refusing is what keeps the deletion from being
+    # silent. Measured over the ten reachable manifests: agile-cockpit's `release publish` is the one it refuses.
+    ("load", "_ci_skip", "the kernel derives no publish.yml any more"): DIAGNOSIS,
     # si#862 task 4: `website: { pages: release, by: }` switches on the derived `docs` and `pages` jobs (si#851's
     # boundary). Every one is a diagnosis: a switch value the derivation has no reading for (si#995 added `push`),
     # half of a pair that is useless alone, a

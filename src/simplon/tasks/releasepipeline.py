@@ -436,6 +436,20 @@ fetched by the checkout. A tag deleted from origin after a failed publish, then 
 would otherwise be re-created locally and documented as a version origin does not carry - the final
 review of si#491 (Important 2)."""
 
+#: si#1167 (Marco, 2026-12-14, option A): the job that runs a nightly file is named after the file.
+NIGHTLY_NOTE = """si#1167: the complete test - `{workflow}`, the same file that runs every night - on the commit
+this release tagged, after `release` cut the tag and before anything is published: every job that publishes
+waits for it, and `artifacts` builds beside it. A red complete test leaves the tag without artifacts; rerunning
+the release takes the tag's commit and tests again, and a fix needs a new patch version. The called file
+publishes nothing (its token is read-only, and lowers this job's scopes, never raises them); it gets this
+run's secrets because a member's `env: pass:` reads them by name."""
+
+#: si#1167: what `release`'s note says where the product has no nightly the release could run.
+NO_NIGHTLY_NOTE = """si#1167: no complete test runs before the publishing jobs: this product derives no nightly
+the release can run, an aggregate under `ci build` or `ci test` with `ci: { cadence: nightly }` and no `gate:`.
+A leaf's own `cadence: nightly` (ci-nightly.yml) is not one: it runs single leaves, not the complete test.
+Declare such an aggregate, and release.yml runs its file here, after the tag and before anything it publishes."""
+
 ROLLOUT_NOTE = """si#786: the rollout starts after the release has published. GitHub starts no workflow for an
 event this run's GITHUB_TOKEN created - the tag push, a GitHub Release - except `workflow_dispatch`
 (GitHub's documentation; si#365 measured a pushed branch starting nothing and a dispatch starting
@@ -620,13 +634,19 @@ def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) ->
 
 
 def derive(manifest: Manifest, data: Mapping[str, object],
-           entry: workflowgen.Workflow | None, *, rollouts: Sequence[str] = ()) -> workflowschema.Workflow:
+           entry: workflowgen.Workflow | None, *, rollouts: Sequence[str] = (),
+           nightlies: Sequence[tuple[str, Mapping[str, str]]] = ()) -> workflowschema.Workflow:
     """The release workflow of the manifest's ReleaseCommand as the model: one dispatch trigger, the workflow's
     token scopes and the job `release`: the cut, the stamp, the aggregate's plan, the dry-run tail and the
     test archive; then `artifacts` (si#789, `producers_on_tag`), one job per `promotions` leaf (si#916) and the
     website's jobs, where they apply, and last `rollout`, which dispatches the workflow files `rollouts` names
     (si#786, `_rollout_dispatch`). `entry`
     is the declared `workflows: release:` (its jobs are `to_workflow`'s), or None.
+
+    si#1167 (Marco, 2026-12-14, option A): `nightlies` are the nightly files (`cipipeline.nightly_runs`) with the
+    token scopes their jobs ask for. Each is run by a job of its own right after `release`, on the commit `release`
+    fixed (`_nightly_jobs`), and every later job but `artifacts` - each promotion, the website's, the rollout and
+    (`to_workflow`) every job declared beside the release - waits for all of them.
 
     The job's machine is the aggregate's `ci: { runner: }`, or else the product's top-level `runner:`
     (`cipipeline.runner_of`); its emulation and time limit are `ci: { emulates:, timeout_minutes: }`, the limit
@@ -732,10 +752,33 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, (words, spec), job)
     promoted = _promotion_jobs(manifest, data, entry, job, leaves, built, rollouts)
-    later = (*built, *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))
+    tested = _nightly_jobs(nightlies, job)
+    later = (*built, *(_after_the_test(later_job, tested) for later_job in (
+        *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *(_on_the_commit(later_job, job) for later_job in later)),
+                                   job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later)),
                                    permission=_permissions(workflow_scopes))
+
+
+def _nightly_jobs(nightlies: Sequence[tuple[str, Mapping[str, str]]],
+                  release: workflowschema.Job) -> tuple[workflowschema.Job, ...]:
+    """si#1167: one job per nightly file, named after it, that runs the file (`WorkflowCall`) after `release` with the
+    commit `release` fixed (`COMMIT_REF`) as its `commit` input and this run's secrets, under the scopes the file's
+    jobs ask for (a called workflow can lower its caller's scopes, never raise them). A rehearsal runs it too: the
+    rehearsed promotions wait for it as a real run's do."""
+    return tuple(workflowschema.Job(
+        key=path.rsplit("/", 1)[-1].removesuffix(".yml"), runner=release.runner, needs=(release,), no_checkout=True,
+        permission=_permissions(scopes),
+        call=workflowschema.WorkflowCall(workflow=path, inherit_secrets=True, inputs=(workflowschema.StepParam(
+            param_name=cipipeline.CALL_INPUT, param_value=COMMIT_REF),)))
+        for path, scopes in nightlies)
+
+
+def _after_the_test(job: workflowschema.Job, tested: Sequence[workflowschema.Job]) -> workflowschema.Job:
+    """si#1167: `job` waiting for every nightly job in `tested` beside what it already needs."""
+    if not tested:
+        return job
+    return replace(job, needs=(*job.needs, *(test for test in tested if all(need.key != test.key for need in job.needs))))
 
 
 def _on_the_commit(job: workflowschema.Job, release: workflowschema.Job) -> workflowschema.Job:
@@ -777,19 +820,18 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
             for path in rollouts)),)
 
 
-def _leaf_step(leaf: TaskCommand, line: str, where: str, tag_env: str = workflowgen.RELEASE_ENV) -> workflowschema.Step:
+def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
     """One release-workflow leaf as a model step, the same in `release` and `artifacts` (si#789):
     - skipped on a dry run where its task `publishes:` (si#490 decision 5);
     - the run's GITHUB_TOKEN for a `token: github` leaf, and only that one (decision 4);
     - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `cipipeline.passed_secrets`);
-    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433),
-      or to `tag_env` where the tag comes from elsewhere (si#994: a publish's `$PUBLISH_TAG`).
+    - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433).
     No `ci: params:`: those narrow a CI run, and the release builds what it publishes."""
     env = cipipeline.leaf_env(leaf, line, where)
     # The takers are read off the body's signature, as `cli.receivers` reads them, so the command line
     # and the workflow hand the same leaves the version (final review of si#490, Important 3).
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
-    params = ((workflowschema.StepParam(param_name="tag", param_env=tag_env),)
+    params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
                                env=env, params=params)
@@ -921,14 +963,11 @@ def left_off_the_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[Le
     return _on_tag(manifest, data)[1]
 
 
-def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[workflowgen.Step] | None = None,
-            key: str = workflowgen.RELEASE_KEY) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
-    """`producers_on_tag` and `left_off_the_tag`, from one walk. `steps` are the command steps of the workflow
-    `key` the producers run for, release.yml's (`_release_steps`) when None; si#994 hands a publish
-    aggregate's. A leaf on the tag alone (si#1098) is a candidate for release.yml's walk only: a publish run, which
-    may start on every green push, never runs it (Marco, 2026-12-11), and names it among what is left out."""
-    pairs = [pair for step in (_release_steps(manifest, data) if steps is None else steps)
-             for pair in workflowgen._leaves(manifest, step, f"workflow '{key}'")]
+def _on_tag(manifest: Manifest, data: Mapping[str, object]) -> tuple[tuple[cipipeline.Leaf, ...], tuple[LeftOut, ...]]:
+    """`producers_on_tag` and `left_off_the_tag`, from one walk over release.yml's command steps (`_release_steps`).
+    A leaf on the tag alone (si#1098) is a candidate: release.yml is where it runs."""
+    pairs = [pair for step in _release_steps(manifest, data)
+             for pair in workflowgen._leaves(manifest, step, f"workflow '{workflowgen.RELEASE_KEY}'")]
     if not pairs:
         return (), ()
     candidates: list[cipipeline.Leaf] = []
@@ -941,8 +980,6 @@ def _on_tag(manifest: Manifest, data: Mapping[str, object], steps: Sequence[work
             words = cipipeline._words(group, name)
             if not in_ci:
                 why[words] = f"it is in the '{group}' group, not a build or test group of `ci:`"
-            elif spec.ci.skip and manifest_load.on_tag_alone(spec.ci) and steps is not None:
-                why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}; {TAG_ALONE}"
             elif spec.ci.skip and not manifest_load.on_tag_alone(spec.ci):
                 why[words] = f"`ci: {{ skip: }}`: {spec.ci.skip}"
             else:
@@ -1161,12 +1198,10 @@ def _publishing_outside(manifest: Manifest, release: tuple[str, ReleaseCommand],
 
 def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, object], why: str = "") -> None:
     """si#1064: a publishing command of `ci release` whose `ci: { timeout_minutes: }` no derived job reads. The key
-    is the time limit of the job derived for the command alone: the release's promotion job (`_promotion_jobs`)
-    and a publish aggregate's job for it (`publishpipeline._promotion_jobs`). Where neither is derived - the
-    release aggregate plans the command, a declared job runs it, it declares `unattended: false`, or no release.yml
-    is derived at all (`why`), and no publish aggregate plans it - it would shape nothing and say nothing. A
+    is the time limit of the job derived for the command alone: the release's promotion job (`_promotion_jobs`).
+    Where none is derived - the release aggregate plans the command, a declared job runs it, it declares
+    `unattended: false`, or no release.yml is derived at all (`why`) - it would shape nothing and say nothing. A
     DIAGNOSIS, as `refuse_ci_where_declined` is for the release aggregate's own `ci:`."""
-    from simplon.tasks import publishpipeline  # it builds on this module
     timed = [cipipeline.Leaf(cipipeline._words(group, name), member)
              for group, members in manifest.commands.items()
              if group.split(".", 1)[0] == RELEASE_PHASE and manifest.area_of(group) == "ci"
@@ -1176,9 +1211,6 @@ def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, 
         return
     found = None if why else _derived_release(manifest, data)
     promoted = {leaf.words for leaf in _promotions(manifest, *found)} if found is not None else set()
-    promoted |= {line for words, _ in publishpipeline.publish_commands(manifest)
-                 for line, leaf in workflowgen._leaves(manifest, workflowgen.Step(command=words),
-                                                       f"publish aggregate '{words}'") if leaf.publishes}
     planned: set[str] = set()
     if found is not None:
         words = found[0][0]
@@ -1197,12 +1229,8 @@ def refuse_promotion_limits_nobody_reads(manifest: Manifest, data: Mapping[str, 
             reason = f"a job declared under `{workflowgen.SECTION}: {workflowgen.RELEASE_KEY}:` runs it"
         raise ValueError(
             f"'{leaf.words}' declares `ci: timeout_minutes:`, the time limit of the job the release derives for it "
-            f"(si#1064), and no such job is derived: {reason}, and no publish aggregate plans it. Take the key off, "
+            f"(si#1064), and no such job is derived: {reason}. Take the key off, "
             f"or let the release derive the command's job")
-
-
-#: si#1098: why a publish run (si#994) leaves a leaf on the tag alone out.
-TAG_ALONE = "`cadence: tag`: it runs on the tag alone, in release.yml, never in a publish run"
 
 
 def refuse_tag_leaves_nothing_runs(manifest: Manifest, data: Mapping[str, object], why: str = "") -> None:
@@ -1212,7 +1240,7 @@ def refuse_tag_leaves_nothing_runs(manifest: Manifest, data: Mapping[str, object
     placed in a promotion's job). One release.yml does not run - nothing there consumes what it produces, or it
     declares `unattended: false` - would run nowhere while the manifest says it runs on the tag: a DIAGNOSIS. Where
     no release.yml is derived (`why`: no ReleaseCommand, or one declined by `exception:`) the key shapes nothing the kernel
-    derives, as `refuse_promotion_limits_nobody_reads`' key does there. A publish run never runs it (`_on_tag`)."""
+    derives, as `refuse_promotion_limits_nobody_reads`' key does there."""
     tagged = [cipipeline.Leaf(cipipeline._words(group, name), member)
               for group, members in manifest.commands.items() for name, member in members.items()
               if isinstance(member, TaskCommand) and manifest_load.on_tag_alone(member.ci)]
@@ -1694,11 +1722,16 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     promoted = tuple(job for job in model.job[1:] if job.key in promotions)
     release = _to_job(model.job[0], manifest, data, spec, product=product, checked=promoted,
                       gated=gates(manifest, data))
+    # si#1167: the jobs that run a nightly file, right after `release`.
+    calls = tuple(_call_job(job) for job in model.job[1:] if job.call is not None)
+    if not calls:
+        release = replace(release, note="\n\n".join(p for p in (release.note, NO_NIGHTLY_NOTE) if p))
     rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions)
-            for job in model.job[1:]]
+            for job in model.job[1:] if job.call is None]
     fixed = [job for job in rest if job.name not in promotions]
     artifacts = tuple(job for job in fixed if job.name == ARTIFACTS_JOB)
-    promoting = tuple(replace(job, note=_promotion_note(derived, words)) for job, derived in zip(rest, model.job[1:])
+    promoting = tuple(replace(job, note=_promotion_note(derived, words))
+                      for job, derived in zip(rest, (job for job in model.job[1:] if job.call is None))
                       if job.name in promotions)
     website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB))
     rollout = tuple(job for job in fixed if job.name == ROLLOUT_JOB)
@@ -1713,25 +1746,54 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     if manual:
         release = replace(release, note="\n\n".join(p for p in (release.note, manual) if p))
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
-                   jobs=(release, *artifacts, *promoting, *(_declared_on_the_commit(job) for job in base.jobs),
+                   jobs=(release, *calls, *artifacts, *promoting,
+                         *(_declared_on_the_commit(job, tuple(call.name for call in calls)) for job in base.jobs),
                          *website, *rollout), release=words, derived=True)
 
 
-def _declared_on_the_commit(job: workflowgen.Job) -> workflowgen.Job:
+def _call_job(job: workflowschema.Job) -> workflowgen.Job:
+    """si#1167: a model job that runs a workflow file as the renderer's: `uses:` the file, `with:` its inputs,
+    `secrets: inherit` where the model says so, its `needs:` and its token scopes. No machine and no step: the
+    called file's jobs name their own."""
+    assert job.call is not None
+    extras: dict[str, object] = {}
+    needs = [need.key for need in job.needs]
+    if needs:
+        extras["needs"] = needs[0] if len(needs) == 1 else needs
+    if job.permission:
+        extras["permissions"] = {p.scope: p.access for p in job.permission}
+    if job.call.inputs:
+        extras["with"] = {param.param_name: param.param_value for param in job.call.inputs}
+    if job.call.inherit_secrets:
+        extras["secrets"] = "inherit"
+    workflow = job.call.workflow.rsplit("/", 1)[-1]
+    return workflowgen.Job(name=job.key, runs_on="", steps=(), checkout=False, extras=extras,
+                           calls=f"./{job.call.workflow}", note=NIGHTLY_NOTE.format(workflow=workflow))
+
+
+def _declared_on_the_commit(job: workflowgen.Job, tested: Sequence[str] = ()) -> workflowgen.Job:
     """si#1170: a job declared under `workflows: release:` beside the derived ones, on the commit `release` fixed, as
     `_on_the_commit` puts every derived job there: its generated checkout takes `COMMIT_REF`, and it needs `release`.
-    A job that declines the generated checkout, or names a ref of its own, is left as it is."""
-    if not job.checkout or job.checkout_ref:
+    A job that declines the generated checkout, or names a ref of its own, is left as it is. si#1167: every job
+    declared beside the release also waits for the nightly jobs `tested`, since what it does may publish."""
+    if (not job.checkout or job.checkout_ref) and not tested:
         return job
     declared = job.extras.get("needs")
     listed = ([declared] if isinstance(declared, str) else
               [str(need) for need in declared] if isinstance(declared, (list, tuple)) else [])
+    listed += [test for test in tested if test not in listed]
+    if not job.checkout or job.checkout_ref:
+        return replace(job, extras=_needing(job.extras, listed))
     if workflowgen.RELEASE_JOB not in listed:
         listed.insert(0, workflowgen.RELEASE_JOB)
-    needs: object = listed[0] if len(listed) == 1 else listed
-    extras = ({key: needs if key == "needs" else value for key, value in job.extras.items()} if "needs" in job.extras
-              else {"needs": needs, **job.extras})
-    return replace(job, extras=extras, checkout_ref=COMMIT_REF)
+    return replace(job, extras=_needing(job.extras, listed), checkout_ref=COMMIT_REF)
+
+
+def _needing(extras: Mapping[str, object], listed: Sequence[str]) -> dict[str, object]:
+    """`extras` with `needs:` set to `listed`, where the job had it, else first."""
+    needs: object = listed[0] if len(listed) == 1 else list(listed)
+    return ({key: needs if key == "needs" else value for key, value in extras.items()} if "needs" in extras
+            else {"needs": needs, **extras})
 
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand | None, *,

@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from simplon.manifest import artifactsection, launcherenv, merge, ports, runners, sources, vsixregistry, yamlkeys
 from simplon.model import task, workflowschema
-from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiPublish, CiRelease, CiRunner, CiSection, CiVariant, Command,
+from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiRelease, CiRunner, CiSection, CiVariant, Command,
                                     Deploy, EnvValue, ParamPresentation,
                                     ReleaseCommand, TaskCommand, param_value)
 from simplon.model.artifactschema import Port
@@ -1109,11 +1109,13 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
     review), naming the `ci:` as written. So is `skip:` beside a variant key (si#860): the leaf does not run, so the
     variant would shape nothing.
 
-    `publishing` (si#994) is an aggregate under `ci release` that names no release bundle: its `ci:` may hold
-    `publish:` alone, which `_ci_publish` reads; anything else beside it takes the aggregate path below.
+    `publishing` (si#994) is an aggregate under `ci release` that names no release bundle. Its `ci: { publish: }`
+    derived publish.yml until si#1180 (Marco, 2026-12-14), and is refused now with the way out: release.yml, which
+    runs the complete test through the nightly before it publishes (si#1167). A DIAGNOSIS: no generator reads the
+    key any more, so accepting it would publish nothing and say nothing.
 
     `promoting` (si#1064) is a command of `ci release` whose task publishes: the release may derive a promotion job
-    for it (`releasepipeline.promotions`), as a publish aggregate does (`publishpipeline`), and its `ci:` may hold
+    for it (`releasepipeline.promotions`), and its `ci:` may hold
     `timeout_minutes:` alone, that job's time limit.
     Any other key would shape nothing there, a diagnosis; whether the job is derived at all is decided where the
     release is (`releasepipeline.refuse_promotion_limits_nobody_reads`).
@@ -1128,13 +1130,14 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         aggregate = bool(spec.depends_on)
     written = str(next(iter(raw), "skip")) if isinstance(raw, Mapping) else "skip"
     if publishing and isinstance(raw, Mapping) and "publish" in raw:
-        others = [str(key) for key in raw if key != "publish"]
-        if others:
-            raise ValueError(
-                f"aggregate '{where}' declares `ci: {others[0]}:` beside `publish:`, and a publishing aggregate's "
-                f"`ci:` holds `publish:` alone, the triggers of the workflow derived for it - the key would shape "
-                f"nothing there")
-        return ""
+        raise ValueError(
+            f"aggregate '{where}' declares `ci: publish:`, and the kernel derives no publish.yml any more (si#1180): "
+            f"every product has three workflows, ci, nightly and release. A version is published by the derived "
+            f"release.yml - an aggregate under `ci release` with `passes: [tag]` and `produces: {{ release: "
+            f"<artifact> }}` cuts the tag, and each publishing command of its group that it does not plan gets a job "
+            f"of its own - after the complete test, the nightly (an aggregate under `ci test` with `ci: {{ cadence: "
+            f"nightly }}`), which release.yml runs on the tagged commit before anything is published. Take `ci: "
+            f"publish:` off '{where}' and publish through release.yml")
     if release:
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
@@ -1382,33 +1385,6 @@ def _ci_runner(raw: Mapping[str, object], where: str) -> CiRunner | None:
             f"labels: }}`), or drop the key to run on the product's `runner:`")
     runner, labels = runners.resolve(raw["runner"], f"'{where}' ci:")
     return CiRunner(kind=runner.kind, labels=labels)
-
-
-#: si#994: the triggers `ci: { publish: }` may name - after a green CI run of a push to the default branch, and by
-#: hand with an optional tag (`publishpipeline`).
-PUBLISH_TRIGGERS = ("push", "dispatch")
-
-
-def _ci_publish(spec: "_CommandSpecModel", where: str) -> tuple[str, ...]:
-    """si#994: the triggers of the publish workflow an aggregate under `ci release` asks for with `ci: { publish:
-    [push, dispatch] }`, in the order written; () when it writes none.
-
-    A DIAGNOSIS: a value that is not a non-empty list of known triggers, without repeats, would derive a
-    workflow that never starts, or one whose trigger nobody asked for.
-
-    `spec` first: the refusal census records a rule's first argument as the population it rules on.
-    """
-    raw = spec.ci
-    if not isinstance(raw, Mapping) or "publish" not in raw:
-        return ()
-    said = raw["publish"]
-    if (not isinstance(said, list) or not said or len(set(map(str, said))) != len(said)
-            or any(trigger not in PUBLISH_TRIGGERS for trigger in said)):
-        raise ValueError(
-            f"aggregate '{where}' declares `ci: publish: {json.dumps(said, default=str)}`, and `publish:` names "
-            f"the triggers of the publish workflow derived for it, each once: {', '.join(PUBLISH_TRIGGERS)} - "
-            f"`push` publishes after a green CI run of a push to the default branch, `dispatch` by hand")
-    return tuple(said)
 
 
 def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
@@ -1793,8 +1769,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
                                    "keep_awake": spec.keep_awake}
         if not spec.produces:
             words = f"{group.replace('.', ' ')} {name}"
-            publish = _ci_publish(spec, words) if publishing else ()
-            ci_of: CiSection | None = CiPublish(publish=publish) if publish else _ci_matrix(spec, words)
+            ci_of: CiSection | None = _ci_matrix(spec, words)
             return AggregateCommand(**common, **planned, ci=ci_of)
         # Rule 8 (spec C.4): a `ReleaseCommand` holds ONE bundle by name, so a `produces:` it cannot hold is
         # refused here, where the written map is still in hand. Placement first: a misplaced aggregate's

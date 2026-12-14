@@ -1748,9 +1748,7 @@ without `skip:` is refused for the reason a bare `ci: false` is; beside `skip:` 
 `cadence:` and no other key stands. A leaf of a ci file that consumes what only such a leaf produces is refused
 by name (unless the artifact has a `registry:` it is fetched from), and so is a tag leaf release.yml does
 not run (no step of it consumes what the leaf produces, or the leaf says `unattended: false`) and one in a
-product with no derived release.yml. A publish run (`ci: { publish: }`, below), which may start on every
-green push, never runs it: a publish aggregate consuming what only such a leaf produces is refused by name,
-unless the artifact has a `registry:`, and so is a publish aggregate that plans such a leaf itself.
+product with no derived release.yml.
 
 ```yaml
 ci:
@@ -1831,9 +1829,7 @@ The derived release.yml reads it too (si#992, decision F5): the `release` job, `
 promotion job and the website's `docs` job run the named commands, in order, before any command of their
 own. In `release` they run after the launcher is provisioned and before the tag is cut, so a failed
 preparation stops the release before the tag exists. `pages` and `rollout` run no command of the product
-and get none. A derived publish workflow (`ci: { publish: }`) reads it the same way: its `artifacts` job and
-each publishing job run the named commands after the launcher is provisioned and before the tag is named.
-pages.yml's `docs` job (`website: pages: push`) runs them before its command too.
+and get none. pages.yml's `docs` job (`website: pages: push`) runs them before its command too.
 
 Declaring `toolchains:` no longer adds a `support install` step (si#1003, reversing si#858's "install
 where `toolchains:` is declared"). Under `CI=true`, `support install` provisions only oras and skips
@@ -1927,9 +1923,9 @@ concurrency:   # max
 ```
 
 A dispatch keeps a group of its own under both, so nobody's dispatch is replaced. Under `single` a replaced
-run ends `cancelled`, and its commit gets no CI verdict of its own. Whatever follows a green CI run - a
-publish workflow, pages.yml, auto-merge - starts only for a run that succeeded, so it follows the newest
-commit and skips the replaced ones, as a publish workflow's own group already does. `release:check` refuses
+run ends `cancelled`, and its commit gets no CI verdict of its own. Whatever follows a green CI run -
+pages.yml, auto-merge - starts only for a run that succeeded, so it follows the newest commit and skips the
+replaced ones. `release:check` refuses
 a replaced commit and names the way out: release the commit the default branch carries now, whose run is
 the one kept. Do not re-run the replaced run to release it: the re-run joins the same group and may replace
 the head's waiting run in turn. The cadence files keep their own groups. With `workflows: ci:` declared the
@@ -1990,8 +1986,7 @@ see [`merge:`](#merge---the-workflow-that-merges-a-green-pull-request)), so an a
 dispatch run and no push run. A run of another commit never counts. So a ci.yml of your own has to keep that
 name and run for every commit on the default branch. A green dispatch run counts whatever its inputs were: if
 your own ci.yml takes `workflow_dispatch` inputs that narrow the run (skip the tests, say), drop them, or know
-that such a run makes the commit green for the release and for a publish workflow alike. The derived publish
-workflow asks the same question (`ci: { publish: }`, below). A gate's file (a lab on pull requests, derived or
+that such a run makes the commit green for the release. A gate's file (a lab on pull requests, derived or
 your own) is never asked: a gate decides pull requests, not releases. An image with no `path:` cannot be
 handed from the `artifacts` job to a promotion job, so a product whose build writes no archive of its image
 builds and pushes it inside the release aggregate (`depends_on: [release check, release tag, <build>,
@@ -2120,7 +2115,7 @@ native cell instead). All would have rendered, so all are expression rules on
 | workflow | runs | test levels | written as |
 | --- | --- | --- | --- |
 | `ci.yml` | on every check-in (push, pull request) | unit, integration | plain leaves under `ci build` and `ci test` |
-| `release.yml` or `publish.yml` | a new version: built once, tested, then published | the checks over the built artefacts | the release aggregate under `ci release` ([below](#a-derived-release-beside-a-ciyml-you-keep)), or `ci: { publish: }` |
+| `release.yml` | a new version: tagged, built once, tested completely, then published | the checks over the built artefacts, and the complete test through the nightly | the release aggregate under `ci release` ([below](#a-derived-release-beside-a-ciyml-you-keep)) |
 | `ci-<words>.yml` | once a night, and on dispatch | system, acceptance: the complete test | one aggregate with `ci: { cadence: nightly }` |
 
 The nightly is one aggregate under `ci test` whose `ci:` holds `cadence:` alone. Its members leave ci.yml for a
@@ -2169,9 +2164,29 @@ ci:
   request carrying its label, which is a different promise. A gate is for the long verdict a specific change
   asks for; the nightly is the complete test whatever changed.
 
+- **The release runs it too** (Marco, 2026-12-14, si#1167 option A): where the product derives a release.yml,
+  the nightly's file also takes a `workflow_call` with one input, `commit`, and release.yml runs it as a job of
+  its own, named after the file, right after the `release` job has cut the tag. It hands over the commit the
+  `release` job fixed, and the nightly's job checks out that commit (`ref: ${{ inputs.commit || github.sha }}`:
+  its run's own commit on the schedule or a dispatch). Every job that publishes - each promotion, the website's
+  `docs` and `pages`, the `rollout`, and every job declared under `workflows: release:` - waits for it;
+  `artifacts` builds beside it. A red complete test leaves the tag without artifacts; rerunning the release
+  takes the tag's commit and tests again, and a fix needs a new patch version. The calling job grants the
+  scopes the nightly's jobs ask for and no more (a called workflow can only lower them), and hands on the
+  run's secrets (`secrets: inherit`), since a member's `env: pass:` reads them by name. A release's call queues
+  in a group of its own commit (`ci-<stem>-${{ inputs.commit || github.ref }}`), so it never displaces a
+  pending nightly and no nightly displaces it. Several such aggregates are all run, and every publishing job
+  waits for all of them. A product without one gets a release.yml unchanged, and its `release` job's note says
+  that no complete test runs before the publishing jobs. A leaf's own `cadence: nightly` (ci-nightly.yml) is no
+  complete test and is not run; neither is a nightly file the product declares as its own. Leaves the release
+  aggregate plans run in the `release` job, before the complete test: what should wait for it is a publishing
+  command of the release group the aggregate does not plan, which gets a job of its own.
+- **There is no publish.yml** (Marco, 2026-12-13, si#1180): a version is published by release.yml, after the
+  complete test. si#994's `ci: { publish: }` on an aggregate under `ci release`, which derived a publish
+  workflow per green push, is refused at load, naming release.yml and the nightly as the way out.
+
 Until si#1167 an aggregate with `cadence:` alone was refused, and agile-cockpit put a label-only `gate:` on its
-nightly to get it derived. The release does not yet run the nightly's levels on the version it is about to
-publish: that gap is si#1167's open half.
+nightly to get it derived.
 
 #### `gate:`: an aggregate that runs only when it is asked for
 
@@ -2356,49 +2371,6 @@ of its own, may not be attended or skipped, and under `routes:` may not set `DEL
 job's edge: an artifact a member consumes from outside the aggregate, or one a member produces for a leaf
 outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused, since no derived
 workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
-
-#### `ci: { publish: }`: publishing a commit that is not a release
-
-A release publishes a version. Some products publish a commit: an image under `sha-<7>` after every green
-push to `main`, or "publish this sha" by hand (si#994). An aggregate under `ci: release:` that names no
-release bundle says so on its own `ci:`:
-
-```yaml
-ci:
-  release:
-    commands:
-      push-image:
-        task: "release:image"
-        consumes: { image: app, archive: app-oci, evidence: [app-checked] }
-        with: { also: [latest] }       # the same digest under a second tag
-      publish:
-        help: "Publish the image of a green commit."
-        depends_on: [push-image]
-        passes: [tag]
-        ci: { publish: [push, dispatch] }
-```
-
-The kernel derives `publish.yml`, named after the aggregate, so several such aggregates get one file each:
-
-- **`push`** is `workflow_run` on the CI workflow. Its jobs run only for a green CI run on `main` started by a
-  push or a dispatch, the runs `release check` counts ([above](#a-derived-release-beside-a-ciyml-you-keep)), and
-  check out the commit that run verified, not the head of `main`, which may have moved since.
-- **`dispatch`** is `workflow_dispatch` with an optional `tag` input, which reaches the steps through
-  `env:` only. The `artifacts` job first asks GitHub for a green CI run of the commit on `main` started by a
-  push or a dispatch, as `release check` does, and a failed question is red.
-- **The tag** is `sha-<7>` of the commit, or the dispatch's `tag`. A step checks it against what a registry
-  takes, and every leaf that takes `tag` gets it, as `passes: [tag]` hands it on the command line.
-- **The jobs** are the release's (si#789, si#916): `artifacts` builds and tests what the plan publishes,
-  with the CI producers of what it consumes and the plan's leaves that publish nothing; then one job per
-  publishing leaf, with `contents: read` and its task's scopes, and the leaf's own `ci: { timeout_minutes: }`
-  as its time limit where it writes one (si#1064). Nothing is cut and nothing is rehearsed.
-  Concurrency is one group per file, never cancelled.
-
-The refusals are diagnoses: a trigger other than `push` and `dispatch`, another `ci:` key beside `publish:`,
-an aggregate that passes no `tag` or plans no publishing leaf, a push publish with no CI workflow, a planned
-leaf with `unattended: false`, and a `workflows:` entry under the same name. A leaf a publish aggregate plans
-is still promoted by the release, if the product has one: that reopens when a product with a ReleaseCommand
-declares a publish aggregate.
 
 #### `--check`, and the file nobody owns
 
