@@ -195,3 +195,88 @@ def test_both_launchers_forward_the_one_list_the_kernel_keeps():
         assert set(_BATCH_FIXED.findall(text)[0].split()) == expected, name
     assert "{{ forwarded_sh }}" in TEMPLATE.read_text(encoding="utf-8")
     assert "{{ forwarded }}" in BATCH_TEMPLATE.read_text(encoding="utf-8")
+
+
+# --- WHAT A WORKFLOW'S RUNNER SETS (si#1156) -------------------------------------------------------------
+#
+# A derived workflow runs the launcher on a runner, and the runner sets GitHub's own `GITHUB_*` and
+# `RUNNER_*`. On the venv route the kernel inherits all of them; on the container route only the fixed list
+# crossed, so `release:tag`'s branch check read an unset `GITHUB_REF` as "not started from Actions" and
+# skipped, and `secrets.register` never wrote `::add-mask::` (it asks `GITHUB_ACTIONS`). netctl found
+# `GITHUB_ACTOR` missing. Measured against a recording docker with the real rendered launcher.
+
+#: What a runner sets, plus what a workflow's `env:` and the kernel's own steps add. Values are stand-ins.
+_RUNNER = {
+    "CI": "true", "GITHUB_ACTIONS": "true", "GITHUB_ACTOR": "someone", "GITHUB_API_URL": "https://api.example",
+    "GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "7",
+    "GITHUB_SERVER_URL": "https://example", "GITHUB_SHA": "deadbeef",
+    "GITHUB_STEP_SUMMARY": "/runner/_temp/summary", "GITHUB_PATH": "/runner/_temp/path",
+    "GITHUB_ENV": "/runner/_temp/env", "GITHUB_OUTPUT": "/runner/_temp/out",
+    "GITHUB_EVENT_PATH": "/runner/_temp/event.json", "GITHUB_WORKSPACE": "/runner/work",
+    "RUNNER_TEMP": "/runner/_temp", "RUNNER_TOOL_CACHE": "",
+    "ACTIONS_RUNTIME_TOKEN": "s1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "s2", "GH_APP_TOKEN": "s3",
+    "DOCKER_REGISTRY": "ghcr.io", "DOCKER_NAMESPACE": "owner", "DEMOCTL_DOCKER_REGISTRY": "ghcr.io",
+}
+
+
+def _crossed(line: str) -> set[str]:
+    """The names a recorded `docker run` line hands the kernel's container, with or without a value."""
+    return {name for name in re.findall(r"(?:^| )-e ([A-Za-z_][A-Za-z0-9_]*)(?==| |$)", line)}
+
+
+def test_the_runner_names_the_kernel_reads_cross_and_nothing_secret_or_unasked_does(tmp_path):
+    """si#1156. The plain `GITHUB_*` names a kernel task reads reach it on the container route as they do on
+    the venv route. A runner's own tokens, a token step's `GH_APP_TOKEN` and a workflow `env:` name outside
+    the product's namespace do not; nor does a runner path, which names a file outside the mounted tree."""
+    from test_launch_container import _product, _run
+
+    # arrange
+    root = _product(tmp_path)
+
+    # act
+    done = _run(root, "help", env=_RUNNER)
+
+    # assert
+    assert done.returncode == 0, done.stderr
+    crossed = _crossed(done.docker[-1])
+    read = {"GITHUB_ACTIONS", "GITHUB_ACTOR", "GITHUB_API_URL", "GITHUB_REF", "GITHUB_REPOSITORY",
+            "GITHUB_RUN_ID", "GITHUB_SERVER_URL"}
+    assert read <= crossed, sorted(read - crossed)
+    assert "DEMOCTL_DOCKER_REGISTRY" in crossed
+    unasked = {"ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "GH_APP_TOKEN", "DOCKER_REGISTRY",
+               "DOCKER_NAMESPACE", "GITHUB_SHA", "GITHUB_STEP_SUMMARY", "GITHUB_PATH", "GITHUB_ENV",
+               "GITHUB_OUTPUT", "GITHUB_EVENT_PATH", "GITHUB_WORKSPACE", "RUNNER_TEMP"}
+    assert not unasked & crossed, sorted(unasked & crossed)
+
+
+def _runner_names_read() -> set[str]:
+    """Every `GITHUB_*` / `RUNNER_*` string constant in the kernel's own code - the names it may read off a
+    runner. Read off the AST, so a docstring or comment that mentions one is not a read.
+
+    THE LIMIT: only a whole constant counts. A name built at run time (`f"GITHUB_{x}"`, `"GITHUB_" + x`) or
+    read through `os.environ` iteration is not seen, so such a read escapes this census. None exists today;
+    write the name out whole and it is held."""
+    import ast
+    found: set[str] = set()
+    for path in (ROOT / "src" / "simplon").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                    and re.fullmatch(r"(GITHUB|RUNNER)_[A-Z0-9_]+", node.value):
+                found.add(node.value)
+    return found
+
+
+def test_every_runner_name_the_kernel_reads_is_forwarded_or_held_back_with_its_reason():
+    """si#1156. A new `os.environ.get("GITHUB_X")` in a task must be decided, not discovered: either the
+    launchers forward it (`launcherenv.FORWARDED_ROLES`, with its role) or `launcherenv.HELD_BACK` says why
+    it stays on the host. Neither, and it would be read unset on the container route only."""
+    # arrange
+    decided = set(launcherenv.FORWARDED_ROLES) | set(launcherenv.HELD_BACK)
+
+    # act
+    read = _runner_names_read()
+
+    # assert
+    assert read - decided == set(), f"read by the kernel, neither forwarded nor held back: {sorted(read - decided)}"
+    assert not set(launcherenv.FORWARDED_ROLES) & set(launcherenv.HELD_BACK)
+    assert all(reason.strip() for reason in launcherenv.HELD_BACK.values())
