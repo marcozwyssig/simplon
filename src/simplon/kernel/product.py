@@ -31,7 +31,7 @@ import sys
 from simplon.kernel import log, steplog
 from simplon.kernel.plan import Plan, aggregate_of
 from simplon.kernel.run import step_environment
-from simplon.kernel.steps import Outcome, Pipeline, Step, TaskRefused, argv_step, dispatch
+from simplon.kernel.steps import Outcome, Pipeline, Step, TaskRefused, argv_step, dispatch, summary
 
 
 @dataclass(frozen=True)
@@ -83,7 +83,7 @@ class StepFactoryContext:
         def factory(cmd: str, args: Sequence[str] = ()) -> Step:
             spec = manifest.spec_by_name(cmd)
             return argv_step(cmd, [argv0, *manifest.argv_for(cmd), *args], command=manifest.path_by_name(cmd) or cmd,
-                             help=spec.help if spec is not None else "")
+                             help=summary(spec.help) if spec is not None else "")
 
         return cls(product=product, step_factory=factory)
 
@@ -116,7 +116,7 @@ class StepFactoryContext:
             spec = manifest.spec_by_name(cmd)
             return argv_step(cmd, [sys.executable, "-u", "-m", module, *manifest.argv_for(cmd), *args],
                              command=manifest.path_by_name(cmd) or cmd,
-                             help=spec.help if spec is not None else "")
+                             help=summary(spec.help) if spec is not None else "")
 
         return cls(product=product, step_factory=factory)
 

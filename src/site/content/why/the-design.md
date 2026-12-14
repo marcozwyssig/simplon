@@ -29,16 +29,16 @@ groups:
   ci:
     transparent: true
     groups:
-      build:   { help: "Produce the artefacts." }
-      test:    { help: "Verify them." }
-      release: { help: "Publish them." }
+      build:   { help: "Produce the artefacts" }
+      test:    { help: "Verify the artefacts" }
+      release: { help: "Publish the artefacts" }
   cd:
     transparent: true
     env_first: true
     groups:
-      deploy:  { help: "Put them into an environment." }
-      monitor: { help: "Watch what is running there." }
-  support: { help: "Host preflight, environment introspection and host tooling." }
+      deploy:  { help: "Put the artefacts into an environment" }
+      monitor: { help: "Watch what runs in an environment" }
+  support: { help: "Check and set up the host and its tooling" }
 ```
 
 `ci` and `cd` are the two halves of the loop, and they are **transparent**: a product writes its commands
@@ -62,7 +62,7 @@ layer down, each behind a **task**: a body plus a coordinate that names it.
 ```yaml
 docs:site:
   impl: simplon.tasks.site:build
-  help: "Build the product's documentation website with Hugo, in Docker (HTML only)."
+  help: "Build the documentation website with Hugo in Docker"
 test:gate:
   impl: simplon.tasks.testrun:gate
   help: "Run a declared pytest suite against the running lab."
@@ -235,9 +235,9 @@ task**: name an image, run the tool inside it, and let the build depend on that 
 whatever happens to be installed where it runs. The second is what the two documentation renders do,
 and it is what those two catalogue entries mean when they say *in Docker*:
 
-> Build the product's documentation website with Hugo, in Docker (HTML only).
+> Build the documentation website with Hugo in Docker. HTML only.
 
-> Render the project docs via docToolchain (generateHTML + generatePDF) in Docker.
+> Render the project docs with docToolchain in Docker. Runs generateHTML and generatePDF.
 
 **It collapses the tool question into one question.** Hextra, the theme this site is built with, is a
 Hugo *module*, and building a Hugo module needs Hugo Extended, Go and Git together - three installations
@@ -299,7 +299,7 @@ A page that only listed the upside would be recommending something it had not us
 Not every tool belongs in one, and the catalogue says so out loud. The type gate's entry ends the other
 way round:
 
-> Type-check the product's Python sources with mypy, in the host venv (no Docker, no lab).
+> Type-check the product's Python sources with mypy. Runs in the host venv: no Docker, no lab.
 
 The reason is in what that tool has to see. mypy resolves the product's *installed* dependencies, and
 without them every third-party import degrades into a blanket exception and the gate stops meaning

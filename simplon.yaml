@@ -35,7 +35,7 @@ gh:
 tasks:
   wheel:
     impl: "orchestrator.cli:build_wheel"
-    help: "Build the wheel."
+    help: "Build the wheel"
     unattended: true
     # si#537: python -m build writes the wheel into dist/, and `build homebrew-formula` reads it from there.
     output:
@@ -46,11 +46,11 @@ tasks:
   # the name `all` up to get one of its own.
   suite:
     impl: "orchestrator.cli:test_suite"
-    help: "Run the pytest suite."
+    help: "Run the pytest suite"
     unattended: true
   doctor:
     impl: "orchestrator.cli:doctor"
-    help: "Check the tools and the environment."
+    help: "Check the tools and the environment"
     unattended: true
   # si#639: the two halves of the job hand-off canary in handoff-canary.yml. Product tasks, because no catalogue task
   # writes a small file cheaply and none reads one back to compare its content: `build:fetch` downloads one,
@@ -58,13 +58,13 @@ tasks:
   # the bound artifact's name to the body.
   handoff-canary-write:
     impl: "orchestrator.cli:handoff_canary_write"
-    help: "Write the hand-off canary: one line naming HEAD and the workflow run, at its artifact's path."
+    help: "Write the hand-off canary for this commit and run\n\nOne line naming HEAD and the workflow run, at its artifact's path."
     unattended: true
     output:
       canary: { accepts: file, param: file }
   handoff-canary-check:
     impl: "orchestrator.cli:handoff_canary_check"
-    help: "Check that the hand-off canary holds the line its writer writes for this commit and run."
+    help: "Check the hand-off canary for this commit and run\n\nIt must hold the line its writer writes for this commit and run."
     unattended: true
     input:
       canary: { accepts: file, param: file }
@@ -196,7 +196,7 @@ ci:
       # own verdict is still worth seeing - the site simply renders without that one page - and the
       # aggregate takes the worst rc either way, so nothing is hidden by letting the second step run.
       docs:
-        help: "Write the command reference, then build the website from it."
+        help: "Write the command reference, then build the site from it"
         depends_on: [reference, acceptance, site]
       # The Homebrew formula (si#537), rendered by the kernel from the wheel in `dist` (si#536). Its URL and
       # sha256 are not here: `source` says where they come from, PyPI on a real run and the local wheel on a
@@ -252,7 +252,7 @@ ci:
       # regenerated, not a hand edit, so `build:model` keeps firn's cache (src/.firn-cache/) between runs again.
       model:
         task: build:model
-        help: "Generate the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page from simplon's firn model. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first (si#919)."
+        help: "Generate the catalogue and its code from simplon's firn model\n\nWrites the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."
         with:
           image: ghcr.io/marcozwyssig/firn:v0.23.0
           cwd: src
@@ -435,7 +435,7 @@ ci:
         consumes: { canary: handoff-canary }
         ci: { skip: "runs across a job boundary in handoff-canary.yml (si#639, spec 5.3a); one job would prove nothing" }
       all:
-        help: "Run every test: the pytest suite, the type gate, the staleness gate, the manifest's own model, then the release-notes guard."
+        help: "Run every test\n\nThe pytest suite, the type gate, the staleness gate, the manifest's own model, then the release-notes guard."
         depends_on: [suite, typecheck-python, generated, manifest-model, release-notes]
       # `firn validate` over simplon's own pipeline model (si#371, si#410), through the kernel's own `test:model`
       # since si#568: firn's rc passes through unchanged and is named. Started in src/, where firn.toml is.
@@ -559,7 +559,7 @@ ci:
         # that cannot register emulation (#722). The job no longer runs the suite (si#789); the line stays
         # because the producers that follow the tag need the same machine.
         ci: { runner: github-ubuntu, emulates: [linux/arm64] }
-        help: "The release: the release check (which refuses a commit without a green ci.yml run), then the notes, then the tag. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
+        help: "Cut a release: check, notes, then the tag\n\nThe release check refuses a commit without a green ci.yml run. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
 
 support:
   commands:

@@ -52,7 +52,7 @@ about the product it serves.
 ```yaml
 docs:site:
   impl: simplon.tasks.site:build
-  help: "Build the product's documentation website with Hugo, in Docker (HTML only)."
+  help: "Build the documentation website with Hugo in Docker"
 ```
 
 Swapping the tool behind `docs:site` is a kernel change. It is not a change to six manifests.

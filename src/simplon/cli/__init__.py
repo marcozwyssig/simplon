@@ -41,7 +41,7 @@ from simplon.model import task
 from simplon.model.command import AggregateCommand, Command, TaskCommand
 from simplon.kernel.product import StepFactoryContext, planned_step, run_command
 from simplon.kernel.steps import NO_TUI_ENV, Pipeline
-from simplon.kernel.provenance import provenance_line
+from simplon.kernel.provenance import version_line
 from simplon.tasks import testrun
 from simplon.tasks.taskgen import Receiver, _docstring, passed_options, planning_receivers, receivers
 
@@ -87,16 +87,6 @@ class _CommandKwargs(TypedDict, total=False):
     """
     context_settings: dict[str, bool]
     help: str
-
-# Rich help panels group the top-level commands in `--help`. The CI panel is fully generic; the CD panel
-# names the product token so the usage hint reads in the product's own voice, built from the product name
-# passed into `assemble` rather than hardcoded here.
-_CI_PANEL = "CI / agnostic (no env)"
-
-
-def _cd_panel(product: str) -> str:
-    return f"CD / env-first ({product} <env> <group> <cmd>, default dev)"
-
 
 class EnvironmentProvider(Protocol):
     """The environments seam `main` needs from the product - `orchestrator/environments.py` in every
@@ -516,8 +506,8 @@ def _passing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: Aggre
     return callback
 
 
-# `provenance_line`, which simplon is answering (si#125), lives in `simplon.kernel.provenance` (si#391): the run
-# transcript's header asks the same question, and the kernel may not import the cli.
+# `version_line`, which simplon is answering (si#125, one line since si#1188), lives in `simplon.kernel.provenance`
+# (si#391) beside the run transcript header's longer `provenance_line`, and the kernel may not import the cli.
 
 
 def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
@@ -556,9 +546,9 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     the same blurb. There the manifest's per-command `help:` is used instead, which is the product's own
     wording either way.
 
-    The assembled ROOT app also gets the si#125 provenance line in its epilog - which simplon assembled
-    this CLI, and from where - appended below any epilog the product declared. Group sub-apps do not get
-    it; see `provenance_line` above for the wording and for what each half says when it cannot be resolved.
+    The assembled ROOT app also gets the kernel's footer in its epilog, one line (si#1188): the console flag
+    and which simplon assembled this CLI (si#125, `version_line`), appended below any epilog the product
+    declared. Group sub-apps do not get it.
 
     A command whose spec declares `hidden: true` (netctl#1277) stays reachable exactly as above but is
     additionally hidden from ITS GROUP's listing (the flat alias has always been hidden, unconditionally):
@@ -570,7 +560,6 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     # No `lost_shortcuts` warning here: this runs on every command, `--help` included, so it would be noise on
     # stdout a caller may parse. `taskgen.render` warns at generate time instead (si#1060).
     skipped_groups = _skipped_groups(mf, skip)
-    cd_panel = _cd_panel(product)
     # impl refs bound to MORE than one command (see the help override in the registration loop below).
     seen: dict[str, int] = {}
     for specs in mf.commands.values():
@@ -608,7 +597,7 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     for group, ga in group_apps.items():
         parent, _, leaf = group.rpartition(".")
         target = group_apps[parent] if parent else app
-        panel = cd_panel if tax.group_requires_env(group) else _CI_PANEL
+        panel = clitaxonomy.panel(tax.group_requires_env(group))
         target.add_typer(ga, name=leaf, rich_help_panel=panel)
 
     # each command under its group + a HIDDEN flat alias (same callback), spelt `clitaxonomy.flat_alias` -
@@ -632,7 +621,7 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     for group, cmds in mf.groups.items():
         if group in skipped_groups:
             continue
-        panel = cd_panel if tax.group_requires_env(group) else _CI_PANEL
+        panel = clitaxonomy.panel(tax.group_requires_env(group))
         default_member = tax.is_group_default_command(group)
         for name in cmds:
             if default_member and name == group:
@@ -664,8 +653,9 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     declared = declared.strip() if isinstance(declared, str) else ""
     # The console-mode line (si#517) goes between them: `--no-tui` is stripped before Click sees the
     # argv, so Click lists it nowhere, and a person who wanted it asked for it as a new feature.
+    # si#1188: the kernel's part is ONE line, the console flag and which simplon answers, joined by a dot.
     lines = [declared] if declared else []
-    app.info.epilog = "\n\n".join([*lines, NO_TUI_LINE, provenance_line()])
+    app.info.epilog = "\n\n".join([*lines, f"{NO_TUI_LINE} · {version_line()}"])
 
 
 def _group_paths(mf: manifest.Manifest, tax, skipped: frozenset[str]) -> list[str]:
@@ -761,10 +751,11 @@ def _auto_install() -> bool:
 #: actually travels (si#223 point 3).
 NO_TUI_FLAG = "--no-tui"
 
-#: The help screen's sentence for it, on the root app only: the flag is read before the first command
-#: word and nowhere else, so a group screen naming it would be saying something false.
-NO_TUI_LINE = (f"{NO_TUI_FLAG} before the command (or {NO_TUI_ENV}=1 in the environment) runs it on "
-               "the console, without the Textual UI.")
+#: The help screen's words for it, on the root app only: the flag is read before the first command
+#: word and nowhere else, so a group screen naming it would be saying something false. Since si#1188 the
+#: footer is one line, so the environment spelling (`SIMPLON_NO_TUI=1`) is documented beside
+#: `SIMPLON_MAX_PARALLEL` and no longer here.
+NO_TUI_LINE = f"{NO_TUI_FLAG}: console instead of the UI"
 
 
 def consume_no_tui(argv: list[str]) -> bool:

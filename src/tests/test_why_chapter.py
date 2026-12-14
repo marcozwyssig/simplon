@@ -190,8 +190,9 @@ def _quotes(heading: str) -> list[str]:
 
 
 def _catalogue_helps() -> dict[str, str]:
-    """Every catalogue coordinate and the `help:` the kernel declares for it."""
-    return {coordinate: str(body.get("help", ""))
+    """Every catalogue coordinate and the `help:` the kernel declares for it, its paragraphs read as one
+    line of sentences: since si#1188 the first is the listed line, with no period, and the details follow."""
+    return {coordinate: ". ".join(" ".join(p.split()) for p in str(body.get("help", "")).split("\n\n"))
             for coordinate, body in catalogue_mod.load().tasks.items()}
 
 

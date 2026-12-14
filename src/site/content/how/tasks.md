@@ -170,7 +170,7 @@ tell a missing tool from a broken one. It is the same idiom `run.Result` uses, f
 
 ```yaml
 tasks:
-  wheel: { impl: "orchestrator.cli:build_wheel", help: "Build the wheel." }
+  wheel: { impl: "orchestrator.cli:build_wheel", help: "Build the wheel" }
 
 ci:
   build:
@@ -179,18 +179,40 @@ ci:
 ```
 
 **A kernel body:** it goes in the catalogue under a coordinate, with the help text as its fallback
-wording, and products place it by coordinate.
+wording, and products place it by coordinate. The catalogue is a firn model,
+`src/firn/model/simplon/catalogue/tasks.firn`, and `./simplon.sh build model` writes `catalogue.yaml` from it.
 
 Choosing that coordinate's **namespace** is a real decision and not a label: a namespace that is one of
 the platform's group names pins the task to that group in every product, and any other namespace leaves
 the placement to each product. Make it deliberately - see [placement or
 family](../task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes).
 
-```yaml
-docs:site:
-  impl: simplon.tasks.site:build
-  help: "Build the product's documentation website with Hugo, in Docker (HTML only)."
+```text
+docs_site typeOf simplon.pipeline.CatalogueTask {
+  key = "docs:site"
+  body = "simplon.tasks.site:build"
+  help = "Build the documentation website with Hugo in Docker"
+  details = "HTML only."
+  unattended = true
+}
 ```
+
+### Its help text
+
+`help` is the line the command's group lists, and every product that places the task shows it. It follows
+the kernel's wording rules (si#1188):
+
+1. One line, at most about 60 characters, starting with a verb, with no trailing period.
+2. No jargon, no ticket reference, no rationale, no CAPITALS for emphasis ("THIS host"), and no internal
+   term (M2, verdict, census, idempotent).
+3. Options and details go to the command's own `--help`: an option's text is its parameter's `help`, and
+   anything else the line leaves out is `details`, which `catalogue.yaml` carries as the second paragraph of
+   `help`. A group's listing shows the first paragraph only.
+
+A group's `help` follows rules 1 and 2 too. `tests/test_catalogue_help_wording.py` holds rules 1 and 2 over
+every catalogue task and group; its `VERBS` list grows when a new task starts with a verb nobody used yet.
+A product's own `help:` is the product's wording and is not held to these rules; it can take the same shape,
+a first line and a second paragraph after a blank line (`"Run every test\n\nThe pytest suite, ..."`).
 
 Whether a coordinate is also *placed* by the catalogue - so that every product gets the command without
 asking - depends on one thing: whether it needs product data. `vcs:commit` needs none, so the catalogue

@@ -117,8 +117,21 @@ def group_paths(groups: Iterable[str], *, exclude: Container[str] = frozenset())
     return out
 
 
+#: The two panels a listing is split into (si#1188): by purpose, not by environment. Everything that takes no
+#: environment is a plain command; only a product with env-first groups gets the second panel, because only
+#: there does a reader have to know that a command wants an environment token first.
+COMMANDS_PANEL = "Commands"
+ENV_PANEL = "Per environment"
+
+
+def panel(env_first: bool) -> str:
+    """The panel a group or a collapsed command is listed under. ONE COPY, for `simplon.cli.assemble` and the
+    module `simplon.tasks.taskgen` generates, which have to list a command in the same place."""
+    return ENV_PANEL if env_first else COMMANDS_PANEL
+
+
 def group_help(group: str, product: str, *, env_first: bool, declared: str = "") -> str:
-    """One group's `--help` blurb: what the group IS, then how it is addressed.
+    """One group's `--help` text: what the group IS, then, for an env-first group, how it is addressed.
 
     ONE COPY, for the same reason `group_paths` above is one: `simplon.cli.assemble` binds it to Typer at
     run time and `simplon.tasks.taskgen` writes it into a generated module, and the two have to put the same
@@ -130,22 +143,24 @@ def group_help(group: str, product: str, *, env_first: bool, declared: str = "")
     word list with no room for either half. The population is counted in
     `tests/test_group_blurb_surfaces.py`; a fifth surface has to appear there before it can appear anywhere.
 
-    TWO HALVES, and they answer different questions. The first is the group's own description, and it is
-    `declared` - the `help:` the manifest wrote on the node - falling back to `"<label> commands."` when
-    a node declared none. The second is the ADDRESSING hint, which no `help:` carries and which is not
-    decoration: it is the difference between `myctl deploy up` and `myctl prod deploy up`, and getting it
-    wrong is a command that does not run. So `help:` replaces the synthesized half and never the hint
-    (si#75) - "Put them into an environment. Env-first: ..." says both things, while dropping the hint
-    would trade one silence for another.
+    The first paragraph is the group's own description, `declared` - the `help:` the manifest wrote on the
+    node - falling back to `"<label> commands"` when a node declared none. It is the line the parent's listing
+    shows. The ADDRESSING hint is no decoration: it is the difference between `myctl deploy up` and `myctl
+    prod deploy up`, and getting it wrong is a command that does not run. Since si#1188 it is the SECOND
+    paragraph, so the group's own `--help` says it and the listing, which shows a help text's first paragraph
+    only and puts the group under "Per environment", stays one line. An environment-agnostic group says
+    nothing about environments at all: the suffix every such group carried until si#1188 told a reader what
+    the panel title already said, on every line.
 
     A nested group is named by its OWN segment and addressed by its PATH: `support.git` reads "git
-    commands." and is typed `<product> support git <cmd>`. Using the dotted path for either would put a
+    commands" and is typed `<product> support git <cmd>`. Using the dotted path for either would put a
     string on screen that nobody can type (netctl#1444, plan 5).
     """
     label, addressed = group.rpartition(".")[2], group.replace(".", " ")
-    return f"{declared or f'{label} commands.'} " + (
-        f"Env-first: `{product} <env> {addressed} <cmd>` (default dev)."
-        if env_first else "Environment-agnostic (no env).")
+    own = declared or f"{label} commands"
+    if not env_first:
+        return own
+    return f"{own}\n\nPer environment: `{product} <env> {addressed} <cmd>` (default dev)."
 
 
 def merge_trees(catalogue: dict[str, TaxonomyNode],

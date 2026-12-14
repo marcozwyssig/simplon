@@ -406,11 +406,11 @@ layout:
 # These five are placeholders wired to the generated `orchestrator.cli` callbacks, one per phase, so a
 # fresh product has a CLI that runs before it has anything to run. Replace them.
 tasks:
-  build:   { impl: "orchestrator.cli:build",   help: "Build the product artefacts (placeholder)." }
-  check:   { impl: "orchestrator.cli:check",   help: "Verify the artefacts (placeholder)." }
-  up:      { impl: "orchestrator.cli:up",      help: "Deploy the product to the target environment (placeholder)." }
-  down:    { impl: "orchestrator.cli:down",    help: "Tear the deployment down (placeholder)." }
-  status:  { impl: "orchestrator.cli:status",  help: "Report what is running in the target environment (placeholder)." }
+  build:   { impl: "orchestrator.cli:build",   help: "Build the product artefacts (placeholder)" }
+  check:   { impl: "orchestrator.cli:check",   help: "Verify the artefacts (placeholder)" }
+  up:      { impl: "orchestrator.cli:up",      help: "Deploy the product to the target environment (placeholder)" }
+  down:    { impl: "orchestrator.cli:down",    help: "Tear the deployment down (placeholder)" }
+  status:  { impl: "orchestrator.cli:status",  help: "Report what is running in the target environment (placeholder)" }
 
 # THE COMMAND TREE, and it is not this file's invention: the kernel's catalogue declares the CI/CD loop
 # - build -> test -> release -> deploy -> monitor, plus support - and every product hangs its commands
@@ -560,12 +560,7 @@ from . import environments
 from . import paths
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
-                  help=("@@PRODUCT@@ orchestrator (scaffolded on Simplon). The CI/CD loop is the "
-                        "kernel's: build -> test -> release -> deploy -> monitor, plus support. AGNOSTIC "
-                        "groups take no env (build, test, release, support); ENV-FIRST groups run "
-                        "against a target env as the outer prefix `@@PRODUCT@@ <env> <group> <cmd>` "
-                        "(default dev): deploy (up/down/all, where `all` runs the build->up dependency "
-                        "plan) and monitor (status). Fill in @@PRODUCT@@.yaml to grow the CLI."))
+                  help="Build, test, release, deploy and monitor @@PRODUCT@@.")
 
 # Back-compat command aliases (old token -> canonical), passed IN so the kernel hardcodes none. Empty for a
 # fresh product; add entries here as you rename commands and want the old muscle memory to keep working.

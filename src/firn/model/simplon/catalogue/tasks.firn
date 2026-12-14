@@ -15,6 +15,13 @@
 // Their "above", "below" and "this file" were written about catalogue.yaml, which still has that shape: the
 // groups (groups.firn) first, then the tasks in this file's order.
 //
+// HELP WORDING (si#1188, Marco 2026-12-14). `help` is the one line a group lists, in every product that places the
+// task: at most about 60 characters, starting with a verb, no trailing period; no jargon, ticket reference,
+// rationale, CAPITALS or internal term (M2, verdict). Options belong in a parameter's `help`, and every other
+// detail in `details`, which catalogue.yaml writes as `help`'s second paragraph and only the command's own
+// `--help` prints. src/tests/test_catalogue_help_wording.py holds the first two rules over this file and
+// groups.firn; how/tasks.md says the same to whoever adds a task.
+//
 // `unattended:` (si#267) on every task below: can a pipeline run this with nobody at the keyboard?
 //
 // It is declared HERE, once, for every product that imports the coordinate, for the same reason the
@@ -39,19 +46,21 @@ package simplon.catalogue
 vcs_commit typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:commit"
   body = "simplon.tasks.vcs:commit"
-  help = "git add -A + git commit -m."
+  help = "Stage every change and commit it"
+  details = "Runs git add -A, then git commit -m with the message."
   unattended = true
 }
 vcs_push typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:push"
   body = "simplon.tasks.vcs:push"
-  help = "git pull --rebase then push (current branch)."
+  help = "Pull with rebase, then push the current branch"
   unattended = true
 }
 vcs_prune_branches typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:prune-branches"
   body = "simplon.tasks.vcs:prune_branches"
-  help = "Delete local branches already merged into main (squash-aware via gh)."
+  help = "Delete local branches already merged into main"
+  details = "Squash merges are recognised through gh."
   unattended = true
 }
 // si#714. `unattended: true` because the default is a PREVIEW that deletes nothing, and `--force` is a
@@ -59,7 +68,8 @@ vcs_prune_branches typeOf simplon.pipeline.CatalogueTask {
 vcs_clean typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:clean"
   body = "simplon.tasks.vcs:clean"
-  help = "Remove every untracked file, ignored ones included (preview unless --force; nested repositories are kept)."
+  help = "Remove every untracked file, ignored ones included"
+  details = "Only a preview unless --force is given. Nested repositories are kept."
   unattended = true
 }
 // `unattended: true` beside the word "interactive" in the help is not a contradiction, and it is the
@@ -70,13 +80,15 @@ vcs_clean typeOf simplon.pipeline.CatalogueTask {
 vcs_auth_scopes typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:auth-scopes"
   body = "simplon.tasks.vcs:auth_scopes"
-  help = "Grant the stored gh token the package scopes GHCR needs (interactive, idempotent)."
+  help = "Grant the gh token the package scopes GHCR needs"
+  details = "Interactive; without a terminal it does nothing. Safe to repeat."
   unattended = true
 }
 vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:submodules"
   body = "simplon.tasks.vcs:submodules"
-  help = "git submodule update --init lib/platform (init the submodule a fresh worktree needs)."
+  help = "Initialise the lib/platform submodule"
+  details = "Runs git submodule update --init lib/platform, which a fresh worktree needs."
   unattended = true
 }
 
@@ -92,7 +104,8 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
 support_ci_privileges typeOf simplon.pipeline.CatalogueTask {
   key = "support:ci-privileges"
   body = "simplon.tasks.ciprivileges:grant"
-  help = "Give a user passwordless sudo and the docker group on THIS host (needs root; idempotent)."
+  help = "Give a user passwordless sudo and the docker group"
+  details = "Changes this host. Needs root; safe to repeat."
   unattended = true
 }
 
@@ -112,7 +125,8 @@ support_ci_privileges typeOf simplon.pipeline.CatalogueTask {
 support_ci_disk_hygiene typeOf simplon.pipeline.CatalogueTask {
   key = "support:ci-disk-hygiene"
   body = "simplon.tasks.cidisk:hygiene"
-  help = "Cap docker logs, bound the build cache and install a daily prune on THIS host (needs root)."
+  help = "Cap docker logs and bound the build cache on this host"
+  details = "Also installs a daily prune. Needs root."
   unattended = true
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
@@ -128,7 +142,8 @@ support_ci_disk_hygiene typeOf simplon.pipeline.CatalogueTask {
 support_ci_arm64 typeOf simplon.pipeline.CatalogueTask {
   key = "support:ci-arm64"
   body = "simplon.tasks.ciarm64:arm64"
-  help = "Check that THIS host can build linux/arm64, and register the emulator if not (VM or LXC; needs root)."
+  help = "Make sure this host can build linux/arm64"
+  details = "Registers the emulator when the host cannot build linux/arm64 yet. Works on a VM or an LXC container. Needs root."
   unattended = true
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
@@ -139,13 +154,15 @@ support_ci_arm64 typeOf simplon.pipeline.CatalogueTask {
 support_ci_disk_preflight typeOf simplon.pipeline.CatalogueTask {
   key = "support:ci-disk-preflight"
   body = "simplon.tasks.cidisk:preflight"
-  help = "Refuse to start a job on a runner whose docker disk is too full to finish one."
+  help = "Stop a job early when the docker disk is too full"
+  details = "Refuses to start a job on a runner whose docker disk is too full to finish one."
   unattended = true
 }
 support_ci_disk_cleanup typeOf simplon.pipeline.CatalogueTask {
   key = "support:ci-disk-cleanup"
   body = "simplon.tasks.cidisk:cleanup"
-  help = "Prune build cache older than a day - the step a job runs when it is done, whatever it decided."
+  help = "Prune build cache older than a day"
+  details = "The step a job runs when it is done, whatever its outcome."
   unattended = true
 }
 // --- support: can the kernel start a container from where it uses docker (si#623) ------------------
@@ -157,7 +174,8 @@ support_ci_disk_cleanup typeOf simplon.pipeline.CatalogueTask {
 support_ci_docker_preflight typeOf simplon.pipeline.CatalogueTask {
   key = "support:ci-docker-preflight"
   body = "simplon.tasks.dockerpreflight:ci_preflight"
-  help = "Refuse to start a job when docker cannot run a container from where the kernel uses it."
+  help = "Stop a job early when docker cannot run a container"
+  details = "Checks that docker can run a container from where simplon uses it."
   unattended = true
 }
 // --- support: does this host's docker answer, and will the editor find it (si#564) ------------------
@@ -170,7 +188,8 @@ support_ci_docker_preflight typeOf simplon.pipeline.CatalogueTask {
 support_docker_preflight typeOf simplon.pipeline.CatalogueTask {
   key = "support:docker-preflight"
   body = "simplon.tasks.dockerpreflight:preflight"
-  help = "Check that docker answers on this host's active context, and say what an editor needs to find it."
+  help = "Check that docker answers on this host"
+  details = "Uses the active docker context, and says what an editor needs to find it."
   unattended = true
   params p_editor typeOf simplon.pipeline.TaskParam {
     key = "editor"
@@ -210,7 +229,7 @@ support_docker_preflight typeOf simplon.pipeline.CatalogueTask {
 test_gate typeOf simplon.pipeline.CatalogueTask {
   key = "test:gate"
   body = "simplon.tasks.testrun:gate"
-  help = "Run a declared pytest suite against the running lab."
+  help = "Run a declared pytest suite against the running lab"
   unattended = true
   passthrough_args = true
   params p_name typeOf simplon.pipeline.TaskParam {
@@ -226,7 +245,8 @@ test_gate typeOf simplon.pipeline.CatalogueTask {
 test_typecheck_python typeOf simplon.pipeline.CatalogueTask {
   key = "test:typecheck-python"
   body = "simplon.tasks.typecheck:check"
-  help = "Type-check the product's Python sources with mypy, in the host venv (no Docker, no lab)."
+  help = "Type-check the product's Python sources with mypy"
+  details = "Runs in the host venv: no Docker, no lab."
   unattended = true
   params p_config typeOf simplon.pipeline.TaskParam {
     key = "config"
@@ -260,7 +280,8 @@ test_typecheck_python typeOf simplon.pipeline.CatalogueTask {
 test_unit typeOf simplon.pipeline.CatalogueTask {
   key = "test:unit"
   body = "simplon.tasks.unittests:run"
-  help = "Run the product's own pytest suite in a kernel-provisioned venv."
+  help = "Run the product's pytest suite in a provisioned venv"
+  details = "simplon provisions the venv."
   unattended = true
   params p_paths typeOf simplon.pipeline.TaskParam {
     key = "paths"
@@ -310,13 +331,15 @@ test_unit typeOf simplon.pipeline.CatalogueTask {
 test_generated typeOf simplon.pipeline.CatalogueTask {
   key = "test:generated"
   body = "simplon.tasks.generated:check"
-  help = "Fail if regenerating a generated file changes it, or leaves a file git does not track."
+  help = "Check that every generated file is up to date"
+  details = "Fails if regenerating a generated file changes it, or leaves a file git does not track."
   unattended = true
 }
 test_release_notes typeOf simplon.pipeline.CatalogueTask {
   key = "test:release-notes"
   body = "simplon.tasks.releasenotes:check"
-  help = "Check the product's releases page against the tags and merges its repository carries."
+  help = "Check the releases page against tags and merges"
+  details = "Compares the product's releases page with the tags and merges its repository carries."
   unattended = true
 }
 // THE STALE-BRANCH GUARD (si#678), netctl's `staleguard.py` (netctl#1737, netctl#1760) moved into the kernel
@@ -331,7 +354,8 @@ test_release_notes typeOf simplon.pipeline.CatalogueTask {
 test_stale_branch typeOf simplon.pipeline.CatalogueTask {
   key = "test:stale-branch"
   body = "simplon.tasks.stalebranch:check"
-  help = "Fail if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
+  help = "Check that HEAD does not undo the default branch's work"
+  details = "Fails if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
   unattended = true
 }
 // THE KERNEL PIN GATE (si#682). A product reaches the kernel by two pins - the orchestrator's
@@ -344,13 +368,15 @@ test_stale_branch typeOf simplon.pipeline.CatalogueTask {
 test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
   key = "test:kernel-pins"
   body = "simplon.tasks.kernelpins:check"
-  help = "Fail unless the orchestrator's simplon== pin and image.pin's tag name the same simplon version."
+  help = "Check that both simplon pins name the same version"
+  details = "Compares the orchestrator's simplon== pin with the tag in image.pin."
   unattended = true
 }
 test_report typeOf simplon.pipeline.CatalogueTask {
   key = "test:report"
   body = "simplon.tasks.testrun:report_cmd"
-  help = "Merge the unit results into the shared Allure results and render the HTML archive."
+  help = "Merge the unit results into one Allure report"
+  details = "Renders the HTML archive from the shared Allure results."
   unattended = true
   after_all = true
 }
@@ -364,7 +390,8 @@ test_report typeOf simplon.pipeline.CatalogueTask {
 test_failures typeOf simplon.pipeline.CatalogueTask {
   key = "test:failures"
   body = "simplon.tasks.junitsummary:summary"
-  help = "List the failing tests of every suite in `suites:` from the junit each left, and on GitHub Actions write one check run per suite; red only when a suite has no report or a check run could not be written."
+  help = "List the failing tests of every declared suite"
+  details = "Reads the junit each suite in suites: left. On GitHub Actions it also writes one check run per suite. Red only when a suite has no report or a check run could not be written."
   unattended = true
   after_all = true
   token = "github"
@@ -388,7 +415,7 @@ test_failures typeOf simplon.pipeline.CatalogueTask {
 test_accept typeOf simplon.pipeline.CatalogueTask {
   key = "test:accept"
   body = "simplon.tasks.testrun:accept_cmd"
-  help = "Run the lab-based suites in sequence against the running lab."
+  help = "Run the lab-based suites in turn against the running lab"
   unattended = true
   passthrough_args = true
 }
@@ -412,7 +439,8 @@ test_accept typeOf simplon.pipeline.CatalogueTask {
 test_manifest_model typeOf simplon.pipeline.CatalogueTask {
   key = "test:manifest-model"
   body = "simplon.tasks.manifestcheck:check"
-  help = "Validate this product's manifest, exported fresh as a firn model, against the M2 simplon ships."
+  help = "Validate this product's manifest as a firn model"
+  details = "Exports the manifest fresh as a firn model and validates it against the metamodel simplon ships."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -431,7 +459,7 @@ test_manifest_model typeOf simplon.pipeline.CatalogueTask {
 test_walk typeOf simplon.pipeline.CatalogueTask {
   key = "test:walk"
   body = "simplon.tasks.walk:walk"
-  help = "Walk the product's acceptance scenarios with a person answering each step."
+  help = "Walk the acceptance scenarios with a person answering"
   unattended = false
   params p_source typeOf simplon.pipeline.TaskParam {
     key = "source"
@@ -459,7 +487,8 @@ test_walk typeOf simplon.pipeline.CatalogueTask {
 test_model typeOf simplon.pipeline.CatalogueTask {
   key = "test:model"
   body = "simplon.tasks.firngen:validate"
-  help = "Validate this product's firn model; firn's exit code passes through, named."
+  help = "Validate this product's firn model"
+  details = "firn's exit code passes through, named."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -487,7 +516,7 @@ test_model typeOf simplon.pipeline.CatalogueTask {
 test_model_format typeOf simplon.pipeline.CatalogueTask {
   key = "test:model-format"
   body = "simplon.tasks.firngen:format_check"
-  help = "Check that this product's firn model is formatted as `firn fmt` would write it."
+  help = "Check that the firn model is formatted as firn fmt would"
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -512,13 +541,15 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
 support_nexus typeOf simplon.pipeline.CatalogueTask {
   key = "support:nexus"
   body = "simplon.tasks.nexus:nexus_cmd"
-  help = "Drive the LAN Sonatype Nexus artefact proxy: up | down | status | repos | cleanup."
+  help = "Drive the LAN Sonatype Nexus artefact proxy"
+  details = "Actions: up, down, status, repos, cleanup."
   unattended = true
 }
 support_install typeOf simplon.pipeline.CatalogueTask {
   key = "support:install"
   body = "simplon.tasks.hosttools:install"
-  help = "Provision the host tooling the kernel needs; idempotent."
+  help = "Install the host tooling simplon needs"
+  details = "Safe to repeat."
   unattended = true
   params p_firn_runtime typeOf simplon.pipeline.TaskParam {
     key = "firn_runtime"
@@ -528,13 +559,15 @@ support_install typeOf simplon.pipeline.CatalogueTask {
 support_sources typeOf simplon.pipeline.CatalogueTask {
   key = "support:sources"
   body = "simplon.tasks.sources:sources_cmd"
-  help = "Check out the manifest's `sources:` submodules at their pinned commits, each with its token; idempotent."
+  help = "Check out the sources at their pinned commits"
+  details = "Each submodule under sources: is checked out with its own token. Safe to repeat."
   unattended = true
 }
 support_claude_plugins typeOf simplon.pipeline.CatalogueTask {
   key = "support:claude-plugins"
   body = "simplon.tasks.claudeplugins:install_cmd"
-  help = "Install the Claude Code plugins of the `claude` toolchain: simplon's default plus the manifest's `claude:` additions; idempotent."
+  help = "Install the Claude Code plugins this product uses"
+  details = "simplon's default plugins plus the manifest's claude: additions. Safe to repeat."
   unattended = true
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
@@ -545,7 +578,8 @@ support_claude_plugins typeOf simplon.pipeline.CatalogueTask {
 support_claude_md typeOf simplon.pipeline.CatalogueTask {
   key = "support:claude-md"
   body = "simplon.tasks.claudemd:claude_md_cmd"
-  help = "Write CLAUDE.md (simplon's central working agreements, then the product's own region) and .claude/settings.json's enabledPlugins for the `claude` toolchain; --check reports drift and writes nothing."
+  help = "Write CLAUDE.md and the Claude Code plugin settings"
+  details = "CLAUDE.md gets simplon's central working agreements, then the product's own region; .claude/settings.json gets enabledPlugins."
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -559,7 +593,8 @@ support_claude_md typeOf simplon.pipeline.CatalogueTask {
 support_firn_editor typeOf simplon.pipeline.CatalogueTask {
   key = "support:firn-editor"
   body = "simplon.tasks.firnaggregate:generate"
-  help = "Write editor/, the firn editor's aggregate project over every project with Java functions, rendered by the product's pinned firn; --check reports drift and writes nothing."
+  help = "Write editor/, the firn editor's project"
+  details = "One project over every project with Java functions, rendered by the product's pinned firn."
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -573,13 +608,15 @@ support_firn_editor typeOf simplon.pipeline.CatalogueTask {
 support_environments typeOf simplon.pipeline.CatalogueTask {
   key = "support:environments"
   body = "simplon.tasks.env:environments"
-  help = "List the named environments and the backend each targets, marking the active one."
+  help = "List the environments and the backend each targets"
+  details = "Marks the active one."
   unattended = true
 }
 support_layout typeOf simplon.pipeline.CatalogueTask {
   key = "support:layout"
   body = "simplon.tasks.layoutreport:report"
-  help = "Show where this product's tree follows the directory template and where it declares otherwise."
+  help = "Show where the tree differs from the directory template"
+  details = "Says where this product's tree follows the directory template and where it declares otherwise."
   unattended = true
 }
 // The manifest's SECOND output (si#40). `simplon.manifest.load` has promised since it was
@@ -609,7 +646,7 @@ support_layout typeOf simplon.pipeline.CatalogueTask {
 support_completion typeOf simplon.pipeline.CatalogueTask {
   key = "support:completion"
   body = "simplon.tasks.completion:generate"
-  help = "Regenerate the product's shell completion from its manifest (--check reports drift and writes nothing)."
+  help = "Regenerate the shell completion from the manifest"
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -622,7 +659,7 @@ support_completion typeOf simplon.pipeline.CatalogueTask {
 support_launchers typeOf simplon.pipeline.CatalogueTask {
   key = "support:launchers"
   body = "simplon.tasks.launchers:generate"
-  help = "Re-render the product's two launchers from the kernel's templates (--check reports drift and writes nothing)."
+  help = "Re-render the two launchers from simplon's templates"
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -632,7 +669,7 @@ support_launchers typeOf simplon.pipeline.CatalogueTask {
 support_workflows typeOf simplon.pipeline.CatalogueTask {
   key = "support:workflows"
   body = "simplon.tasks.workflows:generate"
-  help = "Regenerate the product's GitHub workflows from its manifest (--check reports drift and writes nothing)."
+  help = "Regenerate the GitHub workflows from the manifest"
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -645,7 +682,8 @@ support_workflows typeOf simplon.pipeline.CatalogueTask {
 support_default_branch typeOf simplon.pipeline.CatalogueTask {
   key = "support:default-branch"
   body = "simplon.tasks.defaultbranch:rename"
-  help = "Rename origin's default branch to main on GitHub and fix this clone; a check unless --force, which needs a token with admin rights. Lines naming the old branch are reported, never rewritten."
+  help = "Rename origin's default branch to main"
+  details = "Only checks, unless --force, which needs a token with admin rights and also fixes this clone. Lines naming the old branch are reported, never rewritten."
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
@@ -664,7 +702,8 @@ support_default_branch typeOf simplon.pipeline.CatalogueTask {
 docs_render typeOf simplon.pipeline.CatalogueTask {
   key = "docs:render"
   body = "simplon.tasks.docs:render"
-  help = "Render the project docs via docToolchain (generateHTML + generatePDF) in Docker."
+  help = "Render the project docs with docToolchain in Docker"
+  details = "Runs generateHTML and generatePDF."
   unattended = true
 }
 // The second SHAPE of the same capability, not a second category (#2): `render` produces a product's
@@ -682,7 +721,8 @@ docs_render typeOf simplon.pipeline.CatalogueTask {
 docs_site typeOf simplon.pipeline.CatalogueTask {
   key = "docs:site"
   body = "simplon.tasks.site:build"
-  help = "Build the product's documentation website with Hugo, in Docker (HTML only)."
+  help = "Build the documentation website with Hugo in Docker"
+  details = "HTML only."
   unattended = true
   output site typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.site
@@ -698,7 +738,8 @@ docs_site typeOf simplon.pipeline.CatalogueTask {
 docs_reference typeOf simplon.pipeline.CatalogueTask {
   key = "docs:reference"
   body = "simplon.tasks.cliref:reference"
-  help = "Write the product's command reference as Markdown, read off its BUILT command line."
+  help = "Write the command reference as Markdown"
+  details = "Read off the built command line."
   unattended = true
   params p_output typeOf simplon.pipeline.TaskParam {
     key = "output"
@@ -729,7 +770,8 @@ docs_reference typeOf simplon.pipeline.CatalogueTask {
 docs_acceptance typeOf simplon.pipeline.CatalogueTask {
   key = "docs:acceptance"
   body = "simplon.tasks.acceptance:document"
-  help = "Write the product's acceptance document as Markdown, read off its own .feature files."
+  help = "Write the acceptance document as Markdown"
+  details = "Read off the product's own .feature files."
   unattended = true
   params p_output typeOf simplon.pipeline.TaskParam {
     key = "output"
@@ -755,7 +797,8 @@ docs_acceptance typeOf simplon.pipeline.CatalogueTask {
 docs_workflows_census typeOf simplon.pipeline.CatalogueTask {
   key = "docs:workflows-census"
   body = "simplon.tasks.workflowscensus:census"
-  help = "Measure, per reachable product, which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
+  help = "Measure how each product's workflows are made"
+  details = "Per reachable product: which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
   unattended = true
   params p_output typeOf simplon.pipeline.TaskParam {
     key = "output"
@@ -788,7 +831,7 @@ docs_workflows_census typeOf simplon.pipeline.CatalogueTask {
 test_image typeOf simplon.pipeline.CatalogueTask {
   key = "test:image"
   body = "simplon.tasks.image:smoke"
-  help = "Run the product's container image and check that it answers."
+  help = "Run the container image and check that it answers"
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -866,7 +909,8 @@ test_image typeOf simplon.pipeline.CatalogueTask {
 build_image typeOf simplon.pipeline.CatalogueTask {
   key = "build:image"
   body = "simplon.tasks.image:build"
-  help = "Build the product's container image from its declared Dockerfile, with VERSION/REVISION and the SYSTEM_PACKAGES_<MANAGER> lists system_packages: declares, for every declared platform."
+  help = "Build the container image from its Dockerfile"
+  details = "Passes VERSION, REVISION and the SYSTEM_PACKAGES_<MANAGER> lists that system_packages: declares, for every declared platform."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -915,7 +959,8 @@ build_image typeOf simplon.pipeline.CatalogueTask {
 build_image_file typeOf simplon.pipeline.CatalogueTask {
   key = "build:image-file"
   body = "simplon.tasks.imagefile:extract"
-  help = "Copy one file out of an image, for the platform its file entry names."
+  help = "Copy one file out of an image"
+  details = "For the platform its file entry names."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -958,7 +1003,8 @@ build_image_file typeOf simplon.pipeline.CatalogueTask {
 test_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:file"
   body = "simplon.tasks.imagefile:check"
-  help = "Run a bare file in a pinned libc-free container, for the platform its file entry names."
+  help = "Run a bare file in a pinned libc-free container"
+  details = "For the platform its file entry names."
   unattended = true
   params p_file typeOf simplon.pipeline.TaskParam {
     key = "file"
@@ -1011,7 +1057,8 @@ test_file typeOf simplon.pipeline.CatalogueTask {
 build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
   key = "build:vsix-pack"
   body = "simplon.tasks.vsix:pack"
-  help = "Package the extension's sources into the artifact's path, stamped with the version the tag names."
+  help = "Package the extension into a .vsix"
+  details = "Writes it to the artifact's path, stamped with the version the tag names."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1036,7 +1083,8 @@ build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
 test_vsix typeOf simplon.pipeline.CatalogueTask {
   key = "test:vsix"
   body = "simplon.tasks.vsix:check"
-  help = "Check a .vsix the way VS Code reads it on install, at the version the tag names, and write the verdict record."
+  help = "Check a .vsix the way VS Code reads it on install"
+  details = "At the version the tag names; writes the result record."
   unattended = true
   params p_file typeOf simplon.pipeline.TaskParam {
     key = "file"
@@ -1076,7 +1124,8 @@ test_vsix typeOf simplon.pipeline.CatalogueTask {
 release_open_vsx typeOf simplon.pipeline.CatalogueTask {
   key = "release:open-vsx"
   body = "simplon.tasks.vsix:publish"
-  help = "Publish the checked .vsix to Open VSX, or to the server the entry's `open_vsx:` names, and read it back. Needs OVSX_PAT, or the `token_from:` secret."
+  help = "Publish the checked .vsix to Open VSX"
+  details = "Or to the server the entry's open_vsx: names, then reads it back. Needs OVSX_PAT, or the token_from: secret."
   unattended = true
   publishes = true
   params p_name typeOf simplon.pipeline.TaskParam {
@@ -1125,13 +1174,13 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
 build_cmake_files typeOf simplon.pipeline.CatalogueTask {
   key = "build:cmake-files"
   body = "simplon.tasks.buildfiles:cmake"
-  help = "Write this product's CMakeLists.txt files from its source tree."
+  help = "Write the CMakeLists.txt files from the source tree"
   unattended = true
 }
 build_dotnet_solution typeOf simplon.pipeline.CatalogueTask {
   key = "build:dotnet-solution"
   body = "simplon.tasks.buildfiles:dotnet"
-  help = "Write this product's .sln and .csproj files from its source tree."
+  help = "Write the .sln and .csproj files from the source tree"
   unattended = true
 }
 // The CONSUMING halves of si#127 and si#128 - a coordinate each, because publishing alone is half a
@@ -1145,7 +1194,8 @@ build_dotnet_solution typeOf simplon.pipeline.CatalogueTask {
 build_nuget_config typeOf simplon.pipeline.CatalogueTask {
   key = "build:nuget-config"
   body = "simplon.tasks.nuget:config"
-  help = "Write the product's nuget.config naming the GitHub feed (no credential in it)."
+  help = "Write a nuget.config naming the GitHub feed"
+  details = "It holds no credential."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1164,7 +1214,8 @@ build_nuget_config typeOf simplon.pipeline.CatalogueTask {
 build_nuget_restore typeOf simplon.pipeline.CatalogueTask {
   key = "build:nuget-restore"
   body = "simplon.tasks.nuget:restore"
-  help = "Restore the declared project inside the SDK image, with the credential the feed needs."
+  help = "Restore the declared project inside the SDK image"
+  details = "With the credential the feed needs."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1184,7 +1235,8 @@ build_nuget_restore typeOf simplon.pipeline.CatalogueTask {
 build_conan_cache typeOf simplon.pipeline.CatalogueTask {
   key = "build:conan-cache"
   body = "simplon.tasks.conan:fetch"
-  help = "Fetch a published Conan cache archive so a build can restore it."
+  help = "Fetch a published Conan cache archive"
+  details = "So a build can restore it."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1213,7 +1265,8 @@ build_conan_cache typeOf simplon.pipeline.CatalogueTask {
 build_fetch typeOf simplon.pipeline.CatalogueTask {
   key = "build:fetch"
   body = "simplon.tasks.fetchfile:fetch"
-  help = "Download a declared file and check its sha256, unless the file is already there with that checksum."
+  help = "Download a declared file and check its sha256"
+  details = "Skipped when the file is already there with that checksum."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1235,7 +1288,8 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
 build_model typeOf simplon.pipeline.CatalogueTask {
   key = "build:model"
   body = "simplon.tasks.firngen:generate"
-  help = "Generate from this product's firn model, refusing a protected region firn kept or orphaned."
+  help = "Generate from this product's firn model"
+  details = "Refuses when firn kept or orphaned a protected region."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -1268,7 +1322,8 @@ build_model typeOf simplon.pipeline.CatalogueTask {
 build_model_binary typeOf simplon.pipeline.CatalogueTask {
   key = "build:model-binary"
   body = "simplon.tasks.firngen:model_binary"
-  help = "Build this product's own firn (its Java functions included) in firn-builder, and run it once."
+  help = "Build this product's own firn and run it once"
+  details = "Its Java functions included, built in firn-builder."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -1301,7 +1356,8 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
 build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"
-  help = "Build the firn editor's product binary (editor/build/firn/firn) over every project with Java functions, in firn-builder."
+  help = "Build the firn editor's product binary"
+  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -1329,7 +1385,8 @@ build_editor_binary typeOf simplon.pipeline.CatalogueTask {
 build_model_decorate typeOf simplon.pipeline.CatalogueTask {
   key = "build:model-decorate"
   body = "simplon.tasks.firngen:decorate"
-  help = "Add and remove decorators with this product's own firn, saying nothing to decorate, changed, or refused."
+  help = "Add and remove decorators with this product's firn"
+  details = "Says whether there was nothing to decorate, something changed, or it refused."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
@@ -1378,7 +1435,8 @@ build_model_decorate typeOf simplon.pipeline.CatalogueTask {
 deploy_carrier typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:carrier"
   body = "simplon.tasks.carrier:up"
-  help = "Make the carrier this environment stands on: the machine, then the Portainer on it."
+  help = "Set up the machine and Portainer for this environment"
+  details = "Makes the machine first, then the Portainer on it."
   unattended = true
   params p_environment typeOf simplon.pipeline.TaskParam {
     key = "environment"
@@ -1391,7 +1449,8 @@ deploy_carrier typeOf simplon.pipeline.CatalogueTask {
 deploy_up typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:up"
   body = "simplon.tasks.deploy:up"
-  help = "Deploy a version - a published one, `latest`, or `local` for the current code base."
+  help = "Deploy a version to this environment"
+  details = "A published version, latest, or local for the current code base."
   unattended = true
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
@@ -1404,7 +1463,8 @@ deploy_up typeOf simplon.pipeline.CatalogueTask {
 deploy_down typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:down"
   body = "simplon.tasks.deploy:down"
-  help = "Remove a deployment - a client's installed version, or a server's environment."
+  help = "Remove a deployment"
+  details = "A client's installed version, or a server's environment."
   unattended = true
   params p_version typeOf simplon.pipeline.TaskParam {
     key = "version"
@@ -1419,13 +1479,15 @@ deploy_down typeOf simplon.pipeline.CatalogueTask {
 deploy_stop typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:stop"
   body = "simplon.tasks.deploy:stop"
-  help = "Stop the environment's Portainer stack without removing it; its definition, values and volumes stay."
+  help = "Stop the environment's Portainer stack"
+  details = "Without removing it: its definition, values and volumes stay."
   unattended = true
 }
 deploy_start typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:start"
   body = "simplon.tasks.deploy:start"
-  help = "Start the environment's stopped Portainer stack again and wait until it is up."
+  help = "Start the environment's stopped Portainer stack"
+  details = "Waits until it is up."
   unattended = true
 }
 // si#922 absorbs si#693's `deploy:version`: the version is the stack's own `SIMPLON_VERSION`, which every
@@ -1433,7 +1495,8 @@ deploy_start typeOf simplon.pipeline.CatalogueTask {
 deploy_version typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:version"
   body = "simplon.tasks.deploy:version"
-  help = "Print the version the environment's Portainer stack runs, read from its SIMPLON_VERSION."
+  help = "Print the version the environment's stack runs"
+  details = "Read from the Portainer stack's SIMPLON_VERSION."
   unattended = true
 }
 // The shape of `docker compose run --rm --no-deps`. `extra` and `passthrough_args` are `toolchain:run`'s
@@ -1441,7 +1504,8 @@ deploy_version typeOf simplon.pipeline.CatalogueTask {
 deploy_run typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:run"
   body = "simplon.tasks.deploy:run_once"
-  help = "Run a one-off command in a new container of one stack service: its image at the running version, its env and mounts; removed afterwards."
+  help = "Run a one-off command in a new service container"
+  details = "The container has the service's image at the running version, its env and mounts, and is removed afterwards."
   unattended = true
   passthrough_args = true
   params p_service typeOf simplon.pipeline.TaskParam {
@@ -1479,7 +1543,8 @@ deploy_run typeOf simplon.pipeline.CatalogueTask {
 deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:dev-servers"
   body = "simplon.tasks.devservers:dev_servers"
-  help = "Run the product's dev servers from the source tree on this host as one group; Ctrl-C stops them all."
+  help = "Run the product's dev servers on this host"
+  details = "From the source tree, as one group; Ctrl-C stops them all."
   unattended = false
   params p_servers typeOf simplon.pipeline.TaskParam {
     key = "servers"
@@ -1496,7 +1561,8 @@ deploy_dev_servers typeOf simplon.pipeline.CatalogueTask {
 deploy_compose typeOf simplon.pipeline.CatalogueTask {
   key = "deploy:compose"
   body = "simplon.tasks.composestack:compose"
-  help = "Bring a compose stack up (`up -d --wait`) or take it down (`down -v`), naming any container in trouble with its log."
+  help = "Bring a compose stack up or take it down"
+  details = "up runs up -d --wait, down runs down -v; a container in trouble is named with its log."
   unattended = true
   params p_action typeOf simplon.pipeline.TaskParam {
     key = "action"
@@ -1514,7 +1580,7 @@ deploy_compose typeOf simplon.pipeline.CatalogueTask {
 release_artifact typeOf simplon.pipeline.CatalogueTask {
   key = "release:artifact"
   body = "simplon.tasks.artifact:publish"
-  help = "Publish a declared directory to a registry as an OCI artifact."
+  help = "Publish a declared directory as an OCI artifact"
   unattended = true
   publishes = true
   token = "github"
@@ -1555,7 +1621,8 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
 release_asset typeOf simplon.pipeline.CatalogueTask {
   key = "release:asset"
   body = "simplon.tasks.asset:publish"
-  help = "Attach declared files to a GitHub release, creating it if it is not there yet."
+  help = "Attach declared files to a GitHub release"
+  details = "Creates the release if it is not there yet."
   unattended = true
   publishes = true
   token = "github"
@@ -1589,7 +1656,8 @@ release_asset typeOf simplon.pipeline.CatalogueTask {
 build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
   key = "build:nuget-pack"
   body = "simplon.tasks.nuget:pack"
-  help = "Pack the declared project into the artifact's path, as the version the tag names."
+  help = "Pack the declared project as a NuGet package"
+  details = "Into the artifact's path, as the version the tag names."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1611,7 +1679,8 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
 release_nuget typeOf simplon.pipeline.CatalogueTask {
   key = "release:nuget"
   body = "simplon.tasks.nuget:push"
-  help = "Push the package `build:nuget-pack` wrote for this version to GitHub's NuGet feed."
+  help = "Push the packed package to GitHub's NuGet feed"
+  details = "The package build:nuget-pack wrote for this version."
   unattended = true
   publishes = true
   token = "github"
@@ -1651,7 +1720,8 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
 release_conan typeOf simplon.pipeline.CatalogueTask {
   key = "release:conan"
   body = "simplon.tasks.conan:publish"
-  help = "Publish a Conan cache archive to a registry as an OCI artifact (a transport, not a remote)."
+  help = "Publish a Conan cache archive as an OCI artifact"
+  details = "A transport, not a Conan remote."
   unattended = true
   publishes = true
   token = "github"
@@ -1709,7 +1779,8 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
 build_maven_pack typeOf simplon.pipeline.CatalogueTask {
   key = "build:maven-pack"
   body = "simplon.tasks.maven:pack"
-  help = "Stage the declared Gradle modules into the artifact's path as a Maven file repository."
+  help = "Stage the declared Gradle modules as a Maven repository"
+  details = "A Maven file repository in the artifact's path."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1732,7 +1803,8 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
 release_maven typeOf simplon.pipeline.CatalogueTask {
   key = "release:maven"
   body = "simplon.tasks.maven:push"
-  help = "Upload what `build:maven-pack` staged to GitHub's Maven registry and read the coordinates back."
+  help = "Upload the staged Maven modules to GitHub's registry"
+  details = "What build:maven-pack staged; the coordinates are read back."
   unattended = true
   publishes = true
   token = "github"
@@ -1770,7 +1842,8 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
 build_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
   key = "build:homebrew-formula"
   body = "simplon.tasks.homebrewformula:build"
-  help = "Render a Homebrew formula for the wheel, with its install closure as resources, into the artifact's path."
+  help = "Render a Homebrew formula for the wheel"
+  details = "With its install closure as resources, into the artifact's path."
   unattended = true
   params p_wheel typeOf simplon.pipeline.TaskParam {
     key = "wheel"
@@ -1831,7 +1904,8 @@ build_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
 test_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
   key = "test:homebrew-formula"
   body = "simplon.tasks.homebrewtap:check"
-  help = "Audit the Homebrew formula in the pinned brew image, check its sha256s, and record the verdict."
+  help = "Audit the Homebrew formula in the pinned brew image"
+  details = "Also checks its sha256s and records the result."
   unattended = true
   params p_formula typeOf simplon.pipeline.TaskParam {
     key = "formula"
@@ -1876,7 +1950,8 @@ test_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
 release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
   key = "release:homebrew-tap"
   body = "simplon.tasks.homebrewtap:tap"
-  help = "Commit the tested Homebrew formula to the tap repository as Formula/<name>.rb."
+  help = "Commit the tested Homebrew formula to the tap"
+  details = "As Formula/<name>.rb in the tap repository."
   unattended = true
   publishes = true
   token = "app"
@@ -1905,7 +1980,8 @@ release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
 release_image typeOf simplon.pipeline.CatalogueTask {
   key = "release:image"
   body = "simplon.tasks.image:release"
-  help = "Push the product's container image and verify the tag, and every declared platform, is in the registry."
+  help = "Push the container image and verify it in the registry"
+  details = "Checks the tag and every declared platform."
   unattended = true
   publishes = true
   token = "github"
@@ -1986,7 +2062,8 @@ release_image typeOf simplon.pipeline.CatalogueTask {
 release_pypi typeOf simplon.pipeline.CatalogueTask {
   key = "release:pypi"
   body = "simplon.tasks.pypi:release"
-  help = "Check that the distributions carry the tag's version and record them; release.yml then uploads them to PyPI by Trusted Publishing."
+  help = "Check the distributions before the PyPI upload"
+  details = "Checks that they carry the tag's version and records them; release.yml then uploads them to PyPI by Trusted Publishing."
   unattended = true
   publishes = true
   permission id_token typeOf simplon.pipeline.TaskPermission {
@@ -2038,7 +2115,8 @@ release_pypi typeOf simplon.pipeline.CatalogueTask {
 test_wheel typeOf simplon.pipeline.CatalogueTask {
   key = "test:wheel"
   body = "simplon.tasks.wheeltest:check"
-  help = "Install the wheel into a clean venv, run one command from it, and record the verdict."
+  help = "Install the wheel into a clean venv and run it"
+  details = "Runs one command from the venv and records the result."
   unattended = true
   params p_wheel typeOf simplon.pipeline.TaskParam {
     key = "wheel"
@@ -2079,7 +2157,8 @@ test_wheel typeOf simplon.pipeline.CatalogueTask {
 release_pin_pr typeOf simplon.pipeline.CatalogueTask {
   key = "release:pin-pr"
   body = "simplon.tasks.pinpr:open_pr"
-  help = "Move the product's pin to the image just published, on a branch, and open the pull request with CI dispatched on it."
+  help = "Open a pull request that pins the new image"
+  details = "Moves the product's pin to the image just published, on a branch, and dispatches CI on it."
   unattended = true
   publishes = true
   token = "github"
@@ -2147,7 +2226,8 @@ release_pin_pr typeOf simplon.pipeline.CatalogueTask {
 release_notes typeOf simplon.pipeline.CatalogueTask {
   key = "release:notes"
   body = "simplon.tasks.releasenotes:write"
-  help = "Write the release notes for a tag: the merges and tickets since the previous one, or the tag's section of the releases page."
+  help = "Write the release notes for a tag"
+  details = "The merges and tickets since the previous tag, or the tag's section of the releases page."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -2184,7 +2264,8 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
 release_check typeOf simplon.pipeline.CatalogueTask {
   key = "release:check"
   body = "simplon.tasks.release:check"
-  help = "Refuse a dispatch release before anything is cut: the vX.Y.Z spelling, started from the default branch, origin fetched, HEAD carried by the default branch (vX.Y.0, whose line branch release/vX.Y must not be elsewhere) or by release/vX.Y (a patch, si#1170), a green ci.yml run for HEAD on either, started by a push or a dispatch, no other version tag at HEAD, the tag free or at this commit on origin."
+  help = "Check that a release may be cut from here"
+  details = "Checks before anything is cut: the vX.Y.Z spelling; started from the default branch; origin fetched; HEAD on the default branch (vX.Y.0, whose line branch release/vX.Y must not be elsewhere) or on release/vX.Y (a patch); a green ci.yml run for HEAD on either, started by a push or a dispatch; no other version tag at HEAD; the tag free or at this commit on origin."
   unattended = true
   token = "github"
   permission actions typeOf simplon.pipeline.TaskPermission {
@@ -2213,7 +2294,8 @@ release_check typeOf simplon.pipeline.CatalogueTask {
 release_tag typeOf simplon.pipeline.CatalogueTask {
   key = "release:tag"
   body = "simplon.tasks.release:tag"
-  help = "Cut the release tag at HEAD and push it (`git push origin <tag>`, never `--tags`); a vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same commit (si#1170)."
+  help = "Cut the release tag at HEAD and push it"
+  details = "Pushes the tag alone (git push origin <tag>, never --tags). A vX.Y.0 tag goes in one atomic push with its line's branch release/vX.Y at the same commit."
   unattended = true
   publishes = true
   token = "github"
@@ -2249,7 +2331,8 @@ release_tag typeOf simplon.pipeline.CatalogueTask {
 release_github_unpublished typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-unpublished"
   body = "simplon.tasks.githubrelease:unpublished"
-  help = "Answer whether a tag's GitHub Release is still unpublished (a draft or none); red when it is published or GitHub does not answer."
+  help = "Check that a tag's GitHub Release is unpublished"
+  details = "Unpublished means a draft or none. Red when it is published or GitHub does not answer."
   unattended = true
   token = "github"
   params p_tag typeOf simplon.pipeline.TaskParam {
@@ -2261,7 +2344,8 @@ release_github_unpublished typeOf simplon.pipeline.CatalogueTask {
 release_github_draft typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-draft"
   body = "simplon.tasks.githubrelease:draft"
-  help = "Create the tag's draft GitHub Release with the release notes as its body, or reuse the draft an earlier run left."
+  help = "Create the tag's draft GitHub Release"
+  details = "The release notes are its body; a draft an earlier run left is reused."
   unattended = true
   publishes = true
   token = "github"
@@ -2288,7 +2372,8 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
 release_github_attach typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-attach"
   body = "simplon.tasks.githubrelease:attach"
-  help = "Attach the tested files and their .sha256 sidecars to the tag's draft GitHub Release; every other asset on the draft is deleted."
+  help = "Attach the tested files to the draft GitHub Release"
+  details = "Each with its .sha256 sidecar; every other asset on the draft is deleted."
   unattended = true
   publishes = true
   token = "github"
@@ -2319,7 +2404,8 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
 release_github_publish typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-publish"
   body = "simplon.tasks.githubrelease:publish"
-  help = "Publish the tag's draft GitHub Release, once origin carries the tag."
+  help = "Publish the tag's draft GitHub Release"
+  details = "Once origin carries the tag."
   unattended = true
   publishes = true
   token = "github"
@@ -2345,13 +2431,14 @@ release_github_publish typeOf simplon.pipeline.CatalogueTask {
 tasks_generate typeOf simplon.pipeline.CatalogueTask {
   key = "tasks:generate"
   body = "simplon.tasks.taskverbs:generate"
-  help = "Regenerate the product's CLI module from its manifest (--check reports drift and writes nothing)."
+  help = "Regenerate the CLI module from the manifest"
   unattended = true
 }
 tasks_catalogue typeOf simplon.pipeline.CatalogueTask {
   key = "tasks:catalogue"
   body = "simplon.tasks.taskverbs:catalogue"
-  help = "List the task coordinates the delivery kernel offers, marking the namespaces this product's commands reach."
+  help = "List the tasks simplon offers"
+  details = "One line per task coordinate, marking the namespaces this product's commands reach."
   unattended = true
 }
 
@@ -2359,7 +2446,8 @@ tasks_catalogue typeOf simplon.pipeline.CatalogueTask {
 support_migrate typeOf simplon.pipeline.CatalogueTask {
   key = "support:migrate"
   body = "simplon.tasks.migrate:migrate"
-  help = "Rewrite this product's manifest into the current form (si#344): `groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, and `with: name` into `produces:` / `consumes:`."
+  help = "Rewrite this manifest into the current form"
+  details = "`groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, and `with: name` into `produces:` / `consumes:`."
   unattended = true
   params p_manifest typeOf simplon.pipeline.TaskParam {
     key = "manifest"
@@ -2370,7 +2458,7 @@ support_migrate typeOf simplon.pipeline.CatalogueTask {
 support_model typeOf simplon.pipeline.CatalogueTask {
   key = "support:model"
   body = "simplon.tasks.manifestmodel:model"
-  help = "Write this product's validated manifest as a firn model (si#346)."
+  help = "Write the validated manifest as a firn model"
   unattended = true
   params p_output typeOf simplon.pipeline.TaskParam {
     key = "output"
@@ -2390,7 +2478,7 @@ support_model typeOf simplon.pipeline.CatalogueTask {
 support_toolchain typeOf simplon.pipeline.CatalogueTask {
   key = "support:toolchain"
   body = "simplon.tasks.toolchain:scaffold"
-  help = "Write a ready-made toolchain configuration for a language into this product's manifest."
+  help = "Add a language's toolchain to the manifest"
   unattended = true
   params p_language typeOf simplon.pipeline.TaskParam {
     key = "language"
@@ -2412,7 +2500,8 @@ support_toolchain typeOf simplon.pipeline.CatalogueTask {
 toolchain_run typeOf simplon.pipeline.CatalogueTask {
   key = "toolchain:run"
   body = "simplon.tasks.toolchain:run_toolchain"
-  help = "Run a pinned toolchain image over the product tree, as the calling user."
+  help = "Run a pinned toolchain image over the product tree"
+  details = "As the calling user."
   unattended = true
   // BOTH HALVES OF THE APPENDING RULE, and neither is enough alone (si#105). `extra` is the variadic
   // positional the caller's tail lands in - without it Click answers `Got unexpected extra argument`;

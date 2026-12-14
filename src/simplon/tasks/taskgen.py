@@ -35,18 +35,12 @@ from simplon.model.task import resolve_ref
 
 _TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
 
-# The rich panels the root listing is split into. Both are `simplon.cli`'s, reproduced here because the
-# generated module IS the assembly now; the CD one names the product token so the usage hint reads in the
-# product's own voice, which is why `render` takes a product name rather than hardcoding one.
-_CI_PANEL = "CI / agnostic (no env)"
+# The rich panels the root listing is split into are `clitaxonomy.panel`'s, the one copy `simplon.cli` lists by
+# too, because the generated module IS the assembly now (si#1188: by purpose, not by environment).
 
 # What Click needs so a command forwards its unrecognised trailing args to the tool behind it. Per
 # COMMAND, which is the property that matters: an unknown flag stays an error on every other command.
 _PASSTHROUGH_CTX = {"allow_extra_args": True, "ignore_unknown_options": True}
-
-
-def _cd_panel(product: str) -> str:
-    return f"CD / env-first ({product} <env> <group> <cmd>, default dev)"
 
 
 class _Param(NamedTuple):
@@ -255,7 +249,6 @@ def render(manifest: Manifest, *, source: str, product: str,
     for line in clitaxonomy.lost_shortcuts(tax):
         log.warn(line)
     selected = _selected(manifest, groups)
-    cd_panel = _cd_panel(product)
     tasks: list[dict[str, object]] = []
     imports: list[str] = []
     body: list[str] = []
@@ -430,7 +423,7 @@ def render(manifest: Manifest, *, source: str, product: str,
                         f"help={help_text!r})")
 
     for group, var in apps.items():
-        panel = cd_panel if tax.group_requires_env(group) else _CI_PANEL
+        panel = clitaxonomy.panel(tax.group_requires_env(group))
         parent, _, leaf = group.rpartition(".")
         target = apps[parent] if parent else "app"
         body.append(f"{target}.add_typer({var}, name={leaf!r}, rich_help_panel={panel!r})")
@@ -440,7 +433,7 @@ def render(manifest: Manifest, *, source: str, product: str,
         if group not in selected:
             continue
         spec_of = {name: manifest.spec_for(group, name) for name in names}
-        panel = cd_panel if tax.group_requires_env(group) else _CI_PANEL
+        panel = clitaxonomy.panel(tax.group_requires_env(group))
         default_member = tax.is_group_default_command(group)
         for name in names:
             if default_member and name == group.rpartition(".")[2]:

@@ -67,7 +67,7 @@ template Catalogue {
     |tasks:
     for t : `simplon.pipeline.CatalogueTask` {
       |  ${t.key}:
-      |    help: "${t.help}"
+      |    help: "${t.help}<<if t.details>>\n\n${t.details}<<end>>"
       |    unattended: ${t.unattended}
       if t.publishes {
         |    publishes: true

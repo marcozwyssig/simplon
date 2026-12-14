@@ -135,6 +135,12 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.Task {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
   }
+  // si#1188: what the command's own `--help` says below `help`, the one line its group lists. catalogue.yaml
+  // carries it as `help`'s second paragraph, so it is the catalogue's alone and no key a product task declares.
+  property details typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
   property passthrough_args typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1

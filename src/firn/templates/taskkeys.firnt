@@ -9,7 +9,8 @@ template TaskKeys {
   // then every property CatalogueTask declares (`params` the composition among them), then Task's
   // compositions, the ports. `key` is the coordinate, never a key inside a task's mapping. `permission` (si#916)
   // is the catalogue's alone: the token scopes a derived promotion job carries are the kernel's to grant, so a
-  // product task does not declare them (`artifactschema.PERMISSIONS` holds them).
+  // product task does not declare them (`artifactschema.PERMISSIONS` holds them). Nor is `details` (si#1188) a key:
+  // the catalogue writes it into `help` as a second paragraph, and a product writes its own `help` that way too.
   file "manifest/taskkeys.py" language python {
     |"""GENERATED from simplon.pipeline (src/firn/model/simplon/pipeline/pipeline.firn) by `./simplon.sh build model`.
     |
@@ -17,9 +18,9 @@ template TaskKeys {
     |firn rewrites the whole file, and `test generated` is red over a hand edit. The why is in treeform.py."""
     |
     |#: What a command inherits from the task it instantiates, where it does not say otherwise.
-    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute sep ", ">>"${p.name}"<<end>>)
+    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute[.name != "details"] sep ", ">>"${p.name}"<<end>>)
     |
     |#: What a TASK may declare.
-    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "permission"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "permission"][.name != "details"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }

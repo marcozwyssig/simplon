@@ -673,7 +673,7 @@ support:
     text = taskgen.render(m, source="demo.yaml", product="sample")
 
     # assert
-    assert "help='git commands. Environment-agnostic (no env).'" in text
+    assert "help='git commands'" in text
     assert "support.git commands" not in text
 
 
@@ -1012,15 +1012,13 @@ def test_a_passthrough_command_carries_the_context_settings_and_its_neighbour_do
     assert tight.context_settings == {}
 
 
-def test_an_env_first_group_is_listed_under_the_cd_panel_named_after_the_product(tmp_path):
-    # arrange / act: the panel is user-visible and pinned by netctl's golden; the product token in it is
-    # why `render` takes a product name rather than hardcoding one
+def test_an_env_first_group_is_listed_under_the_per_environment_panel(tmp_path):
+    # arrange / act: the panels are by purpose, not by environment (si#1188), the same two `simplon.cli` uses
     root = _assembled(_load(_SHAPES), tmp_path, product="sample")
 
     # assert
-    assert _sub(root, "deploy").rich_help_panel == \
-        "CD / env-first (sample <env> <group> <cmd>, default dev)"
-    assert _sub(root, "test").rich_help_panel == "CI / agnostic (no env)"
+    assert _sub(root, "deploy").rich_help_panel == "Per environment"
+    assert _sub(root, "test").rich_help_panel == "Commands"
 
 
 def test_a_manifest_with_an_aggregate_and_no_dispatcher_fails_at_register(tmp_path):
@@ -1800,14 +1798,13 @@ def test_the_generated_module_carries_each_groups_declared_help(tmp_path):
     # act
     text = taskgen.render(m, source="demo.yaml", product="sample")
 
-    # assert: the declaration, plus the addressing hint the declaration does not carry
-    assert "help='Host preflight, environment introspection and host tooling. " \
-           "Environment-agnostic (no env).'" in text
-    assert "help='Version-control helpers. Environment-agnostic (no env).'" in text
-    assert "help='Put them into an environment. " \
-           "Env-first: `sample <env> deploy <cmd>` (default dev).'" in text
+    # assert: the declaration, and for an env-first group the addressing hint as its second paragraph (si#1188)
+    assert "help='Host preflight, environment introspection and host tooling.'" in text
+    assert "help='Version-control helpers.'" in text
+    assert "help='Put them into an environment.\\n\\n" \
+           "Per environment: `sample <env> deploy <cmd>` (default dev).'" in text
     # a group that declares none keeps the sentence synthesized from its token
-    assert "help='code commands. Environment-agnostic (no env).'" in text
+    assert "help='code commands'" in text
     assert "support commands." not in text, \
         "die generierte Datei zeigt weiter den erfundenen Satz statt des deklarierten `help:`"
 

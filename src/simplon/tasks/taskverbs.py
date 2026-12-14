@@ -18,6 +18,7 @@ from __future__ import annotations
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import context
 from simplon.kernel import log
+from simplon.kernel.steps import summary
 from simplon.tasks import taskgen
 from simplon.model import task
 from simplon.model.command import TaskCommand
@@ -97,7 +98,7 @@ def catalogue() -> int:
         tasks = cat.namespace(namespace)
         width = max(len(name) for name in tasks)
         for name in sorted(tasks):
-            print(f"    {name:<{width}}  {tasks[name].get('help', '')}")
+            print(f"    {name:<{width}}  {summary(tasks[name].get('help', ''))}")
         print()
     return 0
 

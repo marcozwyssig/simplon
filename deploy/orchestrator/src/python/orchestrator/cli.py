@@ -36,9 +36,7 @@ from . import environments
 from . import paths
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
-                  help=("simplon orchestrator (simplon scaffolded on itself): build (wheel), test (all) "
-                        "and support (doctor) drive the kernel's own build/test loop against this working "
-                        "tree. Grow it by editing simplon.yaml and this module."))
+                  help="Build, test and release simplon with itself, from this working tree.")
 
 # Back-compat command aliases (old token -> canonical), passed IN so the kernel hardcodes none. Empty for a
 # fresh product; add entries here as you rename commands and want the old muscle memory to keep working.
