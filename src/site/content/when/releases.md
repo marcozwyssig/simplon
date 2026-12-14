@@ -23,6 +23,61 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.65.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (`support github workflows`). Every derived release.yml
+  changes: where the product has no nightly, by a note on the `release` job only (biz-cockpit, cleon-firn, firn,
+  netctl, simplon); cleon-firn's `build editor-file` step also becomes a pair (below).
+- **agile-cockpit: publish.yml is gone; release with release.yml** (si#1180). `ci: { publish: [...] }` is refused
+  at load, by a diagnosis that names release.yml and the nightly. Marco decided this knowing it withdraws ac#18
+  (no versions): `latest` now moves on a release, not on every green commit of the default branch. The way out,
+  in agile-cockpit.yaml: delete the `release publish` command (`depends_on: [release image]`, `passes: [tag]`,
+  `ci: { publish: [push, dispatch] }`), add the artifact `app-release: { kind: release }`, and under
+  `ci: release: commands:` add
+  `check: { task: "release:check" }` and
+  `all: { depends_on: [check, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true }`.
+  `release image` with `also: [latest]` stays and becomes the promotion after the complete test. A release is a
+  dispatch: `gh workflow run release.yml --ref <default branch> -f version=vX.Y.Z`.
+- **A release aggregate folded into one command is refused** (si#1181). The 0.62.0 notes suggested folding
+  cleon-firn's release into `release tag` (`task: release:tag` plus `depends_on:`); that suggestion is withdrawn.
+  A command with `task:` and `depends_on:` that binds `produces: { release: ... }` is refused at load, naming the
+  two-word form (an aggregate without `task:` that plans `release tag`), which is the form cleon-firn already
+  uses. Nothing changes for a manifest that loads today.
+
+**What changed in every release:**
+
+- **The release runs the complete test before it publishes** (si#1167, the release half; Marco's option A). Where
+  a product derives a nightly (`ci: { cadence: nightly }` alone on an aggregate, 0.63.0), release.yml calls that
+  same file through `workflow_call`, after the `release` job that cuts the tag and on the tagged commit
+  (`needs.release.outputs.commit`), with `secrets: inherit`. Every promotion job, `docs`/`pages`, `rollout` and
+  every job declared beside the release waits for it; `artifacts` builds beside it. A red complete test leaves a
+  tag without artifacts; a rerun takes the tag's commit (si#1170) and tests again. The nightly still publishes
+  nothing and still runs on its own schedule; a scheduled run and a release's call queue apart. A dry run runs
+  the complete test too. A product without a nightly gets a note in release.yml and nothing else; firn's per-leaf
+  `ci-nightly.yml` (its benchmarks) is not called. Leaves the release aggregate plans still run in the `release`
+  job, before the complete test: no product has both a nightly and such a leaf today (documented in
+  how/releasing.md).
+- **Every `token: app` command gets its App token on the container route** (si#1184). The launcher list and the
+  command's keep-list carry `GH_APP_TOKEN` for every command whose `token:` (its own, else its task's) is `app`,
+  derived from the declaration, including a leaf that plans; an aggregate over such a leaf forwards it and only
+  the leaf keeps it. In an Actions run (`GITHUB_ACTIONS=true`) a `token: app` command without the token is not
+  run and says why, instead of falling back to `GITHUB_TOKEN`. Measured: only simplon's Homebrew tap is
+  `token: app`, and no product has to re-render its launchers.
+- **`build:image-file` is held after the `release:image` it reads** (si#1182). A planned `build:image-file` that is
+  handed the release tag and comes before `release:image` of the same image is refused at load: with a tag it
+  reads only the published image, which does not exist yet. A pinned `tag:` or `source: local` lets it stand.
+- **A rehearsal copies the file out of the build** (si#1183). `build:image-file` takes `source: local | registry`
+  (unset: as before, a tag reads the registry). In a derived release job whose plan pushes the same image earlier,
+  the copy step is emitted twice: on a dry run with `--source local` (the image the job just built, the bytes the
+  push would send), on a real run with `--source registry`. Before, the default dry-run dispatch was red for every
+  release that copies a file out of its published image (cleon-firn).
+
+**Also in this release:** the commit step's fix of 0.64.1 (si#1198), merged on main through #1199 and picked onto
+`release/v0.64` for 0.64.1, so it is counted here again; the 0.64.1 notes on main (#1203). The kernel pins its
+own 0.64.0 and 0.64.1 images (#1197, #1202). The changes land through #1201, #1204 and #1205.
+
 ## 0.64.1
 
 A patch for the commit step 0.64.0 brought into every derived release.yml (si#1170), and the first release cut
