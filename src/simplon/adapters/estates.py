@@ -82,6 +82,8 @@ ESTATE_ENV = "DELIVERY_ESTATE"
 RETIRED_ESTATE_ENV = "SIMPLON_ESTATE"
 
 #: The file that name resolved to, absolute, for a product body that is not Python and cannot ask `current`.
+#: Never an input (si#1224): `cli.main` drops an inherited value and resolves it again for the run's own
+#: estate (`cli.hand_off_estate`), so it is set exactly when an estate applies and always matches it.
 ESTATE_FILE_ENV = "DELIVERY_ESTATE_FILE"
 
 #: The name si#883 shipped `ESTATE_FILE_ENV` under, retired with `RETIRED_ESTATE_ENV` (si#1224, Marco on #1231)
@@ -201,13 +203,23 @@ def resolve(name: str, spec: EstateSpec, root: Path, environ: Mapping[str, str])
 
 
 def current() -> Path:
-    """The estate file this run deploys, for a product's deploy task to read.
+    """The estate file this run deploys, for a product's deploy task to read (`selected`'s file)."""
+    return selected()[1]
+
+
+def selected() -> tuple[str, Path]:
+    """The estate this run deploys, and its file.
 
     Refuses on a manifest that declares no `cd: estates:`, because a task asking for one there is wired to
     a capability the product does not have, and on a manifest that declares them when no name was given
     and the run's environment declares no `estate:` either: there is no default estate, in CI or anywhere
-    else (si#883 c). The name is `named`'s, and once resolved it is exported with its file, so what the task
-    hands it to - a backend, a `./<product>.sh` subprocess - reads the same estate without being told."""
+    else (si#883 c). The name is `named`'s, and the file is exported, so what the task hands it to - a
+    backend, a `./<product>.sh` subprocess - reads the same file.
+
+    THE NAME IS EXPORTED ONLY WHEN IT WAS NAMED (si#1224 review). One taken from the environment's `estate:`
+    stays in this process: exported, a nested or later `./<product>.sh <other env> ...` would read it as an
+    explicit `ESTATE_ENV`, be refused for a flag nobody gave where that environment declares another estate,
+    and deploy this one where it declares none."""
     ctx = context.current()
     document = ctx.manifest_data()
     spec = declared(document)
@@ -220,9 +232,10 @@ def current() -> Path:
     path = resolve(name, spec, ctx.root, os.environ)
     if from_environment:
         log.info(f"estate {name}, from environment {from_environment}'s `{CI_KEY}:`")
-    os.environ[ESTATE_ENV] = name
+    else:
+        os.environ[ESTATE_ENV] = name
     os.environ[ESTATE_FILE_ENV] = str(path)
-    return path
+    return name, path
 
 
 def named(document: Mapping[str, object], spec: EstateSpec, environment: str,

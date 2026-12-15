@@ -33,6 +33,7 @@ cd:
   environments:
     dev: { backend: local, estate: lab }
     uat: { backend: local }
+    prod: { backend: local, estate: unifi }
   deploy:
     commands:
       up: { task: "deploy:up" }
@@ -81,8 +82,9 @@ def _run(ctx: context.ProductContext, argv: list[str], monkeypatch,
     @deploy.command("status")
     def status() -> None:
         seen["status"] = "ran"
+        # what a shell-style body does: read the exported file without asking `estates.current()`
         if estates.ESTATE_FILE_ENV in os.environ:
-            seen["inherited"] = os.environ[estates.ESTATE_FILE_ENV]
+            seen["shell"] = os.environ[estates.ESTATE_FILE_ENV]
 
     app.add_typer(deploy, name="deploy")
     for name, value in (env or {}).items():
@@ -104,9 +106,10 @@ def test_a_run_for_an_environment_declaring_an_estate_takes_it_and_says_where_fr
     # act
     seen, code = _run(product, argv, monkeypatch)
 
-    # assert: the estate, its file exported for what the task hands it to, and the source in the log
+    # assert: the estate, its file exported for what the task hands it to, and the source in the log; the
+    # NAME is not exported, because it was not named - a nested run must not read it as explicit
     lab = str((product.root / "estates" / "lab.yml").resolve())
-    assert (code, seen) == (0, {"file": lab, "name": "lab", "exported": lab})
+    assert (code, seen) == (0, {"file": lab, "name": "", "exported": lab})
     assert "estate lab, from environment dev's `estate:`" in capsys.readouterr().out
 
 
@@ -164,10 +167,10 @@ def test_a_command_that_reads_no_estate_is_unaffected(product, monkeypatch, caps
     # act
     seen, code = _run(product, ["dev", "deploy", "status"], monkeypatch, env)
 
-    # assert: it ran, nothing was refused or announced
+    # assert: it ran and nothing was refused; a shell body finds no file, and the warning says why
     out = capsys.readouterr()
     assert (code, seen) == (0, {"status": "ran"})
-    assert "estate" not in out.out + out.err
+    assert f"{estates.ESTATE_FILE_ENV} is not set for this run" in out.out and "ERR" not in out.err
 
 
 def test_the_environments_estate_is_refused_with_the_reason_when_its_file_is_not_there(
@@ -197,7 +200,7 @@ def test_on_the_container_route_the_environments_estate_is_read_from_the_mounted
     seen, code = _run(product, ["dev", "deploy", "up"], monkeypatch, env)
 
     # assert
-    assert (code, seen["name"]) == (0, "lab")
+    assert (code, seen["file"]) == (0, str((product.root / "estates" / "lab.yml").resolve()))
 
 
 class _UpToDate:
@@ -257,7 +260,52 @@ def test_an_inherited_estate_file_is_dropped_so_only_the_kernels_resolution_sets
     status, status_code = _run(product, ["dev", "deploy", "status"], monkeypatch, host)
     up, up_code = _run(product, ["dev", "deploy", "up"], monkeypatch, host)
 
-    # assert: unset for a command that did not ask for the estate, replaced for one that did
+    # assert: replaced by this run's own resolution, whether the command asked for the estate or not
     lab = str((product.root / "estates" / "lab.yml").resolve())
-    assert (status_code, status) == (0, {"status": "ran"})
+    assert (status_code, status) == (0, {"status": "ran", "shell": lab})
     assert (up_code, up["exported"]) == (0, lab)
+
+
+# --- the hand-off across a process boundary (si#1224 review) ------------------------------------------------
+
+@pytest.mark.parametrize("second, expected", [
+    (["prod", "deploy", "up"], "unifi"),     # declares another estate: must take it, not be refused
+    (["uat", "deploy", "up"], None),         # declares none: must refuse, not deploy dev's estate
+], ids=["other-estate", "no-estate"])
+def test_an_estate_taken_from_the_environment_does_not_cross_into_the_next_run_as_explicit(
+        product, monkeypatch, capsys, second, expected):
+    # arrange: a dev run takes lab from its environment; the next run (nested, or the next step) inherits
+    # this process's environment, as `./<product>.sh <env> ...` under it would
+    first, code = _run(product, ["dev", "deploy", "up"], monkeypatch)
+    assert code == 0 and first["file"].endswith("lab.yml")
+    capsys.readouterr()
+
+    # act
+    seen, code = _run(product, second, monkeypatch)
+
+    # assert
+    said = capsys.readouterr().err
+    if expected:
+        assert (code, seen["file"]) == (0, str((product.root / "estates" / f"{expected}.yml").resolve()))
+    else:
+        assert code == 1 and "file" not in seen and "named none" in said
+    assert "contradict" not in said and "two sources" not in said
+
+
+@pytest.mark.parametrize("argv, expected", [
+    (["dev", "deploy", "status"], "lab"),
+    (["prod", "deploy", "status"], "unifi"),
+    (["dev", "deploy", "--estate", "lab", "status"], "lab"),
+    (["uat", "deploy", "status"], None),
+], ids=["environment", "other-environment", "flag", "no-estate"])
+def test_a_shell_body_reads_the_file_this_runs_estate_resolves_to_or_finds_it_unset(
+        product, monkeypatch, capsys, argv, expected):
+    # act: `status` stands for a body that reads $DELIVERY_ESTATE_FILE and never asks `estates.current()`
+    seen, code = _run(product, argv, monkeypatch)
+
+    # assert: the file, or unset - and never a refusal, because the command may read no estate at all
+    assert code == 0 and seen["status"] == "ran"
+    if expected:
+        assert seen["shell"] == str((product.root / "estates" / f"{expected}.yml").resolve())
+    else:
+        assert "shell" not in seen

@@ -803,11 +803,12 @@ def consume_estate(argv: list[str], taxonomy: clitaxonomy.CommandTaxonomy, conte
     mechanism only would be an option half the products do not have. `consume_no_tui` is the same choice.
 
     Exported as the name and as the resolved file, so the `./<product>.sh <leaf>` subprocesses a plan is made
-    of read the same estate without being told again. Returns the name, or None when the line names none -
-    which is not a refusal here: a command that never reads the estate needs none, and the one that does
-    refuses in `estates.current`.
+    of read the same estate without being told again - each of them resolves the file again for itself
+    (`hand_off_estate`), from the name. Returns the name, or None when the line names none - which is not a
+    refusal here: a command that never reads the estate needs none, and the one that does refuses in
+    `estates.current`.
 
-    The manifest is read only when the flag is there, so a run without it pays nothing. A flag after an
+    The manifest is read here only when the flag is there; `hand_off_estate` reads it on every run. A flag after an
     agnostic group is left to Click, whose "No such option" is already the diagnosis.
     """
     index = 1
@@ -842,6 +843,28 @@ def consume_estate(argv: list[str], taxonomy: clitaxonomy.CommandTaxonomy, conte
     environ[estates.ESTATE_ENV] = name.strip()
     environ[estates.ESTATE_FILE_ENV] = str(resolved)
     return name.strip()
+
+
+def hand_off_estate(context: ProductContext, environment: str,
+                    environ: "os._Environ[str] | dict[str, str]") -> None:
+    """Export the file of the estate this run applies, for a body that is not Python and reads
+    `estates.ESTATE_FILE_ENV` instead of asking `estates.current` (si#1224 review).
+
+    Called once the environment is selected and `--estate` is taken, so the file always matches THIS run's
+    estate: the explicit name, else the selected environment's `estate:`. With none, the variable stays
+    unset. NEVER A REFUSAL: the command may read no estate at all, so a name that does not resolve, or two
+    that contradict each other, leave it unset with a warning naming why, and a task that reads the estate
+    refuses with the same reason in `estates.current`. A manifest without `cd: estates:` reads nothing."""
+    document = context.manifest_data()
+    spec = estates.declared(document)
+    if spec is None:
+        return
+    try:
+        name, _ = estates.named(document, spec, environment, environ)
+        if name:
+            environ[estates.ESTATE_FILE_ENV] = str(estates.resolve(name, spec, context.root, environ))
+    except ValueError as unresolved:
+        log.warn(f"{estates.ESTATE_FILE_ENV} is not set for this run: {unresolved}")
 
 
 def _render(pipeline: Pipeline) -> int:
@@ -942,11 +965,11 @@ def main(*, app: typer.Typer, context: ProductContext,
     # are secret (`gh`'s tokens) are registered. A command's own names are registered at its dispatch.
     secrets.install()
     secrets.register_present(launcherenv.FORWARDED_ROLES)
-    # si#1224: the estate FILE is the kernel's own resolution of the estate NAME, set in this process by
-    # `consume_estate` or `estates.current`, never an input. Inherited, it is a path resolved somewhere else -
-    # on the container route a host path this container cannot see, forwarded with the rest of `DELIVERY_*` -
-    # so it is dropped here, on both routes: a body that did not ask for the estate sees it unset. The name
-    # (`ESTATE_ENV`) is the input and stays; a nested run that asks resolves it again, in its own coordinates.
+    # si#1224: the estate FILE is the kernel's own resolution of the estate NAME, never an input. Inherited,
+    # it is a path resolved somewhere else - on the container route a host path this container cannot see,
+    # forwarded with the rest of `DELIVERY_*` - so it is dropped here, on both routes, and `hand_off_estate`
+    # below resolves it again for THIS run once the environment is selected. The name (`ESTATE_ENV`) is the
+    # input and stays.
     os.environ.pop(estates.ESTATE_FILE_ENV, None)
     plugin_step_after_refresh()
 
@@ -1005,6 +1028,7 @@ def main(*, app: typer.Typer, context: ProductContext,
         consume_estate(sys.argv, taxonomy, context, os.environ)
     except ValueError as refused:
         log.die(str(refused))
+    hand_off_estate(context, env, os.environ)
 
     # The env-gate reads the command's GROUP (from the manifest taxonomy): an agnostic group rejects an
     # explicit env; a CD group (deploy/operate/monitor) gates on the active backend so a non-local target
