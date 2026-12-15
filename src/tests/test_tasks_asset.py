@@ -1,20 +1,19 @@
-"""`release:asset` - attaching declared files to a GitHub release.
+"""`release:asset` - attaching declared files, each with its `.sha256`, to a GitHub release (si#685).
 
-What is the product's is DATA: which files, which repository, what the release is called. The mechanics -
-create the release if nobody made it yet, replace an asset that is already there - are `gh`'s, which is
-why they are three argv lists here and not a GitHub client in the kernel's dependencies. AAA throughout;
-nothing uploads anything.
+Against the local GitHub stand-in (`githubstandin`), so PyGithub really runs over real HTTP; the stand-in
+confirms only what was written into it, and its limits are in its docstring (the published-duplicate 422 is
+assumed, not measured). `test_asset_e2e.py` is the opt-in measurement against a real draft. AAA throughout.
 """
-import os
-import stat
-from contextlib import contextmanager
+import hashlib
+import subprocess
 
 import pytest
 
+import githubstandin
+from simplon.adapters import githubpackages
 from simplon.kernel import run
-from simplon.manifest.context import ProductContext
 from simplon.manifest import context
-from simplon.tasks import asset
+from simplon.tasks import asset, gitops
 
 _MANIFEST = """
 product: demo
@@ -23,285 +22,313 @@ assets:
     source: "build-out/demo_*.zip"
   site:
     source: "build-out/site.zip"
-    repository: owner/other
     tag: latest
+    title: demo site
+    notes: pick it up from the update site
+  binary:
+    source: "build-out/native/demo{exe}"
+    asset_name: "demo-{tag}-{os}-{arch}{exe}"
 """
+_BUNDLE = '    source: "build-out/demo_*.zip"\n'
+ZIP = b"zip of linux\n"
 
 
-@pytest.fixture(autouse=True)
-def _product(tmp_path, monkeypatch):
-    (tmp_path / "demo.yaml").write_text(_MANIFEST, encoding="utf-8")
-    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
-    out = tmp_path / "build-out"
-    out.mkdir()
-    (out / "demo_linux.zip").write_text("z", encoding="utf-8")
-    return tmp_path
-
-
-class _Gh(list):
-    """Every `gh` invocation, in order. `replies` scripts what one subcommand returns; anything not
-    scripted succeeds, so a test states only the outcome it is about."""
-
-    replies: dict
+def _hex(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
 
 
 @pytest.fixture
-def gh(monkeypatch):
-    calls = _Gh()
-    calls.replies = {}
-
-    def _fake(argv, **kw):
-        calls.append(list(argv))
-        return calls.replies.get(argv[2], run.Result(rc=0, out="", err=""))
-
-    monkeypatch.setattr(run, "run", _fake)
-    # `publish` gates on the TOOL before it does anything, so a fixture that scripts gh's answers and
-    # leaves the gate to the ambient PATH tests the host rather than the code. Measured on si#201's
-    # container route, where the kernel image carries no gh: thirteen of these went red with
-    # `SystemExit: 1 - missing required tool: gh`, on the same tree that is green here. That is a suite
-    # reporting where it ran, not what it read.
-    monkeypatch.setattr(asset.shutil, "which", lambda tool: f"/usr/bin/{tool}")
-    return calls
+def product(tmp_path, monkeypatch):
+    root = tmp_path
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / "demo.yaml").write_text(_MANIFEST, encoding="utf-8")
+    (root / "build-out" / "native").mkdir(parents=True)
+    (root / "build-out" / "demo_linux.zip").write_bytes(ZIP)
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", root, root / "demo.yaml"))
+    gitops.configure(root)
+    monkeypatch.setattr(asset, "host_platform", lambda: ("linux", "amd64"))
+    return root
 
 
-def test_a_declared_asset_is_uploaded_to_the_release_for_the_tag_it_was_given(gh, _product):
-    rc = asset.publish(name="bundle", tag="0.4.149")
+@pytest.fixture
+def api(monkeypatch, product):
+    shared = githubstandin.state()
+    base, stop = githubstandin.serve(shared)
+    monkeypatch.setenv("GITHUB_TOKEN", "fake-token-685")
+    monkeypatch.setenv("GITHUB_API_URL", base)
+    monkeypatch.setenv("GITHUB_REPOSITORY", githubstandin.REPO)
 
-    assert rc == 0
-    assert gh[-1] == ["gh", "release", "upload", "0.4.149",
-                      str(_product / "build-out" / "demo_linux.zip"), "--clobber"]
+    def _no_tool(*a, **kw):
+        raise AssertionError(f"a tool was run, and release:asset needs none: {a}")
 
-
-def test_the_release_is_created_before_anything_is_attached_to_it(gh):
-    """Six matrix cells upload into one release and none of them can assume it is there yet."""
-    asset.publish(name="bundle", tag="0.4.149")
-
-    assert gh[0][:4] == ["gh", "release", "create", "0.4.149"]
-
-
-def test_a_release_another_cell_created_first_is_not_an_error(gh):
-    """The create is the claim, and losing that race means someone made the release we wanted. Checking
-    first would be the same race with a wider window, so the loss is read rather than prevented."""
-    gh.replies["create"] = run.Result(rc=1, out="", err="a release with the tag already exists")
-
-    rc = asset.publish(name="bundle", tag="0.4.149")
-
-    assert rc == 0
-    assert gh[-1][:3] == ["gh", "release", "upload"]
-
-
-def test_a_create_that_failed_for_any_other_reason_attaches_nothing(gh):
-    """The defect this repository hunts: a failure that cannot be told from 'it was already there'.
-    Read as the race, a missing permission would upload into whatever release the tag names next."""
-    gh.replies["create"] = run.Result(rc=1, out="", err="HTTP 403: Resource not accessible")
-
-    with pytest.raises(RuntimeError, match="403"):
-        asset.publish(name="bundle", tag="0.4.149")
-
-    assert [c[:3] for c in gh] == [["gh", "release", "create"]]
-
-
-def test_an_upload_that_failed_is_not_reported_as_a_publication(gh):
-    """`gh` returns non-zero on a half-written asset, and a task that only ever returned 0 would turn
-    that into a green release with nothing in it.
-
-    The message no longer quotes `gh`, because si#143 stopped capturing it - so what is asserted here
-    is the property this test always protected: the failure is raised, and it names the release and the
-    exit code. Where the REASON goes is the next test's subject, and it is a stronger claim than a
-    quoted string ever was.
-    """
-    gh.replies["upload"] = run.Result(rc=1, out="", err="HTTP 422: validation failed")
-
-    with pytest.raises(RuntimeError, match=r"0\.4\.149.*gh exited 1\b"):
-        asset.publish(name="bundle", tag="0.4.149")
-
-
-# --- si#143: the tool's own progress has to reach the user ------------------------------------------
-#
-# These two do not use the `gh` fixture. It replaces `run.run`, which is exactly the seam under test:
-# what is being asked is whether a REAL child process's output reaches a REAL file descriptor, and a
-# double at that seam can only answer whether the argv was right. So a fake `gh` goes on PATH instead
-# and the descriptors are redirected at the OS level, which is the only place the answer lives.
-
-
-_UPLOAD_SAYS = "uploading demo_linux.zip"
-_FAILURE_SAYS = "HTTP 422: your asset was refused"
-
-
-def _exactly_what_arrived(path):
-    """The bytes, not `read_text`. Text mode applies universal-newline translation, so a real carriage
-    return - the whole thing a repainting tool emits - is handed back as `\\n` and the assertion that
-    it survived passes over a file where it did not. Found by watching this test fail for that reason.
-    """
-    return path.read_bytes().decode("utf-8")
-
-
-@contextmanager
-def _descriptors_into(path):
-    """Run the block with the process's fd 1 and fd 2 pointing at `path`, the way a terminal or a CI
-    log would receive them - a child inherits descriptors, not `sys.stdout`."""
-    sink = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    kept = (os.dup(1), os.dup(2))
-    os.dup2(sink, 1)
-    os.dup2(sink, 2)
+    monkeypatch.setattr(run, "run", _no_tool)
+    monkeypatch.setattr(run, "stream", _no_tool)
     try:
-        yield
+        yield shared
     finally:
-        os.dup2(kept[0], 1)
-        os.dup2(kept[1], 2)
-        for handle in (*kept, sink):
-            os.close(handle)
+        stop()
 
 
-def _gh_on_path(directory, monkeypatch, *, upload_rc):
-    """A real, executable `gh` that talks the way a transfer tool talks."""
-    binaries = directory / "fake-bin"
-    binaries.mkdir(exist_ok=True)
-    script = binaries / "gh"
-    script.write_text(
-        "#!/bin/sh\n"
-        'if [ "$2" = "upload" ]; then\n'
-        f'  printf "{_UPLOAD_SAYS}  17%%\\r"\n'
-        f'  printf "{_UPLOAD_SAYS} 100%%\\n"\n'
-        f'  [ {upload_rc} -eq 0 ] || echo "{_FAILURE_SAYS}" >&2\n'
-        f"  exit {upload_rc}\n"
-        "fi\n"
-        "exit 0\n",
-        encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-    monkeypatch.setenv("PATH", f"{binaries}{os.pathsep}{os.environ['PATH']}")
-    return binaries
+def _said(capsys) -> str:
+    out = capsys.readouterr()
+    return out.out + out.err
 
 
-def test_the_upload_tools_own_progress_reaches_the_user_rather_than_a_variable(_product, monkeypatch):
-    """si#143's one concrete defect. `gh release upload` went through `run.run`, whose default is
-    `capture=True`, so an asset upload was exactly the long silent wait this pair of tickets exists to
-    remove: the tool knew how far along it was and the kernel put that in a string nobody read.
-
-    Driven rather than asserted on a `capture=` keyword: a real child writes to a real descriptor, and
-    the question is whether the bytes are there afterwards.
-    """
-    # arrange
-    _gh_on_path(_product, monkeypatch, upload_rc=0)
-    seen = _product / "what-the-user-saw.txt"
-
-    # act
-    with _descriptors_into(seen):
-        rc = asset.publish(name="bundle", tag="0.4.149")
-
-    # assert
-    text = _exactly_what_arrived(seen)
-    assert rc == 0
-    assert _UPLOAD_SAYS in text, f"the upload tool's own progress was swallowed: {text!r}"
-    assert "\r" in text, "gh's repaint reached the user rewritten rather than as it was written"
+def _on(api, rid: int) -> dict[str, bytes]:
+    return {a["name"]: api["asset_bytes"][a["id"]] for a in api["assets"] if a["release_id"] == rid}
 
 
-def test_a_failed_upload_still_says_what_went_wrong(_product, monkeypatch):
-    """The trade this must NOT make. A step that stops capturing can also stop reporting WHY it failed,
-    which would answer one silence with another.
-
-    Both halves are asserted, because either alone is satisfiable by a defect: `gh`'s own reason is on
-    the descriptors the user is reading, and the raise names the release and the exit code so a caller
-    that only has the exception still knows which step died.
-    """
-    # arrange
-    _gh_on_path(_product, monkeypatch, upload_rc=1)
-    seen = _product / "what-the-user-saw.txt"
-
-    # act
-    with _descriptors_into(seen):
-        try:
-            asset.publish(name="bundle", tag="0.4.149")
-            raised = None
-        except RuntimeError as failure:
-            raised = str(failure)
-
-    # assert
-    text = _exactly_what_arrived(seen)
-    assert raised is not None, "a failed upload was reported as a publication"
-    assert _FAILURE_SAYS in text, f"gh's reason reached nobody: {text!r}"
-    assert "0.4.149" in raised and "1" in raised, raised
+def _writes(api) -> list:
+    return [r for r in api["requests"] if r[0] in ("POST", "PATCH", "DELETE")]
 
 
-def test_a_source_that_matches_nothing_is_named_before_the_release_is_touched(gh, _product):
-    """The files are the product's to build. Creating the release first would leave an empty one behind
-    naming a version that was never published."""
-    (_product / "build-out" / "demo_linux.zip").unlink()
-
-    with pytest.raises(ValueError, match=r"build-out/demo_\*\.zip"):
-        asset.publish(name="bundle", tag="0.4.149")
-
-    assert gh == []
+def _declare(product, old: str, new: str) -> None:
+    (product / "demo.yaml").write_text(_MANIFEST.replace(old, new), encoding="utf-8")
 
 
-def test_without_a_tag_anywhere_it_says_both_places_one_could_be(gh):
-    """Same split as `release:artifact`: a constant tag belongs in the manifest, but cleon's comes out
-    of a generated jar after the build and can only arrive as an argument."""
+# --- attached and read back --------------------------------------------------------------------------
+
+
+def test_each_file_and_its_sha256_land_on_the_draft_for_the_tag(api, capsys):
+    """firn's route: `release:github-draft` made the draft before the build, and every cell attaches to it."""
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 0, _said(capsys)
+    assert _on(api, 7) == {"demo_linux.zip": ZIP,
+                           "demo_linux.zip.sha256": f"{_hex(ZIP)}  demo_linux.zip\n".encode()}
+    assert len(api["releases"]) == 1 and api["releases"][0]["draft"] is True
+
+
+def test_a_published_release_other_cells_share_is_attached_to(api, capsys):
+    """cleon's and asbundle's route: five cells, one published release, each file named after its host."""
+    api["releases"].append(githubstandin.release(3, "0.4.149", draft=False))
+
+    rc = asset.publish(name="bundle", tag="0.4.149")
+
+    assert rc == 0, _said(capsys)
+    assert set(_on(api, 3)) == {"demo_linux.zip", "demo_linux.zip.sha256"}
+
+
+def test_the_read_back_comes_after_the_last_upload(api, capsys):
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+
+    asset.publish(name="bundle", tag="v1.0.0")
+
+    lists = [i for i, r in enumerate(api["requests"]) if r[0] == "GET" and r[1].endswith("/releases/7/assets")]
+    uploads = [i for i, r in enumerate(api["requests"]) if r[1].startswith("/uploads/")]
+    assert lists and uploads and lists[-1] > uploads[-1]
+    assert "read back" in _said(capsys)
+
+
+def test_each_upload_is_named_before_it_starts(api, capsys):
+    """si#143's property, kept without gh: a long transfer is not a silent wait."""
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+
+    asset.publish(name="bundle", tag="v1.0.0")
+
+    said = _said(capsys)
+    assert f"uploading demo_linux.zip ({len(ZIP)} bytes)" in said
+    assert "uploading demo_linux.zip.sha256" in said
+
+
+def test_an_asset_of_the_same_name_is_replaced_and_another_cells_is_left(api, capsys):
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    api["assets"] += [{"id": 50, "release_id": 7, "name": "demo_linux.zip", "size": 3, "digest": "sha256:" + _hex(b"old")},
+                      {"id": 51, "release_id": 7, "name": "demo_macos.zip", "size": 3, "digest": "sha256:" + _hex(b"mac")}]
+    api["asset_bytes"].update({50: b"old", 51: b"mac"})
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 0, _said(capsys)
+    assert _on(api, 7)["demo_linux.zip"] == ZIP
+    assert _on(api, 7)["demo_macos.zip"] == b"mac"
+
+
+# --- the release: found, created, raced, ambiguous ---------------------------------------------------
+
+
+def test_no_release_at_all_is_created_published_with_the_declared_title_and_notes(api, product, capsys):
+    (product / "build-out" / "site.zip").write_bytes(b"site")
+
+    rc = asset.publish(name="site")
+
+    assert rc == 0, _said(capsys)
+    made = [b for m, p, b in api["requests"] if m == "POST" and p.endswith("/releases")]
+    assert len(made) == 1
+    assert {k: made[0].get(k) for k in ("tag_name", "name", "body", "draft")} == {
+        "tag_name": "latest", "name": "demo site", "body": "pick it up from the update site", "draft": False}
+
+
+def test_a_create_another_cell_won_attaches_to_the_winners_release(api, capsys):
+    """The create is the claim; losing that race means someone made the release this cell wanted."""
+    api["rival"] = True
+
+    rc = asset.publish(name="bundle", tag="0.4.149")
+
+    assert rc == 0, _said(capsys)
+    assert len(api["releases"]) == 1
+    assert set(_on(api, api["releases"][0]["id"])) == {"demo_linux.zip", "demo_linux.zip.sha256"}
+
+
+def test_a_create_refused_for_any_other_reason_attaches_nothing(api, capsys):
+    """Read as the race, a missing permission would upload into whatever release the tag names next."""
+    api["fail"][("POST", f"/repos/{githubstandin.REPO}/releases")] = 403
+
+    rc = asset.publish(name="bundle", tag="0.4.149")
+
+    assert rc == 1
+    assert "HTTP 403" in _said(capsys)
+    assert not any(p.startswith("/uploads/") for _, p, _ in api["requests"])
+
+
+def test_two_releases_for_the_tag_are_refused_naming_both(api, capsys):
+    api["releases"] += [githubstandin.release(1, "v1.0.0", draft=True), githubstandin.release(2, "v1.0.0", draft=True)]
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "2 releases carry the tag v1.0.0" in _said(capsys)
+    assert _writes(api) == []
+
+
+def test_a_declared_repository_is_the_one_asked(api, monkeypatch, product, capsys):
+    """One asset may belong to another repository than the one the run is in; GITHUB_REPOSITORY points elsewhere."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "else/where")
+    _declare(product, _BUNDLE, _BUNDLE + f"    repository: {githubstandin.REPO}\n")
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 0, _said(capsys)
+    assert "demo_linux.zip" in _on(api, 7)
+
+
+# --- red, and saying why -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("digest", ["wrong", "none"])
+def test_a_read_back_that_does_not_show_the_uploaded_bytes_is_red(api, capsys, digest):
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    api["asset_digest"] = digest
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "read-back of v1.0.0 does not show what was uploaded" in _said(capsys)
+
+
+def test_a_failed_upload_is_red_and_says_what_github_answered(api, capsys):
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    api["fail"][("POST", f"/uploads/repos/{githubstandin.REPO}/releases/7/assets")] = 422
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "GitHub refused the upload of demo_linux.zip: HTTP 422" in _said(capsys)
+
+
+def test_a_source_that_matches_nothing_is_red_before_github_is_asked(api, product, capsys):
+    """A declared file that is not there is not 'nothing to do'."""
+    (product / "build-out" / "demo_linux.zip").unlink()
+
+    rc = asset.publish(name="bundle", tag="0.4.149")
+
+    assert rc == 1
+    assert "build-out/demo_*.zip" in _said(capsys)
+    assert api["requests"] == []
+
+
+def test_no_token_is_red_and_named(api, monkeypatch, product, capsys):
+    def _none():
+        raise githubpackages.PackageError("no GitHub token: GITHUB_TOKEN is not set")
+    monkeypatch.setattr(githubpackages, "token", _none)
+    _declare(product, _BUNDLE, _BUNDLE + f"    repository: {githubstandin.REPO}\n")
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "no GitHub token" in _said(capsys)
+    assert api["requests"] == []
+
+
+# --- per-OS binaries ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("host", "on_disk", "attached"), [
+    (("windows", "amd64"), "demo.exe", "demo-v1.0.0-windows-amd64.exe"),
+    (("darwin", "arm64"), "demo", "demo-v1.0.0-darwin-arm64"),
+    (("linux", "arm64"), "demo", "demo-v1.0.0-linux-arm64"),
+])
+def test_a_binary_is_named_for_the_host_that_built_it(api, monkeypatch, product, capsys, host, on_disk, attached):
+    monkeypatch.setattr(asset, "host_platform", lambda: host)
+    (product / "build-out" / "native" / on_disk).write_bytes(b"\x7fELF")
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+
+    rc = asset.publish(name="binary", tag="v1.0.0")
+
+    assert rc == 0, _said(capsys)
+    digest = _hex(b"\x7fELF")
+    assert _on(api, 7) == {attached: b"\x7fELF", f"{attached}.sha256": f"{digest}  {attached}\n".encode()}
+
+
+@pytest.mark.parametrize(("system", "machine", "expected"), [
+    ("Linux", "x86_64", ("linux", "amd64")), ("Linux", "aarch64", ("linux", "arm64")),
+    ("Darwin", "arm64", ("darwin", "arm64")), ("Windows", "AMD64", ("windows", "amd64")),
+    ("FreeBSD", "amd64", None), ("Linux", "riscv64", None)])
+def test_the_host_words_are_the_ones_firn_names_its_binaries_with(system, machine, expected):
+    """firn#1133/#1134: `firn-<tag>-darwin-arm64`, `firn-<tag>-windows-amd64.exe`."""
+    assert asset.host_platform(system, machine) == expected
+
+
+def test_a_host_no_asset_name_has_a_word_for_is_red_before_github_is_asked(api, monkeypatch, product, capsys):
+    monkeypatch.setattr(asset, "host_platform", lambda: None)
+    (product / "build-out" / "native" / "demo").write_bytes(b"bin")
+
+    rc = asset.publish(name="binary", tag="v1.0.0")
+
+    assert rc == 1
+    assert "names its file by the host" in _said(capsys)
+    assert api["requests"] == []
+
+
+def test_a_name_github_would_rewrite_is_refused_before_github_is_asked(api, product, capsys):
+    _declare(product, '"demo-{tag}-{os}-{arch}{exe}"', '"demo {tag}"')
+    (product / "build-out" / "native" / "demo").write_bytes(b"bin")
+
+    rc = asset.publish(name="binary", tag="v1.0.0")
+
+    assert rc == 1
+    said = _said(capsys)
+    assert "'demo v1.0.0' (from build-out/native/demo) is a name GitHub would store differently" in said
+    assert api["requests"] == []
+
+
+def test_two_files_one_asset_name_is_refused_before_github_is_asked(api, product, capsys):
+    _declare(product, _BUNDLE, _BUNDLE + '    asset_name: "demo-{tag}.zip"\n')
+    (product / "build-out" / "demo_macos.zip").write_bytes(b"mac")
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "would all be attached as demo-v1.0.0.zip" in _said(capsys)
+    assert api["requests"] == []
+
+
+# --- the manifest half (unchanged) -------------------------------------------------------------------
+
+
+def test_without_a_tag_anywhere_it_says_both_places_one_could_be(api):
     with pytest.raises(ValueError, match="--tag"):
         asset.publish(name="bundle")
 
 
-def test_a_tag_declared_in_the_manifest_needs_no_argument(gh, _product):
-    (_product / "build-out" / "site.zip").write_text("z", encoding="utf-8")
-
-    asset.publish(name="site")
-
-    assert gh[0][:4] == ["gh", "release", "create", "latest"]
-
-
-def test_an_undeclared_asset_lists_the_ones_that_are(gh):
-    with pytest.raises(ValueError, match="bundle, site"):
+def test_an_undeclared_asset_lists_the_ones_that_are(api):
+    with pytest.raises(ValueError, match="binary, bundle, site"):
         asset.publish(name="nope", tag="1")
 
 
-def test_a_declared_repository_reaches_every_call(gh, _product):
-    """One asset may belong to another repository than the one the build runs in, and a `--repo` that
-    reached only half the calls would create the release here and upload it there."""
-    (_product / "build-out" / "site.zip").write_text("z", encoding="utf-8")
-
-    asset.publish(name="site")
-
-    assert all(c[-2:] == ["--repo", "owner/other"] for c in gh)
-
-
-def test_without_a_declared_repository_gh_resolves_it_from_the_remote(gh):
-    asset.publish(name="bundle", tag="0.4.149")
-
-    assert not any("--repo" in c for c in gh)
-
-
-def test_the_create_is_never_interactive(gh):
-    """`gh release create` opens an editor for the notes when it has a terminal and refuses without one.
-    A CI cell would hang or fail on a flag nobody passed, so the notes are always stated."""
-    asset.publish(name="bundle", tag="0.4.149")
-
-    assert "--notes" in gh[0]
-
-
-def test_a_declared_title_and_notes_reach_the_release(gh, _product):
-    (_product / "demo.yaml").write_text(
-        _MANIFEST.replace('    source: "build-out/demo_*.zip"',
-                          '    source: "build-out/demo_*.zip"\n'
-                          '    title: cleon 0.4.149\n'
-                          '    notes: pick it up from the update site'), encoding="utf-8")
-
-    asset.publish(name="bundle", tag="0.4.149")
-
-    assert gh[0][gh[0].index("--title") + 1] == "cleon 0.4.149"
-    assert gh[0][gh[0].index("--notes") + 1] == "pick it up from the update site"
-
-
-def test_asking_for_no_asset_at_all_names_where_one_is_pinned(gh):
+def test_asking_for_no_asset_at_all_names_where_one_is_pinned(api):
     with pytest.raises(ValueError, match="with:"):
         asset.publish(tag="0.4.149")
-
-
-def test_a_missing_gh_is_named_rather_than_raised_from_inside_the_wrapper(gh, monkeypatch):
-    """`run()` returns a missing binary as `not_started`, which a caller that reads only the rc would take
-    for a gh that said no (si#653). Same gate, and same wording, as `gitops`."""
-    monkeypatch.setattr(asset.shutil, "which", lambda tool: None)
-
-    with pytest.raises(SystemExit):
-        asset.publish(name="bundle", tag="0.4.149")
-
-    assert gh == []

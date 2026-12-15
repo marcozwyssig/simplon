@@ -14,7 +14,7 @@ Nothing here is reachable from `test suite`; `tasks.walk` is the only caller, an
 PERSON has said no.
 
 THE KERNEL DOES NOT KNOW WHICH TRACKER A PRODUCT USES, and the narrow version of that is what is built.
-`gh` is reached for in three other places here (`tasks.asset`, `tasks.gitops`, `githubpackages`), so
+`gh` is reached for in two other places here (`tasks.gitops`, `githubpackages`), so
 GitHub is the plausible default rather than the only answer, and `KINDS` below is the seam: one entry, a
 `kind:` the manifest names, and a second tracker is a second function in that mapping and no change at
 any call site. What is ALREADY general is the half that would otherwise leak product knowledge into the

@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 586 | nothing - the declaration had no working meaning |
+| diagnosis | 589 | nothing - the declaration had no working meaning |
 | expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **663** | |
+| **all load-time refusals** | **666** | |
+
+si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
+`{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
+or that two files share.
 
 si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.

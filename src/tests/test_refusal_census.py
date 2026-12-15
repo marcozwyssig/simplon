@@ -1932,6 +1932,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifact", "_to_publish", "has no tag"): DIAGNOSIS,
     ("asset", "_declared", "no asset '{name}'"): DIAGNOSIS,
     ("asset", "_to_publish", "has no tag"): DIAGNOSIS,
+    # si#685: what `release:asset` would attach, decided before GitHub is asked. A host no `{os}`/`{arch}` word
+    # names, a source that matches no file, an asset name GitHub would store as another or two files under one
+    # name: each manifest would have attached nothing, or the wrong thing under a wrong URL. All diagnosis; the
+    # name rule is `release:github-attach`'s `_KEPT_NAME`, measured in si#553, not a second one.
+    ("asset", "_planned", "names its file by the host"): DIAGNOSIS,
+    ("asset", "_planned", "nothing to publish for asset"): DIAGNOSIS,
+    ("asset", "_planned", "so nothing was uploaded"): DIAGNOSIS,
     ("conan", "_declared", "which artifact?"): DIAGNOSIS,
     ("conan", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("conan", "_reference", "has no tag"): DIAGNOSIS,
