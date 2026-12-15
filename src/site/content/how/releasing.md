@@ -520,8 +520,10 @@ but nothing that moves a pointer every release moves:
 
 A product whose release moves no pointer gets no such step. Run by hand, `release github-publish` and `release
 image` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
-`RELEASE_NEWEST` to both (it is derived for them as `release tag`'s names are); a launcher rendered before
-this is told it is stale and re-rendered once with `simplon init --dir . --launchers-only`.
+`RELEASE_NEWEST` to `release github-publish` and to a `release image` that sets `also:` tags (it is derived
+for them as `release tag`'s names are; an image published under its version alone is handed nothing); a
+launcher rendered before this is told it is stale and re-rendered once with `simplon init --dir .
+--launchers-only`.
 
 **A stated limit: jobs a product declares under `workflows: release:` are not gated.** The decision reaches the
 jobs the kernel derives (`release`, the promotion jobs, `docs`/`pages`), not a job written by the product beside
