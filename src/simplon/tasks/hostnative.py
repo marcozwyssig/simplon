@@ -38,6 +38,7 @@ import os
 import platform as host
 import shlex
 import shutil
+import subprocess
 import tarfile
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
@@ -177,26 +178,80 @@ def bin_of(home: Path) -> tuple[Path, bool] | None:
     return (found[0][2], False) if found else None
 
 
-def msvc_environment(runner: Runner = run) -> dict[str, str] | None:
+def cmd_line(line: str, timeout: float) -> Result:
+    """Run one cmd command line AS WRITTEN. `run` takes a list, which `subprocess.list2cmdline` joins and quotes with
+    backslash escapes cmd does not read; cmd's `/s /c "..."` wants the line exactly as typed. Windows only."""
+    try:
+        done = subprocess.run(line, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        return Result(-1, "", "", timed_out=True)
+    except OSError as fault:
+        return Result(-1, "", str(fault), not_started=str(fault))
+    return Result(done.returncode, done.stdout, done.stderr)
+
+
+def vcvarsall_line(vcvarsall: Path) -> str:
+    """The command line that runs `vcvarsall.bat x64` and lists the environment it leaves (`/s`: cmd strips the outer
+    quotes and keeps the inner pair around the path, which has spaces)."""
+    return f'cmd /d /s /c ""{vcvarsall}" x64 >nul && set"'
+
+
+def _failed(what: str, result: Result) -> str:
+    """How `what` failed, in its own terms - a timeout, a start that did not happen, an rc."""
+    if result.timed_out:
+        return f"{what} gave no answer within {MSVC_TIMEOUT} s"
+    if result.not_started:
+        return f"{what} did not start: {result.not_started}"
+    return f"{what} failed (rc {result.rc}): {(result.err or result.out).strip() or '(nothing)'}"
+
+
+def msvc_environment(runner: Runner = run, shell: Callable[[str, float], Result] = cmd_line) -> dict[str, str] | None:
     """The environment `vcvarsall.bat x64` sets, as setup-graalvm takes it; None, said, when no Visual Studio with
-    the x64 C++ tools answers. Only what differs from this process's environment is returned."""
+    the x64 C++ tools answers or vswhere itself fails (said as its failure, not as an absence). Only what differs from
+    this process's environment is returned; `with_msvc` merges it."""
     if not Path(VSWHERE).is_file():
         log.warn(f"no {VSWHERE}, so no Visual Studio was looked for; native-image may find MSVC itself "
                  f"(GraalVM for JDK 17 and later), and says so if it cannot")
         return None
     asked = runner([VSWHERE, "-products", "*", "-requires", VC_TOOLS, "-property", "installationPath", "-latest"],
                    timeout=MSVC_TIMEOUT)
-    installation = asked.out.strip().splitlines()[0].strip() if asked.ok and asked.out.strip() else ""
+    if not asked.ok:
+        log.warn(f"{_failed('vswhere', asked)}; so MSVC was not set up, and native-image may find it itself, and "
+                 f"says so if it cannot")
+        return None
+    installation = asked.out.strip().splitlines()[0].strip() if asked.out.strip() else ""
     vcvarsall = Path(installation) / VCVARSALL if installation else None
     if vcvarsall is None or not vcvarsall.is_file():
         log.warn(f"vswhere found no Visual Studio with {VC_TOOLS}"
                  + (f" ({vcvarsall} is missing)" if vcvarsall else "")
                  + "; native-image may find MSVC itself, and says so if it cannot")
         return None
-    said = runner(["cmd", "/d", "/s", "/c", f'"{vcvarsall}" x64 >nul && set'], timeout=MSVC_TIMEOUT)
+    said = shell(vcvarsall_line(vcvarsall), MSVC_TIMEOUT)
     if not said.ok:
-        raise ValueError(f"{vcvarsall} x64 failed (rc {said.rc}): {(said.err or said.out).strip() or '(nothing)'}")
+        raise ValueError(f"{_failed(f'{vcvarsall} x64', said)}")
     return environment_delta(said.out, os.environ)
+
+
+def with_msvc(env: Mapping[str, str], msvc: Mapping[str, str], toolchains: int) -> dict[str, str]:
+    """`env` with MSVC's environment merged in, and exactly ONE `PATH`: the first `toolchains` entries of `env`'s
+    (each toolchain's `bin/`) in front of the PATH vcvarsall printed, whatever case `set` spelt it in (`Path` on
+    Windows). vcvarsall's PATH already holds the runner's, so nothing of it is lost."""
+    merged = {**env, **{name: value for name, value in msvc.items() if name.upper() != "PATH"}}
+    printed = [value for name, value in msvc.items() if name.upper() == "PATH"]
+    if printed:
+        merged["PATH"] = os.pathsep.join([*env["PATH"].split(os.pathsep)[:toolchains], printed[-1]])
+    return merged
+
+
+def words_of(argv: str, windows: bool) -> list[str]:
+    """`argv` as words. On Windows a backslash is a path separator, not an escape (POSIX `shlex` reads `C:\\src` as
+    `C:src`), so it is split in shlex's non-POSIX mode, which keeps backslashes and quotes, and the quotes around a
+    word are then taken off."""
+    if not windows:
+        return shlex.split(argv)
+    return [word[1:-1] if len(word) > 1 and word[0] == word[-1] and word[0] in "\"'" else word
+            for word in shlex.split(argv, posix=False)]
 
 
 def environment_delta(listing: str, before: Mapping[str, str]) -> dict[str, str]:
@@ -267,9 +322,10 @@ def build(file: str = "", toolchains: Sequence[str] = (), argv: str = "", built:
     env = _toolchain_env(pinned, outputs.root() / TOOLCHAINS)
     if env is None:
         return 1
-    if host.system() == "Windows":
-        env.update(msvc_environment() or {})
-    words = shlex.split(argv)
+    windows = host.system() == "Windows"
+    if windows:
+        env = with_msvc(env, msvc_environment() or {}, len(pinned))
+    words = words_of(argv, windows)
     program = shutil.which(words[0], path=env["PATH"])
     if program is None:
         log.error(f"{BUILD}: '{words[0]}' is on no PATH entry the toolchains put first nor on the runner's: "
@@ -355,7 +411,7 @@ def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
               timeout: int) -> tuple[int, int | None]:
     """One run of the file: its verdict and its own rc, None when it gave none."""
     shown = PurePosixPath(path.as_posix()).name
-    result = run([str(path), *shlex.split(argv)], timeout=timeout, input_text=stdin_text, cwd=str(path.parent))
+    result = run([str(path), *words_of(argv, host.system() == "Windows")], timeout=timeout, input_text=stdin_text, cwd=str(path.parent))
     if result.timed_out:
         log.error(f"{shown} gave no answer within {timeout} s; it was stopped")
         return (1, None)

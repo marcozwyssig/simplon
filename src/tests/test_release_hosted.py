@@ -213,6 +213,21 @@ def test_the_binaries_and_their_smoke_records_cross_into_the_release_and_nothing
     assert attach
 
 
+def test_the_release_needs_a_host_job_whose_outputs_it_does_not_consume(tmp_path):
+    """Review of #1228: `release` waited for a host job only where the hand-off added it, i.e. only where it consumes
+    the job's output. A smoke-only host job (or a binary not in attach's `files:`) that failed or never got a machine
+    then let the release publish, and the smoke that did not run read green. `release` needs every host job."""
+    text = _PRODUCT.replace("consumes: { files: [app-darwin-arm64, app-windows-amd64], evidence: [app-darwin-version, "
+                            "app-windows-version] }", "consumes: { files: [app-darwin-arm64], evidence: "
+                            "[app-darwin-version] }")
+
+    jobs = _rendered(text, tmp_path)["release.yml"]["jobs"]
+
+    assert "test-native-windows" in _needs(jobs["release"])
+    assert not any("download-artifact" in step.get("uses", "") and "windows" in step["with"]["name"]
+                   for step in jobs["release"]["steps"])
+
+
 def test_a_member_whose_runner_is_a_linux_kind_stays_in_the_release_job_and_derives_no_commit_job(tmp_path):
     plain = _PRODUCT.replace("github-macos-arm64", "github-ubuntu").replace("github-windows-x64", "github-ubuntu")
 

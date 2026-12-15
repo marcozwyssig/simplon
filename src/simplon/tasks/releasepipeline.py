@@ -1022,7 +1022,9 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             timeout_minutes=COMMIT_TIMEOUT_MINUTES, env=(_VERSION_ENV,),
             permission=_permissions({"contents": "read", "actions": "read"}))
         early = (commit, *(_host_job(host, commit, where) for host in hosts))
-        job = replace(job, needs=(commit, *job.needs))
+        # Every host job, not only those whose output the release consumes (the hand-off adds those): a smoke-only
+        # host job that failed, or never got a machine, must stop the release, or a smoke nobody ran reads green.
+        job = replace(job, needs=(*early, *job.needs))
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, (words, spec), job)

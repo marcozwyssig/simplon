@@ -1100,8 +1100,11 @@ ci:
   deleted first, so it cannot stand in for this run's. A smoke that could not run writes no record, so
   `attach` finds no evidence rather than an old one.
 - **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before the
-  build. Without Visual Studio the build says so and runs anyway, because `native-image` on JDK 17 and later
-  looks for MSVC itself.
+  build; its `PATH` is merged into one, with the toolchains' `bin/` in front. Without Visual Studio, or when
+  `vswhere` fails (said with its exit code or its timeout), the build says so and runs anyway, because
+  `native-image` on JDK 17 and later looks for MSVC itself.
+- **`argv` is split into words like a shell line**: quotes group a word. On Windows a backslash stays a
+  backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.

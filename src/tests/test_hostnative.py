@@ -271,17 +271,89 @@ def test_the_msvc_environment_is_what_vcvarsall_changes(tmp_path, monkeypatch):
 
     def runner(argv, **kwargs):
         asked.append(argv)
-        if argv[0] == str(vswhere):
-            return Result(0, f"{install}\n", "")
+        return Result(0, f"{install}\n", "")
+
+    def shell(line, timeout):
         return Result(0, "PATH=C:\\VC\\bin;/usr/bin\nINCLUDE=C:\\VC\\include\nUNCHANGED=x\n", "")
 
     monkeypatch.setenv("UNCHANGED", "x")
 
-    found = hostnative.msvc_environment(runner)
+    found = hostnative.msvc_environment(runner, shell)
 
     assert found == {"PATH": "C:\\VC\\bin;/usr/bin", "INCLUDE": "C:\\VC\\include"}
     assert hostnative.VC_TOOLS in asked[0]
-    assert asked[1][-1].endswith('" x64 >nul && set')
+
+
+def _vswhere_and_vcvarsall(tmp_path, monkeypatch) -> Path:
+    install = tmp_path / "VS"
+    (install / "VC/Auxiliary/Build").mkdir(parents=True)
+    (install / "VC/Auxiliary/Build/vcvarsall.bat").write_text("")
+    vswhere = tmp_path / "vswhere.exe"
+    vswhere.write_text("")
+    monkeypatch.setattr(hostnative, "VSWHERE", str(vswhere))
+    monkeypatch.setattr(hostnative, "VCVARSALL", "VC/Auxiliary/Build/vcvarsall.bat")
+    return install
+
+
+def test_vcvarsall_is_asked_through_one_command_line_in_the_form_cmd_parses(tmp_path, monkeypatch):
+    """Review of #1228: a list is joined by `subprocess.list2cmdline`, which escapes the inner quotes with backslashes
+    that cmd does not read; cmd /s strips the outer pair of one string and runs the rest as typed."""
+    install = _vswhere_and_vcvarsall(tmp_path, monkeypatch)
+    lines: list[str] = []
+
+    def shell(line, timeout):
+        lines.append(line)
+        return Result(0, "INCLUDE=C:\\VC\\include\n", "")
+
+    hostnative.msvc_environment(lambda argv, **kwargs: Result(0, f"{install}\n", ""), shell)
+
+    assert lines == [f'cmd /d /s /c ""{install / "VC/Auxiliary/Build/vcvarsall.bat"}" x64 >nul && set"']
+
+
+@pytest.mark.parametrize(("asked", "said"), [
+    (Result(3, "", "boom"), "vswhere failed (rc 3): boom"),
+    (Result(-9, "", "", timed_out=True), f"vswhere gave no answer within {hostnative.MSVC_TIMEOUT} s"),
+    (Result(127, "", "not found", not_started="not found"), "vswhere did not start: not found")])
+def test_a_vswhere_that_fails_is_said_as_its_failure_not_as_no_visual_studio(tmp_path, monkeypatch, capsys, asked,
+                                                                             said):
+    _vswhere_and_vcvarsall(tmp_path, monkeypatch)
+
+    assert hostnative.msvc_environment(lambda argv, **kwargs: asked,
+                                       lambda line, timeout: pytest.fail("nothing to ask")) is None
+
+    out = capsys.readouterr().out
+    assert said in out
+    assert "found no Visual Studio" not in out
+
+
+@pytest.mark.parametrize("key", ["Path", "PATH", "path"])
+def test_msvc_path_is_merged_into_one_path_key_with_the_toolchains_in_front(key):
+    """Review of #1228: vcvars prints its whole `Path=`, and `env.update` replaced the toolchain PATH (or, spelt
+    `Path`, added a second key that differs in case only), so `gradle` was on no PATH the build saw."""
+    sep = os.pathsep
+    env = {"PATH": sep.join(["/t/graalvm/bin", "/t/gradle/bin", "/usr/bin"]), "JAVA_HOME": "/t/graalvm"}
+    msvc = {key: sep.join(["/vc/bin", "/usr/bin"]), "INCLUDE": "/vc/include"}
+
+    merged = hostnative.with_msvc(env, msvc, 2)
+
+    assert [name for name in merged if name.upper() == "PATH"] == ["PATH"]
+    assert merged["PATH"].split(sep) == ["/t/graalvm/bin", "/t/gradle/bin", "/vc/bin", "/usr/bin"]
+    assert merged["INCLUDE"] == "/vc/include" and merged["JAVA_HOME"] == "/t/graalvm"
+
+
+def test_msvc_without_a_path_leaves_the_toolchain_path_alone():
+    env = {"PATH": "/t/graalvm/bin"}
+
+    assert hostnative.with_msvc(env, {"INCLUDE": "/vc"}, 1) == {"PATH": "/t/graalvm/bin", "INCLUDE": "/vc"}
+
+
+@pytest.mark.parametrize(("argv", "windows", "words"), [
+    (r'gradlew.bat -p C:\src\firn "a b"', True, ["gradlew.bat", "-p", r"C:\src\firn", "a b"]),
+    (r'C:\tools\build.cmd', True, [r"C:\tools\build.cmd"]),
+    ("./gradlew -p 'a b' x", False, ["./gradlew", "-p", "a b", "x"])])
+def test_argv_keeps_windows_backslashes_and_still_honours_quotes(argv, windows, words):
+    """Review of #1228: POSIX `shlex.split` reads a backslash as an escape, so `C:\\src` became `C:src`."""
+    assert hostnative.words_of(argv, windows) == words
 
 
 def test_no_visual_studio_is_said_and_leaves_the_environment_alone(tmp_path, monkeypatch, capsys):
