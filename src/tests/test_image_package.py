@@ -56,9 +56,40 @@ def test_a_package_linked_to_this_repository_holds_and_its_visibility_is_reporte
     assert "private" in out and "not judged" in out
 
 
-def test_a_package_linked_to_no_repository_is_red_and_names_both_fixes(asked, capsys):
-    # arrange: cleon-firn's package, measured 2026-12-12
+def test_a_private_package_whose_link_github_does_not_name_is_not_judged_and_says_so(asked, capsys):
+    """si#1127 follow-up: firn's v0.27.0 release (run 49426352391) was refused although its private package is
+    linked to marcozwyssig/firn: for a private package GitHub's answer to the run's own GITHUB_TOKEN names no
+    repository. "No repository named" is then unknown, not "linked to nothing": said loudly, and not red."""
+    # arrange
     asked["answer"] = github.Package("private", None, _URL)
+
+    # act
+    rc = image._package_holds(_cfg(), "ghcr.io/owner/demo-app:1.0")
+
+    # assert
+    assert rc == 0
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
+    assert "NOT judged" in said and "private" in said
+    assert _URL in said and "owner/demo" in said
+    assert "linked to owner/demo" not in said, "an unknown link must not be reported as held"
+
+
+def test_a_private_package_whose_link_is_not_named_still_holds_a_declared_visibility(asked, capsys):
+    # arrange
+    asked["answer"] = github.Package("private", None, _URL)
+
+    # act
+    rc = image._package_holds(_cfg(visibility="public"), "ghcr.io/owner/demo-app:1.0")
+
+    # assert
+    assert rc == 1
+    assert "`visibility: public`" in capsys.readouterr().err
+
+
+def test_a_public_package_linked_to_no_repository_is_red_and_names_both_fixes(asked, capsys):
+    # arrange: a public package's answer names its repository (simplon's, measured 2026-12-14), so none is none
+    asked["answer"] = github.Package("public", None, _URL)
 
     # act
     rc = image._package_holds(_cfg(), "ghcr.io/owner/demo-app:1.0")
