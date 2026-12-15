@@ -1068,15 +1068,20 @@ FAILURES_TASK = "test:failures"
 def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, ...]:
     """What a gate's evidence upload carries beside the HTML's (si#1114), each path one the manifest already names:
     every pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:` directory
-    (the reach `test:failures` reads, si#679), the failure list where the job runs `test:failures`, and the
+    (the reach `test:failures` reads, si#679), each of those gates' own record beside them (si#1165: the second
+    witness `test:failures` holds the XML against, so a report read in another job is not NO VERDICT for want of
+    it), the failure list where the job runs `test:failures`, and the
     `suites: logs:` directory where the manifest names one. A file the run did not leave is a warning of that upload
     and not an error - `test:failures` says NO VERDICT for its suite; the HTML keeps its own upload, where a missing
     report is red (`workflowgen.evidence_upload`)."""
+    from simplon.kernel import verdict  # lazy with the two below
     from simplon.tasks import junitsummary, testrun  # lazy, as `workflowgen.report_dir`: only an archive needs them
     cfg = testrun.declared(data)
     reports = cfg.reports.rstrip("/")
     paths = [*(f"{reports}/{gate.junit}" for gate in cfg.gates if gate.suite),
-             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from)]
+             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from),
+             *(f"{reports}/{verdict.GATE_RECORD.format(gate=gate.name)}"
+               for gate in cfg.gates if gate.suite or gate.results_from)]
     if any(leaf.spec.task == FAILURES_TASK for leaf in leaves):
         paths.append(f"{reports}/{junitsummary.OUT}")
     if cfg.logs:

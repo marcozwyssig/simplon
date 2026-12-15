@@ -1182,7 +1182,11 @@ def test_a_gates_upload_carries_every_path_the_manifest_names():
     upload = _upload(_lab_doc(_evidenced()))
     assert upload["with"]["path"].splitlines() == [
         "tests/reports/junit.xml", "tests/reports/junit-dataplane.xml",
-        "build/test-results/*.xml", "tests/reports/failures.txt", "tests/reports/logs/"]
+        "build/test-results/*.xml",
+        # si#1165: each JUnit report's second witness, so a report read in another job is not NO VERDICT
+        "tests/reports/gate-verdict-unit.json", "tests/reports/gate-verdict-system.json",
+        "tests/reports/gate-verdict-dataplane.json",
+        "tests/reports/failures.txt", "tests/reports/logs/"]
 
 
 def test_the_failure_list_is_archived_where_the_job_writes_it_and_the_logs_where_the_manifest_names_them():
