@@ -136,6 +136,43 @@ prune-branches:
     remote:  { help: "also delete merged branches on origin" }
 ```
 
+### A value the manifest must not spell: `test:denylist`
+
+A `with:` value may be a list or a mapping as well as a scalar, and `test:denylist` takes three of
+them. It fails when a tracked file, or a tracked path, names a word the product has ruled out:
+
+```yaml
+ci:
+  test:
+    commands:
+      denylist:
+        task: "test:denylist"
+        with:
+          needles: [["ac", "me"]]     # looks for "acme", case-insensitive
+          ceiling: 120                # occurrences still tolerated; the default is 0
+          exclude:
+            - { path: src/generated/, reason: "written by the upstream generator; goes with its next bump" }
+```
+
+- `needles` - each one a string, or a list of pieces joined with nothing. The manifest is a tracked file
+  too, so a word spelt out here would trip the check it configures; the pieces do not. The run never
+  prints a needle: it counts them, and every path it prints has each match masked with `*`. Matches of
+  one needle are counted without overlap; the counts of several needles are summed.
+- `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
+  an equality: above it is red and names the files with the most, below it is red and says "lower the
+  ceiling to N", so the ground a phase won is not given back quietly.
+- `exclude` - paths left out, each a file or a directory, each with a `reason`. An entry under which git
+  tracks nothing is red: it exempts nothing. Exclusions that leave nothing to scan are red too.
+
+What is scanned is what `git ls-files` lists, path names and contents as they are in the work tree; a
+submodule by its path name only, which the run says; a symlink by the target it points at, never followed.
+A tracked file it cannot read, or a `git ls-files` that fails, is red, never a count of 0.
+
+What a text match cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
+Latin-1 with a non-ASCII letter) or another Unicode normal form (NFD, a letter followed by a combining
+accent) is not found in a file that was read. A path name that is not UTF-8 is scanned and opened under its
+own bytes.
+
 ## Binding artifacts: `produces:` and `consumes:`
 
 A task that takes or gives an artifact has **ports**, listed with the kind each accepts on
