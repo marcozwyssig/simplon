@@ -2011,6 +2011,17 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("maven", "_modules", "declares no `modules:`"): DIAGNOSIS,
     ("maven", "_modules", "is a list of module NAMES"): DIAGNOSIS,
     ("maven", "_resolved", "has no tag"): DIAGNOSIS,
+    # si#1216 (Marco, 2026-12-15): a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag,
+    # `vX.Y.Z` publishes `X.Y.Z`, and anything else is refused - by `vsix.release_version`, the one mapping the
+    # vsix tasks use, so the walk reaches it through `maven._resolved`. AN EXPRESSION RULE: `--tag 1.2.3` staged
+    # and published 1.2.3 before, and `--tag sha-abc` would have published the version `sha-abc`; both worked,
+    # merely differently. Does it forbid something a product might want? Measured 2026-12-15 over the ten
+    # reachable manifests (GitHub API): none declares a `kind: maven` entry or a command on either coordinate,
+    # so the count it refuses is a zero over an empty set. A release passes `vX.Y.Z` (`release.VERSION`), so
+    # the derived release never hits it. Would deleting be cheaper? No: the rule is the reason, a Maven
+    # release version is immutable on the registry and a near miss published cannot be taken back. What the
+    # fix costs: pass the release tag, or declare a constant `tag:` on the entry, which stays verbatim.
+    ("vsix", "release_version", "is no release tag vX.Y.Z"): EXPRESSION,
     ("maven", "repository_url", "carries a scheme"): DIAGNOSIS,
     # THE EXPRESSION RULES the fronts carry, each weighed against CLAUDE.md's three questions. The
     # population for the first question is the ten reachable manifests (fetched 2026-12-07 through the
@@ -2213,6 +2224,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_workflow", "is retired (si#864)"): REACH_MERGED,
     ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,
     ("maven", "repository_url", "is not GitHub's"): REACH_MERGED,
+    # si#1216: no exemption - a vsix or a jar the kernel's own manifest declared would take its version the same way.
+    ("vsix", "release_version", "is no release tag vX.Y.Z"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
