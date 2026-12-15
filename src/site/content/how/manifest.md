@@ -767,6 +767,31 @@ than comparing `kind` to a string, so a kind that refines `image` is one too. Be
 name, and `simplon manifest migrate` rewrites all three (it derives a missing kind from the catalogue task
 that reads the entry, and refuses by name when nothing does).
 
+### `kind: maven` - the jar
+
+`build:maven-pack` stages the declared Gradle modules into the entry's `path:` as a Maven file repository, and
+`release:maven` uploads exactly those files to GitHub's registry and reads each module back
+([handing a package over](../../what/handing-a-package-over/)).
+
+```yaml
+artifacts:
+  jar:
+    kind: maven
+    registry: maven.pkg.github.com/example/myctl
+    image: gradle:9.7.1-jdk21
+    group: com.example.myctl
+    modules: [core]
+    path: build/maven
+    tag: 0.1.0-SNAPSHOT         # optional; a constant version, used as written
+```
+
+**A `--tag` is the release tag, and the version is its number.** `--tag v1.2.3` stages and uploads `1.2.3`, the
+mapping the vsix tasks use: both coordinates map the same tag to the same version, so what the pack staged is
+what the release finds. Any other `--tag` - `1.2.3`, `sha-1a2b3c4`, `v1.2.3-rc1` - is refused, naming the
+`vX.Y.Z` form, because a Maven release version is immutable on the registry and a near miss published cannot be
+taken back (si#1216). Without `--tag` the entry's `tag:` is the version, verbatim: a snapshot or a number you
+keep yourself is not a release tag and is not mapped.
+
 ### `kind: image` - the container image
 
 `build:image`, `test:image` and `release:image` read one `artifacts:` entry of

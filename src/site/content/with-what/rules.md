@@ -72,8 +72,11 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 586 | nothing - the declaration had no working meaning |
-| expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **663** | |
+| expression rule | 78 | something it could otherwise have said |
+| **all load-time refusals** | **664** | |
+
+si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
+`vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.
 
 si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
@@ -578,7 +581,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 69 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 70 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
