@@ -1,0 +1,263 @@
+"""si#686: native binaries per OS runner. A release member that is an aggregate with `ci: { runner: }` of a kind that is
+a platform cell (`github-macos-arm64`, `github-windows-x64`) runs in a job of its own on that GitHub-hosted machine,
+before `release`, on the commit a `commit` job fixed, with the tag cut and the version stamped as the release job
+does; the release job takes the binaries and their smoke records through the hand-off and attaches them. The same
+aggregate runs on its cadence in a CI file of its own (si#1167), which is the CI smoke Marco asked for.
+
+Measured on generated workflows only: nothing here runs a macOS or Windows runner (the PR for si#686 lists what the
+first real release run must check).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from simplon.manifest import artifactsection, runners
+from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import load as manifest_mod
+from simplon.model.command import EnvValue
+from simplon.tasks import workflowgen, workflows
+
+_PRODUCT = """
+product: app
+tasks:
+  ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }
+artifacts:
+  app-release: { kind: release }
+  app-notes: { kind: release-notes, path: build/release/notes.md }
+  app-darwin-arm64: { kind: file, path: build/release/files/app-darwin-arm64, platform: darwin/arm64, asset_name: "app-{tag}-darwin-arm64" }
+  app-windows-amd64: { kind: file, path: build/release/files/app-windows-amd64.exe, platform: windows/amd64, asset_name: "app-{tag}-windows-amd64.exe" }
+  app-darwin-version: { kind: test-result, path: build/test/app-darwin-version.json }
+  app-windows-version: { kind: test-result, path: build/test/app-windows-version.json }
+  graalvm-macos: { kind: file, path: build/dist/graalvm-macos.tar.gz, url: "https://example.org/g.tar.gz", sha256: "0000000000000000000000000000000000000000000000000000000000000000" }
+  graalvm-windows: { kind: file, path: build/dist/graalvm-windows.zip, url: "https://example.org/g.zip", sha256: "1111111111111111111111111111111111111111111111111111111111111111" }
+ci:
+  build:
+    commands:
+      native-macos-bin:
+        task: "build:native"
+        produces: { file: app-darwin-arm64 }
+        with: { toolchains: [graalvm-macos], argv: "gradle :cli:nativeCompile", built: build/native/app, timeout: 1800 }
+      native-windows-bin:
+        task: "build:native"
+        produces: { file: app-windows-amd64 }
+        with: { toolchains: [graalvm-windows], argv: "gradle :cli:nativeCompile", built: build/native/app.exe, timeout: 1800 }
+  test:
+    commands:
+      unit: { task: ship }
+      native-macos-version:
+        task: "test:host-file"
+        consumes: { file: app-darwin-arm64 }
+        produces: { test-result: app-darwin-version }
+        with: { argv: "--version", expect: "app {tag}", timeout: 60 }
+      native-windows-version:
+        task: "test:host-file"
+        consumes: { file: app-windows-amd64 }
+        produces: { test-result: app-windows-version }
+        with: { argv: "--version", expect: "app {tag}", timeout: 60 }
+      native-macos:
+        depends_on: [native-macos-bin, native-macos-version]
+        ci: { cadence: "23 3 * * 1", runner: github-macos-arm64, timeout_minutes: 60 }
+        help: m
+      native-windows:
+        depends_on: [native-windows-bin, native-windows-version]
+        ci: { cadence: "23 3 * * 1", runner: github-windows-x64, timeout_minutes: 60 }
+        help: w
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+      draft: { task: "release:github-draft", consumes: { release-notes: app-notes } }
+      attach:
+        task: "release:github-attach"
+        consumes: { files: [app-darwin-arm64, app-windows-amd64], evidence: [app-darwin-version, app-windows-version] }
+      tag: { task: "release:tag" }
+      publish: { task: "release:github-publish" }
+      all: { depends_on: [check, notes, draft, native-macos, native-windows, attach, tag, publish], passes: [tag], produces: { release: app-release }, stop_on_failure: true, help: p }
+"""
+
+
+def _rendered(text: str, tmp_path: Path) -> dict[str, dict]:
+    """Every generated workflow of `text`, parsed back, by file name."""
+    manifest = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+    data = yaml.safe_load(text)
+    out = {}
+    for workflow in workflows.assemble(manifest, data, product="app", root=tmp_path):
+        if workflow.generated:
+            out[workflow.path.rsplit("/", 1)[-1]] = yaml.safe_load(workflowgen.render(
+                workflow, manifest=manifest, product="app", source="app.yaml", environments=data,
+                artifacts=artifactsection.declared(data)))
+    return out
+
+
+def _needs(job: dict) -> list[str]:
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def _runs(job: dict) -> list[str]:
+    return [step["run"] for step in job["steps"] if "run" in step]
+
+
+@pytest.fixture(scope="module")
+def release(tmp_path_factory) -> dict:
+    return _rendered(_PRODUCT, tmp_path_factory.mktemp("app"))["release.yml"]
+
+
+# --- the runner kinds ------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("kind", "cell"), [("github-macos-arm64", "macos-arm64"),
+                                            ("github-windows-x64", "windows-x64")])
+def test_a_hosted_kind_is_its_platform_cell_and_takes_the_cells_label(kind, cell):
+    runner, labels = runners.resolve(kind, "test")
+
+    assert runner.platform == cell
+    assert labels == (workflowgen.host_cell(runner).label,)
+    assert runner.disk_persists is False
+    assert runner.env == {"DELIVERY_ROUTE": "venv"}
+
+
+def test_the_hosted_kinds_cannot_emulate_and_the_older_kinds_are_no_cell():
+    assert not runners.TABLE["github-macos-arm64"].platform == ""
+    assert {kind for kind, runner in runners.TABLE.items() if runner.platform} == {"github-macos-arm64",
+                                                                                     "github-windows-x64"}
+    from simplon.model import workflowschema
+    assert workflowschema.RUNNER_KINDS["github-macos-arm64"].can_emulate is False
+    assert workflowschema.RUNNER_KINDS["github-windows-x64"].can_emulate is False
+
+
+# --- cmd -------------------------------------------------------------------------------------------------
+
+def test_in_cmd_a_variable_is_percent_quoted_and_a_literal_is_double_quoted():
+    seen = frozenset({"RELEASE_VERSION"})
+
+    assert workflowgen._rendered(EnvValue("RELEASE_VERSION"), seen, "cmd") == '"%RELEASE_VERSION%"'
+    assert workflowgen._rendered("a b", seen, "cmd") == '"a b"'
+    assert workflowgen._rendered('say "hi"', seen, "cmd") == '"say ""hi"""'
+    assert workflowgen._rendered("plain-1.0", seen, "cmd") == "plain-1.0"
+    assert workflowgen._rendered(EnvValue("RELEASE_VERSION"), seen, None) == '"$RELEASE_VERSION"'
+    assert workflowgen._rendered("a b", seen, "bash") == "'a b'"
+
+
+# --- the release -----------------------------------------------------------------------------------------
+
+def test_the_commit_job_and_the_host_jobs_run_before_the_release_which_waits_for_them(release):
+    jobs = list(release["jobs"])
+
+    assert jobs[:4] == ["commit", "test-native-macos", "test-native-windows", "release"]
+    assert _needs(release["jobs"]["release"]) == ["commit", "test-native-macos", "test-native-windows"]
+    for host in ("test-native-macos", "test-native-windows"):
+        assert _needs(release["jobs"][host]) == ["commit"]
+
+
+def test_every_host_job_checks_out_the_commit_the_commit_job_fixed_and_so_does_the_release(release):
+    commit = release["jobs"]["commit"]
+    assert commit["outputs"]["commit"] == "${{ steps.commit.outputs.commit }}"
+    for host in ("test-native-macos", "test-native-windows"):
+        checkout = next(step for step in release["jobs"][host]["steps"] if "checkout" in step.get("uses", ""))
+        assert checkout["with"]["ref"] == "${{ needs.commit.outputs.commit }}"
+    fixing = next(step for step in release["jobs"]["release"]["steps"] if step.get("id") == "commit")
+    assert fixing["env"]["RELEASE_COMMIT"] == "${{ inputs.commit || needs.commit.outputs.commit }}"
+
+
+def test_a_host_job_runs_on_its_cell_with_the_venv_route_and_no_container_reap(release):
+    mac, win = release["jobs"]["test-native-macos"], release["jobs"]["test-native-windows"]
+
+    assert mac["runs-on"] == "macos-15" and win["runs-on"] == "windows-2025"
+    for job in (mac, win):
+        assert job["env"]["DELIVERY_ROUTE"] == "venv"
+        assert job["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
+        assert not any("orphaned containers" in run for run in _runs(job))
+    assert "defaults" not in mac
+    assert win["defaults"] == {"run": {"shell": "cmd"}}
+
+
+def test_a_host_job_checks_its_architecture_then_cuts_and_stamps_before_its_members(release):
+    for key, arch, entry in (("test-native-macos", "arm64", "exec ./app.sh"), ("test-native-windows", "x86_64",
+                                                                              "app.cmd")):
+        steps = release["jobs"][key]["steps"]
+        names = [step.get("name") or step.get("run") or step.get("uses") for step in steps]
+        check = names.index(workflowgen.HOST_ARCH_CHECK_NAME)
+        cut, stamp = names.index("Cut the tag in this checkout"), names.index("The build will be stamped with the version")
+        build = names.index(f"{entry} build native-{key.rsplit('-', 1)[1]}-bin")
+        assert check < cut < stamp < build
+        assert steps[check]["env"]["EXPECTED_ARCH"] == arch
+        for at in (check, cut, stamp):
+            assert steps[at]["shell"] == "bash"
+
+
+def test_on_windows_the_launcher_is_the_cmd_file_and_the_version_reaches_it_as_cmd_reads_it(release):
+    runs = _runs(release["jobs"]["test-native-windows"])
+
+    assert "app.cmd help" in runs
+    assert 'app.cmd test native-windows-version --tag "%RELEASE_VERSION%"' in runs
+    assert not any("$RELEASE_VERSION" in run and run.startswith("app.cmd") for run in runs)
+    guard = next(step for step in release["jobs"]["test-native-windows"]["steps"]
+                 if step.get("name") == workflowgen.EMPTY_REF_NAME)
+    assert guard["shell"] == "bash"
+
+
+def test_the_binaries_and_their_smoke_records_cross_into_the_release_and_nothing_host_runs_there(release):
+    job = release["jobs"]["release"]
+    fetched = [step["with"]["name"] for step in job["steps"] if "download-artifact" in step.get("uses", "")]
+
+    assert sorted(fetched) == ["app-darwin-arm64", "app-darwin-version", "app-windows-amd64", "app-windows-version"]
+    assert not any("native-" in run for run in _runs(job))
+    for host in ("test-native-macos", "test-native-windows"):
+        uploaded = [step["with"]["name"] for step in release["jobs"][host]["steps"]
+                    if "upload-artifact" in step.get("uses", "")]
+        assert len(uploaded) == 2
+    attach = next(run for run in _runs(job) if "release attach" in run)
+    assert attach
+
+
+def test_a_member_whose_runner_is_a_linux_kind_stays_in_the_release_job_and_derives_no_commit_job(tmp_path):
+    plain = _PRODUCT.replace("github-macos-arm64", "github-ubuntu").replace("github-windows-x64", "github-ubuntu")
+
+    jobs = _rendered(plain, tmp_path)["release.yml"]["jobs"]
+
+    assert list(jobs) == ["release"]
+    assert _needs(jobs["release"]) == []
+    assert "exec ./app.sh build native-macos-bin" in _runs(jobs["release"])
+
+
+def test_a_publishing_member_of_a_hosted_aggregate_is_refused_before_it_could_publish_from_the_host_job(tmp_path):
+    """It would publish before `release check` and the tag. The CI derivation of the aggregate's own file refuses it
+    first, so the release derivation carries no refusal of its own (`releasepipeline.hosted`)."""
+    text = _PRODUCT.replace("depends_on: [native-macos-bin, native-macos-version]",
+                            "depends_on: [draft, native-macos-bin, native-macos-version]\n        stop_on_failure: true")
+
+    with pytest.raises(ValueError, match="publishes nothing - only the release publishes"):
+        _rendered(text, tmp_path)
+
+
+def test_a_member_of_a_hosted_aggregate_that_is_not_unattended_is_refused(tmp_path):
+    """A skipped member would release past it; refused, like the publishing one, by the CI derivation first."""
+    text = _PRODUCT.replace("      unit: { task: ship }", "      unit: { task: ship }\n      ask: { task: asked }"
+                            ).replace("depends_on: [native-macos-bin, native-macos-version]",
+                                      "depends_on: [native-macos-bin, native-macos-version, ask]").replace(
+        '  ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }',
+        '  ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true }\n'
+        '  asked: { impl: "simplon.test_impls:nullary", help: "Asks.", unattended: false }')
+
+    with pytest.raises(ValueError, match="declares `unattended: false`"):
+        _rendered(text, tmp_path)
+
+
+# --- the CI cadence --------------------------------------------------------------------------------------
+
+def test_the_hosted_aggregate_runs_on_its_cadence_on_its_cell_and_never_per_push(tmp_path):
+    rendered = _rendered(_PRODUCT, tmp_path)
+
+    for name, label in (("ci-test-native-macos.yml", "macos-15"), ("ci-test-native-windows.yml", "windows-2025")):
+        workflow = rendered[name]
+        assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+        job = next(iter(workflow["jobs"].values()))
+        assert job["runs-on"] == label
+        assert any(step.get("name") == workflowgen.HOST_ARCH_CHECK_NAME for step in job["steps"])
+        assert not any("orphaned containers" in run for run in _runs(job))
+    assert not any("native-" in run for run in _runs(rendered["ci.yml"]["jobs"]["ci"]))
+    windows = next(iter(rendered["ci-test-native-windows.yml"]["jobs"].values()))
+    assert "app.cmd build native-windows-bin" in _runs(windows)

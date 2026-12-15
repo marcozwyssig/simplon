@@ -1992,6 +1992,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platforms:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "is not built for it"): DIAGNOSIS,
+    # si#686: `build:native` and `test:host-file` read their file entry as `imagefile.file_entry` does, for the same
+    # reasons; a missing `platform:` is refused by the port's `needs` in `artifactsection.entry`.
+    ("hostnative", "_file_entry", "which file?"): DIAGNOSIS,
+    ("hostnative", "_file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "not 64 hexadecimal characters"): DIAGNOSIS,
     ("fetchfile", "declared", "the url writes {VERSION} and the entry declares no"): DIAGNOSIS,

@@ -1215,19 +1215,37 @@ def _seen(value: EnvValue, env: "frozenset[str]") -> bool:
     return value.name in env or GITHUB_SETS.fullmatch(value.name) is not None
 
 
-def _rendered(value: "str | EnvValue", env: "frozenset[str]" = frozenset()) -> str:
+def _rendered(value: "str | EnvValue", env: "frozenset[str]" = frozenset(), shell: object = None) -> str:
     """A value as the shell receives it: a literal shell-quoted, a variable double-quoted (si#488).
 
     A variable no `env:` of the step, its job or the workflow sets, and GitHub does not set either, is GUARDED
     with `${NAME?...}` (si#1024): the generator cannot prove it unset - HOME and PATH are set on every runner, a
     self-hosted runner brings its own environment, an earlier step may write `$GITHUB_ENV` - but the shell can,
     and it stops the step there rather than running the command as if no value were given. Set is all it asks:
-    an empty value passes, as it always did. A name the generator saw set is written as it always was."""
+    an empty value passes, as it always did. A name the generator saw set is written as it always was.
+
+    si#686: in `cmd` (the Windows launcher's shell, `on_host`) a variable is `%NAME%` and a literal is
+    double-quoted, because cmd reads neither `$NAME` nor single quotes. Only a variable the generator saw set
+    reaches here in cmd: `_parameters` refuses the others, since cmd has no guard to write."""
+    if _cmd(shell):
+        if isinstance(value, EnvValue):
+            return f'"%{value.name}%"'
+        return value if _CMD_SAFE.fullmatch(value) else '"' + value.replace('"', '""') + '"'
     if not isinstance(value, EnvValue):
         return shlex.quote(value)
     if _seen(value, env):
         return f'"${value.name}"'
     return f'"${{{value.name}?{UNSET_NOTE}}}"'
+
+
+#: si#686: a literal cmd passes as written: no space, quote, caret, ampersand, pipe, redirection, percent or bang.
+_CMD_SAFE = re.compile(r"[A-Za-z0-9_@+=:,./-]+")
+
+
+def _cmd(shell: object) -> bool:
+    """Whether a step runs in Windows' `cmd` (si#686), by the program's name as `_execs` reads bash's."""
+    words = str(shell).split() if shell is not None else []
+    return bool(words) and PurePosixPath(words[0].replace("\\", "/")).name.lower() in ("cmd", "cmd.exe")
 
 
 def _names(env: object) -> "frozenset[str]":
@@ -1309,11 +1327,11 @@ def _parameters(manifest: Manifest, group: str, name: str,
                 f"run it with `{key}` {default}. Drop the parameter, or bind it with `with:` where the body reads it")
     options = [f"--no-{key.replace('_', '-')}" if key in negated
                else f"--{key.replace('_', '-')}" if key in flags
-               else f"--{key.replace('_', '-')} {_rendered(value, env)}"
+               else f"--{key.replace('_', '-')} {_rendered(value, env, shell)}"
                for key, value in params.items()
                if key not in reads_positionally
                and not (key in flags and key not in negated and str(value).lower() == "false")]
-    positionals = [_rendered(params[key], env) for key in signature if key in reads_positionally]
+    positionals = [_rendered(params[key], env, shell) for key in signature if key in reads_positionally]
     # `--` before the positionals, so a value starting with `-` cannot be read as an option - the
     # convention an aggregate's `passes:` already follows, built by the same function.
     line = " ".join(signatures.command_line(options, positionals))
@@ -1855,6 +1873,47 @@ def launcher(product: str) -> str:
     return context.launcher(product)
 
 
+#: si#860: what a platform cell checks before anything runs, and since si#686 a job on a runner kind that is a cell.
+ARCH_CHECK_SCRIPT = """arch="$(uname -m)"
+if [ "$arch" != "$EXPECTED_ARCH" ]; then
+  echo "::error::cell $CELL runs on $arch and names $EXPECTED_ARCH"
+  exit 1
+fi
+echo "cell $CELL runs on $arch"
+"""
+HOST_ARCH_CHECK_NAME = "Check the machine is the platform its runner kind names"
+HOST_ARCH_CHECK_NOTE = """si#686: this job's runner kind is the platform cell {cell}, a GitHub-hosted machine with no
+docker: the launcher runs the kernel in a venv on the host. A label GitHub re-pointed at another architecture
+would build and smoke-test the wrong machine green, so `uname -m` is checked against the cell first.{windows}"""
+HOST_WINDOWS_NOTE = """ On Windows
+the launcher is `{entry}` in `cmd`, and every kernel script states `shell: bash` (Git Bash)."""
+
+
+def host_cell(runner: "runners.Runner | None") -> "workflowschema.Platform | None":
+    """si#686: the platform cell a job's runner kind is, None for a kind whose jobs run the launcher in bash on Linux."""
+    return workflowschema.PLATFORMS[runner.platform] if runner is not None and runner.platform else None
+
+
+def on_host(job: "Job", product: str) -> "Job":
+    """si#686: `job` as a job on a runner kind that is a platform cell (`runners.Runner.platform`): the arch check
+    first, no reap (no docker to ask), and on Windows the launcher `<product>.cmd` with `cmd` as the job's shell -
+    the shape a si#860 platform cell has, for one machine rather than a matrix row. A job on any other kind is
+    returned as it is."""
+    cell = host_cell(job.runner)
+    if cell is None:
+        return job
+    assert job.runner is not None
+    entry = f"{product}.cmd"
+    check = Step(note=HOST_ARCH_CHECK_NOTE.format(
+        cell=job.runner.platform, windows=HOST_WINDOWS_NOTE.format(entry=entry) if cell.windows else ""),
+        verbatim={"name": HOST_ARCH_CHECK_NAME, "shell": "bash",
+                  "env": {"EXPECTED_ARCH": cell.arch, "CELL": job.runner.platform}, "run": ARCH_CHECK_SCRIPT})
+    extras = dict(job.extras)
+    if cell.windows:
+        extras["defaults"] = {"run": {"shell": cell.shell}}
+    return replace(job, steps=(check, *job.steps), reap=False, extras=extras, entry=entry if cell.windows else "")
+
+
 # --- rendering -----------------------------------------------------------------------------------------------
 
 
@@ -2162,7 +2221,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         # PR #1178 review (si#1170): `ref: ''` is not refused by actions/checkout - it checks out the run's own
         # commit, which is exactly what a handed-on ref exists to avoid. So an empty one is red here first.
         lines += _comment(EMPTY_REF_NOTE, "      ", manifest)
-        lines += _dumped_step({"name": EMPTY_REF_NAME, "env": {"CHECKOUT_REF": job.checkout_ref},
+        # si#686: on a Windows host job the job's shell is cmd, and the guard is bash.
+        bash = {"shell": "bash"} if (cell := host_cell(job.runner)) is not None and cell.windows else {}
+        lines += _dumped_step({"name": EMPTY_REF_NAME, **bash, "env": {"CHECKOUT_REF": job.checkout_ref},
                                "run": EMPTY_REF_GUARD}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a

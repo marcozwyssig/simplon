@@ -49,7 +49,7 @@ from simplon.manifest import artifactsection, runners, signatures, sources, vsix
 from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
-from simplon.model.command import CiRelease, EnvValue, ReleaseCommand, TaskCommand
+from simplon.model.command import AggregateCommand, CiMatrix, CiRelease, EnvValue, ReleaseCommand, TaskCommand
 from simplon.tasks import cipipeline, site, vsix, workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
@@ -71,8 +71,26 @@ PAGES_UPLOAD = "pages-upload"
 PAGES_CONFIGURE = "pages-configure"
 PAGES_DEPLOY = "pages-deploy"
 
+#: si#686: the `commit` job's limit: a fetch and a few API questions.
+COMMIT_TIMEOUT_MINUTES = 10
+
+COMMIT_JOB_NOTE = """si#686: the commit the release is cut from, fixed here first and once (si#1170's step, `COMMIT_NOTE`
+below), because this release builds on more than one machine: each host job checks out what this job fixed, and
+the `release` job's own commit step takes it where the dispatch named none, so every binary comes from one
+commit. No launcher runs here."""
+HOST_JOB_NOTE = """si#686: `{words}`'s members, on {kind}: GitHub-hosted, billed per minute, with no docker. The
+commit is the `commit` job's, the tag is cut and the version stamped in this checkout as the release job does,
+and what the members produce is handed to the `release` job, which attaches it: nothing here publishes. The release
+job needs this one, so a release whose job here does not succeed, or never gets a machine, publishes nothing."""
+
 #: si#789: the job that runs the release's producers once more, on the tag (design 4.3).
 ARTIFACTS_JOB = "artifacts"
+
+#: si#686: where a release has members on a machine of their own (`hosted`), the commit is fixed in a job of its own
+#: first, so the host jobs and `release` build the same commit: the release job's own commit step names the commit
+#: this job fixed when the dispatch named none (`COMMIT_FROM_JOB`).
+COMMIT_JOB = "commit"
+COMMIT_FROM_JOB = "from_job"
 
 #: si#1064: the phase of `ci:` whose publishing commands a release promotes, as the loader reads it (`load._command`).
 RELEASE_PHASE = "release"
@@ -174,6 +192,9 @@ RELEASE_COMMIT = "release-commit"
 COMMIT_OUTPUT = "commit"
 #: What every later job's checkout takes (`Job.checkout_ref`).
 COMMIT_REF = f"${{{{ needs.{workflowgen.RELEASE_JOB}.outputs.{COMMIT_OUTPUT} }}}}"
+#: si#686: what a host job's checkout takes, and the release job's commit step where the dispatch named none.
+HOST_COMMIT = f"needs.{COMMIT_JOB}.outputs.{COMMIT_OUTPUT}"
+HOST_COMMIT_REF = f"${{{{ {HOST_COMMIT} }}}}"
 COMMIT_ENV = "RELEASE_COMMIT"
 DEFAULT_BRANCH_ENV = "RELEASE_DEFAULT_BRANCH"
 #: si#1170 decision 8: the token `release tag` pushes with, `app` or `github` - the commit step lets a commit whose
@@ -807,6 +828,67 @@ def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) ->
                 f"and reads it")
 
 
+class Hosted(NamedTuple):
+    """si#686: a member of the release aggregate that is an aggregate with `ci: { runner: }` of a kind that is a
+    platform cell (`github-macos-arm64`, `github-windows-x64`): its leaves run in a job of their own on that machine,
+    before `release`, and hand what they produce to it (`handoff.plan`)."""
+
+    words: str
+    key: str
+    runner: runners.Runner
+    labels: tuple[str, ...]
+    timeout_minutes: int | None
+    leaves: tuple[tuple[str, TaskCommand], ...]
+
+
+def hosted(manifest: Manifest, spec: ReleaseCommand, where: str) -> tuple[Hosted, ...]:
+    """si#686: the release's members that run on a host of their own, in the aggregate's order (`Hosted`).
+
+    ONE DECLARATION, TWO RUNS. The member is an ordinary aggregate under `ci build` or `ci test` with `ci: { cadence:,
+    runner: }` (si#1167's scheduled aggregate, its `runner:` si#1049's), so the same members run on that machine in
+    its own CI file on its cadence, and here in the release. A member whose `ci: runner:` is a kind on Linux stays in
+    the release job, as before si#686.
+
+    NOTHING IS REFUSED HERE, and that was measured rather than assumed: a publishing member (it would publish before
+    `release check` and the tag) and a member that is not unattended are both refused already, by the CI derivation of
+    the aggregate's own file (`cipipeline`), which publishes nothing and runs with nobody watching. A second refusal
+    of the same input here would be one more rule to read, for an input that never reaches it
+    (`test_release_hosted.py` holds that it does not)."""
+    found: list[Hosted] = []
+    for member in spec.depends_on:
+        path = manifest.path_by_name(member)
+        if path is None:
+            continue
+        owner, _, name = path.rpartition(".")
+        aggregate = manifest.commands[owner][name]
+        if not (isinstance(aggregate, AggregateCommand) and isinstance(aggregate.ci, CiMatrix)
+                and aggregate.ci.runner is not None):
+            continue
+        runner, labels = runners.resolve({"kind": aggregate.ci.runner.kind, "labels": list(aggregate.ci.runner.labels)},
+                                         f"'{member}' ci:")
+        if not runner.platform:
+            continue
+        words = f"{owner.replace('.', ' ')} {name}"
+        leaves = workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
+        found.append(Hosted(words, words.replace(" ", "-"), runner, labels, aggregate.ci.timeout_minutes, leaves))
+    return tuple(found)
+
+
+def _host_job(host: Hosted, commit: workflowschema.Job, where: str) -> workflowschema.Job:
+    """si#686: one host job: the launcher provisioned, the tag cut in its checkout and the version stamped as the
+    release job does (firn#1133 item 4: otherwise `--version` names a describe), then the aggregate's leaves. On the
+    commit the `commit` job fixed; no token beyond `contents: read`, since nothing here publishes."""
+    steps = [workflowschema.Step(kernel_step=PROVISION), workflowschema.Step(kernel_step=RELEASE_CUT),
+             workflowschema.Step(kernel_step=RELEASE_STAMP),
+             *(_leaf_step(leaf, line, where) for line, leaf in host.leaves)]
+    return workflowschema.Job(
+        key=host.key, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[host.runner.kind],
+                                                   labels=host.labels),
+        step=tuple(steps), needs=(commit,), checkout_ref=HOST_COMMIT_REF, env=(_VERSION_ENV,),
+        timeout_minutes=host.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
+        permission=_permissions({"contents": "read"}))
+
+
 def derive(manifest: Manifest, data: Mapping[str, object],
            entry: workflowgen.Workflow | None, *, rollouts: Sequence[str] = (),
            nightlies: Sequence[tuple[str, Mapping[str, str]]] = ()) -> workflowschema.Workflow:
@@ -860,7 +942,11 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     python = "" if own else cipipeline.python_of(data)
     workflowgen._refuse_emulates_where_it_cannot_register(runner, spec.ci.emulates, where)
     artifacts = artifactsection.declared(data)
-    leaves = workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
+    # si#686: the members on a host of their own run in jobs of their own, before this one.
+    hosts = hosted(manifest, spec, where)
+    elsewhere = {line for host in hosts for line, _ in host.leaves}
+    leaves = tuple(pair for pair in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
+                   if pair[0] not in elsewhere)
     lifted = 1 if leaves and leaves[0][1].task == workflowgen.RELEASE_CHECK else 0
     steps: list[workflowschema.Step] = []
     notes = ""
@@ -895,7 +981,9 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         steps.insert(at, workflowschema.Step(kernel_step=RELEASE_APP_TOKEN, condition=cut.condition))
     steps[0:0] = [*((workflowschema.Step(kernel_step=RELEASE_APP),) if tags else ()),
                   workflowschema.Step(kernel_step=RELEASE_COMMIT, step_id=COMMIT_OUTPUT, params=(
-                      (workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ())),
+                      *((workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ()),
+                      *((workflowschema.StepParam(param_name=COMMIT_FROM_JOB, param_value=COMMIT_JOB),) if hosts
+                        else ()))),
                   workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
@@ -922,6 +1010,19 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         permission=_permissions(_raised({"contents": "read", **workflow_scopes}, {"actions": "read"},
                                         *(artifactschema.PERMISSIONS.get(leaf.task, {}) for _, leaf in leaves))),
         env=(_VERSION_ENV,))
+    early: tuple[workflowschema.Job, ...] = ()
+    if hosts:
+        # si#686: the commit is fixed once, in a job of its own, on the release job's machine with no launcher; the
+        # host jobs and `release` take it. The App's step stays where `release tag` is, and the commit step asks it.
+        commit = workflowschema.Job(
+            key=COMMIT_JOB, runner=replace(job.runner, python=""), starts_no_container=True,
+            step=(*((workflowschema.Step(kernel_step=RELEASE_APP),) if tags else ()),
+                  workflowschema.Step(kernel_step=RELEASE_COMMIT, step_id=COMMIT_OUTPUT, params=(
+                      (workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ()))),
+            timeout_minutes=COMMIT_TIMEOUT_MINUTES, env=(_VERSION_ENV,),
+            permission=_permissions({"contents": "read", "actions": "read"}))
+        early = (commit, *(_host_job(host, commit, where) for host in hosts))
+        job = replace(job, needs=(commit, *job.needs))
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, (words, spec), job)
@@ -932,7 +1033,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     # si#1193: decided once in `release`, handed to what moves a latest pointer.
     job, later = _newest_handed(job, later)
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later)),
+                                   job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early),
                                    permission=_permissions(workflow_scopes))
 
 
@@ -1931,6 +2032,10 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     promoting = tuple(replace(job, note=_promotion_note(derived, words))
                       for job, derived in zip(rest, (job for job in model.job[1:] if job.call is None))
                       if job.name in promotions)
+    # si#686: the `commit` job and the host jobs run before `release`, and are written before it.
+    hosts = {host.key for host in hosted(manifest, spec, f"release aggregate '{words}'")}
+    early = tuple(job for job in fixed if job.name == COMMIT_JOB and hosts) + tuple(
+        job for job in fixed if job.name in hosts)
     website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB))
     rollout = tuple(job for job in fixed if job.name == ROLLOUT_JOB)
     # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
@@ -1944,7 +2049,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     if manual:
         release = replace(release, note="\n\n".join(p for p in (release.note, manual) if p))
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,
-                   jobs=(release, *calls, *artifacts, *promoting,
+                   jobs=(*early, release, *calls, *artifacts, *promoting,
                          *(_declared_on_the_commit(job, tuple(call.name for call in calls)) for job in base.jobs),
                          *website, *rollout), release=words, derived=True)
 
@@ -2021,6 +2126,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                     needed.setdefault(env.env_name, []).append(step.command_words)
                     waits.setdefault(env.env_name, set()).add(gated[owner][0] if owner in gated else "")
     skips = {key: gate for key, gate in gated.items() if any(other.key == key for other in checked)}
+    # si#686: a job on a runner kind that is a platform cell (`hosted`); its kernel scripts state bash, since a
+    # Windows job's own shell is cmd.
+    kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
+    cell = workflowgen.host_cell(runners.TABLE[kind])
+    bash: dict[str, object] = {"shell": "bash"} if cell is not None else {}
     steps: list[workflowgen.Step] = []
     for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
@@ -2032,8 +2142,10 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 f"si#570: the release aggregate's `ci: {workflowgen.EMULATES_KEY}:`, registered before anything in "
                 f"the job runs.")))
         elif step.kernel_step == PROVISION:
+            # si#686: on a Windows host the launcher is `<product>.cmd`, in the job's `cmd`.
+            entry = (f"{product}.cmd" if cell is not None and cell.windows else workflowgen.launcher(product))
             steps.append(workflowgen.Step(verbatim={"name": "Provision the launcher before any step holds a token",
-                                                    "run": f"{workflowgen.launcher(product)} help"},
+                                                    "run": f"{entry} help"},
                                           # pages.yml (si#995, no release aggregate) cuts no tag
                                           note=(PROVISION_NOTE if spec is not None
                                                 else PROVISION_NOTE.replace("before the cut", "before the build"))
@@ -2045,7 +2157,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB
                         else CUT_NOTE)
             steps.append(workflowgen.Step(verbatim={"name": "Cut the tag in this checkout",
-                                                    **({"if": step.condition} if step.condition else {}),
+                                                    **({"if": step.condition} if step.condition else {}), **bash,
                                                     "run": workflowgen.RELEASE_CUT},
                                           note=cut_note if step.condition else ""))
         elif step.kernel_step == RELEASE_ON_ORIGIN:
@@ -2064,7 +2176,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(verbatim={"id": step.step_id, "uses": workflowgen.DEPLOY_PAGES_ACTION,
                                                     **({"if": step.condition} if step.condition else {})}))
         elif step.kernel_step == RELEASE_STAMP:
-            steps.append(workflowgen.Step(verbatim={"name": "The build will be stamped with the version",
+            steps.append(workflowgen.Step(verbatim={"name": "The build will be stamped with the version", **bash,
                                                     "run": workflowgen.RELEASE_STAMP}))
         elif step.kernel_step == DRY_RUN_TAIL:
             notes = next((p.param_value for p in step.params if p.param_name == NOTES_PARAM), "")
@@ -2119,7 +2231,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         elif step.kernel_step == RELEASE_COMMIT:
             steps.append(workflowgen.Step(verbatim={
                 "name": "Fix the commit the release is cut from, and check it out", "id": step.step_id,
-                "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), COMMIT_ENV: "${{ inputs.commit }}",
+                "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN),
+                        # si#686: where a `commit` job fixed it first, the release takes that one.
+                        COMMIT_ENV: (f"${{{{ inputs.commit || {HOST_COMMIT} }}}}"
+                                     if any(p.param_name == COMMIT_FROM_JOB for p in step.params)
+                                     else "${{ inputs.commit }}"),
                         DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}",
                         TAG_TOKEN_ENV: f"${{{{ steps.{APP_ID}.outputs.token }}}}"
                         if any(p.param_name == TAG_TOKEN_PARAM for p in step.params) else "github"},
@@ -2133,7 +2249,6 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             params = {param.param_name: EnvValue(param.param_env) if param.param_env else param.param_value
                       for param in step.params}
             steps.append(workflowgen.Step(command=step.command_words, modifiers=modifiers, params=params))
-    kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     runner = runners.TABLE[kind]
     labels = job.runner.labels
     extras: dict[str, object] = {}
@@ -2167,16 +2282,17 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     job_env = {**{env.env_name: env.env_value for env in job.env}, **runner.env}
     if job_env:
         extras["env"] = job_env
-    note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE,
+    note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, COMMIT_JOB: COMMIT_JOB_NOTE,
             DOCS_JOB: _docs_note(job) if job.key == DOCS_JOB else "",
             PAGES_JOB: PAGES_NOTE if spec is not None else PAGES_NOTE.replace("the release's machine",
                                                                               "the docs job's machine"),
             ROLLOUT_JOB: ROLLOUT_NOTE}
     # si#997: the product runner's interpreter, for a job that checks out the launcher it builds the venv for.
-    return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
-                           python="" if job.no_checkout else job.runner.python,
-                           runner=runner, note=note.get(job.key, ""), checkout=not job.no_checkout, extras=extras,
-                           reap=not job.starts_no_container, checkout_ref=job.checkout_ref)
+    said = note.get(job.key, "") or (HOST_JOB_NOTE.format(kind=kind, words=job.key) if cell is not None else "")
+    return workflowgen.on_host(workflowgen.Job(
+        name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
+        python="" if job.no_checkout else job.runner.python, runner=runner, note=said, checkout=not job.no_checkout,
+        extras=extras, reap=not job.starts_no_container, checkout_ref=job.checkout_ref), product)
 
 
 def _dispatch_step(workflow: str) -> workflowgen.Step:

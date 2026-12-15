@@ -1043,6 +1043,69 @@ ci:
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
 
+#### A native binary built on its own operating system
+
+A binary for macOS or Windows is built on a GitHub-hosted machine of that system, because neither can be
+cross-compiled from Linux by GraalVM `native-image` (si#686). Two catalogue tasks do it on the host, with no
+container: **`build:native`** fetches each toolchain named in `toolchains:` (`kind: file` entries with
+`url:` and `sha256:`, through `build:fetch`'s cache and checksum), unpacks it under `build/toolchains/`, puts
+its `bin/` first on `PATH` with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`, runs `argv` and
+copies what it left at `built` to the file entry; **`test:host-file`** runs that file on the same machine and
+records a `test:file` result, so `release:github-attach` takes it as evidence unchanged.
+
+```yaml
+artifacts:
+  graalvm-macos:   { kind: file, path: build/dist/graalvm-macos.tar.gz, url: "https://...", sha256: "..." }
+  firn-darwin-arm64: { kind: file, path: build/files/firn-darwin-arm64, platform: darwin/arm64,
+                       asset_name: "firn-{tag}-darwin-arm64" }
+  firn-darwin-arm64-runs: { kind: test-result, path: build/test/firn-darwin-arm64.json }
+
+ci:
+  build:
+    commands:
+      native-macos:
+        task: "build:native"
+        with: { toolchains: [graalvm-macos], argv: "./gradlew :firn-cli:nativeCompile",
+                built: firn-cli/build/native/nativeCompile/firn, timeout: 3600 }
+        produces: { file: firn-darwin-arm64 }
+  test:
+    commands:
+      native-macos-version:
+        task: "test:host-file"
+        with: { argv: "--version", expect: "firn {tag}", timeout: 60 }
+        consumes: { file: firn-darwin-arm64 }
+        produces: { test-result: firn-darwin-arm64-runs }
+      native-macos:
+        depends_on: [native-macos, native-macos-version]
+        ci: { cadence: "23 3 * * 1", runner: github-macos-arm64, timeout_minutes: 90 }
+  release:
+    commands:
+      all:
+        depends_on: [draft, test native-macos, attach, publish]
+```
+
+- **The runner kinds are platform cells.** `github-macos-arm64` runs on the `macos-arm64` cell's label and
+  `github-windows-x64` on the `windows-x64` cell's, the same labels `ci: platforms:` uses; both set
+  `DELIVERY_ROUTE=venv`, because neither machine has a Linux docker. A job on one first checks that the
+  machine's architecture is the cell's, and on Windows runs the launcher as `<product>.cmd` under `cmd`.
+- **The aggregate is the one declaration.** On its `cadence:` it runs in a CI file of its own, which is the
+  smoke between releases. As a member of the release aggregate it runs in a job of its own on its machine,
+  after a `commit` job has fixed the commit and before the `release` job, with the tag cut and the version
+  stamped as the release job does them; its file and test result reach the release job through the
+  hand-off, and `attach` uploads them there. A release with no such member has no `commit` job.
+- **The file's `platform:` must be the host's.** `build:native` and `test:host-file` refuse a file entry
+  for another platform, so a binary is never uploaded under another system's name; neither has a container
+  route.
+- **A build that exits 0 and leaves nothing at `built` is red**, and a file an earlier run left there is
+  deleted first, so it cannot stand in for this run's. A smoke that could not run writes no record, so
+  `attach` finds no evidence rather than an old one.
+- **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before the
+  build. Without Visual Studio the build says so and runs anyway, because `native-image` on JDK 17 and later
+  looks for MSVC itself.
+- **The cadence costs billed minutes.** `cadence: nightly` would run the macOS job every night and once more
+  in every release, which calls the nightly aggregates; a weekly cron or `manual` keeps it to releases plus
+  one smoke a week.
+
 ### `releases:` - where the notes live, and from when they are complete
 
 `test:release-notes` reads this one. It is the smallest product-data section in the kernel, and that is
@@ -1613,6 +1676,12 @@ comment in another product's manifest.
 | `github-ubuntu` (the default) | `ubuntu-latest` | yes | — |
 | `self-hosted-debian` | yours to name | **no** | `DELIVERY_DOCKER_BOOTSTRAP: "1"` |
 | `self-hosted-container` | yours to name | **no** | `DELIVERY_DOCKER_BOOTSTRAP: "1"` |
+| `github-macos-arm64` | the `macos-arm64` cell's (`macos-15`) | yes | `DELIVERY_ROUTE: venv` |
+| `github-windows-x64` | the `windows-x64` cell's (`windows-2025`) | yes | `DELIVERY_ROUTE: venv` |
+
+The two GitHub-hosted macOS and Windows kinds (si#686) take their label from the platform cell they
+name, so `ci: platforms:` and a runner kind cannot name two different machines for one system; see
+[a native binary built on its own operating system](#a-native-binary-built-on-its-own-operating-system).
 
 **`self-hosted-container` is a self-hosted runner that is itself an LXC container** (#722, si#863), such as
 firn's `ghr-7` and this repository's `ghr-8`. It reaches Python and docker as `self-hosted-debian` does, and it
