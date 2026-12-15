@@ -106,6 +106,7 @@ from simplon.model import task
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
 from simplon.tasks import allure
+from simplon.tasks import binary as compiled
 from simplon.kernel.awake import keep_awake
 from simplon.model.command import TaskCommand
 from simplon.model.task import resolve_ref
@@ -189,6 +190,12 @@ ABANDONED_RC = 1
 #: pytest child does.
 SETUP_MARKER = "setup-failed"
 SETUP_MARKER_ENV = "SIMPLON_SETUP_FAILED"
+
+#: si#447: the coordinate whose `binary` input port a command binds, and the two variables the suite reads the
+#: bound binary from - its absolute path and its `<os>/<arch>`. Unset when no binary is bound.
+GATE_COORDINATE = "test:gate"
+BINARY_ENV = "SIMPLON_BINARY"
+BINARY_PLATFORM_ENV = "SIMPLON_BINARY_PLATFORM"
 #: The rc a setup failure gets when the thing that failed left none of its own - a suite that dropped the
 #: marker and still exited 0. The generic failure code, because the kernel has no better one to offer and
 #: the alternative (passing the 0 on) is a red record with a green exit.
@@ -1405,7 +1412,7 @@ def _warn_filtered(cfg: Suites) -> None:
 # shared by several commands cannot carry per-command help in its docstring, so `simplon.cli.assemble`
 # takes the help from each command's manifest `help:` instead; that is the product's own wording anyway.
 
-def gate(ctx: typer.Context, name: str = "") -> int:
+def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
     """Run one declared test level against the running lab. Which suite that is, where its results go and
     whether it clears or appends to the shared allure results comes from the product manifest's `suites`
     section; trailing args reach pytest verbatim where the level declares `args: true`.
@@ -1427,7 +1434,42 @@ def gate(ctx: typer.Context, name: str = "") -> int:
     `with:` removes a parameter from the wrapper's signature entirely (`treeform`/`taskgen`'s pin logic).
     So an unpinned command grows a real, stray `--name` option, and a caller can then ask one gate to run
     another gate's suite. Pin it.
+
+    A BOUND BINARY IS WHAT THE SUITE RUNS AGAINST (si#447, Marco 2026-12-15). `binary` is the `binary` entry the
+    command consumes; unbound, nothing changes. Bound, the gate refuses before any test runs when the binary
+    is for another platform than this host's, is not at its `path:`, or has another platform's header
+    (`simplon.tasks.binary.for_this_host`), and the suite gets its absolute path in `BINARY_ENV` and its
+    platform in `BINARY_PLATFORM_ENV`. The suite reads them itself: the kernel does not know how a product's
+    tests start a binary, and an environment variable is how this gate already speaks to its suite
+    (`SETUP_MARKER_ENV`).
     """
+    if binary:
+        ready = compiled.for_this_host(binary, GATE_COORDINATE, "binary")
+        if ready is None:
+            return 1
+        with _exported({BINARY_ENV: str(ready[0]), BINARY_PLATFORM_ENV: ready[1]}):
+            return _run_level(ctx, name)
+    return _run_level(ctx, name)
+
+
+@contextlib.contextmanager
+def _exported(values: dict[str, str]) -> Iterator[None]:
+    """`values` in `os.environ` for the child pytest, and what was there before put back afterwards - the
+    `_setup_marker` shape, for the same reason (`run` takes no environment of its own)."""
+    previous = {key: os.environ.get(key) for key in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for key, was in previous.items():
+            if was is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = was
+
+
+def _run_level(ctx: typer.Context, name: str) -> int:
+    """`gate` after the binary, if one is bound, is ready and exported."""
     cfg = config()
     extra = list(ctx.args)
     filtered = bool(extra)

@@ -1086,6 +1086,11 @@ ci:
 - **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
   toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
   each fails the command. A green run names the file's size and sha256.
+- **A test level runs against it.** `test:gate` takes an optional `binary` input port: a gate command with
+  `consumes: { binary: <entry> }` hands its suite the binary's absolute path in `SIMPLON_BINARY` and its
+  platform in `SIMPLON_BINARY_PLATFORM`, and the suite starts it from there. Before any test runs, the gate
+  refuses a binary declared for another platform than the host's, one that is not at its `path:` yet, and a
+  file whose header names another platform. Unbound, the gate sets neither variable.
 - **It checks the format and the architecture, not that the binary runs.** A musl binary is `linux/amd64`
   and still cannot start on a glibc host; running it is `test:file`'s job, or the smoke run of the release.
 

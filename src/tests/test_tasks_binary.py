@@ -19,10 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from simplon.manifest import artifactsection, context
+from simplon.manifest import artifactsection, catalogue, context
+from simplon.manifest import load as manifest_mod
 from simplon.manifest.context import ProductContext
 from simplon.model import artifactschema
-from simplon.tasks import binary, githubrelease
+from simplon.tasks import binary, githubrelease, testrun
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
 
@@ -303,3 +304,156 @@ def test_release_github_attachs_files_port_reads_a_binary_entry_as_a_file(produc
     assert isinstance(entry, artifactschema.BinaryEntry)
     assert artifactsection.is_a("binary", "file")
     assert entry.asset_name == f"tool-{{tag}}-{HOST.replace('/', '-')}"
+
+
+# --- test:gate's `binary` input port (si#447, Marco 2026-12-15) ----------------------------------------------
+
+@pytest.fixture
+def gate_run(monkeypatch):
+    """The level run replaced by a recorder of what the suite would have seen, so the gate's own half is
+    what is measured: the refusals before any test runs, and the variables handed to the suite."""
+    seen: list[dict[str, str | None]] = []
+
+    def level(ctx, name):
+        seen.append({k: os.environ.get(k) for k in (testrun.BINARY_ENV, testrun.BINARY_PLATFORM_ENV)})
+        return 0
+    monkeypatch.setattr(testrun, "_run_level", level)
+    monkeypatch.delenv(testrun.BINARY_ENV, raising=False)
+    monkeypatch.delenv(testrun.BINARY_PLATFORM_ENV, raising=False)
+    return seen
+
+
+class _Ctx:
+    args: list[str] = []
+    info_name = "unit"
+
+
+def test_a_gate_bound_to_this_hosts_binary_hands_the_suite_its_path_and_platform(product, gate_run):
+    # arrange
+    if HOST not in HEADERS:
+        pytest.skip(f"this host is {HOST}, which no binary declares")
+    root = product()
+    (root / OUT).parent.mkdir(parents=True)
+    (root / OUT).write_bytes(HEADERS[HOST])
+
+    # act
+    rc = testrun.gate(_Ctx(), name="unit", binary="tool")
+
+    # assert: the suite saw both, and they are gone again afterwards
+    assert rc == 0
+    assert gate_run == [{testrun.BINARY_ENV: str(root / OUT), testrun.BINARY_PLATFORM_ENV: HOST}]
+    assert testrun.BINARY_ENV not in os.environ
+    assert testrun.BINARY_PLATFORM_ENV not in os.environ
+
+
+def test_a_gate_with_no_binary_bound_hands_the_suite_nothing(product, gate_run):
+    # arrange
+    product()
+
+    # act
+    rc = testrun.gate(_Ctx(), name="unit")
+
+    # assert
+    assert rc == 0
+    assert gate_run == [{testrun.BINARY_ENV: None, testrun.BINARY_PLATFORM_ENV: None}]
+
+
+def test_a_gate_bound_to_another_platforms_binary_is_refused_before_any_test_runs(product, gate_run, capsys):
+    # arrange
+    other = "darwin/arm64" if HOST != "darwin/arm64" else "linux/amd64"
+    root = product(platform=other)
+    (root / OUT).parent.mkdir(parents=True)
+    (root / OUT).write_bytes(HEADERS[other])
+
+    # act
+    rc = testrun.gate(_Ctx(), name="unit", binary="tool")
+
+    # assert
+    assert rc == 1
+    assert gate_run == []
+    said = capsys.readouterr()
+    assert f"test:gate: binary 'tool' is declared for {other} and this host is {HOST}" in said.out + said.err
+
+
+def test_a_gate_bound_to_a_binary_not_yet_compiled_is_refused_before_any_test_runs(product, gate_run, capsys):
+    # arrange
+    product()
+
+    # act
+    rc = testrun.gate(_Ctx(), name="unit", binary="tool")
+
+    # assert
+    assert rc == 1
+    assert gate_run == []
+    said = capsys.readouterr()
+    assert f"is not at {OUT}: run the command that compiles it first" in said.out + said.err
+
+
+def test_a_gate_bound_to_a_file_with_another_platforms_header_is_refused(product, gate_run, capsys):
+    # arrange
+    other = "windows/arm64" if HOST != "windows/arm64" else "linux/amd64"
+    root = product()
+    (root / OUT).parent.mkdir(parents=True)
+    (root / OUT).write_bytes(HEADERS[other])
+
+    # act
+    rc = testrun.gate(_Ctx(), name="unit", binary="tool")
+
+    # assert
+    assert rc == 1
+    assert gate_run == []
+    said = capsys.readouterr()
+    assert f"is {other}, and the entry declares {HOST}" in said.out + said.err
+
+
+def test_a_gate_bound_to_an_entry_that_is_no_binary_is_refused_by_the_reader(product, gate_run):
+    # arrange
+    product()
+
+    # act / assert
+    with pytest.raises(ValueError, match="is of kind 'release-notes'"):
+        testrun.gate(_Ctx(), name="unit", binary="notes")
+    assert gate_run == []
+
+
+def test_a_manifest_binds_a_compiled_binary_from_build_compile_to_a_gate():
+    # arrange: the shape a product writes - one command compiles, the gate consumes what it produced
+    text = """
+product: demo
+ci:
+  build:
+    commands:
+      native:
+        task: "build:compile"
+        produces: { binary: tool }
+        with: { tool: gradle, target: ":cli:nativeCompile" }
+  test:
+    commands:
+      unit:
+        task: "test:gate"
+        consumes: { binary: tool }
+        with: { name: unit }
+artifacts:
+  tool: { kind: binary, path: build/tool, platform: linux/amd64 }
+"""
+
+    # act
+    loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+
+    # assert: the gate consumes the entry the compile produces, through the port's own name
+    assert loaded.spec_for("test", "unit").consumes == {"binary": ("tool",)}
+    assert loaded.spec_for("build", "native").produces == {"binary": ("tool",)}
+
+
+def test_a_gate_consuming_a_binary_no_command_compiles_is_refused_at_load():
+    # act / assert
+    with pytest.raises(ValueError, match="consumes 'tool', and no command produces it"):
+        manifest_mod.load("""
+product: demo
+ci:
+  test:
+    commands:
+      unit: { task: "test:gate", consumes: { binary: tool }, with: { name: unit } }
+artifacts:
+  tool: { kind: binary, path: build/tool, platform: linux/amd64 }
+""", catalogue=catalogue.load(), manifest_path="demo.yaml")

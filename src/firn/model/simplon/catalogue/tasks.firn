@@ -236,6 +236,20 @@ test_gate typeOf simplon.pipeline.CatalogueTask {
     key = "name"
     help = "the declared suite level to run (normally pinned per command with `with:`)"
   }
+  // si#447 (Marco, 2026-12-15): the compiled binary the suite runs against, so a test result can say what it
+  // ran (si#450). Optional. When bound, the gate refuses a binary for another platform than the host's, or
+  // one that is not at its `path:` with that platform's header, and hands the suite its absolute path in
+  // SIMPLON_BINARY and its platform in SIMPLON_BINARY_PLATFORM.
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    help = "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
 }
 // The Python type gate. A product declares the command the day it has a mypy.ini. The kernel carries
 // the MECHANISM; the tool is an optional extra rather than a kernel runtime dependency, because a

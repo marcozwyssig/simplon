@@ -65,9 +65,11 @@ _HOST_SYSTEMS = {"linux": "linux", "darwin": "darwin", "windows": "windows"}
 _HOST_MACHINES = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}
 
 
-def declared(document: Mapping[str, object], name: str) -> tuple[artifactschema.BinaryEntry, str]:
+def declared(document: Mapping[str, object], name: str, coordinate: str = COORDINATE,
+             param: str = "name") -> tuple[artifactschema.BinaryEntry, str]:
     """The binary entry `name` and its `path`, validated - everything that can be judged on the manifest,
-    with nothing running. Handed the DOCUMENT, so the refusal census walks it (si#928)."""
+    with nothing running - for `coordinate`, whose port binds the parameter `param` (`build:compile`'s
+    output, `test:gate`'s input). Handed the DOCUMENT, so the refusal census walks it (si#928)."""
     if not name:
         raise ValueError(f"which binary? bind one with `produces: {{ binary: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
@@ -78,7 +80,7 @@ def declared(document: Mapping[str, object], name: str) -> tuple[artifactschema.
     if name not in section:
         raise ValueError(f"{source}: no artifact '{name}' in the `{SECTION}:` section; declared are: "
                          f"{', '.join(sorted(str(k) for k in section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, ENTRY, source, COORDINATE)
+    entry = artifactsection.entry(section, name, ENTRY, source, coordinate, param=param)
     where = f"{source}: '{SECTION}.{name}'"
     # `or ""` is for the type checker: `build:compile` NEEDS `path` and `platform`, and `entry` refused otherwise.
     path = validate_relative_dir(entry.path or "", f"{where}: 'path'",
@@ -86,8 +88,8 @@ def declared(document: Mapping[str, object], name: str) -> tuple[artifactschema.
                                  "e.g. 'cli/build/native/nativeCompile/tool'", inside="the product root")
     system, _, arch = (entry.platform or "").partition("/")
     if system not in SYSTEMS or arch not in ARCHES:
-        raise ValueError(f"{where}: 'platform' is {entry.platform!r}, and {COORDINATE} checks the binary it "
-                         f"compiles against the platform it declares: it reads `<os>/<arch>` with the os one of "
+        raise ValueError(f"{where}: 'platform' is {entry.platform!r}, and {coordinate} checks the binary "
+                         f"against the platform it declares: it reads `<os>/<arch>` with the os one of "
                          f"{', '.join(SYSTEMS)} and the arch one of {', '.join(ARCHES)}, so it could not check "
                          f"this one - name the platform the binary is built for in that form")
     return entry, path
@@ -103,6 +105,37 @@ def host_platform(system: str | None = None, machine: str | None = None) -> str 
     said_machine = (machine if machine is not None else host.machine()).lower()
     os_name, arch = _HOST_SYSTEMS.get(said_system), _HOST_MACHINES.get(said_machine)
     return f"{os_name}/{arch}" if os_name and arch else None
+
+
+def for_this_host(name: str, coordinate: str, param: str) -> tuple[Path, str] | None:
+    """The absolute path and platform of the binary `name`, bound to `coordinate`'s input port through `param`,
+    when it can run on this host: declared for this host's platform, present at its `path:`, and an executable
+    for that platform by its header. None, said, otherwise - a suite run against a missing binary or another
+    platform's would report on something it did not run. The entry is read by `declared`; what is judged here
+    is the host and the file on disk, not the manifest."""
+    entry, path = declared(context.current().manifest_data(), name, coordinate, param)
+    return _runs_here(name, entry, path, coordinate)
+
+
+def _runs_here(name: str, entry: artifactschema.BinaryEntry, path: str, coordinate: str) -> tuple[Path, str] | None:
+    """`for_this_host` after the entry was read."""
+    platform = entry.platform or ""
+    where = f"{coordinate}: binary '{name}'"
+    here = host_platform()
+    if here != platform:
+        log.error(f"{where} is declared for {platform} and this host is "
+                  f"{here or f'{host.system()}/{host.machine()}'}; run this command on a {platform} host, or bind "
+                  f"the binary built for this one")
+        return None
+    out = context.current().root / path
+    if not out.is_file():
+        log.error(f"{where} is not at {path}: run the command that compiles it first")
+        return None
+    found = file_platform(out)
+    if found != platform:
+        log.error(f"{where}: {path} is {found}, and the entry declares {platform}")
+        return None
+    return out, platform
 
 
 def file_platform(path: Path) -> str:
