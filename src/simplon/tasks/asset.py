@@ -17,6 +17,9 @@ THE MECHANICS gh gave are kept, written against the adapter:
   for the tag are refused, because which one was meant is not the kernel's to guess;
 - none at all is created, published, with the entry's `title:` and `notes:`, as `gh release create` did.
   Cells race for that create; one that loses it (GitHub's 422 `already_exists`) reads the winner's;
+- unless the entry says `draft: true` (Marco on #1227): then only the one draft is attached to, nothing is
+  created and a published release is never touched, so a missing draft is red and never a release published
+  before the build;
 - an asset of the same name is replaced (`--clobber`): deleted, then uploaded.
 
 EACH FILE GETS A `.sha256` BESIDE IT (si#685), in the form `sha256sum -c` reads, as `release:github-attach`
@@ -103,6 +106,10 @@ def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[dict,
         raise ValueError(
             f"asset '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant one, "
             f"or pass --tag for a version that is only known after a build")
+    if not isinstance(spec.get("draft", False), bool):
+        raise ValueError(
+            f"asset '{name}': `draft:` is true or false, not {spec['draft']!r}. `draft: true` attaches only to the one "
+            f"draft release `release:github-draft` made; without it a missing release is created, published")
     return spec, resolved
 
 
@@ -183,9 +190,11 @@ def _repository(declared: str) -> Repository:
 
 
 def _release(repo: Repository, tag: str, spec: Mapping[str, Any]) -> GitRelease | None:
-    """The one release for `tag`, draft or published; created published when there is none. None after saying
-    why none may be used."""
+    """The one release for `tag`, draft or published; created published when there is none. With `draft: true`
+    only the one draft, never created and never a published one. None after saying why none may be used."""
     found = github.releases_for(repo, tag)
+    if spec.get("draft") is True:
+        return _the_draft(found, tag)
     if len(found) > 1:
         log.error(f"{len(found)} releases carry the tag {tag}: {', '.join(r.html_url for r in found)}. "
                   f"Nothing was attached; which one was meant is not the kernel's to guess")
@@ -211,6 +220,29 @@ def _release(repo: Repository, tag: str, spec: Mapping[str, Any]) -> GitRelease 
         return winner
     except requests.exceptions.RequestException as unreachable:
         raise github.Unanswered(f"could not create the release {tag}: {unreachable}") from None
+
+
+def _the_draft(found: list[GitRelease], tag: str) -> GitRelease | None:
+    """`draft: true` (Marco on #1227): the one draft for `tag`, or None after saying what was found instead. A
+    published release is never touched, and nothing is created: a missing draft (or a listing that lags behind
+    `release:github-draft`, measured in si#553) is red, never a release published before the build."""
+    drafts = [r for r in found if r.draft]
+    public = [r for r in found if not r.draft]
+    if public:
+        log.error(f"`draft: true`, and {tag} has "
+                  + ("only a published release" if not drafts else "a published release beside its draft")
+                  + f" ({public[0].html_url}): a published release is never touched, so nothing was attached")
+        return None
+    if not drafts:
+        log.error(f"`draft: true`, and {tag} has no release at all, so nothing was attached and nothing was created: "
+                  f"`release:github-draft` makes the draft before the build (a draft made seconds ago may not be "
+                  f"listed yet; a re-run finds it)")
+        return None
+    if len(drafts) > 1:
+        log.error(f"{len(drafts)} draft releases carry the tag {tag}: {', '.join(r.html_url for r in drafts)}. "
+                  f"Nothing was attached; which one was meant is not the kernel's to guess")
+        return None
+    return drafts[0]
 
 
 def _attached(release: GitRelease, tag: str, plan: list[_File]) -> int:

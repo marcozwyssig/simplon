@@ -205,6 +205,63 @@ def test_a_declared_repository_is_the_one_asked(api, monkeypatch, product, capsy
     assert "demo_linux.zip" in _on(api, 7)
 
 
+# --- `draft: true`: the one draft, or red (Marco on #1227) ----------------------------------------------
+
+_DRAFT = _BUNDLE + "    draft: true\n"
+
+
+def test_with_draft_true_the_one_draft_is_attached_to(api, product, capsys):
+    _declare(product, _BUNDLE, _DRAFT)
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 0, _said(capsys)
+    assert set(_on(api, 7)) == {"demo_linux.zip", "demo_linux.zip.sha256"}
+    assert api["releases"][0]["draft"] is True
+
+
+def test_with_draft_true_no_release_is_red_and_nothing_is_created(api, product, capsys):
+    """The draft flow's hazard: a missing draft (or a listing that lags) must not become a published release."""
+    _declare(product, _BUNDLE, _DRAFT)
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "no release at all" in _said(capsys)
+    assert _writes(api) == [] and api["releases"] == []
+
+
+def test_with_draft_true_a_published_release_only_is_red_and_untouched(api, product, capsys):
+    _declare(product, _BUNDLE, _DRAFT)
+    api["releases"].append(githubstandin.release(3, "v1.0.0", draft=False))
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert "only a published release" in _said(capsys)
+    assert _writes(api) == []
+
+
+def test_with_draft_true_a_published_release_beside_the_draft_is_red(api, product, capsys):
+    _declare(product, _BUNDLE, _DRAFT)
+    api["releases"] += [githubstandin.release(3, "v1.0.0", draft=False), githubstandin.release(7, "v1.0.0", draft=True)]
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 1
+    assert _writes(api) == []
+
+
+def test_a_draft_value_that_is_not_true_or_false_is_refused_before_github_is_asked(api, product):
+    _declare(product, _BUNDLE, _BUNDLE + "    draft: yes please\n")
+
+    with pytest.raises(ValueError, match="`draft:` is true or false"):
+        asset.publish(name="bundle", tag="v1.0.0")
+
+    assert api["requests"] == []
+
+
 # --- red, and saying why -----------------------------------------------------------------------------
 
 

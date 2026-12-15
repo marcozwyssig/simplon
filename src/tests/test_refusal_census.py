@@ -1939,6 +1939,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("asset", "_planned", "names its file by the host"): DIAGNOSIS,
     ("asset", "_planned", "nothing to publish for asset"): DIAGNOSIS,
     ("asset", "_planned", "so nothing was uploaded"): DIAGNOSIS,
+    # `draft: true` (Marco on #1227): a value that is neither true nor false has no meaning to attach by, so
+    # diagnosis. The refusal the key exists for - no draft, or only a published release - is decided on GitHub's
+    # answer (`asset._the_draft`), at RUN time, and so is outside this population by its definition.
+    ("asset", "_to_publish", "`draft:` is true or false"): DIAGNOSIS,
     ("conan", "_declared", "which artifact?"): DIAGNOSIS,
     ("conan", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("conan", "_reference", "has no tag"): DIAGNOSIS,

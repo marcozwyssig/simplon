@@ -41,6 +41,7 @@ assets:
   binary:
     source: "build/native/sample{exe}"
     asset_name: "si685-{tag}-{os}-{arch}{exe}"
+    draft: true
 """
 BIN = b"si685 e2e binary\n"
 
