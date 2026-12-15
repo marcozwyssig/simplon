@@ -1043,6 +1043,52 @@ ci:
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
 
+#### A binary compiled from your source, for the host's platform
+
+A **`kind: binary`** entry is a file the source compiles into, for one platform (si#447). It refines
+`kind: file` and adds no key: `path:` is where the toolchain writes the binary, `platform:` is the
+`<os>/<arch>` it is built for, and `asset_name:` is the name a release attaches it under. Because it is a
+file, everything that reads a file reads it too: `release:github-attach` attaches it with its `.sha256`, and
+`test:file` runs it. Declare one entry per platform, as for a file copied out of an image.
+
+`build:compile` produces it. It runs the toolchain `tool:` names, on the host the command runs on, and only
+for that host's platform: a native compiler such as GraalVM's native-image does not cross-compile.
+
+```yaml
+artifacts:
+  firn-darwin-arm64:
+    kind: binary
+    path: src/java/firn-cli/build/native/nativeCompile/firn
+    platform: darwin/arm64
+    asset_name: "firn-{tag}-darwin-arm64"
+
+ci:
+  build:
+    commands:
+      native-darwin-arm64:
+        task: "build:compile"
+        produces: { binary: firn-darwin-arm64 }
+        with:
+          tool: gradle
+          target: ":firn-cli:nativeCompile"
+          args: [--no-daemon, --console=plain]
+```
+
+- **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far: the build's own `gradlew`
+  (`gradlew.bat` on Windows) in `cwd:` when there is one, otherwise `gradle` on the PATH. **`target:`** is
+  what it builds (for Gradle, the task) and **`args:`** follow it, verbatim. **`cwd:`** is the directory
+  under the root the build runs in, and **`timeout:`** the seconds it may take (3600 when left out).
+- **`platform:` is `<os>/<arch>`**: the os one of `linux`, `darwin` and `windows`, the arch `amd64` or
+  `arm64`. Another value is refused when the command runs, because the body could not check the file
+  against it. A binary declared for another platform than the host's is refused before anything compiles.
+- **The file under `path:` is this run's.** It is removed before the build, so Gradle reruns the task that
+  writes it and nothing left by an earlier run can pass for the new binary.
+- **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
+  toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
+  each fails the command. A green run names the file's size and sha256.
+- **It checks the format and the architecture, not that the binary runs.** A musl binary is `linux/amd64`
+  and still cannot start on a glibc host; running it is `test:file`'s job, or the smoke run of the release.
+
 ### `releases:` - where the notes live, and from when they are complete
 
 `test:release-notes` reads this one. It is the smallest product-data section in the kernel, and that is

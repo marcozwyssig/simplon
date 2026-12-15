@@ -1289,6 +1289,53 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// THE FIRST FILTER (si#447): source in, one `binary` out, compiled on the host the command runs on, because a
+// native compiler builds for its own host (GraalVM's native-image does not cross-compile). One task for every
+// language; `tool:` names the toolchain that compiles, and `gradle` is the one the kernel runs so far. The
+// entry's `path:` is where the toolchain writes the binary: it is removed first, so the file there afterwards
+// is this run's, and it is checked to be an executable for the entry's `platform:`. A failed compile, a
+// compile that left no file, and a file for another platform are red.
+build_compile typeOf simplon.pipeline.CatalogueTask {
+  key = "build:compile"
+  body = "simplon.tasks.binary:compile_binary"
+  help = "Compile the source into one binary for this host's platform"
+  details = "With the toolchain `tool:` names; the binary is checked against its entry's `platform:`."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the binary artifact to write, whose `path:` is where the toolchain writes it and whose `platform:` is this host's (normally bound with `produces:`)"
+  }
+  params p_tool typeOf simplon.pipeline.TaskParam {
+    key = "tool"
+    required = true
+    help = "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)"
+  }
+  params p_target typeOf simplon.pipeline.TaskParam {
+    key = "target"
+    required = true
+    help = "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`"
+  }
+  params p_args typeOf simplon.pipeline.TaskParam {
+    key = "args"
+    help = "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root the build runs in (a plain relative path); absent means the root"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the compile may take (default 3600); a compile past it is stopped and red"
+  }
+  output binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+}
+
 // `firn gen` over a product's firn project (si#400 4b): firn's own answer, plus rc 1 on what firn only
 // warns about (W300/W301 - a kept file still defines its task class), 0644 on every file it wrote, and rc 1
 // on a reported file holding only firn's id line. The list is firn's report, never a hand-typed one.
