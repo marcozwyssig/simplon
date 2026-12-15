@@ -1796,7 +1796,7 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
-    help = "the version to stage, for one only known after a build"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to stage; without it, the entry's `tag:` as written"
   }
   output maven typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.maven
@@ -1826,7 +1826,7 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
-    help = "the version to upload, for one only known after a build"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to upload; without it, the entry's `tag:` as written"
   }
   input maven typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.maven

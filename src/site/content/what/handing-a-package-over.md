@@ -46,7 +46,9 @@ artifact's `path:` and `release:maven` uploads exactly what was staged and reads
 
 The version comes from `--tag` if you pass one and from `tag:` if you do not - the same rule
 `release:artifact` follows, and for the same reason: some products know their number before the build
-and some only after it.
+and some only after it. For the jar, a `--tag` is the release tag: `v1.2.3` publishes `1.2.3`, and any other
+`--tag` is refused, because a published Maven version cannot be taken back; a `tag:` on the entry is used as written
+([`kind: maven`](../../how/manifest/#kind-maven---the-jar)).
 
 ### The credential, and why it is not in the file
 
