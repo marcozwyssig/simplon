@@ -15,7 +15,6 @@ import os
 import shutil
 import stat
 import struct
-import sys
 from pathlib import Path
 
 import pytest
@@ -49,7 +48,7 @@ HEADERS = {
     "windows/amd64": _pe(0x8664), "windows/arm64": _pe(0xAA64),
 }
 
-HOST = binary.host_platform()
+HOST = binary.host_platform() or "unknown/unknown"
 
 
 def _manifest(platform: str) -> str:
@@ -175,6 +174,21 @@ def test_a_binary_declared_for_another_platform_is_refused_before_anything_compi
     assert f"declared for {other} and this host is {HOST}" in said.out + said.err
 
 
+def test_a_host_no_binary_can_be_declared_for_is_refused_before_anything_compiles(product, monkeypatch, capsys):
+    # arrange
+    root = product(platform="linux/amd64", script=WRITES, payload=HEADERS["linux/amd64"])
+    monkeypatch.setattr(binary.host, "system", lambda: "FreeBSD")
+
+    # act
+    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+
+    # assert
+    assert rc == 1
+    assert not (root / "called").exists()
+    said = capsys.readouterr()
+    assert "which is no `<os>/<arch>` a binary declares" in said.out + said.err
+
+
 def test_a_tool_this_kernel_does_not_run_is_refused_by_name(product, capsys):
     # arrange
     root = product(script=WRITES)
@@ -234,12 +248,19 @@ def test_the_header_names_the_platform(tmp_path, platform):
     assert binary.file_platform(path) == platform
 
 
-def test_the_interpreter_running_this_suite_is_an_executable_for_this_host():
-    # arrange: a real binary, not a crafted header
-    real = Path(os.path.realpath(sys.executable))
+def test_a_header_laid_out_as_a_linker_writes_it_names_its_platform(tmp_path):
+    # arrange: not a bare header - a PE whose header sits past a DOS stub, and a big-endian ELF
+    pe = bytearray(0x200)
+    pe[:2] = b"MZ"
+    pe[0x3C:0x40] = struct.pack("<I", 0x80)
+    pe[0x80:0x86] = b"PE\0\0" + struct.pack("<H", 0xAA64)
+    elf = b"\x7fELF" + bytes([2, 2, 1, 0]) + bytes(8) + struct.pack(">HH", 2, 0xB7) + bytes(64)
+    (tmp_path / "pe").write_bytes(bytes(pe))
+    (tmp_path / "elf").write_bytes(elf)
 
     # act / assert
-    assert binary.file_platform(real) == HOST
+    assert binary.file_platform(tmp_path / "pe") == "windows/arm64"
+    assert binary.file_platform(tmp_path / "elf") == "linux/arm64"
 
 
 @pytest.mark.parametrize("payload, said", [
@@ -260,13 +281,16 @@ def test_a_file_that_is_no_executable_for_a_known_platform_says_what_it_is(tmp_p
     ("Linux", "x86_64", "linux/amd64"), ("Linux", "aarch64", "linux/arm64"),
     ("Darwin", "arm64", "darwin/arm64"), ("Darwin", "x86_64", "darwin/amd64"),
     ("Windows", "AMD64", "windows/amd64"), ("Windows", "ARM64", "windows/arm64"),
-    ("FreeBSD", "amd64", "freebsd/amd64"),
+    ("windows", "amd64", "windows/amd64"), ("LINUX", "AARCH64", "linux/arm64"),
+    ("FreeBSD", "amd64", None), ("Linux", "riscv64", None), ("", "", None),
 ])
 def test_the_host_is_named_in_the_words_a_binary_declares(system, machine, expected):
     assert binary.host_platform(system, machine) == expected
 
 
-def test_a_binary_is_a_file_so_release_github_attach_reads_it_unchanged(product):
+def test_release_github_attachs_files_port_reads_a_binary_entry_as_a_file(product):
+    # The reader call `githubrelease._planned` makes for each bound file, on a binary entry; the upload itself
+    # is release:github-attach's own tests'.
     # arrange
     product()
     section = context.current().manifest_data()["artifacts"]

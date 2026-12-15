@@ -93,14 +93,16 @@ def declared(document: Mapping[str, object], name: str) -> tuple[artifactschema.
     return entry, path
 
 
-def host_platform(system: str | None = None, machine: str | None = None) -> str:
-    """This host as `<os>/<arch>`, or what it answered when that is no platform a binary declares."""
+def host_platform(system: str | None = None, machine: str | None = None) -> str | None:
+    """This host as `<os>/<arch>` (`linux/amd64`, `darwin/arm64`, `windows/amd64`), or None for a host no
+    binary can be declared for. THE ONE MAPPING from what `platform.system()` / `platform.machine()` answer to
+    the `<os>/<arch>` words a `binary` (and a `file`) declares: every kernel module that names the host's
+    platform asks here rather than keeping a table of its own. Case is ignored (Windows answers `AMD64`),
+    `aarch64` and `arm64` are both arm64, and an unknown system or machine is None, never a guessed name."""
     said_system = (system if system is not None else host.system()).lower()
     said_machine = (machine if machine is not None else host.machine()).lower()
-    named = _HOST_SYSTEMS.get(said_system), _HOST_MACHINES.get(said_machine)
-    if named[0] and named[1]:
-        return f"{named[0]}/{named[1]}"
-    return f"{said_system}/{said_machine}"
+    os_name, arch = _HOST_SYSTEMS.get(said_system), _HOST_MACHINES.get(said_machine)
+    return f"{os_name}/{arch}" if os_name and arch else None
 
 
 def file_platform(path: Path) -> str:
@@ -157,6 +159,10 @@ def compile_binary(name: str = "", tool: str = "", target: str = "", args: list[
                   f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
         return 1
     here = host_platform()
+    if here is None:
+        log.error(f"{where}: this host is {host.system()}/{host.machine()}, which is no `<os>/<arch>` a binary "
+                  f"declares, so nothing can be compiled for {platform} here")
+        return 1
     if here != platform:
         log.error(f"{where}: the binary is declared for {platform} and this host is {here}; a native compiler "
                   f"builds for the host it runs on, so run this command on a {platform} host")
