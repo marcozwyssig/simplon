@@ -32,7 +32,7 @@ def _git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> Path:
+def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str | bytes]) -> Path:
     """A git repository holding `files`, all committed, and the current product rooted in it."""
     config = tmp_path / "gitconfig"
     config.write_text("", encoding="utf-8")
@@ -44,7 +44,10 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            (root / rel).write_bytes(text)
+        else:
+            (root / rel).write_text(text, encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "seed")
     monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
@@ -104,15 +107,44 @@ def test_matching_is_case_insensitive_and_counts_every_occurrence(tmp_path, monk
 
 def test_a_path_name_is_counted_as_well_as_the_content(tmp_path, monkeypatch, capsys):
     # arrange
-    _repo(tmp_path, monkeypatch, {f"docs/{WORD.title()}-notes/index.md": "clean\n", "b.bin": f"\0\xff{WORD}\0"})
+    _repo(tmp_path, monkeypatch, {f"docs/{WORD.title()}-notes/index.md": "clean\n", "b.txt": WORD})
 
     # act
     rc, said = _check(capsys, ceiling=2)
 
-    # assert
+    # assert: the path is named with the match masked
     assert rc == 0
-    assert f"1  docs/{WORD.title()}-notes/index.md" in said
+    assert f"1  docs/{'*' * len(WORD)}-notes/index.md" in said
+    assert "1  b.txt" in said
+
+
+def test_a_needle_between_bytes_that_are_not_utf8_is_found(tmp_path, monkeypatch, capsys):
+    # arrange: real undecodable bytes around it, as in a binary
+    _repo(tmp_path, monkeypatch, {"b.bin": b"\x00\xff\xfe" + WORD.encode() + b"\x80\xc3\x00"})
+
+    # act
+    rc, said = _check(capsys, ceiling=1)
+
+    # assert
+    assert rc == 0, said
     assert "1  b.bin" in said
+
+
+def test_a_path_that_is_not_utf8_is_read_under_its_own_bytes(tmp_path, monkeypatch, capsys):
+    """A Latin-1 name used to reach the scan as U+FFFD, a file that does not exist, and so red for good."""
+    # arrange
+    root = _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+    with open(os.fsencode(root) + b"/caf\xe9-" + WORD.encode() + b".txt", "wb") as handle:
+        handle.write(WORD.encode())
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "latin-1 name")
+
+    # act
+    rc, said = _check(capsys, ceiling=2)
+
+    # assert: name and content both counted, and printed masked with the odd byte shown as U+FFFD
+    assert rc == 0, said
+    assert f"2  caf\ufffd-{'*' * len(WORD)}.txt" in said
 
 
 def test_several_needles_are_summed(tmp_path, monkeypatch, capsys):
@@ -180,6 +212,20 @@ def test_a_tracked_file_that_cannot_be_read_is_red_never_zero(tmp_path, monkeypa
     # assert
     assert rc == 1
     assert "1 tracked file(s) could not be read, so 0 is not a count: gone.txt" in said
+
+
+def test_a_directory_where_a_tracked_file_was_is_red(tmp_path, monkeypatch, capsys):
+    # arrange
+    root = _repo(tmp_path, monkeypatch, {"a.txt": "clean\n", "was-a-file": "clean\n"})
+    (root / "was-a-file").unlink()
+    (root / "was-a-file").mkdir()
+
+    # act
+    rc, said = _check(capsys)
+
+    # assert
+    assert rc == 1
+    assert "1 tracked file(s) could not be read, so 0 is not a count: was-a-file" in said
 
 
 def test_a_failed_listing_is_red(tmp_path, monkeypatch, capsys):
@@ -254,6 +300,46 @@ def test_an_excluded_directory_is_not_scanned(tmp_path, monkeypatch, capsys):
     # assert
     assert rc == 0, said
     assert "2 excluded by 1 `exclude:` entry" in said
+
+
+@pytest.mark.parametrize("order", [("gen", "gen/sub"), ("gen/sub", "gen")], ids=["outer-first", "inner-first"])
+def test_an_exclude_entry_inside_another_is_used_too(tmp_path, monkeypatch, capsys, order):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"gen/sub/x.java": WORD, "gen/y.java": WORD, "src/c.py": "clean\n"})
+
+    # act
+    rc, said = _check(capsys, exclude=[{"path": path, "reason": "generated"} for path in order])
+
+    # assert
+    assert rc == 0, said
+    assert "no tracked path is under" not in said
+
+
+def test_exclusions_that_cover_every_tracked_path_are_red(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"gen/a.java": WORD, "gen/b.java": "clean\n"})
+
+    # act
+    rc, said = _check(capsys, exclude=[{"path": "gen", "reason": "generated"}])
+
+    # assert
+    assert rc == 1
+    assert "the `exclude:` entries cover all 2 tracked paths, so nothing was scanned" in said
+
+
+def test_a_needle_in_a_path_or_an_exclude_entry_is_never_printed(tmp_path, monkeypatch, capsys):
+    # arrange: the word in an excluded path and its entry, in a scanned path, and in an entry that covers nothing
+    _repo(tmp_path, monkeypatch, {f"vendor/{WORD}/x.txt": WORD, f"docs/{WORD.upper()}.md": "clean\n"})
+    exclude = [{"path": f"vendor/{WORD}", "reason": "upstream"}, {"path": f"old/{WORD.title()}", "reason": "gone"}]
+
+    # act
+    rc, said = _check(capsys, exclude=exclude)
+
+    # assert: red for both, and the word appears in none of it
+    assert rc == 1
+    assert f"docs/{'*' * len(WORD)}.md" in said
+    assert f"`exclude:` names old/{'*' * len(WORD)}, which no tracked path is under" in said
+    assert WORD not in said.lower()
 
 
 def test_an_exclude_entry_that_covers_nothing_is_red(tmp_path, monkeypatch, capsys):
@@ -338,9 +424,13 @@ def test_a_product_that_places_it_under_test_gets_it_in_its_derived_ci():
     doc = yaml.safe_load(workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
                                             artifacts={}, reports="tests/reports"))
 
-    # assert
-    runs = [step.get("run") for job in doc["jobs"].values() for step in job["steps"]]
-    assert "exec ./demo.sh test forbidden-words" in runs
+    # assert: on every push and pull request, as a step whose red fails the job
+    triggers = doc.get("on", doc.get(True))
+    assert {"push", "pull_request"} <= set(triggers)
+    steps = [step for job in doc["jobs"].values() for step in job["steps"]
+             if step.get("run") == "exec ./demo.sh test forbidden-words"]
+    assert len(steps) == 1
+    assert "continue-on-error" not in steps[0]
 
 
 def test_the_pinned_with_values_reach_the_body_through_the_assembled_command(tmp_path, monkeypatch):
