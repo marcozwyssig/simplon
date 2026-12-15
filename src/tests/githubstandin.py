@@ -53,6 +53,7 @@ A create of a PUBLISHED release for a tag a published release already carries is
 (si#685; the stand-in's assumption, NOT measured: measuring it publishes a release and creates a tag).
 `state["rival"]`, when True, makes "another matrix cell" create the published release for the tag just
 before the next create is handled, so that create loses the race.
+`state["upload_delay"]` is how many seconds an upload waits, after its body arrived, before it answers (si#685).
 `state["fail"]` forces a status for a `(method, path prefix)`; `state["keep_draft"]` makes a PATCH answer
 200 while leaving `draft` as it was (a proxy, a race); `state["force_public"]` makes a PATCH answer with the release public whatever was asked;
 `state["requests"]` records every call as (method, path, body) and `state["auth"]` the Authorization header of
@@ -65,6 +66,7 @@ import hashlib
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -79,7 +81,7 @@ def state(**overrides: Any) -> dict:
                              "auth": [], "keep_draft": False,
                              "files": {}, "branches": {"main"}, "commits": {}, "race": None,
                              "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real",
-                             "check_runs": [], "packages": {}, "rival": False}
+                             "check_runs": [], "packages": {}, "rival": False, "upload_delay": 0.0}
     fresh.update(overrides)
     return fresh
 
@@ -271,6 +273,8 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             return made
 
         def _upload(self, path: str, query: dict, content: bytes) -> None:
+            if shared["upload_delay"]:
+                time.sleep(shared["upload_delay"])   # GitHub taking its time to answer after the body arrived
             rid = int(path[len(f"/uploads/repos/{REPO}/releases/"):-len("/assets")])
             name = query.get("name", [""])[0]
             if not any(r["id"] == rid for r in shared["releases"]):

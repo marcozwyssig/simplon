@@ -1939,6 +1939,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("asset", "_planned", "names its file by the host"): DIAGNOSIS,
     ("asset", "_planned", "nothing to publish for asset"): DIAGNOSIS,
     ("asset", "_planned", "so nothing was uploaded"): DIAGNOSIS,
+    # An absolute `source:` has no meaning as a glob under the product root (pathlib refuses it with a bare
+    # NotImplementedError); said by name instead. Diagnosis (review of #1227).
+    ("asset", "_planned", "is absolute, and a source is a glob relative"): DIAGNOSIS,
     # `draft: true` (Marco on #1227): a value that is neither true nor false has no meaning to attach by, so
     # diagnosis. The refusal the key exists for - no draft, or only a published release - is decided on GitHub's
     # answer (`asset._the_draft`), at RUN time, and so is outside this population by its definition.

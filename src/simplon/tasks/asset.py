@@ -42,12 +42,13 @@ import hashlib
 import platform
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import requests
 from github import GithubException
 from github.GitRelease import GitRelease
+from github.Requester import Requester
 from github.Repository import Repository
 
 from simplon.adapters import checksum, github, githubpackages
@@ -65,6 +66,13 @@ COORDINATE = "release:asset"
 SYSTEMS = {"linux": "linux", "darwin": "darwin", "windows": "windows"}
 MACHINES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 _HOST_WORDS = ("{os}", "{arch}", "{exe}")
+
+#: The rate an upload is granted on top of `github.TIMEOUT_S`, so its time limit grows with the file. The limit is
+#: requests' read timeout: measured (si#685, a local server reading 1 MB slowly against a 2 s limit), it is not a
+#: bound on the whole transfer but starts once the last bytes are in the socket's buffer, and an answer slower
+#: than that is a ReadTimeout. With the 30 s every question gets, a large binary whose answer is slow would be cut
+#: off AFTER its same-named predecessor was deleted. 256 KiB/s is an assumed floor, not a measured GitHub rate.
+UPLOAD_BYTES_PER_S = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -135,6 +143,10 @@ def _planned(document: Mapping[str, Any], name: str, tag: str, root: Path,
                   f"{sorted(set(MACHINES.values()))}: nothing was uploaded")
         return spec, tag, None
     pattern = _expand(source, tag, host)
+    if PurePosixPath(pattern).is_absolute() or PureWindowsPath(pattern).anchor:
+        log.error(f"asset '{name}': `source: {source}` is absolute, and a source is a glob relative to the product "
+                  f"root ({root}): write it from there, e.g. `build/native/tool`")
+        return spec, tag, None
     files = sorted(p for p in root.glob(pattern) if p.is_file()) if pattern else []
     if not files:
         log.error(f"nothing to publish for asset '{name}': `source: {source}` matches no file under the product "
@@ -245,8 +257,24 @@ def _the_draft(found: list[GitRelease], tag: str) -> GitRelease | None:
     return drafts[0]
 
 
+def _patient(release: GitRelease, size: int) -> GitRelease:
+    """`release` on a client whose time limit is `github.TIMEOUT_S` plus `size` at `UPLOAD_BYTES_PER_S`: the same
+    token, host and no-retry setting, only a longer wait. PyGithub has no per-call timeout; a requester is built
+    from the release's own `kwargs`, so nothing else about the client differs."""
+    limit = github.TIMEOUT_S + size / UPLOAD_BYTES_PER_S
+    requester = Requester(**{**release.requester.kwargs, "timeout": limit})
+    # Only what an upload reads. Not `raw_data`: a listed release is not complete, and reading it would ask GitHub
+    # for the whole release once more.
+    return GitRelease(requester, {}, {"id": release.id, "url": release.url, "upload_url": release.upload_url},
+                      completed=True)
+
+
 def _attached(release: GitRelease, tag: str, plan: list[_File]) -> int:
-    """Upload each file and its sidecar (replacing one of the same name), then read every one back."""
+    """Upload each file and its sidecar (replacing one of the same name), then read every one back.
+
+    A same-named asset is DELETED BEFORE the upload, because GitHub refuses a taken name (422). So an upload that
+    fails after the delete leaves the release without that asset, and the message says so: a re-run uploads it
+    again, since its plan comes from the files on disk and not from what the release holds."""
     staging = outputs.root() / "release-asset"
     staging.mkdir(parents=True, exist_ok=True)
     wanted: list[tuple[str, Path, str, int]] = []   # (asset name, local path, sha256, size)
@@ -265,24 +293,30 @@ def _attached(release: GitRelease, tag: str, plan: list[_File]) -> int:
                 github.delete(existing.pop(asset))
             doing = f"the upload of {asset}"
             log.info(f"uploading {asset} ({size} bytes) to the release {tag}")
-            github.upload(release, path, asset)
+            github.upload(_patient(release, size), path, asset)
         doing = "to list the assets of the release for the read-back"
         held = {a.name: a for a in github.assets(release)}
-        wrong = []
+        wrong: list[str] = []
+        undigested: list[str] = []
         for asset, _, digest, size in wanted:
             doing = f"to read back {asset}"
             there = held.get(asset)
             if there is None:
                 wrong.append(f"{asset} is not listed")
-            elif there.size != size or there.digest != "sha256:" + digest:
+                continue
+            if not there.digest:
+                undigested.append(asset)
+            if there.size != size or there.digest != "sha256:" + digest:
                 wrong.append(f"{asset} is listed with {there.size} bytes and {there.digest or 'no digest'}, and "
                              f"this run uploaded {size} bytes with sha256:{digest}")
     except github.Unanswered as unanswered:
-        log.error(f"{unanswered}. Not everything of {names} is on {tag} as checked; a re-run replaces it")
+        log.error(f"{unanswered}. Not everything of {names} is on {tag} as checked (a same-named asset is deleted "
+                  f"before its upload, so it may be missing now); a re-run uploads it again")
         return 1
     except GithubException as refused:
         log.error(f"GitHub refused {doing}: {github.said(refused)}. Not everything of {names} is on {tag} as "
-                  f"checked; a re-run replaces it")
+                  f"checked (a same-named asset is deleted before its upload, so it may be missing now); a re-run "
+                  f"uploads it again")
         return 1
     except requests.exceptions.RequestException as unreachable:   # a listed asset completing itself
         log.error(f"GitHub could not be reached {doing}: {unreachable}. Not everything of {names} is on {tag} "
@@ -290,7 +324,11 @@ def _attached(release: GitRelease, tag: str, plan: list[_File]) -> int:
         return 1
     if wrong:
         log.error(f"the read-back of {tag} does not show what was uploaded, so it is not certain these are the "
-                  f"bytes that were built: " + "; ".join(wrong) + ". A re-run replaces them")
+                  f"bytes that were built: " + "; ".join(wrong) + ". "
+                  + (f"GitHub sent no digest for {', '.join(undigested)}: a re-run helps only if GitHub had not yet "
+                     f"computed it. An API that never sends one (an older GitHub Enterprise, named by GITHUB_API_URL) "
+                     f"stays red on every run, because nothing else proves these are the built bytes"
+                     if undigested else "A re-run replaces them"))
         return 1
     log.ok(f"attached {len(plan)} file{'' if len(plan) == 1 else 's'} and their .sha256 to the release {tag} "
            f"({release.html_url}), read back by name, size and GitHub's sha256 digest")

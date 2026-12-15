@@ -135,15 +135,35 @@ def test_each_upload_is_named_before_it_starts(api, capsys):
 
 def test_an_asset_of_the_same_name_is_replaced_and_another_cells_is_left(api, capsys):
     api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    stale = f"{_hex(b'old')}  demo_linux.zip\n".encode()
     api["assets"] += [{"id": 50, "release_id": 7, "name": "demo_linux.zip", "size": 3, "digest": "sha256:" + _hex(b"old")},
+                      {"id": 52, "release_id": 7, "name": "demo_linux.zip.sha256", "size": len(stale),
+                       "digest": "sha256:" + _hex(stale)},
                       {"id": 51, "release_id": 7, "name": "demo_macos.zip", "size": 3, "digest": "sha256:" + _hex(b"mac")}]
-    api["asset_bytes"].update({50: b"old", 51: b"mac"})
+    api["asset_bytes"].update({50: b"old", 52: stale, 51: b"mac"})
 
     rc = asset.publish(name="bundle", tag="v1.0.0")
 
     assert rc == 0, _said(capsys)
     assert _on(api, 7)["demo_linux.zip"] == ZIP
+    assert _on(api, 7)["demo_linux.zip.sha256"] == f"{_hex(ZIP)}  demo_linux.zip\n".encode()
     assert _on(api, 7)["demo_macos.zip"] == b"mac"
+    assert sorted(_on(api, 7)) == ["demo_linux.zip", "demo_linux.zip.sha256", "demo_macos.zip"]
+
+
+def test_an_upload_gets_more_time_than_a_question_scaled_to_its_size(api, monkeypatch, capsys):
+    """GitHub answers an upload once it has the bytes; the 30 s every other call gets would cut a large binary
+    off after its same-named predecessor was already deleted. Scaled down here: one second for a question, an
+    answer that takes 1.5 s, and a granted rate small enough that 13 bytes buy more than that."""
+    monkeypatch.setattr(asset.github, "TIMEOUT_S", 1)
+    monkeypatch.setattr(asset, "UPLOAD_BYTES_PER_S", 10)
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    api["upload_delay"] = 1.5
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    assert rc == 0, _said(capsys)
+    assert _on(api, 7)["demo_linux.zip"] == ZIP
 
 
 # --- the release: found, created, raced, ambiguous ---------------------------------------------------
@@ -180,6 +200,17 @@ def test_a_create_refused_for_any_other_reason_attaches_nothing(api, capsys):
 
     assert rc == 1
     assert "HTTP 403" in _said(capsys)
+    assert not any(p.startswith("/uploads/") for _, p, _ in api["requests"])
+
+
+def test_a_422_on_create_with_no_published_release_to_attach_to_is_red(api, capsys):
+    """A 422 is read as a lost race only when the winner is there; any other 422 attaches nothing."""
+    api["fail"][("POST", f"/repos/{githubstandin.REPO}/releases")] = 422
+
+    rc = asset.publish(name="bundle", tag="0.4.149")
+
+    assert rc == 1
+    assert "no published release 0.4.149 is there to attach to" in _said(capsys)
     assert not any(p.startswith("/uploads/") for _, p, _ in api["requests"])
 
 
@@ -274,6 +305,30 @@ def test_a_read_back_that_does_not_show_the_uploaded_bytes_is_red(api, capsys, d
 
     assert rc == 1
     assert "read-back of v1.0.0 does not show what was uploaded" in _said(capsys)
+
+
+def test_an_api_that_sends_no_digest_is_red_and_says_a_rerun_may_not_help(api, capsys):
+    """An older GitHub Enterprise sends no `digest` at all; "a re-run replaces them" would promise a fix that
+    never comes."""
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    api["asset_digest"] = "none"
+
+    rc = asset.publish(name="bundle", tag="v1.0.0")
+
+    said = _said(capsys)
+    assert rc == 1
+    assert "sent no digest" in said and "GITHUB_API_URL" in said
+    assert "A re-run replaces them" not in said
+
+
+def test_an_absolute_source_is_red_and_says_it_is_relative_to_the_product_root(api, product, capsys):
+    _declare(product, _BUNDLE, f'    source: "{product}/build-out/demo_*.zip"\n')
+
+    rc = asset.publish(name="bundle", tag="0.4.149")
+
+    assert rc == 1
+    assert "relative to the product root" in _said(capsys)
+    assert api["requests"] == []
 
 
 def test_a_failed_upload_is_red_and_says_what_github_answered(api, capsys):
