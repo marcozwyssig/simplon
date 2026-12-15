@@ -1,4 +1,4 @@
-"""`test:forbidden-words` (si#1211): no tracked file or path names a word the product has ruled out.
+"""`test:denylist` (si#1211): no tracked file or path names a word the product has ruled out.
 
 Against REAL git repositories under `tmp_path`, because what the task reads - the listing, a file's mode, a
 gitlink, a file git tracks and the work tree lost - is git's, and a stubbed `run()` would only confirm what it
@@ -20,7 +20,7 @@ import yaml
 from typer.testing import CliRunner
 
 from simplon.manifest import catalogue, context, load as manifest_mod
-from simplon.tasks import cipipeline, forbiddenwords, workflowgen
+from simplon.tasks import cipipeline, denylist, workflowgen
 
 PIECES = ["zorb", "lax"]
 WORD = "".join(PIECES)
@@ -55,7 +55,7 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str 
 
 
 def _check(capsys, **with_values) -> tuple[int, str]:
-    rc = forbiddenwords.check(**{"needles": [PIECES], **with_values})
+    rc = denylist.check(**{"needles": [PIECES], **with_values})
     out = capsys.readouterr()
     return rc, out.out + out.err
 
@@ -186,7 +186,7 @@ def test_a_count_above_a_nonzero_ceiling_is_red(tmp_path, monkeypatch, capsys):
 
 def test_the_verdict_names_the_top_files_and_counts_the_rest(tmp_path, monkeypatch, capsys):
     # arrange
-    files = {f"f{n:02}.txt": " ".join([WORD] * (n + 1)) for n in range(forbiddenwords.TOP + 3)}
+    files = {f"f{n:02}.txt": " ".join([WORD] * (n + 1)) for n in range(denylist.TOP + 3)}
     _repo(tmp_path, monkeypatch, files)
 
     # act
@@ -195,7 +195,7 @@ def test_the_verdict_names_the_top_files_and_counts_the_rest(tmp_path, monkeypat
     # assert
     assert rc == 1
     listed = [line for line in said.splitlines() if line.rstrip().endswith(".txt")]
-    assert len(listed) == forbiddenwords.TOP
+    assert len(listed) == denylist.TOP
     assert "... and 3 more file(s) with 6 occurrence(s)" in said
 
 
@@ -368,7 +368,7 @@ def test_an_exclude_entry_needs_a_path_and_a_reason(tmp_path, monkeypatch, entry
 
     # act / assert
     with pytest.raises(context.TaskRefused, match=said.replace("(", r"\(").replace(")", r"\)")):
-        forbiddenwords.check(needles=[PIECES], exclude=[entry])
+        denylist.check(needles=[PIECES], exclude=[entry])
 
 
 @pytest.mark.parametrize(("needles", "said"), [
@@ -385,7 +385,7 @@ def test_a_needle_declaration_that_names_nothing_is_refused(tmp_path, monkeypatc
 
     # act / assert
     with pytest.raises(context.TaskRefused, match=said):
-        forbiddenwords.check(needles=needles)
+        denylist.check(needles=needles)
 
 
 @pytest.mark.parametrize("ceiling", [-1, True, "3"])
@@ -395,7 +395,7 @@ def test_a_ceiling_is_a_whole_number_of_zero_or_more(tmp_path, monkeypatch, ceil
 
     # act / assert
     with pytest.raises(context.TaskRefused, match="`ceiling` is"):
-        forbiddenwords.check(needles=[PIECES], ceiling=ceiling)
+        denylist.check(needles=[PIECES], ceiling=ceiling)
 
 
 # --- placed by a product ---------------------------------------------------------------------------------
@@ -404,8 +404,8 @@ _PLACED = f"""
 ci:
   test:
     commands:
-      forbidden-words:
-        task: "test:forbidden-words"
+      denylist:
+        task: "test:denylist"
         with:
           needles: [{PIECES!r}]
           ceiling: 1
@@ -428,7 +428,7 @@ def test_a_product_that_places_it_under_test_gets_it_in_its_derived_ci():
     triggers = doc.get("on", doc.get(True))
     assert {"push", "pull_request"} <= set(triggers)
     steps = [step for job in doc["jobs"].values() for step in job["steps"]
-             if step.get("run") == "exec ./demo.sh test forbidden-words"]
+             if step.get("run") == "exec ./demo.sh test denylist"]
     assert len(steps) == 1
     assert "continue-on-error" not in steps[0]
 
@@ -445,9 +445,9 @@ def test_the_pinned_with_values_reach_the_body_through_the_assembled_command(tmp
                  product="demo")
 
     # act
-    green = CliRunner().invoke(app, ["test", "forbidden-words"])
+    green = CliRunner().invoke(app, ["test", "denylist"])
     (tmp_path / "product" / "src" / "b.py").write_text(f"{WORD} {WORD}", encoding="utf-8")
-    red = CliRunner().invoke(app, ["test", "forbidden-words"])
+    red = CliRunner().invoke(app, ["test", "denylist"])
 
     # assert
     assert green.exit_code == 0, green.output
@@ -465,13 +465,13 @@ def test_a_command_that_pins_only_the_needles_runs_with_no_exclusion(tmp_path, m
 ci:
   test:
     commands:
-      forbidden-words: {{ task: "test:forbidden-words", with: {{ needles: [{PIECES!r}] }} }}
+      denylist: {{ task: "test:denylist", with: {{ needles: [{PIECES!r}] }} }}
 """
     app = typer.Typer(add_completion=False, no_args_is_help=True)
     cli.assemble(app, manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml"), product="demo")
 
     # act
-    result = CliRunner().invoke(app, ["test", "forbidden-words"])
+    result = CliRunner().invoke(app, ["test", "denylist"])
 
     # assert
     assert result.exit_code == 0, result.output

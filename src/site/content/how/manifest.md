@@ -136,17 +136,17 @@ prune-branches:
     remote:  { help: "also delete merged branches on origin" }
 ```
 
-### A value the manifest must not spell: `test:forbidden-words`
+### A value the manifest must not spell: `test:denylist`
 
-A `with:` value may be a list or a mapping as well as a scalar, and `test:forbidden-words` takes three of
+A `with:` value may be a list or a mapping as well as a scalar, and `test:denylist` takes three of
 them. It fails when a tracked file, or a tracked path, names a word the product has ruled out:
 
 ```yaml
 ci:
   test:
     commands:
-      forbidden-words:
-        task: "test:forbidden-words"
+      denylist:
+        task: "test:denylist"
         with:
           needles: [["ac", "me"]]     # looks for "acme", case-insensitive
           ceiling: 120                # occurrences still tolerated; the default is 0

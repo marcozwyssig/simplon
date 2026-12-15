@@ -257,7 +257,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:release-notes`
 - `test:kernel-pins`
 - `test:stale-branch`
-- `test:forbidden-words`
+- `test:denylist`
 - `test:typecheck-python`
 - `test:unit`
 - `test:walk`
@@ -287,7 +287,7 @@ ancestor of the default branch's commit? Its verdict has three values rather tha
 *could not tell* - a shallow clone, no fork point, a fetch that failed - which is red, because a guard
 that could not run has found nothing only in the sense that it did not look.
 
-`test:forbidden-words` reads the repository as well, for a rule a maintainer can set for every product:
+`test:denylist` reads the repository as well, for a rule a maintainer can set for every product:
 no tracked file and no tracked path names a word the product has ruled out. The words, the number of
 occurrences still tolerated while a cleanup runs in phases (`ceiling`, default 0) and the paths left out,
 each with its reason, are the command's `with:` values; a word can be given in pieces, so the manifest that

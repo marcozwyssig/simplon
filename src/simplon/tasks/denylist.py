@@ -1,4 +1,4 @@
-"""`test:forbidden-words` - no tracked file, and no tracked path, names a word the product has ruled out (si#1211).
+"""`test:denylist` - no tracked file, and no tracked path, names a word the product has ruled out (si#1211).
 
 WHY THIS IS THE KERNEL'S. A maintainer can rule that no shipped artefact of ANY product may name a word (a
 vendor, in the case that raised it, firn#1599). A rule for every product is a mechanism that needs no product
@@ -53,7 +53,7 @@ from simplon.kernel import log
 from simplon.manifest import context
 from simplon.tasks import gitops
 
-COORDINATE = "test:forbidden-words"
+COORDINATE = "test:denylist"
 
 #: How many files a verdict names, the ones with the most occurrences first.
 TOP = 10
