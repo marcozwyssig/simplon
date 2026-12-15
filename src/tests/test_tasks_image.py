@@ -3655,12 +3655,13 @@ def test_an_archive_release_pushes_the_recorded_index_with_oras_and_reads_it_bac
     assert oras_logins == ["ghcr.io/owner"] and logins == []
 
 
-def test_an_archive_release_whose_package_is_linked_to_nothing_is_red(cli, oras_logins, _no_provenance, _multi,
-                                                                     monkeypatch, capsys):
-    # arrange: si#1127 on the archive path, cleon-firn's shape - pushed and read back, linked to no repository
+def test_an_archive_release_whose_package_is_linked_elsewhere_is_red(cli, oras_logins, _no_provenance, _multi,
+                                                                    monkeypatch, capsys):
+    # arrange: si#1127 on the archive path - pushed and read back, linked to another repository (a private package
+    # naming none is not judged, test_image_package)
     written = _oci_archive(_multi / "build" / "image")
     cli.outputs[("oras", "manifest", "fetch")] = _descriptor(written["index"])
-    asked = _package_linked_to(monkeypatch, None)
+    asked = _package_linked_to(monkeypatch, "someone/else")
 
     # act
     rc = _from_archive(written)
@@ -3668,7 +3669,7 @@ def test_an_archive_release_whose_package_is_linked_to_nothing_is_red(cli, oras_
     # assert
     assert rc == 1
     assert cli.argv_starting("oras", "cp") and asked == [("owner", "demo-multi")]
-    assert "linked to no repository this run's token can see" in capsys.readouterr().err
+    assert "linked to someone/else, not owner/demo" in capsys.readouterr().err
 
 
 def test_an_archive_without_its_record_is_refused_by_name(cli, oras_logins, _no_provenance, _multi, capsys):

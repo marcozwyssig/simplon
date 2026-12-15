@@ -1431,9 +1431,11 @@ def _package_holds(cfg: Image, ref: str) -> int:
     THE LINK, ALWAYS, with no manifest key. A package takes the access of the repository it is linked to, and
     GHCR links it through `org.opencontainers.image.source` - which an image built FROM another inherits (firn's
     names marcozwyssig/firn). The package must be linked to THIS repository: `GITHUB_REPOSITORY`, else origin's,
-    as `github.where` reads it. An answer naming no repository is refused too: GitHub gives none for a package
-    linked to nothing (cleon-firn, measured 2026-12-12) and for one linked to a repository the token cannot see,
-    and this repository the run's token always sees.
+    as `github.where` reads it. An answer naming no repository is refused for a public package. For a PRIVATE one
+    GitHub names none to the run's own GITHUB_TOKEN even when it is linked (firn's v0.27.0 release, run 49426352391,
+    refused a package linked to marcozwyssig/firn), so there the link is NOT judged: a warning, never reported as
+    held, and a declared visibility is still held. The cost, accepted by Marco on 2026-12-15: a private package
+    linked to nothing (cleon-firn's of 2026-12-12) is only a warning now.
 
     THE VISIBILITY only when the entry declares `visibility:`; without it the visibility is reported and not
     judged. A question GitHub did not answer is red, never fine: the publish is unproven.
@@ -1460,7 +1462,15 @@ def _package_holds(cfg: Image, ref: str) -> int:
         return 1
     page = found.html_url or f"the package {GHCR}/{path} on GitHub"
     label = f"org.opencontainers.image.source=https://github.com/{expected}"
-    if (found.repository or "").lower() != expected.lower():
+    unnamed = not found.repository and found.visibility == "private"
+    if unnamed:
+        # si#1127 follow-up (firn v0.27.0, run 49426352391): for a PRIVATE package GitHub names no repository to the
+        # run's own GITHUB_TOKEN even when the package is linked, so none named is unknown here, not "linked to
+        # nothing" - said as such, never reported as held, and the declared visibility is still held below
+        log.warn(f"{ref} is published; which repository the private package {GHCR}/{path} is linked to is NOT "
+                 f"judged: GitHub names none to this run's token for a private package, linked or not. Check once "
+                 f"that {page} names {expected} under Package settings, or set `LABEL {label}` in the Dockerfile")
+    elif (found.repository or "").lower() != expected.lower():
         said = (f"linked to {found.repository}, not {expected} - a label naming another repository is usually "
                 f"inherited from a base image" if found.repository else
                 f"linked to no repository this run's token can see, and this release is {expected}'s")
@@ -1476,7 +1486,8 @@ def _package_holds(cfg: Image, ref: str) -> int:
                   f"{cfg.visibility}, or change the entry if {found.visibility} is meant")
         return 1
     judged = "as declared" if cfg.visibility else "not judged: declare `visibility:` on the entry to hold it"
-    log.ok(f"the package {GHCR}/{path} is linked to {found.repository} and {found.visibility} ({judged})")
+    link = "linked to a repository not judged" if unnamed else f"linked to {found.repository}"
+    log.ok(f"the package {GHCR}/{path} is {link} and {found.visibility} ({judged})")
     return 0
 
 
