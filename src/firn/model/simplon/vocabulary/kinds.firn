@@ -85,6 +85,13 @@ directory typeOf simplon.pipeline.ArtifactKind {
     key = "archive"
     shape = "text"
   }
+  // si#1195 (Marco, 2026-12-14): the name `release:github-attach` attaches the directory under, as a reproducible
+  // tar.gz, `{tag}` replaced with the tag. The `file` kind's key of the same name and meaning; not `archive:`, which
+  // is the zip `release:artifact` pushes to a registry.
+  field f_asset_name typeOf simplon.pipeline.ArtifactField {
+    key = "asset_name"
+    shape = "text"
+  }
 }
 file typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact

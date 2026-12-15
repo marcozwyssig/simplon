@@ -713,3 +713,130 @@ def test_publish_of_a_tag_that_is_no_release_version_keeps_githubs_rule(api, mon
     # assert
     [(_, _, body)] = _writes(api)
     assert "make_latest" not in body
+
+
+# --- si#1195: a directory or built site, attached as a reproducible archive ---------------------------------------
+
+SITE_MANIFEST = ATTACH_MANIFEST + """  site: { kind: site, path: build/website/site, asset_name: "sample-{tag}-site.tar.gz" }
+  site-checked: { kind: test-result, path: build/site-checked.json }
+"""
+SITE_NAME = "sample-v1.2.3-site.tar.gz"
+
+
+@pytest.fixture
+def site(built, monkeypatch):
+    """`built`, plus a built site and its green `test:directory` record, written by the test task itself."""
+    from simplon.tasks import directorytest
+    (built / "sample.yaml").write_text(SITE_MANIFEST, encoding="utf-8")
+    tree = built / "build" / "website" / "site"
+    (tree / "docs").mkdir(parents=True)
+    (tree / "index.html").write_text("<html>home</html>\n", encoding="utf-8")
+    (tree / "docs" / "index.html").write_text("<html>docs</html>\n", encoding="utf-8")
+    assert directorytest.check("site", "site-checked") == 0
+    return built
+
+
+def _attach_site(tag="v1.2.3", files=("linux", "mac"), directories=("site",),
+                 evidence=("proof", "site-checked")) -> int:
+    ports = {"files": files, "directories": directories}
+    return bound.within({k: v for k, v in ports.items() if v}, lambda: results.guarded(
+        evidence, lambda: githubrelease.attach(tag, "shipped")))
+
+
+def test_attach_puts_a_site_on_the_draft_as_the_archive_its_test_named(site, api, capsys, tmp_path_factory):
+    _draft(api)
+    assert _attach_site() == 0, _said(capsys)
+    held = _on_draft(api)
+    assert sorted(held) == sorted([LINUX_NAME, f"{LINUX_NAME}.sha256", MAC_NAME, f"{MAC_NAME}.sha256", SITE_NAME,
+                                   f"{SITE_NAME}.sha256"])
+    tested = json.loads((site / "build" / "site-checked.json").read_text(encoding="utf-8"))["runs"][0]["id"]
+    assert tested == _sha(held[SITE_NAME]), "the attached archive is not the bytes test:directory named"
+    assert held[f"{SITE_NAME}.sha256"] == f"{_hex(held[SITE_NAME])}  {SITE_NAME}\n".encode()
+    import io
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(held[SITE_NAME])) as tar:
+        assert tar.getnames() == ["docs", "docs/index.html", "index.html"]
+
+
+def test_attach_takes_a_site_alone(site, api, capsys):
+    _draft(api)
+    assert _attach_site(files=(), evidence=("site-checked",)) == 0, _said(capsys)
+    assert sorted(_on_draft(api)) == [SITE_NAME, f"{SITE_NAME}.sha256"]
+    record = json.loads((site / "build" / "release" / "assets.json").read_text(encoding="utf-8"))
+    base = "https://github.com/o/n/releases/download/v1.2.3/"
+    [entry] = record["assets"]
+    assert entry["name"] == SITE_NAME and entry["url_after_publish"] == base + SITE_NAME
+    assert "sha256:" + entry["sha256"] == _sha(_on_draft(api)[SITE_NAME])
+
+
+def test_attach_refuses_a_site_changed_after_its_test_and_uploads_nothing(site, api, capsys):
+    _draft(api)
+    (site / "build" / "website" / "site" / "docs" / "new.html").write_text("added after the test\n", encoding="utf-8")
+    assert _attach_site() == 1
+    _refused(api, capsys, "build/website/site changed after it was tested", "test:directory")
+
+
+def test_attach_refuses_a_site_no_record_names(site, api, capsys):
+    _draft(api)
+    assert _attach_site(evidence=("proof",)) == 1
+    _refused(api, capsys, "build/website/site was never tested")
+
+
+def test_attach_refuses_a_site_with_no_asset_name(site, api, capsys):
+    (site / "sample.yaml").write_text(SITE_MANIFEST.replace(', asset_name: "sample-{tag}-site.tar.gz"', ""),
+                                      encoding="utf-8")
+    assert _attach_site() == 1
+    _refused(api, capsys, "'site' has no `asset_name`", "product-{tag}-site.tar.gz")
+
+
+def test_attach_refuses_a_site_that_is_not_there(site, api, capsys):
+    import shutil
+    shutil.rmtree(site / "build" / "website" / "site")
+    assert _attach_site() == 1
+    _refused(api, capsys, "'site' has no directory at build/website/site")
+
+
+def test_attach_refuses_a_site_named_like_a_file(site, api, capsys):
+    (site / "sample.yaml").write_text(SITE_MANIFEST.replace("sample-{tag}-site.tar.gz", "tool-{tag}-linux"),
+                                      encoding="utf-8")
+    assert _attach_site() == 1
+    _refused(api, capsys, "both expand to the asset name tool-v1.2.3-linux")
+
+
+def test_attach_refuses_a_file_bound_as_a_directory(site, api):
+    with pytest.raises(ValueError, match="is of kind 'file'"):
+        _attach_site(directories=("linux",))
+    assert api["requests"] == []
+
+
+def test_attach_refuses_bound_to_nothing_naming_both_ports(site, api, capsys):
+    assert _attach_site(files=(), directories=()) == 1
+    _refused(api, capsys, "bound to no files and no directories", "consumes: { directories: [...] }")
+
+
+def test_a_manifest_attaching_a_site_loads_with_its_test_and_not_without():
+    """Rule 6 holds for a site as for a file: the release command loads only beside a test about it."""
+    from simplon.manifest import catalogue
+    from simplon.manifest import load as manifest_mod
+    text = ("product: demo\n"
+            "ci:\n"
+            "  build:\n    commands:\n"
+            "      site: { task: \"docs:site\", produces: { site: site } }\n"
+            "  test:\n    commands:\n"
+            "      site: { task: \"test:directory\", consumes: { directory: site }, produces: { test-result: proof } }\n"
+            "  release:\n    commands:\n"
+            "      attach:\n"
+            "        task: \"release:github-attach\"\n"
+            "        consumes: { directories: [site], evidence: [proof] }\n"
+            "        produces: { release-assets: shipped }\n"
+            "artifacts:\n"
+            "  site: { kind: site, path: build/site, asset_name: \"demo-{tag}-site.tar.gz\" }\n"
+            "  proof: { kind: test-result, path: build/proof.json }\n"
+            "  shipped: { kind: release-assets, path: build/release/assets.json }\n")
+    spec = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml").spec_for("release", "attach")
+    assert spec.consumes["directories"] == ("site",)
+    # the same evidence, about another directory: nothing tested the site
+    untested = text.replace("consumes: { directory: site }", "consumes: { directory: other }") + (
+        "  other: { kind: directory, path: build/other, registry: ghcr.io/o }\n")
+    with pytest.raises(ValueError, match="no test produces a result about it"):
+        manifest_mod.load(untested, catalogue=catalogue.load(), manifest_path="demo.yaml")

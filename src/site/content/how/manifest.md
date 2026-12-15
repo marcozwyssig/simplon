@@ -1043,6 +1043,45 @@ ci:
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
 
+#### A built site or a directory attached as an archive
+
+A `kind: directory` entry, and so a `kind: site`, takes the same **`asset_name:`** (si#1195). Bound to
+`release:github-attach`'s `directories` port, the directory is packed as a **reproducible tar.gz** and attached
+under that name with its `.sha256` sidecar, recorded in the `release-assets` record like a file. Reproducible
+means the same tree gives the same bytes: members in path order with no top directory, every mtime 1980-01-01,
+owner 0 with no names, modes 0755 or 0644 by the owner's execute bit, symlinks kept as links, gzip with no name
+and no time. A socket, a fifo or a device in the tree is refused, not left out.
+
+Its evidence is **`test:directory`**: green when the directory holds a file and, for a `site`, an `index.html` at
+its root. Its record names the directory's path and the archive's sha256, and the attach packs the tree again and
+compares, so a file changed, added or removed after the test uploads nothing.
+
+```yaml
+artifacts:
+  firn-site: { kind: site, path: build/website/site, asset_name: "firn-{tag}-site.tar.gz" }
+  firn-site-checked: { kind: test-result, path: build/firn-site-checked.json }
+
+ci:
+  build:
+    commands:
+      site: { task: "docs:site", produces: { site: firn-site } }
+  test:
+    commands:
+      site: { task: "test:directory", consumes: { directory: firn-site },
+              produces: { test-result: firn-site-checked } }
+  release:
+    commands:
+      attach:
+        task: "release:github-attach"
+        consumes:
+          directories: [firn-site]
+          evidence: [firn-site-checked]
+        produces: { release-assets: firn-assets }
+```
+
+The archive's gzip stream is zlib's: the test and the attach run in the kernel's image, one zlib, so their
+digests agree; a digest computed with another zlib is not promised to.
+
 ### `releases:` - where the notes live, and from when they are complete
 
 `test:release-notes` reads this one. It is the smallest product-data section in the kernel, and that is

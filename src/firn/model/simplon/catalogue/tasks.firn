@@ -1084,6 +1084,36 @@ build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.vsix.f_extension
   }
 }
+// si#1195 (Marco, 2026-12-14): the evidence a directory gets before `release:github-attach` attaches it, since
+// `test:file` runs a bare executable and a site is none. Green when the directory holds a file, and for a `site`
+// an `index.html` at its root. The record names the directory by its path and the sha256 of the reproducible
+// tar.gz it packs to (`simplon.adapters.treearchive`), which the attach packs again and compares.
+test_directory typeOf simplon.pipeline.CatalogueTask {
+  key = "test:directory"
+  body = "simplon.tasks.directorytest:check"
+  help = "Check a directory or built site before it is attached"
+  details = "Non-empty, and an index.html at a site's root; records its archive's sha256."
+  unattended = true
+  params p_directory typeOf simplon.pipeline.TaskParam {
+    key = "directory"
+    required = true
+    help = "the directory or site artifact to check (normally bound with `consumes:`)"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input directory typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
+    param = "directory"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
 // si#549: a VS Code extension is checked the way VS Code reads it on install, in the kernel (firn#197 moved
 // the check here from firn, which had written it for itself). The record has `test:file`'s shape because a
 // release that uploads the .vsix compares the sha256 it names with the file's own (si#553).
@@ -2379,8 +2409,8 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
 release_github_attach typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-attach"
   body = "simplon.tasks.githubrelease:attach"
-  help = "Attach the tested files to the draft GitHub Release"
-  details = "Each with its .sha256 sidecar; every other asset on the draft is deleted."
+  help = "Attach the tested files and directories to the draft GitHub Release"
+  details = "A directory as a reproducible tar.gz; each with its .sha256 sidecar; every other asset on the draft is deleted."
   unattended = true
   publishes = true
   token = "github"
@@ -2396,6 +2426,13 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   }
   input files typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  // si#1195 (Marco, 2026-12-14): a built `site`, or any `directory`, attached as a reproducible tar.gz
+  // (`simplon.adapters.treearchive`), so the same tree gives the same sha256 in the test and here. Its evidence is
+  // `test:directory`'s record, which names the archive's digest.
+  input directories typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
     needs = simplon.vocabulary.artifact.f_path
   }
   input evidence typeOf simplon.pipeline.Port {

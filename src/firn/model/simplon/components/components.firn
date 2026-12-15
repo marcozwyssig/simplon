@@ -172,6 +172,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_checksum typeOf simplon.architecture.Module {
     path = "adapters.checksum"
   }
+  module m_adapters_treearchive typeOf simplon.architecture.Module {
+    path = "adapters.treearchive"
+  }
   module m_adapters_clablifecycle typeOf simplon.architecture.Module {
     path = "adapters.clablifecycle"
   }
@@ -464,6 +467,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_wheeltest typeOf simplon.architecture.Module {
     path = "tasks.wheeltest"
+  }
+  module m_tasks_directorytest typeOf simplon.architecture.Module {
+    path = "tasks.directorytest"
   }
   module m_tasks_pinpr typeOf simplon.architecture.Module {
     path = "tasks.pinpr"

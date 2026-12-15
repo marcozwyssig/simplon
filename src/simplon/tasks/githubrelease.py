@@ -10,8 +10,9 @@ ONE COORDINATE PER MOMENT OF A RELEASE STARTED FROM GITHUB ACTIONS (Marco, si#46
                  body. A draft is not public and needs no tag on origin. A draft an earlier run left is
                  reused and its body replaced, so a failed run leaves at most one draft and the next run
                  picks it up.
-  `attach`       after the build: the tested files, and a `.sha256` sidecar for each, become the assets of
-                 the draft; every other asset on it is deleted. Its own moment because the files exist only
+  `attach`       after the build: the tested files and directories (a directory as a reproducible tar.gz,
+                 si#1195), and a `.sha256` sidecar for each, become the assets of the draft; every other asset
+                 on it is deleted. Its own moment because the files exist only
                  after the build (si#463 D) and its ports (files, evidence, the release-assets it produces)
                  are nobody else's. Every refusal that needs no GitHub comes first (`_planned`).
   `publish`      after the image push: the draft becomes the published release. Refused unless origin
@@ -48,7 +49,7 @@ from github import GithubException
 from github.GitRelease import GitRelease
 from github.Repository import Repository
 
-from simplon.adapters import checksum, github
+from simplon.adapters import checksum, github, treearchive
 from simplon.kernel import log
 from simplon.manifest import artifactsection, bound, context, outputs
 from simplon.manifest import results as results_mod
@@ -123,7 +124,9 @@ def draft(name: str = "", tag: str = "") -> int:
 
 @dataclass(frozen=True)
 class _Upload:
-    """One file `attach` puts on the draft: its entry, where it is, and the name and digest it goes by."""
+    """One file `attach` puts on the draft: its entry, where it is, and the name and digest it goes by. For a
+    directory, `path` is the archive packed from it and `relative` the directory's own path, the reference its
+    `test:directory` record names (si#1195)."""
     entry: str
     path: Path
     relative: str
@@ -132,8 +135,9 @@ class _Upload:
 
 
 def attach(tag: str = "", assets: str = "") -> int:
-    """Attach the tested files bound to `files`, and a `.sha256` sidecar for each, to the DRAFT release for `tag`,
-    and write what was attached to the `release-assets` artifact `assets` (si#553).
+    """Attach the tested files bound to `files` and the tested directories bound to `directories` (each packed as a
+    reproducible tar.gz, si#1195), and a `.sha256` sidecar for each, to the DRAFT release for `tag`, and write what
+    was attached to the `release-assets` artifact `assets` (si#553).
 
     Every refusal that needs no GitHub is `_planned`'s and comes first. Then: the one draft (a published
     release is never touched), each file and then its sidecar (an asset of that name from an earlier run is
@@ -288,25 +292,29 @@ def _planned(document: Mapping[str, Any], tag: str) -> list[_Upload] | None:
     not the tested one, or whose name GitHub would rewrite, costs a draft's assets once uploaded. Handed the
     DOCUMENT, so the refusal census walks it (si#928); the evidence (`_tested`) is asked by the caller, because
     it is decided on the bound records on disk, not on the manifest."""
-    names = bound.names("files")
-    if not names:
-        log.error(f"{ATTACH_COORDINATE} is bound to no files, so there is nothing to attach: bind the files to "
-                  f"attach with `consumes: {{ files: [...] }}`")
+    files, directories = bound.names("files") or (), bound.names("directories") or ()
+    if not files and not directories:
+        log.error(f"{ATTACH_COORDINATE} is bound to no files and no directories, so there is nothing to attach: "
+                  f"bind the files to attach with `consumes: {{ files: [...] }}`, a directory or built site with "
+                  f"`consumes: {{ directories: [...] }}`")
         return None
     ctx = context.current()
     section = document.get(ARTIFACTS) or {}
     source = ctx.manifest_path.name
     planned: list[_Upload] = []
     problems: list[str] = []
-    for name in names:
+    for port, name in [("files", n) for n in files] + [("directories", n) for n in directories]:
         if name not in section:
             raise ValueError(f"{source}: no artifact '{name}' in the `{ARTIFACTS}:` section; declared are: "
                              f"{', '.join(sorted(str(k) for k in section)) or '(none)'}")
-        entry = artifactsection.entry(section, name, artifactschema.FileEntry, source, ATTACH_COORDINATE,
-                                      port="files")
+        entry: artifactschema.FileEntry | artifactschema.DirectoryEntry = (
+            artifactsection.entry(section, name, artifactschema.FileEntry, source, ATTACH_COORDINATE, port=port)
+            if port == "files" else
+            artifactsection.entry(section, name, artifactschema.DirectoryEntry, source, ATTACH_COORDINATE, port=port))
         if not entry.asset_name:
-            problems.append(f"'{name}' has no `asset_name`: give the name the file is attached under, e.g. "
-                            f"`asset_name: tool-{{tag}}-linux-amd64`")
+            example = "tool-{tag}-linux-amd64" if port == "files" else "product-{tag}-site.tar.gz"
+            problems.append(f"'{name}' has no `asset_name`: give the name it is attached under, e.g. "
+                            f"`asset_name: {example}`")
             continue
         asset = entry.asset_name.replace("{tag}", tag)
         if not _KEPT_NAME.fullmatch(asset):
@@ -319,6 +327,16 @@ def _planned(document: Mapping[str, Any], tag: str) -> list[_Upload] | None:
                                          "give the file's path under the product root, e.g. 'build/tool'",
                                          inside="the product root")
         path = ctx.root / relative
+        if port == "directories":
+            if not path.is_dir():
+                problems.append(f"'{name}' has no directory at {relative}: run the command that produces it first")
+                continue
+            archive = outputs.root() / "release-assets" / asset
+            try:
+                planned.append(_Upload(name, archive, relative, asset, treearchive.pack(path, archive)))
+            except (treearchive.NotPackable, OSError) as unpacked:
+                problems.append(f"'{name}': {relative} could not be packed: {unpacked}")
+            continue
         if not path.is_file():
             problems.append(f"'{name}' has nothing at {relative}: run the command that produces it first")
             continue
@@ -348,8 +366,8 @@ def _tested(planned: list[_Upload]) -> bool:
     else False after saying which does not (`results.untested`, the one rule every release applies)."""
     return not results_mod.refused_untested(
         ATTACH_COORDINATE, [(upload.relative, {"sha256:" + upload.sha256}) for upload in planned],
-        "no asset was uploaded or deleted; run test:file on each file with its result bound to `evidence`, "
-        "then attach")
+        "no asset was uploaded or deleted; run test:file on each file and test:directory on each directory with "
+        "its result bound to `evidence`, then attach")
 
 
 def publish(tag: str = "") -> int:
