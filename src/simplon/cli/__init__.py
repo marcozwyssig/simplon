@@ -829,10 +829,14 @@ def consume_estate(argv: list[str], taxonomy: clitaxonomy.CommandTaxonomy, conte
         name, taken = token.split("=", 1)[1], 1
     else:
         return None
-    spec = estates.declared(context.manifest_data())
+    document = context.manifest_data()
+    spec = estates.declared(document)
     if spec is None:
         raise TaskRefused(f"{estates.FLAG} names an estate, and {context.manifest_path} declares no "
                           f"'{estates.SAID}:'")
+    # si#1224: refused here, not only where a task reads it, because the file is exported below and a body
+    # that reads `ESTATE_FILE_ENV` itself would otherwise deploy the flag's estate past the contradiction.
+    estates.named(document, spec, environ.get(ENVIRONMENT_ENV, ""), {estates.ESTATE_ENV: name.strip()})
     resolved = estates.resolve(name.strip(), spec, context.root, environ)
     del argv[at:at + taken]
     environ[estates.ESTATE_ENV] = name.strip()

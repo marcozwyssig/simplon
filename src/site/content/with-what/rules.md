@@ -72,8 +72,8 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 586 | nothing - the declaration had no working meaning |
-| expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **663** | |
+| expression rule | 78 | something it could otherwise have said |
+| **all load-time refusals** | **664** | |
 
 si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
@@ -223,6 +223,16 @@ image's entry.
 si#883 added four diagnoses with `cd: estates:`: a section that is not a mapping, `paths:` missing or empty,
 a path that is not a file path, and an environment's `estate:` naming an estate `paths:` does not declare.
 Each names a manifest from which no run could resolve the estate it asks for.
+
+si#1224 added one expression rule when a run started taking the estate its environment declares (`estate:`)
+whenever it names none: an explicit `--estate` or `SIMPLON_ESTATE` that contradicts that `estate:` is
+refused. Before, such a run worked - the explicit name was deployed and the environment's `estate:` was read
+by derived workflows only - so the rule takes away "run this environment against another estate once". It is
+Marco's decision (2026-12-15): two sources naming two estates is the defect, and with the environment's
+`estate:` read at run time a stale `SIMPLON_ESTATE` in a shell would otherwise deploy past the mapping the
+manifest declares. What it costs, measured 2026-12-15 over the ten reachable manifests: nothing, because none
+declares `cd: estates:` or an `estate:`. The way out is in the sentence: drop the explicit name, or name an
+environment that declares it or declares none. It binds the kernel's own manifest as any other.
 
 si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a commit that is not a release:
 a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
@@ -578,7 +588,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 69 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 70 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

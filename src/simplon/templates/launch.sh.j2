@@ -323,7 +323,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # nothing, so the difference has to be named rather than left to be discovered. Two namespaces plus
     # the handful of variables a CI runner speaks: the kernel's own DELIVERY_*, this product's, and
     # CI/NO_COLOR/TERM/TZ/GITHUB_TOKEN/GH_TOKEN, plus the runner's own names a kernel task reads (si#1156):
-    # GITHUB_ACTIONS/GITHUB_ACTOR/GITHUB_API_URL/GITHUB_REF/GITHUB_REPOSITORY/GITHUB_RUN_ID/GITHUB_SERVER_URL.
+    # GITHUB_ACTIONS/GITHUB_ACTOR/GITHUB_API_URL/GITHUB_REF/GITHUB_REPOSITORY/GITHUB_RUN_ID/GITHUB_SERVER_URL,
+    # and SIMPLON_ESTATE, the estate a run names (si#1224).
     # Anything else stays on the host on purpose - a plain name a workflow's `env:` sets included - PATH and
     # HOME from the host mean nothing in the image, and forwarding an unbounded environment is how a
     # secret travels somewhere nobody meant it to. A name a third-party tool reads under its own fixed

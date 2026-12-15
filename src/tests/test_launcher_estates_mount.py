@@ -175,3 +175,18 @@ def test_a_cache_root_cd_would_read_as_an_option_is_a_directory_under_the_root(t
     last = f" {done.docker[-1]} "
     assert done.returncode == 0, done.stderr
     assert f" -v {root / value}:/cache/dist " in last and f" -v {root / value}:/cache/dirs " in last
+
+
+def test_the_estate_a_host_names_crosses_to_the_kernel(tmp_path):
+    """si#1224: the kernel takes the environment's `estate:` when the run names none, so an explicit
+    `SIMPLON_ESTATE` the launcher dropped would not be refused as missing any more - it would be replaced by
+    the environment's estate, silently, and its contradiction check would never see it."""
+    # arrange
+    root = _with_estates(tmp_path, None)
+
+    # act
+    done = _run(root, "support", "doctor", env={estates.ESTATE_ENV: "zw"})
+
+    # assert: by name, so the value is on no command line
+    assert done.returncode == 0, done.stderr
+    assert f" -e {estates.ESTATE_ENV} " in f" {done.docker[-1]} "

@@ -183,7 +183,7 @@ rem speaks. The venv route inherits the caller's whole environment and this one 
 rem set is named rather than left to be discovered.
 for /f "usebackq tokens=1 delims==" %%N in (`set DELIVERY_ 2^>nul`) do call :forward %%N
 for /f "usebackq tokens=1 delims==" %%N in (`set SIMPLON_ 2^>nul`) do call :forward %%N
-for %%N in (CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL) do call :forward %%N
+for %%N in (CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL SIMPLON_ESTATE) do call :forward %%N
 for %%N in (%LAUNCH_ESTATES_VAR%) do call :forward %%N
 rem A COMMAND'S PASSED NAMES GO ON THE KERNEL'S LINE ALONE (si#757), collected apart in DOCKER_PASS: the
 rem install below resolves third-party packages, and a token one command declares has no business there.
@@ -193,7 +193,7 @@ rem What this file was rendered to pass, as names, so the kernel can tell a stal
 rem variable (si#467).
 set "DOCKER_ENV=%DOCKER_ENV% -e "DELIVERY_ENV_PASS=%LAUNCH_ENV_PASS%""
 rem And the fixed names it was rendered to forward (si#1156).
-set "DOCKER_ENV=%DOCKER_ENV% -e "DELIVERY_FORWARDED=CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL""
+set "DOCKER_ENV=%DOCKER_ENV% -e "DELIVERY_FORWARDED=CI NO_COLOR TERM TZ GITHUB_TOKEN GH_TOKEN GITHUB_ACTIONS GITHUB_ACTOR GITHUB_API_URL GITHUB_REF GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_SERVER_URL SIMPLON_ESTATE""
 
 rem THE PRODUCT'S OWN ORCHESTRATOR DEPENDENCIES, on the same condition the venv route uses. The image
 rem carries the KERNEL and nothing of any product (si#200/si#121), so this checkout still provides its

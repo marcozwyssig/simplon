@@ -2067,6 +2067,17 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("estates", "_spec", "which is not an environment variable name"): DIAGNOSIS,
     # si#883 review: the mount would replace a variable the launcher sets on the kernel's container
     ("estates", "_spec", "which the launcher sets on the kernel's"): DIAGNOSIS,
+    # si#1224: an explicit estate (`--estate`, SIMPLON_ESTATE) that contradicts the `estate:` of the run's
+    # environment. An EXPRESSION RULE, argued against the census's question: before si#1224 such a run worked -
+    # the explicit name was deployed and the environment's `estate:` was read by derived workflows only - so
+    # the refusal takes away "run environment dev against another estate once". Marco's decision
+    # (2026-12-15) refuses it because two sources naming two estates is the defect: with the environment's
+    # `estate:` now read at run time, a stale SIMPLON_ESTATE in a shell would otherwise deploy past the
+    # mapping the manifest declares. Measured over the ten reachable manifests (2026-12-15): none declares
+    # `cd: estates:` or an `estate:`, so it refuses nothing today; the way out is in the sentence (drop the
+    # explicit name, or name an environment that declares it or declares none). Deleting is not cheaper:
+    # the second source is the decision itself.
+    ("estates", "named", "two sources name two estates"): EXPRESSION,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's
@@ -2089,6 +2100,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
 REACH: dict[tuple[str, str, str], str] = {
+    # si#1224: MERGED - a product-owned section (`cd: estates:` and the matrix) the kernel's own manifest would go
+    # through unchanged; nothing exempts simplon.yaml from it.
+    ("estates", "named", "two sources name two estates"): REACH_MERGED,
     # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
     # catalogue's placements included.
     ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,
