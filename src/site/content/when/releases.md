@@ -40,7 +40,7 @@ by Marco: a private package linked to nothing only warns now.
 the push cuts a new version on this pin: a rerun of the refused job keeps its commit, and so its old pin. Nothing
 in the manifest changes.
 
-Also in this release: the fix lands on main through #1210 and on the line through #LINE.
+Also in this release: the fix lands on main through #1210 and on the line through #1212.
 
 ## 0.65.0
 
