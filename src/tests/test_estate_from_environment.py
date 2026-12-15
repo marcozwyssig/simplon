@@ -81,6 +81,8 @@ def _run(ctx: context.ProductContext, argv: list[str], monkeypatch,
     @deploy.command("status")
     def status() -> None:
         seen["status"] = "ran"
+        if estates.ESTATE_FILE_ENV in os.environ:
+            seen["inherited"] = os.environ[estates.ESTATE_FILE_ENV]
 
     app.add_typer(deploy, name="deploy")
     for name, value in (env or {}).items():
@@ -241,3 +243,21 @@ def test_the_retired_name_is_refused_naming_the_one_that_replaced_it(product, mo
     said = capsys.readouterr().err
     assert code == 1 and "file" not in seen
     assert f"{retired} is retired" in said and current in said
+
+
+@pytest.mark.parametrize("route", [{}, {"DELIVERY_ROUTE": "inside"}], ids=["venv", "container"])
+def test_an_inherited_estate_file_is_dropped_so_only_the_kernels_resolution_sets_it(product, monkeypatch, route):
+    # arrange: a path the host set - on the container route it names nothing this container can see, and the
+    # launcher forwards every `DELIVERY_*`, so it arrives; only the kernel's own resolution may set the name
+    if route:
+        monkeypatch.setattr(cli, "launcherenv", _UpToDate(cli.launcherenv))
+    host = {**route, estates.ESTATE_FILE_ENV: "/home/op/elsewhere/lab.yml"}
+
+    # act
+    status, status_code = _run(product, ["dev", "deploy", "status"], monkeypatch, host)
+    up, up_code = _run(product, ["dev", "deploy", "up"], monkeypatch, host)
+
+    # assert: unset for a command that did not ask for the estate, replaced for one that did
+    lab = str((product.root / "estates" / "lab.yml").resolve())
+    assert (status_code, status) == (0, {"status": "ran"})
+    assert (up_code, up["exported"]) == (0, lab)

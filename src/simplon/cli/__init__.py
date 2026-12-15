@@ -942,6 +942,12 @@ def main(*, app: typer.Typer, context: ProductContext,
     # are secret (`gh`'s tokens) are registered. A command's own names are registered at its dispatch.
     secrets.install()
     secrets.register_present(launcherenv.FORWARDED_ROLES)
+    # si#1224: the estate FILE is the kernel's own resolution of the estate NAME, set in this process by
+    # `consume_estate` or `estates.current`, never an input. Inherited, it is a path resolved somewhere else -
+    # on the container route a host path this container cannot see, forwarded with the rest of `DELIVERY_*` -
+    # so it is dropped here, on both routes: a body that did not ask for the estate sees it unset. The name
+    # (`ESTATE_ENV`) is the input and stays; a nested run that asks resolves it again, in its own coordinates.
+    os.environ.pop(estates.ESTATE_FILE_ENV, None)
     plugin_step_after_refresh()
 
     taxonomy = context.manifest().taxonomy()

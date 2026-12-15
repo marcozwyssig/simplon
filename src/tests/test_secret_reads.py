@@ -349,6 +349,8 @@ PLAIN: dict[str, str] = {
     "DELIVERY_ENVIRONMENT": "the selected environment's name",
     "DELIVERY_ESTATE": "the estate a run named with `--estate` or its environment's `estate:` (si#883, si#1224): "
                        "a name from `cd: estates: paths:`",
+    "DELIVERY_ESTATE_FILE": "si#1224: the estate's resolved file, a path; dropped at kernel entry when "
+                            "inherited, read only to drop it",
     "DELIVERY_ESTATES_HOST": _PATH,
     "DELIVERY_ESTATES_MOUNT": _PATH,
     "DELIVERY_PLANNED": "si#1126: the command words a plan marks a planning leaf's step with; never a secret",
