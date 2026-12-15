@@ -136,6 +136,37 @@ prune-branches:
     remote:  { help: "also delete merged branches on origin" }
 ```
 
+### A value the manifest must not spell: `test:forbidden-words`
+
+A `with:` value may be a list or a mapping as well as a scalar, and `test:forbidden-words` takes three of
+them. It fails when a tracked file, or a tracked path, names a word the product has ruled out:
+
+```yaml
+ci:
+  test:
+    commands:
+      forbidden-words:
+        task: "test:forbidden-words"
+        with:
+          needles: [["ac", "me"]]     # looks for "acme", case-insensitive
+          ceiling: 120                # occurrences still tolerated; the default is 0
+          exclude:
+            - { path: src/generated/, reason: "written by the upstream generator; goes with its next bump" }
+```
+
+- `needles` - each one a string, or a list of pieces joined with nothing. The manifest is a tracked file
+  too, so a word spelt out here would trip the check it configures; the pieces do not. The run does
+  not print a needle; a path that names one is printed, because that path is the finding.
+- `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
+  an equality: above it is red and names the files with the most, below it is red and says "lower the
+  ceiling to N", so the ground a phase won is not given back quietly.
+- `exclude` - paths left out, each a file or a directory, each with a `reason`. An entry under which git
+  tracks nothing is red: it exempts nothing.
+
+What is scanned is what `git ls-files` lists, path names and contents as they are in the work tree; a
+submodule by its path name only, which the run says. A tracked file it cannot read, or a `git ls-files`
+that fails, is red, never a count of 0.
+
 ## Binding artifacts: `produces:` and `consumes:`
 
 A task that takes or gives an artifact has **ports**, listed with the kind each accepts on

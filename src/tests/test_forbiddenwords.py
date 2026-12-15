@@ -1,0 +1,401 @@
+"""`test:forbidden-words` (si#1211): no tracked file or path names a word the product has ruled out.
+
+Against REAL git repositories under `tmp_path`, because what the task reads - the listing, a file's mode, a
+gitlink, a file git tracks and the work tree lost - is git's, and a stubbed `run()` would only confirm what it
+was told. The planted word is a neutral one and is never spelt in this file either: it is `PIECES` joined, the
+same form a product's manifest uses, so this module does not name what it plants.
+
+Each verdict was seen red: the planted occurrence by itself, "lower the ceiling" and the unreadable file by
+turning the check they rest on off.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import typer
+import yaml
+from typer.testing import CliRunner
+
+from simplon.manifest import catalogue, context, load as manifest_mod
+from simplon.tasks import cipipeline, forbiddenwords, workflowgen
+
+PIECES = ["zorb", "lax"]
+WORD = "".join(PIECES)
+
+
+def _git(repo: Path, *args: str) -> str:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    assert result.returncode == 0, f"git {' '.join(args)}: {result.stderr}"
+    return result.stdout.strip()
+
+
+def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> Path:
+    """A git repository holding `files`, all committed, and the current product rooted in it."""
+    config = tmp_path / "gitconfig"
+    config.write_text("", encoding="utf-8")
+    for name, value in (("GIT_CONFIG_GLOBAL", str(config)), ("GIT_CONFIG_SYSTEM", str(config)),
+                        ("GIT_AUTHOR_NAME", "Test"), ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+                        ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
+        monkeypatch.setenv(name, value)
+    root = tmp_path / "product"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "seed")
+    monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
+    return root
+
+
+def _check(capsys, **with_values) -> tuple[int, str]:
+    rc = forbiddenwords.check(**{"needles": [PIECES], **with_values})
+    out = capsys.readouterr()
+    return rc, out.out + out.err
+
+
+# --- the verdict -----------------------------------------------------------------------------------------
+
+def test_a_planted_occurrence_is_red_naming_the_file_and_green_once_removed(tmp_path, monkeypatch, capsys):
+    # arrange
+    root = _repo(tmp_path, monkeypatch, {"README.md": "clean\n", "src/app.py": f"# made by {WORD}\n"})
+
+    # act
+    red, said = _check(capsys)
+    (root / "src/app.py").write_text("# made here\n", encoding="utf-8")
+    green, after = _check(capsys)
+
+    # assert
+    assert red == 1
+    assert "1 occurrence(s) of the forbidden words in 1 tracked file(s) and path(s), above the ceiling of 0" in said
+    assert "1  src/app.py" in said
+    assert green == 0
+    assert "0 occurrence(s) of the forbidden words, exactly the ceiling of 0" in after
+
+
+def test_a_needle_is_never_printed(tmp_path, monkeypatch, capsys):
+    """The run refers to its needles by count, so the word does not reach a CI log by way of its own check
+    (a PATH that names it is printed: naming the files is the verdict)."""
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": WORD.upper()})
+
+    # act
+    rc, said = _check(capsys)
+
+    # assert
+    assert rc == 1
+    assert WORD not in said.lower()
+
+
+def test_matching_is_case_insensitive_and_counts_every_occurrence(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD.upper()} {WORD.title()}\n{WORD}\n"})
+
+    # act
+    rc, said = _check(capsys, ceiling=3)
+
+    # assert
+    assert rc == 0
+    assert "3 occurrence(s) of the forbidden words, exactly the ceiling of 3" in said
+
+
+def test_a_path_name_is_counted_as_well_as_the_content(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {f"docs/{WORD.title()}-notes/index.md": "clean\n", "b.bin": f"\0\xff{WORD}\0"})
+
+    # act
+    rc, said = _check(capsys, ceiling=2)
+
+    # assert
+    assert rc == 0
+    assert f"1  docs/{WORD.title()}-notes/index.md" in said
+    assert "1  b.bin" in said
+
+
+def test_several_needles_are_summed(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD} quux{WORD}quux\n"})
+
+    # act
+    rc, said = _check(capsys, needles=[PIECES, ["qu", "ux"]], ceiling=4)
+
+    # assert
+    assert rc == 0
+    assert "for 2 needle(s)" in said
+
+
+def test_a_count_below_the_ceiling_is_red_and_says_what_to_lower_it_to(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD} {WORD}\n"})
+
+    # act
+    rc, said = _check(capsys, ceiling=5)
+
+    # assert
+    assert rc == 1
+    assert "2 occurrence(s), below the ceiling of 5: lower the ceiling to 2" in said
+
+
+def test_a_count_above_a_nonzero_ceiling_is_red(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD} {WORD}\n", "b.txt": WORD})
+
+    # act
+    rc, said = _check(capsys, ceiling=2)
+
+    # assert
+    assert rc == 1
+    assert "3 occurrence(s) of the forbidden words in 2 tracked file(s) and path(s), above the ceiling of 2" in said
+    assert said.index("2  a.txt") < said.index("1  b.txt")
+
+
+def test_the_verdict_names_the_top_files_and_counts_the_rest(tmp_path, monkeypatch, capsys):
+    # arrange
+    files = {f"f{n:02}.txt": " ".join([WORD] * (n + 1)) for n in range(forbiddenwords.TOP + 3)}
+    _repo(tmp_path, monkeypatch, files)
+
+    # act
+    rc, said = _check(capsys)
+
+    # assert
+    assert rc == 1
+    listed = [line for line in said.splitlines() if line.rstrip().endswith(".txt")]
+    assert len(listed) == forbiddenwords.TOP
+    assert "... and 3 more file(s) with 6 occurrence(s)" in said
+
+
+# --- nothing that was not read is counted as 0 -----------------------------------------------------------
+
+def test_a_tracked_file_that_cannot_be_read_is_red_never_zero(tmp_path, monkeypatch, capsys):
+    # arrange: tracked, gone from the work tree - the scan cannot read what it would count
+    root = _repo(tmp_path, monkeypatch, {"a.txt": "clean\n", "gone.txt": WORD})
+    (root / "gone.txt").unlink()
+
+    # act
+    rc, said = _check(capsys, ceiling=0)
+
+    # assert
+    assert rc == 1
+    assert "1 tracked file(s) could not be read, so 0 is not a count: gone.txt" in said
+
+
+def test_a_failed_listing_is_red(tmp_path, monkeypatch, capsys):
+    # arrange: a product root git does not know
+    root = tmp_path / "not-a-repo"
+    root.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
+
+    # act
+    rc, said = _check(capsys)
+
+    # assert
+    assert rc == 1
+    assert "`git ls-files` failed" in said
+    assert "nothing was scanned" in said
+
+
+def test_a_root_with_no_tracked_file_is_red(tmp_path, monkeypatch, capsys):
+    # arrange
+    root = _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+    (root / "empty").mkdir()
+    monkeypatch.setattr(context, "_current", context.ProductContext("sample", root / "empty", root / "x.yaml"))
+
+    # act
+    rc, said = _check(capsys)
+
+    # assert
+    assert rc == 1
+    assert "git tracks no file under" in said
+
+
+def test_a_symlink_is_scanned_as_the_target_git_stores(tmp_path, monkeypatch, capsys):
+    # arrange: one link names the word in its target, one points at a directory and must not be "unreadable"
+    root = _repo(tmp_path, monkeypatch, {"d/a.txt": "clean\n"})
+    os.symlink(f"../{WORD}/x", root / "link")
+    os.symlink("d", root / "dirlink")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "links")
+
+    # act
+    rc, said = _check(capsys, ceiling=1)
+
+    # assert
+    assert rc == 0, said
+    assert "1  link" in said
+
+
+def test_a_submodule_is_scanned_by_path_name_and_said_so(tmp_path, monkeypatch, capsys):
+    # arrange: a gitlink, recorded straight into the index - its directory is not in the work tree
+    root = _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+    sha = _git(root, "rev-parse", "HEAD")
+    _git(root, "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/{WORD}")
+
+    # act
+    rc, said = _check(capsys, ceiling=1)
+
+    # assert
+    assert rc == 0, said
+    assert "1 submodule(s) scanned by path name only" in said
+
+
+# --- exclude ---------------------------------------------------------------------------------------------
+
+def test_an_excluded_directory_is_not_scanned(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"gen/a.java": WORD, "gen/b.java": WORD, "src/c.py": "clean\n"})
+
+    # act
+    rc, said = _check(capsys, exclude=[{"path": "gen/", "reason": "generated by an upstream tool"}])
+
+    # assert
+    assert rc == 0, said
+    assert "2 excluded by 1 `exclude:` entry" in said
+
+
+def test_an_exclude_entry_that_covers_nothing_is_red(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"src/c.py": "clean\n"})
+
+    # act
+    rc, said = _check(capsys, exclude=[{"path": "gone", "reason": "was generated once"}])
+
+    # assert
+    assert rc == 1
+    assert "`exclude:` names gone, which no tracked path is under" in said
+
+
+@pytest.mark.parametrize(("entry", "said"), [
+    ({"path": "gen"}, "exclude entry 1 (gen) gives no `reason`"),
+    ({"path": "gen", "reason": "  "}, "exclude entry 1 (gen) gives no `reason`"),
+    ({"reason": "why"}, "exclude entry 1 names no `path`"),
+    ("gen", "exclude entry 1 names no `path`"),
+    ({"path": "/gen", "reason": "why"}, "is not a path relative to the product root"),
+    ({"path": "../gen", "reason": "why"}, "is not a path relative to the product root"),
+], ids=["no-reason", "blank-reason", "no-path", "bare-string", "absolute", "parent"])
+def test_an_exclude_entry_needs_a_path_and_a_reason(tmp_path, monkeypatch, entry, said):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"gen/a.txt": "clean\n"})
+
+    # act / assert
+    with pytest.raises(context.TaskRefused, match=said.replace("(", r"\(").replace(")", r"\)")):
+        forbiddenwords.check(needles=[PIECES], exclude=[entry])
+
+
+@pytest.mark.parametrize(("needles", "said"), [
+    ([], "no `needles` were named"),
+    (WORD, "no `needles` were named"),
+    ([[""]], "needle 1 is empty"),
+    ([PIECES, ""], "needle 2 is empty"),
+    ([3], "needle 1 is neither a string nor a list of string pieces"),
+    ([["a", 3]], "needle 1 is neither a string nor a list of string pieces"),
+], ids=["none", "bare-string", "empty-pieces", "empty-second", "number", "mixed-pieces"])
+def test_a_needle_declaration_that_names_nothing_is_refused(tmp_path, monkeypatch, needles, said):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+
+    # act / assert
+    with pytest.raises(context.TaskRefused, match=said):
+        forbiddenwords.check(needles=needles)
+
+
+@pytest.mark.parametrize("ceiling", [-1, True, "3"])
+def test_a_ceiling_is_a_whole_number_of_zero_or_more(tmp_path, monkeypatch, ceiling):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+
+    # act / assert
+    with pytest.raises(context.TaskRefused, match="`ceiling` is"):
+        forbiddenwords.check(needles=[PIECES], ceiling=ceiling)
+
+
+# --- placed by a product ---------------------------------------------------------------------------------
+
+_PLACED = f"""
+ci:
+  test:
+    commands:
+      forbidden-words:
+        task: "test:forbidden-words"
+        with:
+          needles: [{PIECES!r}]
+          ceiling: 1
+          exclude:
+            - {{ path: gen, reason: "generated by an upstream tool" }}
+"""
+
+
+def test_a_product_that_places_it_under_test_gets_it_in_its_derived_ci():
+    # arrange
+    loaded = manifest_mod.load(_PLACED, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    data = yaml.safe_load(_PLACED)
+
+    # act
+    workflow = cipipeline.to_workflow(cipipeline.derive(loaded, data), loaded, data, product="demo")
+    doc = yaml.safe_load(workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
+                                            artifacts={}, reports="tests/reports"))
+
+    # assert
+    runs = [step.get("run") for job in doc["jobs"].values() for step in job["steps"]]
+    assert "exec ./demo.sh test forbidden-words" in runs
+
+
+def test_the_pinned_with_values_reach_the_body_through_the_assembled_command(tmp_path, monkeypatch):
+    """The manifest form above, as a command line: the pieces, the ceiling and the exclusion arrive as the
+    manifest wrote them, and the verdict is the body's rc."""
+    from simplon import cli
+
+    # arrange: one occurrence outside `gen`, two inside it
+    _repo(tmp_path, monkeypatch, {"gen/a.java": f"{WORD} {WORD}", "src/b.py": WORD})
+    app = typer.Typer(add_completion=False, no_args_is_help=True)
+    cli.assemble(app, manifest_mod.load(_PLACED, catalogue=catalogue.load(), manifest_path="demo.yaml"),
+                 product="demo")
+
+    # act
+    green = CliRunner().invoke(app, ["test", "forbidden-words"])
+    (tmp_path / "product" / "src" / "b.py").write_text(f"{WORD} {WORD}", encoding="utf-8")
+    red = CliRunner().invoke(app, ["test", "forbidden-words"])
+
+    # assert
+    assert green.exit_code == 0, green.output
+    assert red.exit_code == 1, red.output
+
+
+def test_a_command_that_pins_only_the_needles_runs_with_no_exclusion(tmp_path, monkeypatch):
+    """The two optional values left unpinned reach the body as their defaults, not as the text of one: a
+    `()` default became the string '()' on the assembled command line, measured on this repository."""
+    from simplon import cli
+
+    # arrange
+    _repo(tmp_path, monkeypatch, {"src/b.py": "clean\n"})
+    text = f"""
+ci:
+  test:
+    commands:
+      forbidden-words: {{ task: "test:forbidden-words", with: {{ needles: [{PIECES!r}] }} }}
+"""
+    app = typer.Typer(add_completion=False, no_args_is_help=True)
+    cli.assemble(app, manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml"), product="demo")
+
+    # act
+    result = CliRunner().invoke(app, ["test", "forbidden-words"])
+
+    # assert
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    (("ceiling: 1", 'ceiling: "1"'), "pins ceiling: '1', a str, but .* takes an int"),
+    (("needles:", "needle:"), r"binds key\(s\) needle that are not parameters"),
+], ids=["ceiling-as-text", "misspelt-key"])
+def test_a_pinned_value_the_body_cannot_take_is_refused_when_the_manifest_loads(change, said):
+    """The kernel's existing `with:` checks (si#105, si#578), seen to reach this body's signature."""
+    # arrange
+    text = _PLACED.replace(*change)
+
+    # act / assert
+    with pytest.raises(ValueError, match=said):
+        manifest_mod.load(text, validate_with=True, catalogue=catalogue.load(), manifest_path="demo.yaml")
