@@ -38,16 +38,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from simplon.kernel import log
-from simplon.kernel.run import run
 from simplon.manifest import context
+from simplon.tasks import gitops
 
 COORDINATE = "test:forbidden-words"
 
 #: How many files a verdict names, the ones with the most occurrences first.
 TOP = 10
-
-#: Seconds `git ls-files` may take; a listing that hangs is neither green nor red.
-LIST_TIMEOUT = 300
 
 _GITLINK = "160000"
 _SYMLINK = "120000"
@@ -115,7 +112,7 @@ def _covered(path: str, excluded: Mapping[str, str]) -> str | None:
 
 def _tracked(root: Path) -> list[tuple[str, str]] | None:
     """(mode, path) of every tracked entry, or None after saying why git could not list them."""
-    result = run(["git", "-C", str(root), "ls-files", "-z", "--stage"], timeout=LIST_TIMEOUT)
+    result = gitops.git(root, "ls-files", "-z", "--stage")
     if not result.ok:
         log.error(f"{COORDINATE}: `git ls-files` failed in {root}, so nothing was scanned and there is no count "
                   f"(rc {result.rc}): {(result.err or '').strip()}")
