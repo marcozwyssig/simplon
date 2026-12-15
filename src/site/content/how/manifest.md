@@ -814,8 +814,10 @@ digests (si#789).
 
 **On ghcr.io, `release:image` then asks GitHub about the package (si#1127).** It must be linked to the
 repository the release runs for (`GITHUB_REPOSITORY`, else origin's), because a package takes the access of
-the repository it is linked to. A package linked to another repository, or to none the run's token can see,
-is red after the push. The usual cause is an `org.opencontainers.image.source` label inherited from a base
+the repository it is linked to. A package linked to another repository, or a public one linked to none, is
+red after the push. For a **private** package GitHub names no repository to the run's own token even when it
+is linked (measured on firn's v0.27.0 release), so there the link is said to be NOT judged, as a warning, and
+the run goes on; check it once in the package settings. The usual cause is an `org.opencontainers.image.source` label inherited from a base
 image: an image built `FROM` firn's claims firn's repository unless it sets its own. The way out is one
 setting on the package (Package settings, connect the repository), and so that a new package links itself,
 the label in your Dockerfile:
