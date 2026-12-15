@@ -445,6 +445,7 @@ def test_thePytestTableNamesTheCodesPytestItselfDefines_soNoEntryIsAGuess():
     (0, Verdict.PASSED, ""), (1, Verdict.FAILED, ""), (2, Verdict.SETUP_FAILED, "pytest interrupted"),
     (3, Verdict.SETUP_FAILED, "pytest internal error"), (4, Verdict.SETUP_FAILED, "pytest usage error"),
     (5, Verdict.SETUP_FAILED, "no tests collected"), (6, Verdict.FAILED, ""), (-15, Verdict.KILLED, ""),
+    (7, Verdict.SETUP_FAILED, "pytest exit code unknown (rc 7)"),
 ])
 def test_of_pytest_givesEveryCodeItsOwnOutcome(rc, verdict, stage):
     # act
@@ -461,4 +462,5 @@ def test_of_pytest_saysTheSuiteRanAndReportedFailures_onlyForPytestsOwnOne():
     # assert: seven different sentences, and "reported failures" for 1 alone
     assert len(set(lines.values())) == 7
     assert [rc for rc, line in lines.items() if "reported failures" in line] == [1]
-    assert lines[7].startswith("failed (rc 7) - pytest exited 7, a code it does not define")
+    assert lines[7].startswith("setup failed (pytest exit code unknown (rc 7), rc 7) - pytest exited 7, a code it "
+                               "does not define")

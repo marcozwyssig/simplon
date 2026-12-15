@@ -893,7 +893,7 @@ project separates from "failed":
 | verdict | what happened | what an aggregate would report |
 |---|---|---|
 | `NOT_RUN` | a declared `precondition:` said no, so the suite never started — and it cleared nothing, so the last real run's results survive | red, about a product it never looked at |
-| `SETUP_FAILED` | the `preamble:` failed, so the suite did not run; or pytest's own exit code said it never ran the suite: 2 interrupted (a collection error, say), 3 internal error, 4 usage error, 5 no tests collected, each named in the line ([simplon#1165](https://github.com/marcozwyssig/simplon/issues/1165)) | red, or worse: green over a suite that ran against a lab that was not there; for pytest's 4, "the suite ran and reported failures" |
+| `SETUP_FAILED` | the `preamble:` failed, so the suite did not run; or pytest's own exit code said it never ran the suite: 2 interrupted (a collection error, say), 3 internal error, 4 usage error, 5 no tests collected, or a code pytest does not define, each named in the line ([simplon#1165](https://github.com/marcozwyssig/simplon/issues/1165)) | red, or worse: green over a suite that ran against a lab that was not there; for pytest's 4, "the suite ran and reported failures" |
 | `KILLED` | a negative wait status is a **signal**; a suite that was shot reported nothing | "the suite ran and found failures" — a statement about the product **that nobody made** |
 
 `SETUP_FAILED` is not hypothetical. That rc used to be computed and dropped, so a lab that failed to

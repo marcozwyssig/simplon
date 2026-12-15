@@ -405,10 +405,18 @@ def test_a_requirement_that_does_not_install_is_red_quoting_pip(tmp_path: Path,
     (2, {"collect/test_broken.py": "import a_module_nobody_installed_si1165\n"}, "", "pytest interrupted (exit 2)"),
     (4, {"usage/test_green.py": PASSING, "usage/unit.ini": "[pytest]\naddopts = --no-such-option\n"},
      "usage/unit.ini", "pytest usage error (exit 4)"),
-], ids=["collection-error", "usage-error"])
-def test_a_suite_pytest_never_ran_is_red_and_says_why(product: Path, capfd: pytest.CaptureFixture[str], rc: int,
-                                                      files: dict[str, str], config: str, said: str) -> None:
-    # si#1165: pytest's own code says the suite never ran; the line names it rather than leaving a bare rc
+    (3, {"internal/conftest.py": "def pytest_collection_modifyitems(items):\n    raise RuntimeError('si1165')\n",
+         "internal/test_green.py": PASSING}, "", "pytest internal error (exit 3)"),
+    (6, {"warns/test_warns.py": "import warnings\ndef test_warns():\n    warnings.warn('si1165')\n",
+         "warns/unit.ini": "[pytest]\naddopts = --max-warnings 0\n"}, "warns/unit.ini",
+     "pytest warnings over the limit (exit 6)"),
+    (7, {"unknown/conftest.py": "def pytest_sessionfinish(session, exitstatus):\n    session.exitstatus = 7\n",
+         "unknown/test_green.py": PASSING}, "", "pytest exit code unknown (exit 7)"),
+], ids=["collection-error", "usage-error", "internal-error", "max-warnings", "unknown-code"])
+def test_a_red_pytest_that_is_not_a_failing_test_says_why(product: Path, capfd: pytest.CaptureFixture[str], rc: int,
+                                                         files: dict[str, str], config: str, said: str) -> None:
+    # si#1165: every red pytest code but 1 (a failing test) and 5 (named on its own) gets a line saying what it
+    # means, rather than a bare rc
     for rel, text in files.items():
         _write(product, rel, text)
     root = next(iter(files)).split("/")[0]

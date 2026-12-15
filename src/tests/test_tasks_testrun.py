@@ -1853,6 +1853,9 @@ _PYTEST_CASES = {
     5: ({"helpers.py": "VALUE = 1\n"}, []),
     6: ({"test_warns.py": "import warnings\ndef test_warns():\n    warnings.warn('si1165')\n"},
         ["--max-warnings", "0"]),
+    # A code pytest does not define, set the way a plugin sets one: a conftest hook rewriting the session's status.
+    7: ({"conftest.py": "def pytest_sessionfinish(session, exitstatus):\n    session.exitstatus = 7\n",
+         "test_green.py": "def test_green():\n    pass\n"}, []),
 }
 
 
@@ -1946,3 +1949,21 @@ def test_aPytestThatRanTheSuiteIsAVerdictAboutTheProduct_withTheResultsLine(monk
     assert gv.line == f"failed (rc {rc}) - " + (said if rc == 1 else gv.detail)
     assert said in gv.line
     assert "unit results written to" in capsys.readouterr().out
+
+
+def test_aPytestCodeNobodyDefinesIsNotReadAsARanSuite_soItsLabelMatchesItsSentence(monkeypatch, tmp_path, capsys):
+    # arrange: a real pytest that exits 7, a code `pytest.ExitCode` does not name
+    files, extra = _PYTEST_CASES[7]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    out = capsys.readouterr()
+
+    # assert: the kernel cannot say the suite ran, so the outcome does not claim it did - not evidence, no
+    # results line, and the code carried to the process as it was
+    assert gv.verdict is Verdict.SETUP_FAILED and not gv.verdict.ran
+    assert gv.stage == "pytest exit code unknown (rc 7)"
+    assert "cannot say whether the suite ran" in gv.line
+    assert gv.exit_code == 7
+    assert "results written to" not in out.out + out.err

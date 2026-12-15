@@ -398,11 +398,30 @@ PYTEST_NOT_RUN: dict[int, tuple[str, str]] = {
         "or widen the `-k`/arguments handed to it"),
 }
 
-#: The codes at which the suite DID run and the session is red for a reason other than a failing test.
-PYTEST_RAN_RED: dict[int, str] = {
-    6: "every test passed, but the session raised more warnings than `--max-warnings` allows; pytest's summary "
-       "above names them",
+#: The codes at which the suite DID run and the session is red for a reason other than a failing test, each
+#: with the name `test:unit` gives it and the sentence a `failed` record carries.
+PYTEST_RAN_RED: dict[int, tuple[str, str]] = {
+    6: ("pytest warnings over the limit",
+        "every test passed, but the session raised more warnings than `--max-warnings` allows; pytest's summary "
+        "above names them"),
 }
+
+#: A code pytest does not define (measured: a conftest `pytest_sessionfinish` that sets 7 makes pytest exit 7).
+#: `setup-failed` like the codes above it, because the sentence says the kernel cannot tell whether the suite
+#: ran, and a `failed` record would say it did.
+PYTEST_UNKNOWN = ("pytest exit code unknown",
+                  "pytest exited {rc}, a code it does not define (a plugin's own, or the interpreter dying), so the "
+                  "kernel cannot say whether the suite ran; pytest's output above is all there is")
+
+
+def pytest_meaning(rc: int) -> tuple[str, str]:
+    """The name and the sentence of a red pytest code other than 1 (a failing test): from the tables above, or
+    `PYTEST_UNKNOWN` for a code pytest does not define."""
+    if rc in PYTEST_NOT_RUN:
+        return PYTEST_NOT_RUN[rc]
+    if rc in PYTEST_RAN_RED:
+        return PYTEST_RAN_RED[rc]
+    return PYTEST_UNKNOWN[0], PYTEST_UNKNOWN[1].format(rc=rc)
 
 
 def of_pytest(gate: str, rc: int) -> GateVerdict:
@@ -416,14 +435,14 @@ def of_pytest(gate: str, rc: int) -> GateVerdict:
         return GateVerdict(gate, Verdict.KILLED, rc)
     if rc == 0:
         return GateVerdict(gate, Verdict.PASSED, rc)
-    if rc in PYTEST_NOT_RUN:
-        stage, detail = PYTEST_NOT_RUN[rc]
-        return GateVerdict(gate, Verdict.SETUP_FAILED, rc, stage, detail=detail)
     if rc == PYTEST_FAILED:
         return GateVerdict(gate, Verdict.FAILED, rc)
-    return GateVerdict(gate, Verdict.FAILED, rc, detail=PYTEST_RAN_RED.get(rc) or (
-        f"pytest exited {rc}, a code it does not define (a plugin's own, or the interpreter dying), so the "
-        f"kernel cannot say whether the suite ran"))
+    stage, detail = pytest_meaning(rc)
+    if rc in PYTEST_RAN_RED:
+        return GateVerdict(gate, Verdict.FAILED, rc, detail=detail)
+    if rc not in PYTEST_NOT_RUN:
+        stage = f"{stage} (rc {rc})"
+    return GateVerdict(gate, Verdict.SETUP_FAILED, rc, stage, detail=detail)
 
 
 def exit_code(rc: int) -> int:

@@ -363,9 +363,10 @@ def _suite(product: str, root: Path, requirements: Path, roots: list[str], confi
         log.error(f"test:unit: pytest collected no tests in {', '.join(roots)} (exit {result.rc}); an empty "
                   f"suite is red, not green. Point `paths` at the directories that hold the tests")
         return result.rc
-    if result.rc in verdict.PYTEST_NOT_RUN:
-        # si#1165: pytest never ran the suite (2, 3, 4); a bare rc would read as a red suite.
-        stage, said = verdict.PYTEST_NOT_RUN[result.rc]
+    if result.rc not in (0, verdict.PYTEST_FAILED):
+        # si#1165: every red code but a failing test's (5 is named above) says what it means; a bare rc would
+        # read as a red suite.
+        stage, said = verdict.pytest_meaning(result.rc)
         log.error(f"test:unit: {stage} (exit {result.rc}) in {', '.join(roots)}: {said}")
     if result.rc == 0:
         log.ok(f"test:unit passed ({', '.join(roots)})")
