@@ -165,7 +165,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # five products each said which version they were rolling out by not saying it. What the two tasks
     # add is that half - resolve a version, prove it exists, hand it on - while the rollout itself stays
     # the product's, through the backend it registers.
-    assert cat.namespaces() == ["build", "deploy", "docs", "release", "support", "tasks", "test",
+    assert cat.namespaces() == ["build", "deploy", "docs", "release", "runner", "support", "tasks", "test",
                                 "toolchain", "vcs"]
     assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "prune-branches", "push",
                                             "submodules"]
@@ -816,7 +816,7 @@ def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():
     # assert: the shape every *ctl product inherits, and the two env-first groups - env-first because
     # they stand under `cd`, which says it once for both
     assert set(visible) == {"build", "test", "release", "deploy", "monitor", "support"}
-    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "claude", "github", "firn"}
+    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "claude", "github", "firn", "runner"}
     assert visible["deploy"]["env_first"] is True
     assert visible["monitor"]["env_first"] is True
 

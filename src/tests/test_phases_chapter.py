@@ -321,9 +321,9 @@ def test_the_overview_table_lists_every_namespace_the_catalogue_has_and_no_other
     # act
     printed = _overview()
 
-    # assert: the six declared groups and the three families, exactly
+    # assert: the six declared groups and the families (si#1194 added `runner`), exactly
     assert set(printed) == set(expected)
-    assert len(printed) == 10
+    assert len(printed) == 11
 
 
 def test_the_overview_counts_are_the_catalogues_own():
