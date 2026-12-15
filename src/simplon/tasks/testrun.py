@@ -1086,13 +1086,17 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
         # suite left it no rc of its own to pass on.
         return _written(GateVerdict(gate.name, Verdict.SETUP_FAILED, rc or SETUP_FAILED_RC, stage),
                         results, earlier, filtered)
+    # si#1165: pytest's own code says whether the suite RAN. A usage error (4), an internal error (3), an
+    # interrupted collection (2) and an empty collection (5) never ran it, so they are `setup-failed` with
+    # the code named, and they get neither the results line nor the harvest, for the reason below.
+    gv = verdict.of_pytest(gate.name, rc)
+    if not gv.verdict.ran:
+        return _written(gv, results, earlier, filtered)
     log.ok(f"{gate.name} results written to {results}")
-    # AFTER the two checks above, deliberately: a suite that was shot reported nothing and a suite whose
+    # AFTER the checks above, deliberately: a suite that was shot reported nothing and a suite whose
     # own setup broke never ran, so neither has results to be judged on and both would meet an empty
     # directory that says nothing about them.
-    return _written(_harvested(GateVerdict(gate.name, verdict.of_subprocess(rc), rc),
-                               gate, cfg, results, since),
-                    results, earlier, filtered)
+    return _written(_harvested(gv, gate, cfg, results, since), results, earlier, filtered)
 
 
 #: What a gate a stop ended says (si#667). `killed` is the outcome that already means "ended by a signal,

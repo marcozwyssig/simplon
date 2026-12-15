@@ -425,3 +425,40 @@ def test_exit_code_passesAnOrdinaryRcThrough():
     assert GateVerdict("unit", Verdict.FAILED, 1).exit_code == 1
     assert GateVerdict("unit", Verdict.SETUP_FAILED, 2, "preamble").exit_code == 2
     assert GateVerdict("unit", Verdict.NOT_RUN, 7, "precondition").exit_code == 7
+
+
+# --- pytest's own exit codes (si#1165) ---------------------------------------------------------------------
+
+
+def test_thePytestTableNamesTheCodesPytestItselfDefines_soNoEntryIsAGuess():
+    # arrange: the second source is the installed pytest's own enum, read rather than typed
+    defined = {int(code): code.name for code in pytest.ExitCode}
+    tabled = {0: "OK", verdict_module.PYTEST_FAILED: "TESTS_FAILED", 2: "INTERRUPTED", 3: "INTERNAL_ERROR",
+              4: "USAGE_ERROR", verdict_module.PYTEST_NO_TESTS: "NO_TESTS_COLLECTED", 6: "MAX_WARNINGS_ERROR"}
+
+    # act / assert: every code the table rules on is one pytest defines, under the meaning the table gives it
+    assert set(verdict_module.PYTEST_NOT_RUN) | set(verdict_module.PYTEST_RAN_RED) <= set(tabled)
+    assert {rc: defined.get(rc) for rc in tabled} == tabled
+
+
+@pytest.mark.parametrize("rc, verdict, stage", [
+    (0, Verdict.PASSED, ""), (1, Verdict.FAILED, ""), (2, Verdict.SETUP_FAILED, "pytest interrupted"),
+    (3, Verdict.SETUP_FAILED, "pytest internal error"), (4, Verdict.SETUP_FAILED, "pytest usage error"),
+    (5, Verdict.SETUP_FAILED, "no tests collected"), (6, Verdict.FAILED, ""), (-15, Verdict.KILLED, ""),
+])
+def test_of_pytest_givesEveryCodeItsOwnOutcome(rc, verdict, stage):
+    # act
+    gv = verdict_module.of_pytest("unit", rc)
+
+    # assert
+    assert (gv.verdict, gv.stage, gv.rc) == (verdict, stage, rc)
+
+
+def test_of_pytest_saysTheSuiteRanAndReportedFailures_onlyForPytestsOwnOne():
+    # act
+    lines = {rc: verdict_module.of_pytest("unit", rc).line for rc in range(1, 8)}
+
+    # assert: seven different sentences, and "reported failures" for 1 alone
+    assert len(set(lines.values())) == 7
+    assert [rc for rc, line in lines.items() if "reported failures" in line] == [1]
+    assert lines[7].startswith("failed (rc 7) - pytest exited 7, a code it does not define")

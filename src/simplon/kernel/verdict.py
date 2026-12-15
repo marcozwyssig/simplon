@@ -369,6 +369,63 @@ def of_subprocess(rc: int) -> Verdict:
     return Verdict.PASSED if rc == 0 else Verdict.FAILED
 
 
+#: pytest's own exit codes (si#1165), as `pytest.ExitCode` names them and as each was MEASURED by running a real
+#: pytest 9.1.1: a failing test 1; an import error at collection, and a SIGINT, 2; a conftest hook that raised
+#: 3; an option nothing registered 4; a directory with no test 5; one warning over `--max-warnings 0` 6. A
+#: pytest release that adds a code is named "a code pytest does not define" here until the table follows.
+PYTEST_FAILED = 1
+PYTEST_NO_TESTS = 5
+
+#: The codes at which pytest did NOT run the suite to a result, each with the stage a `setup-failed` record
+#: names and the sentence it carries. `setup-failed` because it is the outcome that already means "the suite
+#: never ran, so this says nothing about the product" and that writes into the archive; a sixth outcome would
+#: change the stamp's vocabulary for every reader to say what a stage and a sentence already say.
+PYTEST_NOT_RUN: dict[int, tuple[str, str]] = {
+    2: ("pytest interrupted",
+        "pytest stopped the session before the suite finished: an error while collecting the tests (an import "
+        "that failed, say) or an interrupt. Its output above says which; no test result here is a verdict "
+        "about the product"),
+    3: ("pytest internal error",
+        "pytest itself, a plugin or a conftest hook raised, so the suite never ran to a result; the traceback "
+        "above names the hook"),
+    4: ("pytest usage error",
+        "pytest refused its command line (an option nothing registered, such as `--alluredir` without "
+        "allure-pytest in the suite's venv), so the suite never ran; pytest's message above names the argument"),
+    PYTEST_NO_TESTS: (
+        "no tests collected",
+        "pytest collected no test, or deselected every one, so nothing was tested: an empty suite is red, not "
+        "green, and not a test failure either. Point the gate's `suite:` at the directory that holds the tests, "
+        "or widen the `-k`/arguments handed to it"),
+}
+
+#: The codes at which the suite DID run and the session is red for a reason other than a failing test.
+PYTEST_RAN_RED: dict[int, str] = {
+    6: "every test passed, but the session raised more warnings than `--max-warnings` allows; pytest's summary "
+       "above names them",
+}
+
+
+def of_pytest(gate: str, rc: int) -> GateVerdict:
+    """What a gate learned from the exit status of the PYTEST CHILD it ran (si#1165) - one outcome per code.
+
+    `of_subprocess` reads zero, non-zero and a signal, which is all a child's status says in general; a pytest
+    child says more, and reading its 4 as "the suite ran and reported failures" is the recurring defect - an
+    outcome that cannot tell "never ran" from "failed". A signal is still read first, exactly as there.
+    """
+    if rc < 0:
+        return GateVerdict(gate, Verdict.KILLED, rc)
+    if rc == 0:
+        return GateVerdict(gate, Verdict.PASSED, rc)
+    if rc in PYTEST_NOT_RUN:
+        stage, detail = PYTEST_NOT_RUN[rc]
+        return GateVerdict(gate, Verdict.SETUP_FAILED, rc, stage, detail=detail)
+    if rc == PYTEST_FAILED:
+        return GateVerdict(gate, Verdict.FAILED, rc)
+    return GateVerdict(gate, Verdict.FAILED, rc, detail=PYTEST_RAN_RED.get(rc) or (
+        f"pytest exited {rc}, a code it does not define (a plugin's own, or the interpreter dying), so the "
+        f"kernel cannot say whether the suite ran"))
+
+
 def exit_code(rc: int) -> int:
     """The number a gate hands the PROCESS, given the rc it observed from its CHILD.
 
