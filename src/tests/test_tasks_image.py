@@ -31,7 +31,8 @@ from simplon.adapters import docker, githubpackages
 from simplon.manifest.context import ProductContext
 from simplon.kernel.run import Result
 from simplon.manifest import results as results_mod
-from simplon.tasks import image
+from simplon.tasks import gitops, image
+from simplon.tasks import release as release_task
 
 #: The real gate, captured before the autouse fixture below neutralises it - the two tests that assert
 #: it DIES need the actual body, and reaching for it through the patched module would find the stub.
@@ -4414,3 +4415,39 @@ def test_without_also_nothing_is_tagged(cli, logins):
     # assert
     assert rc == 0
     assert cli.argv_starting("oras", "tag") == []
+
+
+# --- si#1193: an `also:` name is a pointer, which only the newest line moves ---------------------------------
+
+@pytest.mark.parametrize("newest, tagged", [("false", False), ("true", True)])
+def test_an_older_lines_patch_publishes_its_version_and_moves_no_alias(cli, logins, capsys, monkeypatch, newest,
+                                                                     tagged):
+    # arrange: the release job's decision, handed over; origin is not asked again
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
+    monkeypatch.setenv(release_task.NEWEST_ENV, newest)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: pytest.fail("the handed decision is asked again"))
+
+    # act
+    rc = image.release(name="app", tag="v1.0.1", also=["latest"])
+
+    # assert: the versioned tag is pushed either way; the alias only for the newest release
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert [argv[-1] for argv in cli.argv_starting("docker", "push")] == ["ghcr.io/owner/demo-app:v1.0.1"]
+    assert bool(cli.argv_starting("oras", "tag")) is tagged
+    assert ("v1.0.1 is not the newest release, so latest is not moved" in said.out + said.err) is not tagged
+
+
+def test_an_alias_whose_newest_question_has_no_answer_pushes_nothing(cli, logins, capsys, monkeypatch):
+    # arrange: no decision handed, and origin cannot be asked
+    monkeypatch.delenv(release_task.NEWEST_ENV, raising=False)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: None)
+
+    # act
+    rc = image.release(name="app", tag="v1.0.1", also=["latest"])
+
+    # assert
+    assert rc == 1
+    assert cli.argv_starting("docker", "push") == [] and logins == []
+    said = capsys.readouterr()
+    assert "could not list the tags on origin" in said.out + said.err

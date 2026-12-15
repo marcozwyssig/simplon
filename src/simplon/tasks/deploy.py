@@ -36,7 +36,7 @@ from pathlib import Path
 import typer
 
 from simplon.adapters import backend, devcontainer, estates, githubpackages, portainer
-from simplon.manifest import context, deployment, environments, launcherenv, vsixregistry
+from simplon.manifest import context, deployment, environments, launcherenv, treeform, vsixregistry
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
 from simplon.tasks import carrier, devservers, dockercontainer, image, release
@@ -349,8 +349,11 @@ _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, vers
 _VSIX_PUBLISH = "simplon.tasks.vsix:publish"
 #: si#1170 decision 8: `release:tag` reads the App token and the job's decision the release job hands it.
 _RELEASE_TAG = f"{release.__name__}:{release.tag.__name__}"
+#: si#1193: `release:image` and `release:github-publish` read the decision the release job hands them
+#: (`releasepipeline.HANDS_NEWEST`).
+_HANDED_NEWEST = (f"{image.__name__}:{image.release.__name__}", "simplon.tasks.githubrelease:publish")
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG)}
+                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
@@ -386,6 +389,11 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
         return vsixregistry.variable_roles(data)
     if body == _RELEASE_TAG:
         return release.variable_roles()
+    if body in _HANDED_NEWEST:
+        # si#1193: handed only to a `release:image` that sets `also:` tags (`releasepipeline._hands_newest`)
+        if task == "release:image" and not _sets_also(data):
+            return {}
+        return release.newest_roles()
     if body is None or environments.matrix_section(data)["environments"] is None:
         return {}
     deploying = body == _UP
@@ -406,6 +414,19 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
             if roles.get(name) != secrets.SECRET:
                 roles[name] = role
     return roles
+
+
+def _sets_also(data: Mapping[str, object]) -> bool:
+    """Whether a command of the manifest runs `release:image` with `also:` in its `with:` (si#1193), read off the
+    lowered command tree as `launcherenv` reads a command's task."""
+    _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
+    for members in flat.values():
+        for spec in (members or {}).values():
+            if isinstance(spec, Mapping) and spec.get("task") == "release:image":
+                params = spec.get("with")
+                if isinstance(params, Mapping) and params.get("also"):
+                    return True
+    return False
 
 
 def variables_kept(*tasks: str) -> tuple[str, ...]:

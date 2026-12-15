@@ -777,6 +777,16 @@ def remote_branch_commit(name: str) -> str | None:
     return ""
 
 
+def remote_tags() -> list[str] | None:
+    """Every tag name `origin` carries, asked of the REMOTE (`ls-remote --tags --refs`, so no peeled `^{}` lines), or
+    None when origin could not be asked - which is not "no tags" (si#1193)."""
+    result = git(ROOT, "ls-remote", "--tags", "--refs", "origin", remote=True)
+    if not result.ok:
+        return None
+    return [ref.strip().removeprefix("refs/tags/") for _, _, ref in
+            (line.partition("\t") for line in (result.out or "").splitlines()) if ref.strip()]
+
+
 def remote_tag_commit(name: str) -> str | None:
     """What `origin` has under this tag, asked of the REMOTE. THREE answers, not two:
 

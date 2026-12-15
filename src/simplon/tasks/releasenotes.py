@@ -267,6 +267,61 @@ def released_versions(root: Path) -> list[Version]:
     return sorted(version for version in found if version is not None)
 
 
+def versions_here(root: Path) -> list[Version]:
+    """Every `vX.Y.Z` tag HEAD's history carries (`git tag --merged HEAD`), oldest first (si#1193)."""
+    found = [version_of(line.strip()[1:]) for line in _git(root, "tag", "--merged", "HEAD").splitlines()
+             if line.strip().startswith("v")]
+    return sorted(version for version in found if version is not None)
+
+
+def on_an_older_line(released: list[Version], here: list[Version]) -> bool:
+    """Whether HEAD sits on an OLDER release line than the newest one (si#1193): some tag belongs to a line above
+    the line of the highest tag HEAD carries - `release/v0.64` after v0.65.0 was cut from the default branch. The
+    default branch is never one: it carries the newest line's vX.Y.0, and a patch of that line (cut from
+    `release/vX.Y`, so not in HEAD's history) is of the same line, not a newer one."""
+    if not released or not here:
+        return False
+    return any(version[:2] > here[-1][:2] for version in released)
+
+
+def prepared_versions(released: list[Version], ahead: list[Version]) -> list[Version]:
+    """The untagged documented versions that are releases being PREPARED, oldest first (si#1193).
+
+    The notes are written before the tag (si#3), so a section may be ahead of every tag: the next one after the
+    highest tag. And since si#1170 a patch of an OLDER line is cut from `release/vX.Y` while a newer line exists,
+    so its section is ahead of its own line's tags without being ahead of the highest one: the next one in a line
+    that already carries a tag, as a patch (Z > 0). One per line; a second untagged version in a line, or one in a
+    line no tag opened, is still a promise nobody can install."""
+    if not released:
+        return []
+    found: list[Version] = []
+    above = next((version for version in ahead if version > released[-1]), None)
+    if above is not None:
+        found.append(above)
+    lines = {version[:2] for version in released}
+    for line in sorted(lines):
+        top = max(version for version in released if version[:2] == line)
+        patch = next((version for version in ahead if version[:2] == line and version > top), None)
+        if patch is not None and patch[2] > 0 and patch < released[-1] and patch not in found:
+            found.append(patch)
+    return sorted(found)
+
+
+def line_end(root: Path, released: list[Version], version: Version) -> str | None:
+    """Where an untagged `version`'s range ends: `HEAD`, unless `version` is the patch of an older line and HEAD is
+    not on that line (the default branch, where the section was carried over before the tag) - then the line's
+    branch as this checkout has it from origin, `origin/release/vX.Y`, which is what the patch is cut from
+    (si#1170, si#1193). None when that branch is not here, which the gate says rather than measuring the default
+    branch's history in its place."""
+    if not released or version > released[-1]:
+        return "HEAD"
+    here = versions_here(root)
+    if here and here[-1][:2] == version[:2]:
+        return "HEAD"
+    branch = f"origin/{release.line_of(tag_of(version))}"
+    return branch if gitops.git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/{branch}^{{commit}}").ok else None
+
+
 def is_githubs_own_merge(subject: str) -> bool:
     """True for the ephemeral merge GitHub builds for a `pull_request` run, and for nothing else.
 
@@ -489,6 +544,12 @@ def ranges_under_test(root: Path, body: str, first: Version) -> dict[Version, tu
         start, end = range_of(released, version)
         if not start:
             continue
+        if end == "HEAD":
+            # si#1193: a patch of an older line is measured over its line's branch, not over the default branch's
+            # history since its line's last tag; a line whose branch is not here has no range to measure.
+            end = line_end(root, released, version) or ""
+            if not end:
+                continue
         found[version] = (start, end)
     return found
 
@@ -613,7 +674,15 @@ def _assess(root: Path, spec: Declared) -> int:
 
     findings: list[str] = []
     ruled = 0
-    scope = [version for version in released if version >= spec.first]
+    # si#1193: on an older line's branch (`release/v0.64` after v0.65.0), the page is held to the releases HEAD's
+    # history carries; the newer lines, and the patches cut from other branches since, are the default branch's
+    # page's to describe.
+    here = versions_here(root)
+    older = on_an_older_line(released, here)
+    if older:
+        log.info(f"HEAD is on an older release line than {tag_of(released[-1])} (the highest tag it carries is "
+                 f"{tag_of(here[-1])}), so the page is held to the {len(here)} tags HEAD's history carries")
+    scope = [version for version in (here if older else released) if version >= spec.first]
     ranges = ranges_under_test(root, body, spec.first)
 
     # RED WHEN THERE IS NOTHING, because a gate that ruled on nothing passes exactly like one that ruled
@@ -646,17 +715,29 @@ def _assess(root: Path, spec: Declared) -> int:
     #    untagged section sits above the highest tag. Put a stray one BELOW it - a `## 0.3.0` nobody ever
     #    cut, which is the other half of this rule's own subject - and the stray takes the excuse while
     #    the release genuinely being prepared is reported as a promise nobody can install.
+    #
+    #    si#1193: the next patch of an OLDER line is prepared too (`prepared_versions`): since si#1170 it is cut from
+    #    `release/vX.Y` while a newer line exists, so it is ahead of its own line's tags and below the highest.
     ahead = sorted(version for version in documented if version not in released)
     highest = released[-1]
-    prepared = next((version for version in ahead if version > highest), None)
+    prepared = prepared_versions(released, ahead)
     ruled += len(ahead)
-    unexplained = [version for version in ahead if version != prepared]
+    unexplained = [version for version in ahead if version not in prepared]
     if unexplained:
         findings.append(
             "the page documents versions that carry no tag and are not the one being prepared: "
             + ", ".join(tag_of(version) for version in unexplained)
             + f" (highest tag: {tag_of(highest)}"
-            + (f", being prepared: {tag_of(prepared)})" if prepared else ")"))
+            + (f", being prepared: {', '.join(tag_of(version) for version in prepared)})" if prepared else ")"))
+    # A prepared patch of an older line is measured over its line's branch (`line_end`); without that branch here
+    # it has no range, and that is said rather than left out of the count quietly.
+    for version in prepared:
+        if version >= spec.first and version not in ranges and range_of(released, version)[0]:
+            findings.append(
+                f"{tag_of(version)} is a patch of {release.line_of(tag_of(version))}, which this checkout does not "
+                f"carry as origin/{release.line_of(tag_of(version))}, so its section has no range to be measured "
+                f"over. Fetch the branch (`git fetch origin {release.line_of(tag_of(version))}`), or write the "
+                f"section on that branch, which the patch is cut from (si#1170)")
 
     # 3 and 4 share the ranges, and each range is REPORTED whether or not it has a finding: the range
     #   and what HEAD resolved to are the two facts that make a red legible, and a run that prints them

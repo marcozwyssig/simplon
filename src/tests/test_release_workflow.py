@@ -134,7 +134,7 @@ def test_simplons_release_yml_is_derived():
     (release,) = [w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)
                   if w.path == ".github/workflows/release.yml"]
     old = _old_release_jobs()
-    expected_docs = dict(old["docs"], needs=["release", "pypi"],
+    expected_docs = dict(old["docs"], needs=["release", "pypi"], **{"if": releasepipeline.NEWEST_IN_JOB},
                          **{"timeout-minutes": old["release"]["timeout-minutes"]},
                          steps=[s for s in old["docs"]["steps"]
                                 if not str(s.get("uses", "")).startswith("actions/setup-python")])
@@ -154,13 +154,16 @@ def test_simplons_release_yml_is_derived():
     # si#984: its scopes are its tasks' (check, notes, tag); none pushes a package, so `packages: write` is gone
     del old["release"]["permissions"]["packages"]
     # si#1170: the release job fixes its commit before the launcher is provisioned, and hands it on as its output
+    # si#1193: and decides right after it whether the version is the newest release, which it hands on too
     old["release"] = {"runs-on": old["release"]["runs-on"],
-                      "outputs": {"commit": "${{ steps.commit.outputs.commit }}"},
+                      "outputs": {"commit": "${{ steps.commit.outputs.commit }}",
+                                  "newest": "${{ steps.newest.outputs.newest }}"},
                       **{key: value for key, value in old["release"].items() if key != "runs-on"}}
     provision = next(i for i, step in enumerate(old["release"]["steps"])
                      if step.get("name") == "Provision the launcher before any step holds a token")
     (commit,) = [step for step in jobs["release"]["steps"] if step.get("id") == "commit"]
-    old["release"]["steps"].insert(provision, commit)
+    (newest,) = [step for step in jobs["release"]["steps"] if step.get("id") == releasepipeline.NEWEST_OUTPUT]
+    old["release"]["steps"][provision:provision] = [commit, newest]
     # si#1170 decision 8: whether the App's secrets are there is asked before the commit, the token minted right
     # before `release tag`, and handed to it as GH_APP_TOKEN
     new = jobs["release"]["steps"]
@@ -233,9 +236,10 @@ def test_nothing_in_the_workflow_asks_which_files_changed(workflow):
 
 
 def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
-    """No `if:` on either job, and on their steps only the rehearsal guard on the deploy (si#491): a dry run
-    builds the site and uploads it into the run, and only the deploy waits for a real release. `needs:`
-    is a different thing - it orders the job after the upload, it does not decide whether it happens."""
+    """On their steps only the rehearsal guard on the deploy (si#491): a dry run builds the site and uploads it into
+    the run, and only the deploy waits for a real release. `needs:` is a different thing - it orders the job after
+    the upload, it does not decide whether it happens. The one `if:` is si#1193's on `docs`: only the newest line
+    publishes the website, and `pages`, which needs `docs`, is skipped with it."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",  # held below
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
@@ -245,8 +249,8 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
 
     # Assert
     assert conditions == [("actions/deploy-pages@v4", "${{ !inputs.dry_run }}")]
-    assert "if" not in docs_job
-    assert "if" not in pages_job
+    assert docs_job["if"] == releasepipeline.NEWEST_IN_JOB
+    assert "if" not in pages_job and pages_job["needs"] == "docs"
 
 
 # --- one command, and the same one a human types ---------------------------------------------------------

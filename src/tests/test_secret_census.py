@@ -114,6 +114,16 @@ artifacts:
 """)
 
 
+#: si#1193: no frozen manifest runs `release:image` with `also:` tags (agile-cockpit's live one does), and only that
+#: image is handed the newest-release decision, so its derivation is ruled on here.
+_IMAGE_ALSO = yaml.safe_load("""\
+product: demo
+ci:
+  release:
+    commands:
+      push-image: { task: "release:image", with: { also: [latest] } }
+""")
+
 def _population() -> list[tuple[str, dict]]:
     """Every document the census rules on: the frozen eight, this kernel's own manifest, and the live
     shapes. `yaml.safe_load` rather than the kernel's loader, because a frozen manifest is read as it was."""
@@ -121,7 +131,8 @@ def _population() -> list[tuple[str, dict]]:
     own = Path(__file__).resolve().parents[2] / "simplon.yaml"
     documents.append(("simplon.yaml (this kernel)", yaml.safe_load(own.read_text(encoding="utf-8"))))
     return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER),
-            ("firn's vsix on a server of its own (si#1122)", _VSIX)]
+            ("firn's vsix on a server of its own (si#1122)", _VSIX),
+            ("an image that moves a pointer (si#1193)", _IMAGE_ALSO)]
 
 
 # --- the census: every name has a role ---------------------------------------------------------------

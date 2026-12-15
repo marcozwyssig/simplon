@@ -1278,6 +1278,19 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     first, so a failed push leaves none behind.
     """
     aliases = list(dict.fromkeys(also or ()))
+    # si#1193: an `also:` name is a constant, so every release moves it - a "latest" pointer, which only the newest
+    # line moves. The versioned tag is published either way; for a tag that is no release version there is no line.
+    if aliases and release_task.VERSION.fullmatch(tag.strip()):
+        latest = release_task.newest(tag.strip())
+        if latest is None:
+            log.error(f"release:image '{name}': whether {tag.strip()} may move {', '.join(aliases)} has no answer, so "
+                      f"nothing was pushed")
+            return 1
+        if not latest:
+            log.warn(f"release:image '{name}': {tag.strip()} is not the newest release, so {', '.join(aliases)} "
+                     f"{'is' if len(aliases) == 1 else 'are'} not moved - only the newest line publishes latest "
+                     f"(si#1193); {tag.strip()} itself is published")
+            aliases = []
     out = _record_path(context.current().manifest_data(), record) if record else None
     if out is not None:
         out.unlink(missing_ok=True)

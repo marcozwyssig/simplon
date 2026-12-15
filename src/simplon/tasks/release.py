@@ -55,6 +55,12 @@ from simplon.tasks import gitops, workflowgen
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
+#: si#1193: the derived release job's decision, handed to a step that publishes a versioned thing beside a "latest"
+#: pointer (`releasepipeline.HANDS_NEWEST`): `true` when the version is the highest release version on origin,
+#: `false` when it is not. `newest` reads it.
+NEWEST_ENV = "RELEASE_NEWEST"
+
+
 #: si#1170 (Marco, 2026-12-13, binding for every product, no manifest key): a release LINE `vX.Y` has a branch of
 #: its own, `release/vX.Y`. vX.Y.0 is cut from a commit the default branch carries, and its tag push creates the
 #: branch at that commit; every patch vX.Y.Z (Z > 0) is cut from a commit that branch carries, its fixes picked
@@ -72,6 +78,41 @@ def is_patch(tag: str) -> bool:
     """Whether `tag` is a patch release, vX.Y.Z with Z > 0, which is cut from its line's branch (si#1170)."""
     found = VERSION.fullmatch(tag)
     return found is not None and found[3] != "0"
+
+
+def newest(tag: str) -> bool | None:
+    """si#1193 (Marco, 2026-12-14): whether `tag` is the newest release - no `vX.Y.Z` tag on origin is higher - so
+    what it publishes beside its versioned artifacts may move a "latest" pointer. None, after saying why, when that
+    has no answer: a failed look at origin is never "newest".
+
+    The derived release job decides it once and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`),
+    which wins; the container route carries it because the name is derived for both tasks that read it
+    (`newest_roles`), and a launcher rendered without it is told it is stale. Without it - a run by hand - origin's
+    tags are asked here, by the same rule. A value that is neither `true` nor `false`
+    is a broken hand-over and refused, not read as either."""
+    handed = os.environ.get(NEWEST_ENV, "")
+    if handed in ("true", "false"):
+        return handed == "true"
+    if handed:
+        log.error(f"{NEWEST_ENV} is {handed!r}, neither `true` nor `false`, so whether {tag} is the newest release has "
+                  f"no answer and none is assumed (si#1193)")
+        return None
+    mine = VERSION.fullmatch(tag)
+    if mine is None:
+        log.error(f"{tag!r} is not a release version (vX.Y.Z), so whether it is the newest release has no answer")
+        return None
+    listed = gitops.remote_tags()
+    if listed is None:
+        log.error(f"could not list the tags on origin, so whether {tag} is the newest release has no answer, and none "
+                  f"is assumed (si#1193); check the remote and the network, then run this again")
+        return None
+    own = tuple(int(part) for part in mine.groups())
+    above = sorted((tuple(int(part) for part in found.groups()), name) for name in listed
+                   for found in (VERSION.fullmatch(name),) if found is not None
+                   and tuple(int(part) for part in found.groups()) > own)
+    if above:
+        log.info(f"{tag} is not the newest release: origin has {above[-1][1]} (si#1193)")
+    return not above
 
 
 #: The order in which verdicts from several branches decide: one green run anywhere is enough (si#1170).
@@ -255,6 +296,13 @@ def variable_roles() -> dict[str, str]:
     the way si#810 derives `deploy:up`'s (`simplon.tasks.deploy.variable_roles`), so the container route carries
     them with nothing declared."""
     return {workflowgen.APP_TOKEN_ENV: secrets.SECRET, TAG_TOKEN_ENV: secrets.PLAIN}
+
+
+def newest_roles() -> dict[str, str]:
+    """si#1193: what `release:image` and `release:github-publish` read out of their environment that the release job
+    hands them - its decision whether the version is the newest release, plain. Derived onto the launcher's list and
+    those commands' keep-lists as `variable_roles` is for `release:tag`, so the container route carries it."""
+    return {NEWEST_ENV: secrets.PLAIN}
 
 
 def _tag(tag: str) -> int:

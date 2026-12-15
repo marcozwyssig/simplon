@@ -54,7 +54,7 @@ from simplon.manifest import artifactsection, bound, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import gitops
+from simplon.tasks import gitops, release
 
 ARTIFACTS = "artifacts"
 ENTRY = artifactschema.Release_notesEntry
@@ -364,6 +364,20 @@ def publish(tag: str = "") -> int:
         log.error(f"origin has no tag {version}, and publishing would create it at the default branch's "
                   f"head: nothing was published. `release:tag` pushes it")
         return 1
+    # si#1193: GitHub marks a newly published release "Latest" unless told otherwise, so an older line's patch would
+    # take the mark from the newest line. Only the newest release is marked; the decision is the release job's. A tag
+    # that is no release version (`v2.0.0-rc1`) has no line, and GitHub's own rule stays.
+    latest: bool | None = None
+    if release.VERSION.fullmatch(version):
+        latest = release.newest(version)
+        if latest is None:
+            log.error(f"{version} was not published: whether it may be marked \"Latest\" has no answer; it stays a "
+                      f"draft")
+            return 1
+        if not latest:
+            log.info(f"{version} is published without the \"Latest\" mark: only the newest line publishes latest "
+                     f"(si#1193)")
+    marked = {} if latest is None else {"make_latest": "true" if latest else "false"}
     try:
         usable, found = _one_draft(_repository(), version, publishing=True)
         if not usable:
@@ -373,7 +387,7 @@ def publish(tag: str = "") -> int:
                       f"before the build")
             return 1
         done = found.update_release(name=found.name or version, message=found.body or "", draft=False,
-                                    prerelease=found.prerelease, tag_name=version)
+                                    prerelease=found.prerelease, tag_name=version, **marked)
     except github.Unanswered as unanswered:
         log.error(f"{version} was not published: {unanswered}")
         return 1

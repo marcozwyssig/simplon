@@ -230,6 +230,168 @@ App's secrets, whose token has `workflows` (decision 8, `APP_NOTE`): then it is 
 commit without a green run is said as a warning."""
 
 
+#: si#1193 (Marco, 2026-12-14, binding for every product, no manifest key): only the newest line publishes "latest".
+#: The release job decides once, from the tags on origin, whether this version is the highest release version, and
+#: hands that to what moves a "latest" pointer: such a job is skipped for an older line's patch, and a step that
+#: publishes a versioned thing beside a pointer is told through `NEWEST_ENV` and leaves the pointer alone.
+RELEASE_NEWEST = "release-newest"
+#: The step's id and the release job's output that hands the decision on: `true` or `false`, never empty.
+NEWEST_OUTPUT = "newest"
+#: The decision as a job's `if:` reads it.
+NEWEST_IN_JOB = f"needs.{workflowgen.RELEASE_JOB}.outputs.{NEWEST_OUTPUT} == 'true'"
+#: The newest step's parameter: what it says is skipped, one line each.
+MOVERS_PARAM = "movers"
+NEWEST_ENV = release_task.NEWEST_ENV
+#: The tasks whose whole job, or step, moves a "latest" pointer and publishes nothing versioned: the tap's formula is
+#: the one `brew install` takes, and the pin pull request moves the product's pin. The website (`docs`, `pages`) is
+#: the third, decided where it is derived.
+MOVES_LATEST: Mapping[str, str] = {"release:homebrew-tap": "the Homebrew formula",
+                                   "release:pin-pr": "the image pin"}
+#: The tasks that publish a versioned thing and, beside it, a pointer: they run on every release and are handed
+#: `NEWEST_ENV`. `release:image` sets its `also:` tags (constant names, so each is a pointer every release moves) only
+#: when newest; `release:github-publish` marks the GitHub Release "Latest" only when newest.
+HANDS_NEWEST: Mapping[str, str] = {"release:image": "sets no `also:` tag",
+                                   "release:github-publish": "marks no GitHub Release Latest"}
+
+NEWEST_NOTE = """si#1193 (Marco, 2026-12-14, nothing in the manifest): only the newest line publishes "latest".
+This decides once whether the version is the highest release version on origin - a patch of an older line,
+cut from release/vX.Y after a newer line's release, is not - and hands it on as this job's output `newest`.
+Asked of origin (`git ls-remote --tags`) with the run's token; a listing that fails is red, never "newest".
+Not newest: the versioned artifacts still publish, and what moves a latest pointer does not, said here, in
+the log and in the run's summary. A job declared under `workflows: release:` is not gated (a stated limit,
+how/releasing.md):
+{movers}"""
+
+
+#: The newest step's environment variable that carries what is skipped, so no product word is read by the shell.
+MOVERS_ENV = "RELEASE_LATEST_MOVERS"
+
+
+def _newest_script() -> str:
+    """si#1193: the release job's step that decides whether the version is the newest release (`NEWEST_NOTE`). Every
+    input reaches the shell through `env:` (si#488), what is skipped too (`MOVERS_ENV`); the token reaches git through
+    its `GIT_CONFIG_*` environment, as `gitops.remote_auth` hands it, never through argv. A failed listing is red:
+    "could not ask" is not "newest"."""
+    return (
+        "pattern='^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$'\n"
+        'if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then\n'
+        '  echo "::error::\'$RELEASE_VERSION\' is not a release version (vX.Y.Z), so whether it is the newest has no '
+        'answer"\n'
+        "  exit 1\n"
+        "fi\n"
+        'a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"\n'
+        # security review: the token reaches git through EXPORTED variables, in a subshell, and is masked first - never
+        # as an argument (`env X=...`, `git -c`), which any process on a shared runner reads from /proc/<pid>/cmdline.
+        # The checkout keeps no credential (`persist-credentials: false`, si#622), so the step hands it over itself.
+        'server="${GITHUB_SERVER_URL:-https://github.com}"\n'
+        'if ! listed="$(\n'
+        "  export GIT_TERMINAL_PROMPT=0\n"
+        '  if [ -n "${GH_TOKEN:-}" ]; then\n'
+        "    basic=\"$(printf 'x-access-token:%s' \"$GH_TOKEN\" | base64 | tr -d '\\n')\"\n"
+        '    echo "::add-mask::$basic" >&2\n'
+        '    export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$server/.extraheader" GIT_CONFIG_VALUE_0= '
+        'GIT_CONFIG_KEY_1="http.$server/.extraheader"\n'
+        '    export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"\n'
+        "  fi\n"
+        "  git ls-remote --tags --refs origin\n"
+        ')"; then\n'
+        '  echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no '
+        'answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Start the '
+        'release again"\n'
+        "  exit 1\n"
+        "fi\n"
+        'above=""\n'
+        "while IFS=$'\\t' read -r _ ref; do\n"
+        '  tag="${ref#refs/tags/}"\n'
+        '  [[ "$tag" =~ $pattern ]] || continue\n'
+        '  x="${BASH_REMATCH[1]}"; y="${BASH_REMATCH[2]}"; z="${BASH_REMATCH[3]}"\n'
+        "  if (( x > a || (x == a && (y > b || (y == b && z > c))) )); then\n"
+        '    above="$(printf \'%s\\n\' $above "$tag" | sort -V | tail -n 1)"\n'
+        "  fi\n"
+        'done <<< "$listed"\n'
+        'if [ -z "$above" ]; then\n'
+        f'  echo "{NEWEST_OUTPUT}=true" >> "$GITHUB_OUTPUT"\n'
+        '  echo "$RELEASE_VERSION is the newest release: origin has no higher version tag, so what moves a latest '
+        'pointer runs"\n'
+        '  echo "- **newest**: $RELEASE_VERSION is the newest release, so what moves a latest pointer runs" >> '
+        '"$GITHUB_STEP_SUMMARY"\n'
+        "else\n"
+        f'  echo "{NEWEST_OUTPUT}=false" >> "$GITHUB_OUTPUT"\n'
+        '  echo "::notice::$RELEASE_VERSION is not the newest release - origin has $above - so only the newest line '
+        'publishes latest (si#1193): its versioned artifacts publish, and what moves a latest pointer does not: '
+        f'${MOVERS_ENV}"\n'
+        '  echo "- **newest**: $RELEASE_VERSION is not the newest release (origin has \\`$above\\`), so what moves a '
+        f'latest pointer does not (si#1193): ${MOVERS_ENV}" >> "$GITHUB_STEP_SUMMARY"\n'
+        "fi\n")
+
+
+def _with_newest(condition: str, newest: str) -> str:
+    """`condition` (a step's `${{ }}` expression, or "") and `newest` both."""
+    inner = condition.removeprefix("${{").removesuffix("}}").strip()
+    return f"${{{{ {inner} && {newest} }}}}" if inner else f"${{{{ {newest} }}}}"
+
+
+def _task_of(step: workflowschema.Step) -> str:
+    """The catalogue task `step` runs, "" for a kernel step or a command that is no task."""
+    return (step.command.task or "") if isinstance(step.command, TaskCommand) else ""
+
+
+def _hands_newest(step: workflowschema.Step) -> bool:
+    """Whether `step` publishes a versioned thing beside a pointer (`HANDS_NEWEST`): `release:image` only with
+    `also:`."""
+    command = step.command
+    if not isinstance(command, TaskCommand) or command.task not in HANDS_NEWEST:
+        return False
+    return command.task != "release:image" or bool(command.with_.get("also"))
+
+
+def _moves_latest(step: workflowschema.Step) -> bool:
+    return _task_of(step) in MOVES_LATEST
+
+
+def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.Job]
+                   ) -> tuple[workflowschema.Job, tuple[workflowschema.Job, ...]]:
+    """si#1193: `release` and the jobs after it with the decision handed on, and nothing changed where nothing moves a
+    latest pointer (no step then, so a release with nothing to protect asks origin nothing more).
+
+    A later job that runs a `MOVES_LATEST` task, and `docs` (whose `pages` needs it, and is skipped with it), gets
+    `if: needs.release.outputs.newest == 'true'` beside its own condition; such a step in `release` gets it in its own
+    `if:`. A `HANDS_NEWEST` step gets `NEWEST_ENV` in its `env:`."""
+    movers: list[str] = []
+    step_newest = f"steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} == 'true'"
+
+    def handed(step: workflowschema.Step, value: str, where: str) -> workflowschema.Step:
+        if _moves_latest(step):
+            movers.append(f"'{step.command_words}' in `{where}` is skipped ({MOVES_LATEST[_task_of(step)]})")
+            return replace(step, condition=_with_newest(step.condition, step_newest))
+        if _hands_newest(step):
+            movers.append(f"'{step.command_words}' in `{where}` {HANDS_NEWEST[_task_of(step)]}")
+            return replace(step, env=(*step.env, workflowschema.RunnerEnv(env_name=NEWEST_ENV, env_value=value)))
+        return step
+
+    in_job = f"${{{{ needs.{workflowgen.RELEASE_JOB}.outputs.{NEWEST_OUTPUT} }}}}"
+    jobs: list[workflowschema.Job] = []
+    for job in later:
+        moving = [step for step in job.step if _moves_latest(step)]
+        if job.key == DOCS_JOB or moving:
+            why = "the website" if job.key == DOCS_JOB else ", ".join(
+                dict.fromkeys(MOVES_LATEST[_task_of(step)] for step in moving))
+            movers.append(f"`{job.key}`" + (f" and `{PAGES_JOB}` are" if job.key == DOCS_JOB else " is")
+                          + f" skipped ({why})")
+            jobs.append(replace(job, condition=f"{job.condition} && {NEWEST_IN_JOB}" if job.condition
+                                else NEWEST_IN_JOB))
+        else:
+            jobs.append(replace(job, step=tuple(handed(step, in_job, job.key) for step in job.step)))
+    steps = [handed(step, f"${{{{ steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} }}}}", release.key)
+             for step in release.step]
+    if not movers:
+        return release, tuple(later)
+    at = next(index for index, step in enumerate(steps) if step.kernel_step == RELEASE_COMMIT) + 1
+    steps.insert(at, workflowschema.Step(kernel_step=RELEASE_NEWEST, step_id=NEWEST_OUTPUT, params=tuple(
+        workflowschema.StepParam(param_name=MOVERS_PARAM, param_value=mover) for mover in movers)))
+    return replace(release, step=tuple(steps)), tuple(jobs)
+
+
 def _app_script() -> str:
     """si#1170 decision 8: `app` when both secrets are set, `github` when neither is, red for one alone (`APP_NOTE`)."""
     return ('if [ "$SET_CLIENT_ID" = true ] && [ "$SET_APP_KEY" = true ]; then\n'
@@ -767,6 +929,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     tested = _nightly_jobs(nightlies, job)
     later = (*built, *(_after_the_test(later_job, tested) for later_job in (
         *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
+    # si#1193: decided once in `release`, handed to what moves a latest pointer.
+    job, later = _newest_handed(job, later)
     return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
                                    job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later)),
                                    permission=_permissions(workflow_scopes))
@@ -1945,6 +2109,13 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                          "repositories": "${{ github.event.repository.name }}", "permission-contents": "write",
                          "permission-workflows": "write"}}
             steps.append(workflowgen.Step(verbatim=body, note=APP_TOKEN_NOTE))
+        elif step.kernel_step == RELEASE_NEWEST:
+            movers = [p.param_value for p in step.params if p.param_name == MOVERS_PARAM]
+            steps.append(workflowgen.Step(verbatim={
+                "name": "Decide whether this release is the newest", "id": step.step_id,
+                "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), MOVERS_ENV: "; ".join(movers)},
+                "run": _newest_script()},
+                note=NEWEST_NOTE.format(movers="\n".join(f"- {mover}" for mover in movers))))
         elif step.kernel_step == RELEASE_COMMIT:
             steps.append(workflowgen.Step(verbatim={
                 "name": "Fix the commit the release is cut from, and check it out", "id": step.step_id,
@@ -1979,6 +2150,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     for step in job.step:
         if step.kernel_step == RELEASE_COMMIT:
             outputs[COMMIT_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{COMMIT_OUTPUT} }}}}"
+        if step.kernel_step == RELEASE_NEWEST:
+            outputs[NEWEST_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{NEWEST_OUTPUT} }}}}"
     if outputs:
         extras["outputs"] = outputs
     if job.environment is not None:
