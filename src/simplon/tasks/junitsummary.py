@@ -12,15 +12,24 @@ for the exploratory run's, the file `testrun` writes for a run carrying passthro
 file, a Gradle build's `TEST-*.xml`), at its top level only, the same reach `allure.merge_results` has over
 that directory. Any other format there (a `dotnet test` TRX) is not read, and the gate SAYS so.
 
-FOUR VERDICTS PER SUITE, AND ONLY ONE OF THEM IS RED HERE. PASSED; FAILED with the failing test ids;
+FOUR VERDICTS PER SUITE, AND ONLY ONE OF THEM IS RED HERE. PASSED; FAILED with the failing test ids, or with
+the gate's own line where the gate was red over an all-green report (see TWO WITNESSES below);
 INCOMPLETE when nothing failed but tests carry the not-started mark in their skip reason (`NOT_STARTED`, or
 the product's own wording pinned with `with: { not_started: ... }`, si#1052); NO VERDICT when there is
 no report to read. Failures alone exit 0: the gate's own step is already red, and a second red step for the
 same cause says nothing new. A missing report is the opposite - nothing else in the run says "this suite
 has no verdict", and a list that printed nothing for it would read as "0 failures", which is the recurring
 defect: "nothing to do" and "failed" given one value. So it is NO VERDICT and red, WHATEVER THE CAUSE (a
-cancelled run, a killed pytest, a preamble that never let the suite start): the file is the only witness
-read here, and the run's stamp is not (it holds the last invoked gate only).
+cancelled run, a killed pytest, a preamble that never let the suite start).
+
+TWO WITNESSES, NOT ONE (si#1165, Marco 2026-12-15). Each gate leaves its own record beside its JUnit report
+(`verdict.write_gate_record`: verdict, rc, stage, line), and a suite is read from both (`_witnessed`). The XML
+alone said PASSED for a pytest that ran every test green and exited 6 for its warnings - measured: `== unit:
+PASSED`, `overall: PASSED` and a `success` check run beside a gate step that exited 6. A red record over an
+all-green report is FAILED, with the gate's own line; a record never makes a suite greener than its XML. A report
+with NO record beside it is NO VERDICT: the gate writes one in the same run as the XML and clears it first, so a
+missing one is a gate that raised before it ended, pytest run by hand, or an older kernel's leftovers. The run's
+stamp is still not read: it holds the last invoked gate only.
 
 THERE IS NO SWITCH THAT MAKES A MISSING REPORT EXIT 0 (si#1052, asked for by netctl, whose own reporter
 always exited 0 because "the verdict belongs to the suite step"). Weighed: where the suite step is already
@@ -75,7 +84,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from simplon.adapters import github
-from simplon.kernel import log
+from simplon.kernel import log, verdict as gate_verdict
 from simplon.manifest import context
 from simplon.tasks import gitops, testrun
 
@@ -215,17 +224,45 @@ def _harvested_suite(name: str, directory: Path, shown: str, mark: str) -> Suite
     return _settled(suite, shown)
 
 
+def _witnessed(suite: Suite, reports: Path, shown: str, *, filtered: bool) -> Suite:
+    """si#1165: the XML's verdict, held against the gate's own record beside it - the second witness.
+
+    A red gate over an all-green report is FAILED: the XML cannot say that pytest exited 6 for its warnings, or
+    that a command gate's runner returned non-zero after writing green cases, and a PASSED there publishes a
+    `success` check run beside a red gate step. A report with NO record beside it is NO VERDICT: the gate of this
+    kernel writes one in the run that writes the XML (`testrun.assess_gate`), so a missing one means a gate that
+    raised before it finished, pytest run by hand, or an older kernel's leftovers - none of them a verdict. A
+    record never makes a suite greener than its XML."""
+    if suite.verdict not in (PASSED, FAILED, INCOMPLETE):
+        return suite
+    record_name = os.path.basename(gate_verdict.gate_record_path(str(reports), suite.name, filtered=filtered))
+    try:
+        record = gate_verdict.read_gate_record(str(reports), suite.name, filtered=filtered)
+    except ValueError as unreadable:
+        return Suite(suite.name, NO_VERDICT, f"{shown} is there, but the gate's own record is not readable: "
+                                             f"{unreadable}")
+    if record is None:
+        return Suite(suite.name, NO_VERDICT, f"{shown} is there, but the gate's own record ({record_name}) is not "
+                                             f"beside it, so nothing says how the gate ended; run the gate again")
+    if record["verdict"] != gate_verdict.Verdict.PASSED.value and suite.verdict == PASSED:
+        suite.verdict, suite.why = FAILED, f"the gate was red: {record.get('line') or record['verdict']}"
+    return suite
+
+
 def read(cfg: testrun.Suites, root: Path, *, filtered: bool, mark: str = NOT_STARTED) -> list[Suite]:
-    """Every gate of `cfg`, in its declared order, read from the reports it left under `root`; `mark` is the
-    skip reason that says a test was not started."""
+    """Every gate of `cfg`, in its declared order, read from the reports it left under `root` and held against
+    each gate's own record (`_witnessed`); `mark` is the skip reason that says a test was not started."""
     suites = []
+    reports = root / cfg.reports
     for gate in cfg.gates:
         if gate.suite:
             name = f"{os.path.splitext(gate.junit)[0]}-filtered.xml" if filtered else gate.junit
             shown = f"{cfg.reports}/{name}"
-            suites.append(_pytest_suite(gate.name, root / cfg.reports / name, shown, mark))
+            suites.append(_witnessed(_pytest_suite(gate.name, reports / name, shown, mark), reports, shown,
+                                     filtered=filtered))
         elif gate.results_from:
-            suites.append(_harvested_suite(gate.name, root / gate.results_from, gate.results_from, mark))
+            suites.append(_witnessed(_harvested_suite(gate.name, root / gate.results_from, gate.results_from, mark),
+                                     reports, gate.results_from, filtered=filtered))
         else:
             kind = "an 'impl'" if gate.impl else "a 'command'"
             suites.append(Suite(gate.name, NOT_READ, f"{kind} gate without 'results_from' leaves no junit"))
@@ -258,7 +295,8 @@ def render(suites: list[Suite]) -> str:
     one `XFAIL <suite>: <id> - <reason>` line per excused one, then the overall line."""
     lines = []
     for suite in suites:
-        detail = suite.why if suite.verdict in (NO_VERDICT, NOT_READ) else _tally(suite)
+        detail = suite.why if suite.verdict in (NO_VERDICT, NOT_READ) else (
+            _tally(suite) + (f" - {suite.why}" if suite.why else ""))
         lines.append(f"== {suite.name}: {suite.verdict} - {detail}")
         lines += [f"FAILED {suite.name}: {nodeid}" for nodeid in suite.failed]
         lines += _excused(suite)
@@ -286,6 +324,9 @@ def overall(suites: list[Suite]) -> str:
     if failed:
         red = [suite.name for suite in suites if suite.failed]
         parts.append(f"{FAILED} ({failed} failed in {', '.join(red)})")
+    gate_red = [suite.name for suite in suites if suite.verdict == FAILED and not suite.failed]
+    if gate_red:
+        parts.append(f"{FAILED} ({', '.join(f'{name}: the gate was red' for name in gate_red)})")
     not_started = sum(suite.not_started for suite in suites)
     if not_started:
         parts.append(f"{INCOMPLETE} ({not_started} not started)")

@@ -21,6 +21,7 @@ from typer.main import get_command
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import context
 from simplon.manifest import load as manifest_mod
+from simplon.kernel import verdict
 from simplon.manifest.context import ProductContext
 from simplon.tasks import junitsummary, taskgen
 from test_suites_results_from import CTEST_JUNIT, EMPTY_CTEST_JUNIT
@@ -65,15 +66,27 @@ def test_cut_short():
 '''
 
 
-def _real_junit(tmp_path, name: str, source: str) -> None:
-    """Run pytest over `source` and leave its junit at `<reports>/<name>`, as a pytest gate would."""
+def _real_junit(tmp_path, name: str, source: str, *, record: bool = True, filtered: bool = False) -> None:
+    """Run pytest over `source` and leave its junit at `<reports>/<name>`, as a pytest gate would - and, as the
+    gate does since si#1165, its own record beside it, read off pytest's real exit code. The gate is the
+    junit's stem (`unit.xml` -> `unit`, `unit-filtered.xml` -> `unit`, filtered)."""
     suite = tmp_path / "suite"
     suite.mkdir(exist_ok=True)
     (suite / "test_it.py").write_text(source.format(mark=junitsummary.NOT_STARTED), encoding="utf-8")
     (tmp_path / REPORTS).mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite / "test_it.py"),
-                    f"--junit-xml={tmp_path / REPORTS / name}"], cwd=suite, capture_output=True, check=False)
+    ran = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite / "test_it.py"),
+                          f"--junit-xml={tmp_path / REPORTS / name}"], cwd=suite, capture_output=True, check=False)
     assert (tmp_path / REPORTS / name).is_file()
+    if record:
+        gate = name.removesuffix(".xml").removesuffix("-filtered")
+        verdict.write_gate_record(str(tmp_path / REPORTS), verdict.of_pytest(gate, ran.returncode),
+                                  filtered=name.endswith("-filtered.xml"))
+
+
+def _recorded(tmp_path, gate: str, rc: int = 0) -> None:
+    """The record a command gate leaves for its `results_from` junit (si#1165): passed on 0, failed otherwise."""
+    verdict.write_gate_record(str(tmp_path / REPORTS), verdict.GateVerdict(
+        gate, verdict.Verdict.PASSED if rc == 0 else verdict.Verdict.FAILED, rc))
 
 
 def _product(monkeypatch, tmp_path, gates: str):
@@ -407,6 +420,7 @@ def test_a_command_gates_results_from_junit_is_read(monkeypatch, tmp_path, capsy
     _product(monkeypatch, tmp_path, COMMAND_GATES)
     (tmp_path / "build/test-results").mkdir(parents=True)
     (tmp_path / "build/test-results/ctest-junit.xml").write_text(CTEST_JUNIT, encoding="utf-8")
+    _recorded(tmp_path, "unit")
 
     # act
     rc = junitsummary.summary()
@@ -683,3 +697,124 @@ def test_a_gate_this_task_cannot_read_gets_no_check_run_and_the_log_says_so(monk
     assert [run["name"] for run in standin["check_runs"]] == ["unit", "system"]
     assert "no check run for `ui`: NOT READ - an 'impl' gate without 'results_from' leaves no junit" in "".join(
         capsys.readouterr())
+
+
+# --- the gate's own record, the second witness beside the XML (si#1165) ------------------------------------
+#
+# The XML alone says PASSED for a pytest that ran every test green and exited red: 6, one warning over
+# `--max-warnings 0`. Measured before the fix with the real gate: `== unit: PASSED`, `overall: PASSED`, and a
+# check run `unit` with conclusion `success` beside a gate step that exited 6. These run the REAL gate
+# (`testrun.assess_gate` over a real pytest), so the record and the XML come from where they come in a run.
+
+WARNS = '''
+import warnings
+
+
+def test_warns():
+    warnings.warn("si1165")
+'''
+
+
+def _gated(monkeypatch, tmp_path, source: str, extra: list[str]) -> int:
+    """Run the `unit` gate of `PYTEST_GATES` for real over `source`; the gate's rc. Off the machine only the
+    venv and the keep-awake window are stubbed, and `--alluredir`, which needs allure-pytest in that venv."""
+    from simplon.tasks import testrun
+    suite = tmp_path / "suite"
+    suite.mkdir(exist_ok=True)
+    (suite / "test_it.py").write_text(source, encoding="utf-8")
+    monkeypatch.setattr(testrun, "keep_awake", __import__("contextlib").nullcontext)
+    monkeypatch.setattr(testrun.pyvenv, "venv_python_pip", lambda d: (sys.executable, "pip"))
+    monkeypatch.setattr(testrun.allure, "integration_pytest_argv",
+                        lambda py, results, junit, more: [py, "-m", "pytest", "-p", "no:cacheprovider",
+                                                          f"--junit-xml={junit}", *more])
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    cfg = testrun.config()
+    return testrun.run_gate(cfg.gate("unit"), cfg, extra, filtered=False)
+
+
+UNIT_GATE = """\
+- name: unit
+  suite: suite
+  junit: unit.xml
+  results: clear
+  args: true
+"""
+
+
+def test_a_gate_red_over_an_all_green_report_is_not_passed(monkeypatch, tmp_path, capsys, standin):
+    # arrange: every test passes, and the session is red for its warnings
+    _product(monkeypatch, tmp_path, UNIT_GATE)
+    assert _gated(monkeypatch, tmp_path, WARNS, ["--max-warnings", "0"]) == 6
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+    capsys.readouterr()
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert: red in the list, in the overall line and in the check run, and it says why
+    out = _listed(capsys)
+    assert "== unit: FAILED - 0 failed, 0 errors, 1 passed, 0 skipped (1 total) - the gate was red: failed (rc 6)" in out
+    assert "== overall: FAILED (unit: the gate was red)" in out
+    assert [(run["name"], run["conclusion"]) for run in standin["check_runs"]] == [("unit", "failure")]
+    assert rc == 0, "a red gate is already a red step; this list adds the reason, as for a failed test"
+
+
+def test_a_green_gate_over_a_green_report_stays_passed(monkeypatch, tmp_path, capsys):
+    # arrange
+    _product(monkeypatch, tmp_path, UNIT_GATE)
+    assert _gated(monkeypatch, tmp_path, GREEN, []) == 0
+    capsys.readouterr()
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    out = _listed(capsys)
+    assert rc == 0 and out.endswith("== overall: PASSED\n")
+
+
+def test_a_report_without_its_gates_record_is_no_verdict_and_red(monkeypatch, tmp_path, capsys, standin):
+    # arrange: a JUnit file no gate of this kernel wrote a record beside - pytest run by hand, an older kernel,
+    # or a gate that raised after pytest wrote it
+    _product(monkeypatch, tmp_path, UNIT_GATE)
+    _real_junit(tmp_path, "unit.xml", GREEN, record=False)
+    monkeypatch.setenv(junitsummary.CHECK_SHA_ENV, HEAD)
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert: the XML is green and still not a verdict; no check run is published for it
+    out = _listed(capsys)
+    assert rc == 1
+    assert f"== unit: NO VERDICT - {REPORTS}/unit.xml is there, but the gate's own record" in out
+    assert standin["check_runs"] == []
+
+
+def test_an_unreadable_gate_record_is_no_verdict_and_red(monkeypatch, tmp_path, capsys):
+    # arrange
+    _product(monkeypatch, tmp_path, UNIT_GATE)
+    _real_junit(tmp_path, "unit.xml", GREEN)
+    (tmp_path / REPORTS / "gate-verdict-unit.json").write_text("{not json", encoding="utf-8")
+
+    # act
+    rc = junitsummary.summary()
+
+    # assert
+    assert rc == 1
+    assert "== unit: NO VERDICT - " in _listed(capsys)
+
+
+def test_a_command_gate_red_over_its_green_results_from_junit_is_failed(monkeypatch, tmp_path, capsys):
+    # arrange: the runner wrote a green case and returned 1, which only its record says
+    _product(monkeypatch, tmp_path, COMMAND_GATES)
+    (tmp_path / "build/test-results").mkdir(parents=True)
+    (tmp_path / "build/test-results/ctest-junit.xml").write_text(CTEST_JUNIT, encoding="utf-8")
+    _recorded(tmp_path, "unit", rc=1)
+
+    # act
+    junitsummary.summary()
+
+    # assert
+    out = _listed(capsys)
+    assert "== unit: FAILED - 0 failed, 0 errors, 1 passed, 0 skipped (1 total) - the gate was red: failed (rc 1)" in out
+    assert "overall: PASSED" not in out

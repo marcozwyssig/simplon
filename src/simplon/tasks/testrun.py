@@ -1127,6 +1127,21 @@ def _writing_results() -> Iterator[None]:
 
 def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
                 earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
+    """Run ONE gate and leave its own record beside its JUnit report (si#1165, `verdict.write_gate_record`).
+
+    The record is cleared FIRST, so a gate that raises before it ends leaves none - and `test:failures`, which
+    reads it beside the XML, says NO VERDICT for its suite rather than reading the XML alone. A stopped gate
+    writes its `killed` record in `_stoppable` before the stop goes on.
+    """
+    reports = _reports_dir(cfg)
+    verdict.clear_gate_record(reports, gate.name, filtered=filtered)
+    gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
+    verdict.write_gate_record(reports, gv, filtered=filtered)
+    return gv
+
+
+def _stoppable(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
+               earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
     """Run ONE gate (`_assessed` says how) and, when a stop ends it, RECORD it before the stop goes on.
 
     A STOPPED GATE IS `KILLED`, NOT ABSENT (si#667). si#649 made `run` hand a SIGINT or SIGTERM on to the
@@ -1179,6 +1194,7 @@ def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
         else:
             log.warn(f"{gv.gate}: {gv.line}")
         verdict.write_stamp(_reports_dir(cfg), RunVerdict(earlier + (gv,), filtered=filtered))
+        verdict.write_gate_record(_reports_dir(cfg), gv, filtered=filtered)
         signal.raise_signal(stop.signum)
         return gv
 

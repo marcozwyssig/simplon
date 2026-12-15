@@ -1967,3 +1967,58 @@ def test_aPytestCodeNobodyDefinesIsNotReadAsARanSuite_soItsLabelMatchesItsSenten
     assert "cannot say whether the suite ran" in gv.line
     assert gv.exit_code == 7
     assert "results written to" not in out.out + out.err
+
+
+# --- the gate's own record beside its JUnit report (si#1165) ---------------------------------------------
+
+
+def test_aGateLeavesItsOwnRecordBesideItsJunit_soAnAllGreenReportCannotOutvoteARedGate(monkeypatch, tmp_path):
+    # arrange: a real pytest that runs every test green and exits 6
+    files, extra = _PYTEST_CASES[6]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert: beside the junit, the gate's verdict, its rc and its line
+    reports = str(tmp_path / "test/reports")
+    assert os.path.isfile(os.path.join(reports, "junit.xml"))
+    record = verdict_module.read_gate_record(reports, "unit")
+    assert record is not None
+    assert (record["verdict"], record["rc"]) == ("failed", 6)
+    assert str(record["line"]).startswith("failed (rc 6) - every test passed, but")
+
+
+def test_aGateThatRaisesLeavesNoRecord_notThePreviousRunsStanding(monkeypatch, tmp_path):
+    # arrange: last run's green record, then a gate that raises before it ends
+    files, extra = _PYTEST_CASES[1]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+    reports = str(tmp_path / "test/reports")
+    verdict_module.write_gate_record(reports, GateVerdict("unit", Verdict.PASSED))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("si1165")
+
+    monkeypatch.setattr(testrun, "_assessed", broken)
+
+    # act
+    with pytest.raises(RuntimeError):
+        testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert
+    assert verdict_module.read_gate_record(reports, "unit") is None
+
+
+def test_anExploratoryRunWritesItsOwnRecord_andLeavesTheCanonicalOneAlone(monkeypatch, tmp_path):
+    # arrange
+    files, extra = _PYTEST_CASES[1]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+    reports = str(tmp_path / "test/reports")
+    verdict_module.write_gate_record(reports, GateVerdict("unit", Verdict.PASSED))
+
+    # act
+    testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=True)
+
+    # assert
+    assert verdict_module.read_gate_record(reports, "unit")["verdict"] == "passed"
+    assert verdict_module.read_gate_record(reports, "unit", filtered=True)["verdict"] == "failed"

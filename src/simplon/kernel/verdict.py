@@ -497,3 +497,52 @@ def read_stamp(reports_dir: str, *, filtered: bool = False) -> dict[str, object]
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     return data if isinstance(data, dict) else None
+
+
+#: ONE GATE'S OWN RECORD, beside its JUnit report in the reports dir (si#1165, Marco 2026-12-15). The run's stamp
+#: holds the last invocation, which in a job that runs its gates one leaf at a time is the last gate only; this file
+#: holds each gate's, so `simplon.tasks.junitsummary` has a second witness beside the XML. Needed because the XML
+#: alone says PASSED for a pytest that ran every test green and still exited red (6, over `--max-warnings`), and
+#: a check run published from it said `success` beside a red gate step.
+GATE_RECORD = "gate-verdict-{gate}.json"
+GATE_RECORD_FILTERED = "gate-verdict-{gate}-filtered.json"
+
+
+def gate_record_path(reports_dir: str, gate: str, *, filtered: bool = False) -> str:
+    """Where gate `gate`'s own record lives: an exploratory run's apart, as its JUnit and its stamp are."""
+    return os.path.join(reports_dir, (GATE_RECORD_FILTERED if filtered else GATE_RECORD).format(gate=gate))
+
+
+def clear_gate_record(reports_dir: str, gate: str, *, filtered: bool = False) -> None:
+    """Remove the gate's record before it runs, so a gate that does not get as far as writing one leaves NONE,
+    and not the previous run's standing beside a JUnit file this run wrote."""
+    try:
+        os.remove(gate_record_path(reports_dir, gate, filtered=filtered))
+    except FileNotFoundError:
+        pass
+
+
+def write_gate_record(reports_dir: str, gate: GateVerdict, *, filtered: bool = False) -> str:
+    """Write `gate`'s record (`GateVerdict.as_dict`: gate, verdict, rc, stage, line) and return its path."""
+    os.makedirs(reports_dir, exist_ok=True)
+    path = gate_record_path(reports_dir, gate.gate, filtered=filtered)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(gate.as_dict(), fh, indent=2)
+        fh.write("\n")
+    return path
+
+
+def read_gate_record(reports_dir: str, gate: str, *, filtered: bool = False) -> dict[str, object] | None:
+    """The gate's record, or None where it wrote none. A record that is there and cannot be read raises
+    ValueError with the reason: an unreadable witness is not an absent one, and neither is a green one."""
+    path = gate_record_path(reports_dir, gate, filtered=filtered)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path} cannot be read ({exc})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("verdict"), str):
+        raise ValueError(f"{path} holds no gate verdict")
+    return data

@@ -780,7 +780,9 @@ dir, so two runs diff with plain `diff`, and to `$GITHUB_STEP_SUMMARY` when that
 Each gate gets one of:
 
 - **PASSED** - nothing failed.
-- **FAILED** - the failing test ids follow.
+- **FAILED** - the failing test ids follow. Or every test in the report passed and the gate itself was red,
+  for instance a pytest that exited 6 for more warnings than `--max-warnings` allows: the line then ends in
+  `the gate was red: <the gate's own line>` (see the gate's record, below).
 - **INCOMPLETE** - nothing failed, but tests were skipped with a reason containing `simplon: not started`
   (`simplon.tasks.junitsummary.NOT_STARTED`). That text is the kernel's contract with a product that stops
   starting tests (a suite budget that ran out): put it in the `pytest.skip(...)` reason. Any other skip is
@@ -796,11 +798,26 @@ Each gate gets one of:
 
   The text is matched as a case-sensitive substring of the skip reason, so pick one nothing else says: a
   generic word such as `skip` would make ordinary skips not started too. A blank one is refused.
-- **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case. Whatever the
-  cause (a cancelled run, a killed pytest, a preamble that stopped the suite), the file is the only witness.
+- **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case, whatever the
+  cause (a cancelled run, a killed pytest, a preamble that stopped the suite). Or the report is there and the
+  gate's own record beside it is not, or cannot be read.
 - **NOT READ** - the gate leaves nothing this task reads: an `impl:` or `command:` gate without
   `results_from:`, or one whose results are in another format (a TRX). Not red, even when every gate is
   one: nothing is missing, and the overall line says NOT READ rather than PASSED.
+
+**The gate's record is the second witness**
+([simplon#1165](https://github.com/marcozwyssig/simplon/issues/1165)). The XML says which tests passed; it
+cannot say how the gate ended. So every gate leaves its own record beside its JUnit report in the reports dir,
+`gate-verdict-<gate>.json` (`gate-verdict-<gate>-filtered.json` for an exploratory run): its verdict, rc, stage
+and line, the same line the terminal printed. The gate clears it before it runs and writes it when it ends, so
+the record is always this run's. `test:failures` reads the report and the record together:
+
+- a red record over an all-green report is **FAILED**, never PASSED, so no `success` check run is published
+  beside a red gate step;
+- a report with no record beside it is **NO VERDICT** and red. A gate of this kernel writes the record in the
+  same run as the report, so a missing one means a gate that raised before it ended, a pytest run by hand into
+  the gate's path, or a report an older kernel left;
+- a record never makes a suite greener than its report.
 
 **One check run per gate** ([simplon#1112](https://github.com/marcozwyssig/simplon/issues/1112)). Where its
 step is handed the commit to report on in `DELIVERY_CHECK_RUN_SHA` - a derived workflow's step is, with the
