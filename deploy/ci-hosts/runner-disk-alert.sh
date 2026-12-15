@@ -9,13 +9,13 @@
 #
 # WHY IT IS NOT A SIMPLON COMMAND. A threshold that pages somebody is the operator's, not the platform's:
 # it depends on who is on call and what else is already alerting. The kernel owns the in-job half
-# (`simplon support ci-disk-preflight`, which REFUSES below 15% free) and this owns the half that is
+# (`simplon support runner disk-preflight`, which REFUSES below 15% free) and this owns the half that is
 # supposed to fire long before that - 80% used, i.e. 20% free, so there is a day of warning rather than a
 # red pipeline.
 #
 # WHY IT DOES NOT PRUNE. Alerting and repairing are different jobs, and a script that quietly fixed the
 # symptom would hide a runner that fills up every day from the person who should know it does. The repair
-# is `simplon support ci-disk-hygiene` on the machine, once, as root.
+# is `simplon support runner disk-hygiene` on the machine, once, as root.
 set -eu
 
 THRESHOLD="${THRESHOLD:-80}"

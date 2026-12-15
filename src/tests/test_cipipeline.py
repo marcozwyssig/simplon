@@ -275,9 +275,9 @@ _SELF_HOSTED = """
 runner: { kind: self-hosted-debian, labels: ghr-8 }
 support:
   commands:
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+    ci-docker-preflight: { task: "runner:docker-preflight" }
+    ci-disk-preflight: { task: "runner:disk-preflight" }
+    ci-disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _TOOLCHAINS = """
@@ -1469,7 +1469,7 @@ def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path,
     _product(tmp_path, monkeypatch, _THREE + """
         support:
           commands:
-            disk-check: { task: "support:ci-disk-preflight" }
+            disk-check: { task: "runner:disk-preflight" }
         """)
     target = tmp_path / _CI_PATH
     target.parent.mkdir(parents=True)
@@ -2277,7 +2277,7 @@ def test_no_emulation_on_a_kind_that_cannot(tmp_path, monkeypatch):
                    for job in push["jobs"].values() for step in job["steps"])
     said = _comments(text)
     assert "self-hosted-container" in said and "cannot register emulation" in said, said
-    assert "`support:ci-arm64`" in said, said
+    assert "`runner:arm64`" in said, said
     assert "#722" in said and "linux/arm64, linux/arm/v7" in said
     # two leaves, so the plural verb; simplon's own ci.yml holds the singular (test_own_workflows)
     assert "`test arm`, `test more` name `ci: emulates:`" in said, said

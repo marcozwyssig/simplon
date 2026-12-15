@@ -505,9 +505,9 @@ suites:
 support:
   commands:
     install: { task: "support:install" }
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+    ci-docker-preflight: { task: "runner:docker-preflight" }
+    ci-disk-preflight: { task: "runner:disk-preflight" }
+    ci-disk-cleanup: { task: "runner:disk-cleanup" }
 cd:
   deploy:
     commands:

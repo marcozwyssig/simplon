@@ -266,4 +266,4 @@ def test_a_build_that_cannot_run_arm64_names_the_support_command():
     said = image._emulation_command(["linux/arm64"])
 
     # assert
-    assert "support ci-arm64" in said
+    assert "support runner arm64" in said

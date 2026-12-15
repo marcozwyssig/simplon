@@ -9,14 +9,50 @@ A self-hosted runner is the same machine on the next job. Everything a build lea
 tomorrow, and the commands below are what a host needs before anybody points a workflow at it:
 
 ```bash
-sudo ./<product>.sh support ci-privileges <user>     # si#92
-sudo ./<product>.sh support ci-disk-hygiene          # si#327
-sudo ./<product>.sh support ci-arm64                 # si#358, only where a product builds linux/arm64
+sudo ./<product>.sh support runner privileges <user>     # si#92
+sudo ./<product>.sh support runner disk-hygiene          # si#327
+sudo ./<product>.sh support runner arm64                 # si#358, only where a product builds linux/arm64
 ```
 
 All of them need root, all are idempotent, and all refuse with a message that names the cure rather than
 failing quietly. None is **placed** by the catalogue: a product that never provisions a CI host should
 not find commands in its CLI that change who may become root or restart a docker engine.
+
+## Where they live: `runner:*` under `support runner`
+
+The six tasks on this page are the `runner:*` coordinates (si#1194). The catalogue declares the group
+`support runner` with its help and no command, and a product places the members its hosts need there:
+
+```yaml
+support:
+  groups:
+    runner:
+      commands:
+        privileges: { task: "runner:privileges" }
+        disk-hygiene: { task: "runner:disk-hygiene" }
+        arm64: { task: "runner:arm64" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
+        docker-preflight: { task: "runner:docker-preflight" }
+```
+
+A product that places none of them has no `support runner` at all. The command lines on this page assume
+these words; a product that places a task under another name runs it under that name, and a derived
+workflow calls it by the name placed.
+
+Until si#1194 the six were `support:ci-privileges`, `support:ci-disk-hygiene`, `support:ci-arm64`,
+`support:ci-disk-preflight`, `support:ci-disk-cleanup` and `support:ci-docker-preflight`. There is no
+alias: a manifest that still names one is refused at load as an unknown coordinate, and the refusal names
+the new one:
+
+```
+command 'support ci-arm64' names no task: 'support:ci-arm64' is not declared by the platform catalogue.
+'support:ci-arm64' moved to 'runner:arm64' (si#1194); there is no alias. ...
+```
+
+The way out is the manifest edit above and a regeneration of the derived workflows
+(`support github workflows`), which then run `support runner disk-preflight` and so on.
+`support:docker-preflight`, the editor's check, is no runner task and keeps its coordinate.
 
 ## Why the disk one exists
 
@@ -52,13 +88,13 @@ host therefore touches nothing.
 Look before you apply, which is what `-n` is for on a fleet:
 
 ```bash
-sudo ./<product>.sh support ci-disk-hygiene -n
+sudo ./<product>.sh support runner disk-hygiene -n
 ```
 
 ## linux/arm64 on an amd64 runner
 
 A multi-platform image (si#347) that RUNs anything in its arm64 stages needs an emulator on the runner.
-Without one the build fails a minute in with `exec format error`. `support ci-arm64` checks first and
+Without one the build fails a minute in with `exec format error`. `support runner arm64` checks first and
 installs only when needed:
 
 1. `systemd-detect-virt` decides the recipe. A VM or bare metal gets `qemu-user-binfmt`, which registers
@@ -75,16 +111,16 @@ installs only when needed:
    `linux/arm64`.
 
 ```bash
-./<product>.sh support ci-arm64 -n     # which recipe this host takes, and what would run; needs no root
-sudo ./<product>.sh support ci-arm64
+./<product>.sh support runner arm64 -n     # which recipe this host takes, and what would run; needs no root
+sudo ./<product>.sh support runner arm64
 docker buildx ls                       # the simplon builder lists linux/arm64
 ```
 
 ## The two halves that run inside a job
 
 ```bash
-./<product>.sh support ci-disk-preflight    # before the job's own steps
-./<product>.sh support ci-disk-cleanup      # after them, whatever they decided
+./<product>.sh support runner disk-preflight    # before the job's own steps
+./<product>.sh support runner disk-cleanup      # after them, whatever they decided
 ```
 
 Neither needs a privilege. The preflight reads `df` — not docker, so it works on a runner whose engine is
@@ -119,7 +155,7 @@ preflight buys is every step after it.
 ### Can the kernel run a container at all (si#623)
 
 ```bash
-./<product>.sh support ci-docker-preflight   # first, before the disk preflight
+./<product>.sh support runner docker-preflight   # first, before the disk preflight
 ```
 
 It runs the kernel's pinned busybox with `docker run --rm` from where the kernel uses docker: inside the
@@ -152,7 +188,7 @@ the venv route), and the way out - the docker group and a runner restart for a h
 socket no group can write, the launcher's `--group-add` for a container that did not get the socket's gid.
 
 A generated workflow places it on the same jobs as the disk pair, as their first step, when the product has
-placed `support:ci-docker-preflight`; otherwise the file says what to place. It is placed on its own, so a
+placed `runner:docker-preflight`; otherwise the file says what to place. It is placed on its own, so a
 product that placed only the disk pair keeps both of those.
 
 ### What a cancelled job left running (si#756)

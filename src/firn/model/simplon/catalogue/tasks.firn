@@ -92,7 +92,16 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   unattended = true
 }
 
-// --- support: the privileges a CI host has to be given (si#92) ---------------------------------------
+// --- runner: what a CI host needs (si#1194) ----------------------------------------------------------
+// The six tasks below were `support:ci-*` until si#1194 (Marco 2026-12-14) gave them their own namespace,
+// so that the coordinate and the command say the same thing: groups.firn declares `support runner`, with
+// help and no command, and a product places there what its hosts need (`support runner disk-preflight`).
+// `runner` names no TOP-LEVEL group, so it is a family in the PLACEMENT OR FAMILY sense of groups.firn and
+// `treeform.check_coordinate_placement` rules on nothing new. There is no alias: an old coordinate is refused
+// as unknown, and `treeform.MOVED_COORDINATES` lets that refusal name the new one.
+// `support:docker-preflight` (the editor's check) is no runner task and keeps its coordinate.
+
+// --- runner: the privileges a CI host has to be given (si#92) ----------------------------------------
 // DECLARED, NOT PLACED, and that is the whole point of si#92's design note. `support:install` above is
 // placed because it is useful in EVERY product (si#58's bar); this one grants `NOPASSWD: ALL` and a
 // docker group, which is a change nobody wants appearing in a CLI they did not ask for it in. A product
@@ -101,18 +110,18 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
 // It refuses when it is not root, and says so - the privilege it hands out is the one the kernel needs
 // in order to be allowed to do anything, so it cannot take it from inside a job. si#87 drew the same
 // line one level down, where the docker group moved to the engine install.
-support_ci_privileges typeOf simplon.pipeline.CatalogueTask {
-  key = "support:ci-privileges"
+runner_privileges typeOf simplon.pipeline.CatalogueTask {
+  key = "runner:privileges"
   body = "simplon.tasks.ciprivileges:grant"
   help = "Give a user passwordless sudo and the docker group"
   details = "Changes this host. Needs root; safe to repeat."
   unattended = true
 }
 
-// --- support: the docker disk of a CI host (si#327) ---------------------------------------------------
+// --- runner: the docker disk of a CI host (si#327) -----------------------------------------------
 // THREE COORDINATES BECAUSE THERE ARE THREE MOMENTS, and collapsing them would lose the distinction that
-// is the whole repair. `ci-disk-hygiene` is the one a person runs ONCE per machine, as root, and it is
-// declared-not-placed for `ci-privileges`' reason: it restarts the docker engine, which is not something
+// is the whole repair. `disk-hygiene` is the one a person runs ONCE per machine, as root, and it is
+// declared-not-placed for `privileges`' reason: it restarts the docker engine, which is not something
 // anybody wants appearing in a CLI they did not ask for it in. The other two run inside a job, need no
 // privilege, and are what a generated workflow calls.
 //
@@ -122,8 +131,8 @@ support_ci_privileges typeOf simplon.pipeline.CatalogueTask {
 // runner's 64 GB refquota, and lost a day to `E: You don't have enough free space in
 // /var/cache/apt/archives/`. A step never run in its own house rots unseen (si#8, si#89, si#200), and
 // this is that pattern one module along.
-support_ci_disk_hygiene typeOf simplon.pipeline.CatalogueTask {
-  key = "support:ci-disk-hygiene"
+runner_disk_hygiene typeOf simplon.pipeline.CatalogueTask {
+  key = "runner:disk-hygiene"
   body = "simplon.tasks.cidisk:hygiene"
   help = "Cap docker logs and bound the build cache on this host"
   details = "Also installs a daily prune. Needs root."
@@ -134,13 +143,13 @@ support_ci_disk_hygiene typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
 }
-// --- support: linux/arm64 emulation on a CI host (si#358) --------------------------------------------
-// DECLARED, NOT PLACED, for `ci-privileges`' reason: it needs root and changes the host kernel for every
+// --- runner: linux/arm64 emulation on a CI host (si#358) --------------------------------------------
+// DECLARED, NOT PLACED, for `privileges`' reason: it needs root and changes the host kernel for every
 // process on it, so it is a command a person types on a runner, once. It checks first - against the same
 // `simplon` builder a multi-platform build uses - and installs only when that builder cannot run arm64:
 // `qemu-user-binfmt` on a VM, a boot-time binfmt_misc registration in an LXC container.
-support_ci_arm64 typeOf simplon.pipeline.CatalogueTask {
-  key = "support:ci-arm64"
+runner_arm64 typeOf simplon.pipeline.CatalogueTask {
+  key = "runner:arm64"
   body = "simplon.tasks.ciarm64:arm64"
   help = "Make sure this host can build linux/arm64"
   details = "Registers the emulator when the host cannot build linux/arm64 yet. Works on a VM or an LXC container. Needs root."
@@ -151,28 +160,28 @@ support_ci_arm64 typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
 }
-support_ci_disk_preflight typeOf simplon.pipeline.CatalogueTask {
-  key = "support:ci-disk-preflight"
+runner_disk_preflight typeOf simplon.pipeline.CatalogueTask {
+  key = "runner:disk-preflight"
   body = "simplon.tasks.cidisk:preflight"
   help = "Stop a job early when the docker disk is too full"
   details = "Refuses to start a job on a runner whose docker disk is too full to finish one."
   unattended = true
 }
-support_ci_disk_cleanup typeOf simplon.pipeline.CatalogueTask {
-  key = "support:ci-disk-cleanup"
+runner_disk_cleanup typeOf simplon.pipeline.CatalogueTask {
+  key = "runner:disk-cleanup"
   body = "simplon.tasks.cidisk:cleanup"
   help = "Prune build cache older than a day"
   details = "The step a job runs when it is done, whatever its outcome."
   unattended = true
 }
-// --- support: can the kernel start a container from where it uses docker (si#623) ------------------
-// The in-job half beside `ci-disk-preflight`, and the first step of a self-hosted job when placed. It
+// --- runner: can the kernel start a container from where it uses docker (si#623) ------------------
+// The in-job half beside `disk-preflight`, and the first step of a self-hosted job when placed. It
 // RUNS a pinned container rather than asking `docker version`: on ghr-8 on 2026-11-11 a runner update
 // left the socket refusing the kernel while the disk preflight stayed green, and thirty steps went red
 // on symptoms. A refusal names the uid and groups, the socket's uid, gid and mode, the `--group-add`
 // gids, and the way out.
-support_ci_docker_preflight typeOf simplon.pipeline.CatalogueTask {
-  key = "support:ci-docker-preflight"
+runner_docker_preflight typeOf simplon.pipeline.CatalogueTask {
+  key = "runner:docker-preflight"
   body = "simplon.tasks.dockerpreflight:ci_preflight"
   help = "Stop a job early when docker cannot run a container"
   details = "Checks that docker can run a container from where simplon uses it."
@@ -1760,7 +1769,7 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
 // The image's other half: log in, push, and READ BACK that the registry has the tag. That last step is
 // the reason this is a kernel task at all - a push nobody verifies is the same defect as a report
 // nobody reads, and this project has shipped it twice (see src/simplon/tasks/image.py).
-// si#329, a publish coordinate for Java. DECLARED, NOT PLACED, for `support:ci-privileges`' reason
+// si#329, a publish coordinate for Java. DECLARED, NOT PLACED, for `runner:privileges`' reason
 // one namespace along: a product without a jar would get a command that refuses on its first line. The
 // gap it closes was measured - `tasks/profiles.py` built a Java toolchain and this catalogue published
 // nothing for it, while a Gradle image has been pinned since si#316.

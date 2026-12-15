@@ -81,19 +81,19 @@ TABLE: Mapping[str, Runner] = {
 #:
 #: A COORDINATE AND AN IMPL, because the two answer different questions. The coordinate is what a product
 #: WRITES to place the command; the impl is what the placement RESOLVES to, and it is the only thing that
-#: identifies the task afterwards - a product may place `support:ci-disk-preflight` under any command name
+#: identifies the task afterwards - a product may place `runner:disk-preflight` under any command name
 #: it likes, and the generated step has to call the name that product chose. So the kernel looks the impl
 #: up in the product's command tree rather than assuming a spelling.
 #:
 #: The reference is DERIVED from the coordinate since si#400 4c (`task.class_ref`, the coordinate's
 #: generated class), where it used to be a typed second source for what `catalogue.yaml` declared, so the
 #: two cannot drift. `test_runners.py` holds what still can: that each coordinate exists and runs a disk body.
-PREFLIGHT = ("support:ci-disk-preflight", class_ref("support:ci-disk-preflight"))
-CLEANUP = ("support:ci-disk-cleanup", class_ref("support:ci-disk-cleanup"))
+PREFLIGHT = ("runner:disk-preflight", class_ref("runner:disk-preflight"))
+CLEANUP = ("runner:disk-cleanup", class_ref("runner:disk-cleanup"))
 #: The docker probe that goes before both (si#623), placed and looked up the same way and on the same
 #: machines: the one that survives a job is the one this account updates, and a runner update is what
 #: broke docker access on ghr-8 on 2026-11-11.
-DOCKER_PREFLIGHT = ("support:ci-docker-preflight", class_ref("support:ci-docker-preflight"))
+DOCKER_PREFLIGHT = ("runner:docker-preflight", class_ref("runner:docker-preflight"))
 
 
 #: The kind a job gets when it names none, which is what every product's workflows meant before this

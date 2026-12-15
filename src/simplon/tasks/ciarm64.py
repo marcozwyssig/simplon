@@ -107,7 +107,7 @@ def unit() -> str:
     """The unit that runs the script at every boot, BEFORE docker, so the daemon's first builder sees it."""
     return (
         "[Unit]\n"
-        "Description=Register qemu-aarch64 for linux/arm64 builds (simplon support ci-arm64)\n"
+        "Description=Register qemu-aarch64 for linux/arm64 builds (simplon support runner arm64)\n"
         "Before=docker.service\n"
         "\n"
         "[Service]\n"
@@ -200,7 +200,7 @@ def arm64(dry_run: bool = False) -> int:
     if not dry_run and os.getuid() != 0:
         log.die("registering an emulator needs root - it installs a package or a boot unit and changes "
                 "the host kernel for every process on it. Run it once on the runner: "
-                "sudo <product>.sh support ci-arm64 (or -n first, which needs no root)")
+                "sudo <product>.sh support runner arm64 (or -n first, which needs no root)")
         return 1
     answer = _virt()
     kind = branch(answer)

@@ -1419,7 +1419,7 @@ What the kernel writes:
   its own step. **On an LXC runner** (`runner: { kind: self-hosted-container }`, the release job's or the
   product's) it is refused at generation (#722): the registration is refused there with `permission denied`,
   so the job would fail in its first step. Register the emulator once on the LXC runner itself with the
-  `support:ci-arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
+  `runner:arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
   `ci: { runner: }` on the release aggregate, as simplon does with `github-ubuntu`.
 - **A time limit** (si#720). The job carries `timeout-minutes`, by default the kernel's
   `RELEASE_TIMEOUT_MINUTES` (the source of its value is named where it is set, in `workflowgen.py`), so a
@@ -1620,7 +1620,7 @@ firn's `ghr-7` and this repository's `ghr-8`. It reaches Python and docker as `s
 there with `permission denied` on `/proc/sys/fs/binfmt_misc/register` (si#358). So a derived CI job on it
 registers nothing for a leaf's `ci: emulates:` and names the gap in its note, and a release whose `emulates:`
 would run on it is refused at generation. Register the emulator once on the machine instead, by hand and as
-root, with the `support:ci-arm64` task (si#358's boot-time registration in the container's own
+root, with the `runner:arm64` task (si#358's boot-time registration in the container's own
 `binfmt_misc`), and drop `emulates:`.
 
 The **label stays yours**: `ghr-8` names one machine and no kernel can guess it, and
@@ -1813,6 +1813,24 @@ places them, and the commands it names in `ci: prepare:` (below). They run first
 `prepare_docker`, `prepare_disk` and `prepare_install`, and every later leaf also asks that each one
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
+
+**The probe, the disk preflight and the cleanup are the `runner:*` tasks** (si#1194), and a product places
+them under `support runner`, a group the catalogue declares with help and no command. The job runs them in
+the words you place them under, and finds them by task, not by name:
+
+```yaml
+support:
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
+```
+
+Until si#1194 these were `support:ci-docker-preflight`, `support:ci-disk-preflight` and
+`support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown, and the refusal
+names the new one. [Preparing a CI host](../ci-hosts/) has the other three.
 
 **`ci: prepare:` names the preparation yourself** (si#992). A derived job installs nothing on its own:
 beside the phase groups under `ci:`, `prepare:` lists the commands every derived job runs before its
@@ -2090,7 +2108,7 @@ outside the cell would not.
   before its leaves, with the action and binfmt pin the derived release uses; every later leaf waits for
   that step's success. On a runner kind that cannot emulate (`self-hosted-container`, an LXC runner, #722),
   nothing is registered and the job's note names the gap; a leaf that runs a foreign binary there needs
-  the emulator registered once on the machine with the `support:ci-arm64` task (si#358).
+  the emulator registered once on the machine with the `runner:arm64` task (si#358).
 - **`params:`** hands the leaf parameters in every derived workflow it runs in, and nowhere else: a
   person typing the command and the release's step get none of them, where a `with:` would pin them for
   both. Each value takes a declared workflow step's `params:` form and is rendered exactly as one is

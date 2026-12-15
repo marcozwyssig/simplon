@@ -485,7 +485,9 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     `release:check` on itself; since si#568 simplon's own `test model` runs `test:model`; since si#623 simplon places
     `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, since si#936 `support:layout`, since si#690 `support:launchers`, and since si#930 `support:firn-editor`;
     since si#916 simplon places `test:wheel`, `release:pypi` and `release:pin-pr` on itself
-    (17 + 21 = 38)."""
+    (17 + 21 = 38). si#1194 then moved the six `support:ci-*` to `runner:*`, and `runner` names no top-level
+    group, so they are families the rule no longer rules on - the drop is the move, not the rule going quiet
+    (38 - 6 = 32)."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -500,4 +502,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 21]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 21 - 6]

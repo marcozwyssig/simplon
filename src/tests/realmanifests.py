@@ -1,6 +1,6 @@
 """The eight frozen manifests (fixtures/manifests), as their products hand them to the migration.
 
-TWO hand edits, and each is the product's, not the kernel's. The fixture files stay frozen (README: "Do not
+THREE hand edits, and each is the product's, not the kernel's. The fixture files stay frozen (README: "Do not
 refresh these files"); each edit is made in memory, the way the product makes it.
 
 - cleon's `updatesite` is published by cleon's own code (`orchestrator.cli:publish_updatesite`), so no
@@ -10,10 +10,16 @@ refresh these files"); each edit is made in memory, the way the product makes it
   `deploy devcontainer` names it by bare name, and the load refuses the ambiguity. firn renames its
   command (firn#1126); `toolchain-image` stands in for whatever name firn picks, and `RENAMED` lets a
   test hold the rest of firn's surface to its golden.
+- simplon and firn place `support:ci-*` coordinates, which si#1194 moved to `runner:*` with no alias, so the load
+  refuses the old ones. Each product's own edit is the coordinate (`MOVED`); the command keeps its name here, so
+  the CLI surface is still the golden's, and a test maps the moved coordinates' classes back with `moved_impl`.
 """
 from pathlib import Path
 
 import yaml
+
+from simplon.manifest.treeform import MOVED_COORDINATES as MOVED
+from simplon.model import task
 
 FIXTURES = Path(__file__).parent / "fixtures" / "manifests"
 
@@ -23,8 +29,19 @@ HAND_EDITS = {
     "firn": [('      toolchain:\n        task: "build:image"\n',
               '      toolchain-image:\n        task: "build:image"\n'),
              ("depends_on: [preflight, toolchain, extension, devcontainer-only]",
-              "depends_on: [preflight, toolchain-image, extension, devcontainer-only]")],
+              "depends_on: [preflight, toolchain-image, extension, devcontainer-only]"),
+             ('task: "support:ci-arm64" }', 'task: "runner:arm64" }')],
+    # the frozen simplon predates `support:ci-docker-preflight`, so five of the six are there
+    "simplon": [(f'task: "{old}" }}', f'task: "{new}" }}') for old, new in MOVED.items()
+                if old != "support:ci-docker-preflight"],
 }
+
+
+def moved_impl(impl: str) -> str:
+    """The class a frozen golden names for `impl`: the old coordinate's, where si#1194 moved the coordinate."""
+    back = {task.class_ref(new): task.class_ref(old) for old, new in MOVED.items()}
+    return back.get(impl, impl)
+
 
 #: product -> {(group, the command's name in the fixture): its name after the product's own edit}
 RENAMED = {"firn": {("build", "toolchain"): "toolchain-image"}}

@@ -86,7 +86,7 @@ def grant(user: str) -> int:
     if os.getuid() != 0:
         log.die("granting CI privileges needs root - this writes /etc/sudoers.d and changes group "
                 "membership, which is exactly the privilege it is granting, so it cannot be taken "
-                "from inside a job. Run it once on the host: sudo <product>.sh support ci-privileges "
+                "from inside a job. Run it once on the host: sudo <product>.sh support runner privileges "
                 f"{user}")
         return 1
     if not _user_exists(user):

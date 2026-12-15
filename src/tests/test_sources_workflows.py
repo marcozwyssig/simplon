@@ -16,9 +16,9 @@ tasks:
 runner: { kind: self-hosted-debian, labels: ghr-8 }
 support:
   commands:
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+    ci-docker-preflight: { task: "runner:docker-preflight" }
+    ci-disk-preflight: { task: "runner:disk-preflight" }
+    ci-disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _SOURCES = """
@@ -185,9 +185,9 @@ def test_sources_without_placement_is_said(tmp_path, monkeypatch):
     unplaced = """
     support:
       commands:
-        ci-docker-preflight: { task: "support:ci-docker-preflight" }
-        ci-disk-preflight: { task: "support:ci-disk-preflight" }
-        ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+        ci-docker-preflight: { task: "runner:docker-preflight" }
+        ci-disk-preflight: { task: "runner:disk-preflight" }
+        ci-disk-cleanup: { task: "runner:disk-cleanup" }
         sources: { task: ship, override: true }
     """
     head = _HEAD.split("support:")[0]
@@ -232,9 +232,9 @@ def test_the_unplaced_advice_places_the_step_beside_the_override(tmp_path, monke
     unplaced = f"""
     support:
       commands:
-        ci-docker-preflight: {{ task: "support:ci-docker-preflight" }}
-        ci-disk-preflight: {{ task: "support:ci-disk-preflight" }}
-        ci-disk-cleanup: {{ task: "support:ci-disk-cleanup" }}
+        ci-docker-preflight: {{ task: "runner:docker-preflight" }}
+        ci-disk-preflight: {{ task: "runner:disk-preflight" }}
+        ci-disk-cleanup: {{ task: "runner:disk-cleanup" }}
         sources: {{ task: ship, override: true }}
         {advice}
     """

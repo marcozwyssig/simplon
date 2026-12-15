@@ -661,12 +661,12 @@ environment.
 - `support:launchers`
 - `support:migrate`
 - `support:model`
-- `support:ci-privileges`
-- `support:ci-disk-hygiene`
-- `support:ci-arm64`
-- `support:ci-disk-preflight`
-- `support:ci-disk-cleanup`
-- `support:ci-docker-preflight`
+- `runner:privileges`
+- `runner:disk-hygiene`
+- `runner:arm64`
+- `runner:disk-preflight`
+- `runner:disk-cleanup`
+- `runner:docker-preflight`
 - `support:docker-preflight`
 - `support:toolchain`
 - `support:sources`
@@ -709,33 +709,33 @@ passes through, and the product's own `firn.toml` is not touched. simplon runs i
 and in CI. (The wheel's top level is still `simplon` only: `firn*` is excluded since si#378 and `site*`
 since si#344 B1, when the website moved to `src/site`, and `test_wheel` holds both.)
 
-`support:ci-privileges` is the one that is offered for a different reason (si#92). It reads no section at
+`runner:privileges` is the one that is offered for a different reason (si#92). It reads no section at
 all, so by the test above it could be placed - and it deliberately is not, because it grants
 `NOPASSWD: ALL` and a docker group. A command that changes who may become root on a machine has to be
 something a product asked for, not something it received with the kernel. It refuses unless it is run as root, and says so: the privilege it hands out is the one the kernel
 needs in order to be allowed to do anything, so it cannot take it from inside a job.
 
-`support:ci-arm64` is offered for that reason at a third place (si#358). It registers a linux/arm64
+`runner:arm64` is offered for that reason at a third place (si#358). It registers a linux/arm64
 emulator, which changes the host kernel for every process on it, so it is a command a person types on a
 runner, as root, once. It checks first, against the same `simplon` builder a multi-platform build uses, and
 installs only when that builder cannot run arm64: `qemu-user-binfmt` on a VM or bare metal, a boot-time
 `binfmt_misc` registration in an LXC container. Any other `systemd-detect-virt` answer is refused by name.
 
 **The three `ci-disk-*` coordinates are one mechanism split across three moments (si#327)**, and the split
-is the point rather than an accident of naming. `support:ci-disk-hygiene` is the one a person runs ONCE on
+is the point rather than an accident of naming. `runner:disk-hygiene` is the one a person runs ONCE on
 each runner, as root: it caps container logs, bounds the build cache through the engine's own GC and
 installs a daily prune timer. It is offered for `ci-privileges`' reason at a second place - it restarts the
 docker engine, which kills every container on the machine, and that is not something anybody wants
 appearing in a CLI they did not ask for it in.
 
-The other two run inside a job and need no privilege at all. `support:ci-disk-preflight` refuses to start
-work on a machine that cannot finish it; `support:ci-disk-cleanup` hands back what a run took, whatever
+The other two run inside a job and need no privilege at all. `runner:disk-preflight` refuses to start
+work on a machine that cannot finish it; `runner:disk-cleanup` hands back what a run took, whatever
 that run decided. They are offered rather than placed because a product on a GitHub-hosted runner has no
 use for either - the machine is destroyed after every job - and a generated workflow places them for the
 product automatically when its runner kind says the disk survives. That is the one place in this catalogue
 where the KIND OF MACHINE, not the manifest, decides whether a command ends up in a pipeline.
 
-`support:ci-docker-preflight` (si#623) is the third in-job half and goes first: it runs a pinned container
+`runner:docker-preflight` (si#623) is the third in-job half and goes first: it runs a pinned container
 from where the kernel uses docker and, on a refusal, names the uid and groups, the socket's uid, gid and
 mode, the `--group-add` gids and the way out. The same runner kinds get it, placed on its own. Where the
 runner kind sets `DELIVERY_DOCKER_BOOTSTRAP` it provisions a docker client before it probes (si#1141), and

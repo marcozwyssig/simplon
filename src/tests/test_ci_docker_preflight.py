@@ -1,4 +1,4 @@
-"""Unit tests for `support:ci-docker-preflight` (si#623): a job's first step runs a container from where the
+"""Unit tests for `runner:docker-preflight` (si#623): a job's first step runs a container from where the
 kernel uses docker, and a refusal names who asked, what the socket is, which gid `--group-add` handed over,
 and the way out.
 
@@ -11,7 +11,7 @@ red half (the kernel image, `--user` and a `--group-add` that does not match). A
 THE BOOTSTRAP HALF (si#1141) stages only what a unit test cannot do: the download (a stub client lands where
 the static one would; `fetch.download` raising for no network) and the privilege (`_sudo_prefix`). What it
 was measured against instead is a Debian 13 container with no docker, standing in for a self-hosted runner,
-through `./simplon.sh support ci-docker-preflight` with DELIVERY_DOCKER_BOOTSTRAP=1 (si#1141's PR): origin/main
+through `./simplon.sh support runner docker-preflight` with DELIVERY_DOCKER_BOOTSTRAP=1 (si#1141's PR): origin/main
 red with "no `docker` on PATH"; root without the socket installs the engine with the pinned script, warns that
 `systemctl enable --now docker` failed (no systemd in a container), and is red naming the socket NOT MOUNTED;
 uid 65534 fetches the static client and is red the same way; with `--network none` root is red naming the
@@ -132,7 +132,7 @@ def test_on_the_host_route_the_way_out_is_the_docker_group_and_no_group_add_is_c
     out = _out(capsys)
     assert rc == 1
     assert "--group-add: none" in out and "on the host" in out
-    assert "support ci-privileges <user>" in out
+    assert "support runner privileges <user>" in out
 
 
 def test_a_missing_socket_says_so(tmp_path, monkeypatch, capsys):

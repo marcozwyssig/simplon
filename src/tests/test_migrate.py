@@ -966,6 +966,10 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
             held = golden["commands"].get(group, {}).get(name)
             if held and spec["help"] in kernel_words:
                 spec["help"] = held["help"]
+    # si#1194 moved `support:ci-*` to `runner:*`: a command on a moved coordinate is held under the old one's class
+    for specs in surface["commands"].values():
+        for spec in specs.values():
+            spec["impl"] = realmanifests.moved_impl(spec["impl"])
     assert surface == golden
 
 

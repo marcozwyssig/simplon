@@ -2162,8 +2162,8 @@ ci:
       all: { task: suite }
 support:
   commands:
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+    ci-disk-preflight: { task: "runner:disk-preflight" }
+    ci-disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _SELF_HOSTED = """
@@ -2301,8 +2301,8 @@ def test_a_product_that_placed_neither_coordinate_is_told_so_in_the_generated_fi
 
     # assert
     assert runs == ["exec ./sample.sh test all"]
-    assert "support:ci-disk-preflight" in text
-    assert "support:ci-disk-cleanup" in text
+    assert "runner:disk-preflight" in text
+    assert "runner:disk-cleanup" in text
 
 
 def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manifest):
@@ -2321,7 +2321,7 @@ def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manif
 @pytest.fixture(scope="module")
 def docker_manifest():
     """A product that placed the disk coordinates and the docker probe."""
-    return manifest_mod.load(_WITH_DISK_COMMANDS + '    ci-docker-preflight: { task: "support:ci-docker-preflight" }\n',
+    return manifest_mod.load(_WITH_DISK_COMMANDS + '    ci-docker-preflight: { task: "runner:docker-preflight" }\n',
                              catalogue=catalogue_mod.load())
 
 
@@ -2364,7 +2364,7 @@ def test_a_product_without_the_probe_keeps_its_disk_steps_and_is_told(disk_manif
 
     # assert
     assert runs[0] == "exec ./sample.sh support ci-disk-preflight"
-    assert 'ci-docker-preflight: { task: "support:ci-docker-preflight" }' in text
+    assert 'docker-preflight: { task: "runner:docker-preflight" }' in text
 
 
 # --- a manifest step's params: (si#368) ------------------------------------------------------------------
@@ -3297,9 +3297,9 @@ def test_a_release_job_on_a_self_hosted_runner_keeps_the_runners_disk_steps():
 
 _SUPPORT_PROBES = """support:
   commands:
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+    ci-docker-preflight: { task: "runner:docker-preflight" }
+    ci-disk-preflight: { task: "runner:disk-preflight" }
+    ci-disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 
@@ -3358,7 +3358,7 @@ def test_emulates_on_a_kind_that_cannot_register_is_refused_naming_the_way_out()
     assert "release aggregate 'release all'" in said and "self-hosted-container" in said and "#722" in said, said
     assert "runner kind `self-hosted-container` cannot register emulation" in said, said
     assert "register it once on the machine itself" in said and "si#358" in said, said
-    assert "`support:ci-arm64`" in said and "drop `emulates:`" in said, said
+    assert "`runner:arm64`" in said and "drop `emulates:`" in said, said
     assert "a runner kind that can" in said, said
 
 
