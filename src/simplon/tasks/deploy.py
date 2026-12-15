@@ -36,7 +36,7 @@ from pathlib import Path
 import typer
 
 from simplon.adapters import backend, devcontainer, estates, githubpackages, portainer
-from simplon.manifest import context, deployment, environments, launcherenv, vsixregistry
+from simplon.manifest import context, deployment, environments, launcherenv, treeform, vsixregistry
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
 from simplon.tasks import carrier, devservers, dockercontainer, image, release
@@ -416,15 +416,16 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     return roles
 
 
-def _sets_also(node: object) -> bool:
-    """Whether a command of the manifest runs `release:image` with `also:` in its `with:` (si#1193)."""
-    if isinstance(node, Mapping):
-        with_ = node.get("with")
-        if node.get("task") == "release:image" and isinstance(with_, Mapping) and with_.get("also"):
-            return True
-        return any(_sets_also(value) for value in node.values())
-    if isinstance(node, list):
-        return any(_sets_also(value) for value in node)
+def _sets_also(data: Mapping[str, object]) -> bool:
+    """Whether a command of the manifest runs `release:image` with `also:` in its `with:` (si#1193), read off the
+    lowered command tree as `launcherenv` reads a command's task."""
+    _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
+    for members in flat.values():
+        for spec in (members or {}).values():
+            if isinstance(spec, Mapping) and spec.get("task") == "release:image":
+                params = spec.get("with")
+                if isinstance(params, Mapping) and params.get("also"):
+                    return True
     return False
 
 
