@@ -328,7 +328,8 @@ jobs:
       # cut from release/vX.Y after a newer line's release, is not - and hands it on as this job's output `newest`.
       # Asked of origin (`git ls-remote --tags`) with the run's token; a listing that fails is red, never "newest".
       # Not newest: the versioned artifacts still publish, and what moves a latest pointer does not, said here, in
-      # the log and in the run's summary:
+      # the log and in the run's summary. A job declared under `workflows: release:` is not gated (a stated limit,
+      # how/releasing.md):
       # - 'release gh-publish' in `release` marks no GitHub Release Latest
       - name: Decide whether this release is the newest
         id: newest

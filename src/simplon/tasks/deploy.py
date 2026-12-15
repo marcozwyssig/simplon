@@ -349,8 +349,11 @@ _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, vers
 _VSIX_PUBLISH = "simplon.tasks.vsix:publish"
 #: si#1170 decision 8: `release:tag` reads the App token and the job's decision the release job hands it.
 _RELEASE_TAG = f"{release.__name__}:{release.tag.__name__}"
+#: si#1193: `release:image` and `release:github-publish` read the decision the release job hands them
+#: (`releasepipeline.HANDS_NEWEST`).
+_HANDED_NEWEST = (f"{image.__name__}:{image.release.__name__}", "simplon.tasks.githubrelease:publish")
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG)}
+                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
@@ -386,6 +389,11 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
         return vsixregistry.variable_roles(data)
     if body == _RELEASE_TAG:
         return release.variable_roles()
+    if body in _HANDED_NEWEST:
+        # si#1193: handed only to a `release:image` that sets `also:` tags (`releasepipeline._hands_newest`)
+        if task == "release:image" and not _sets_also(data):
+            return {}
+        return release.newest_roles()
     if body is None or environments.matrix_section(data)["environments"] is None:
         return {}
     deploying = body == _UP
@@ -406,6 +414,18 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
             if roles.get(name) != secrets.SECRET:
                 roles[name] = role
     return roles
+
+
+def _sets_also(node: object) -> bool:
+    """Whether a command of the manifest runs `release:image` with `also:` in its `with:` (si#1193)."""
+    if isinstance(node, Mapping):
+        with_ = node.get("with")
+        if node.get("task") == "release:image" and isinstance(with_, Mapping) and with_.get("also"):
+            return True
+        return any(_sets_also(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_sets_also(value) for value in node)
+    return False
 
 
 def variables_kept(*tasks: str) -> tuple[str, ...]:

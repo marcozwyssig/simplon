@@ -96,7 +96,10 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
                             # si#1122: the vsix publish's `open_vsx:` names
                             "release:open-vsx": "simplon.tasks.vsix:publish",
                             # si#1170 decision 8: the App token and the release job's decision
-                            "release:tag": "simplon.tasks.release:tag"}
+                            "release:tag": "simplon.tasks.release:tag",
+                            # si#1193: the release job's decision whether the version is the newest
+                            "release:image": "simplon.tasks.image:release",
+                            "release:github-publish": "simplon.tasks.githubrelease:publish"}
 
 
 def test_a_deploy_reads_the_carriers_names_the_clone_credential_and_the_stack_values():

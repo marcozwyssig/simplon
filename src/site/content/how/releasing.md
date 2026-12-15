@@ -519,7 +519,16 @@ but nothing that moves a pointer every release moves:
 - the run says which, and why, as a notice in the release job's log and a line in the run's summary.
 
 A product whose release moves no pointer gets no such step. Run by hand, `release github-publish` and `release
-image` ask origin's tags themselves, by the same rule (so does a container route whose launcher predates this).
+image` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
+`RELEASE_NEWEST` to both (it is derived for them as `release tag`'s names are); a launcher rendered before
+this is told it is stale and re-rendered once with `simplon init --dir . --launchers-only`.
+
+**A stated limit: jobs a product declares under `workflows: release:` are not gated.** The decision reaches the
+jobs the kernel derives (`release`, the promotion jobs, `docs`/`pages`), not a job written by the product beside
+them. Measured on 2026-12-15 over the ten reachable manifests: the one declared release job, firn's `builder`,
+runs `release:image` without `also:`, which is versioned, so nothing is missed today. It reopens when a product
+declares a release job that runs `release:homebrew-tap`, `release:pin-pr`, `release:github-publish` or
+`release:image` with `also:`.
 
 The releases page follows the same line. On an older line's branch, the page is held to the tags that branch's
 history carries, and the patch being prepared there is the next one above them; on the default branch, the next

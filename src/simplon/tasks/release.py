@@ -86,8 +86,9 @@ def newest(tag: str) -> bool | None:
     has no answer: a failed look at origin is never "newest".
 
     The derived release job decides it once and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`),
-    which wins. Without it - a run by hand, or a container route whose launcher was rendered before si#1193 and does
-    not forward the name - origin's tags are asked here, by the same rule. A value that is neither `true` nor `false`
+    which wins; the container route carries it because the name is derived for both tasks that read it
+    (`newest_roles`), and a launcher rendered without it is told it is stale. Without it - a run by hand - origin's
+    tags are asked here, by the same rule. A value that is neither `true` nor `false`
     is a broken hand-over and refused, not read as either."""
     handed = os.environ.get(NEWEST_ENV, "")
     if handed in ("true", "false"):
@@ -295,6 +296,13 @@ def variable_roles() -> dict[str, str]:
     the way si#810 derives `deploy:up`'s (`simplon.tasks.deploy.variable_roles`), so the container route carries
     them with nothing declared."""
     return {workflowgen.APP_TOKEN_ENV: secrets.SECRET, TAG_TOKEN_ENV: secrets.PLAIN}
+
+
+def newest_roles() -> dict[str, str]:
+    """si#1193: what `release:image` and `release:github-publish` read out of their environment that the release job
+    hands them - its decision whether the version is the newest release, plain. Derived onto the launcher's list and
+    those commands' keep-lists as `variable_roles` is for `release:tag`, so the container route carries it."""
+    return {NEWEST_ENV: secrets.PLAIN}
 
 
 def _tag(tag: str) -> int:
