@@ -36,7 +36,8 @@ support:
         docker-preflight: { task: "runner:docker-preflight" }
 ```
 
-A product that places none of them has no `support runner` at all. The command lines on this page assume
+A product that places none of them has no `support runner` at all, and a `runner:` task placed anywhere
+else (under `test`, say) is refused at load, naming this group as the way out. The command lines on this page assume
 these words; a product that places a task under another name runs it under that name, and a derived
 workflow calls it by the name placed.
 
@@ -67,7 +68,7 @@ step ended with `conclusion: null`, **no log at all**, and the runner went offli
 disk. The machine had **64 GB in /var/lib/docker** against a ZFS refquota of the same size — so free space
 on the pool bought nothing, and the container's own `df` was the only place the truth was visible.
 
-Three things fill a runner, and `ci-disk-hygiene` answers each one:
+Three things fill a runner, and `support runner disk-hygiene` answers each one:
 
 | what grows | what stops it |
 | --- | --- |
@@ -272,7 +273,7 @@ the reap and the reclaim. The product writes nothing for it.
 ## Verifying it
 
 ```bash
-docker system df          # before and after - `ci-disk-hygiene` prints both itself
+docker system df          # before and after - `support runner disk-hygiene` prints both itself
 df -h /var/lib/docker
 systemctl list-timers simplon-docker-prune.timer
 ```

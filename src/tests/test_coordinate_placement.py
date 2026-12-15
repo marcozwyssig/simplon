@@ -203,6 +203,45 @@ def test_the_rejection_reaches_a_product_through_the_loader():
         manifest_mod.load(text, catalogue=catalogue)
 
 
+def test_a_runner_task_under_test_is_refused_naming_its_shelf():
+    """si#1194 (Marco 2026-12-15): `runner:*` is bound to the nested group `support runner`. Before, `runner` was
+    a family, this loaded, and a derived job finding the task by body picked whichever group came first."""
+    # arrange: the real catalogue, which declares `support runner`
+    text = textwrap.dedent("""
+        product: demo
+        ci:
+          test:
+            commands:
+              preflight: { task: "runner:disk-preflight" }
+    """)
+
+    # act / assert: the message names the shelf the way the manifest writes it
+    with pytest.raises(ValueError, match=r"'test preflight' places the coordinate 'runner:disk-preflight' "
+                                         r"under 'test'.*Move the command to "
+                                         r"`support: groups: runner: commands: preflight:`"):
+        manifest_mod.load(text, catalogue=catalogue_mod.load())
+
+
+def test_a_runner_task_on_its_shelf_is_ruled_on():
+    # arrange
+    flat = {"support.runner": {"disk-preflight": {"task": "runner:disk-preflight"}}}
+
+    # act
+    ruled = treeform.check_coordinate_placement(flat, PLATFORM_GROUPS, shelves=treeform.namespace_shelves(
+        catalogue_mod.load().groups))
+
+    # assert: ruled on, not merely not rejected
+    assert ruled == 1
+
+
+def test_every_namespace_shelf_is_a_group_the_catalogue_declares():
+    # arrange / act: a shelf the catalogue lost would quietly turn its namespace back into a family
+    shelves = treeform.namespace_shelves(catalogue_mod.load().groups)
+
+    # assert
+    assert shelves == treeform.NAMESPACE_SHELVES and shelves
+
+
 def test_the_same_coordinate_under_its_own_group_loads():
     """The other half of the pair above: the rejection is about the PLACEMENT, so the identical
     manifest with the command moved must load, or the rule would be a ban rather than a rule."""
@@ -485,9 +524,9 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     `release:check` on itself; since si#568 simplon's own `test model` runs `test:model`; since si#623 simplon places
     `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, since si#936 `support:layout`, since si#690 `support:launchers`, and since si#930 `support:firn-editor`;
     since si#916 simplon places `test:wheel`, `release:pypi` and `release:pin-pr` on itself
-    (17 + 21 = 38). si#1194 then moved the six `support:ci-*` to `runner:*`, and `runner` names no top-level
-    group, so they are families the rule no longer rules on - the drop is the move, not the rule going quiet
-    (38 - 6 = 32)."""
+    (17 + 21 = 38). si#1194 moved the six `support:ci-*` to `runner:*` and bound the `runner` namespace to the
+    nested group `support runner` (`treeform.NAMESPACE_SHELVES`), so the rule still rules on all six, now
+    against that shelf (38)."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -502,4 +541,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 21 - 6]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 21]

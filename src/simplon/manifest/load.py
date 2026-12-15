@@ -1013,7 +1013,9 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # tree, so the catalogue's own placed commands are held to the rule beside the product's. Runs
     # BEFORE `resolve`, because `resolve` consumes the `task:` this rule is about and hands back an
     # `impl:` the coordinate is no longer visible in.
-    treeform.check_coordinate_placement(flat, treeform.platform_groups(catalogue_groups), areas=areas)
+    # si#1194: and `runner:` is bound to the nested shelf `support runner` the catalogue declares for it.
+    treeform.check_coordinate_placement(flat, treeform.platform_groups(catalogue_groups), areas=areas,
+                                        shelves=treeform.namespace_shelves(catalogue_groups))
     resolved = treeform.resolve(flat, product_tasks, getattr(catalogue, "tasks", {}) or {},
                                 ports.section_bound(data), ports.entry_bound(data))
     data = {**data, "groups": resolved, "tasks": {}}

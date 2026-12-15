@@ -10,9 +10,10 @@ refresh these files"); each edit is made in memory, the way the product makes it
   `deploy devcontainer` names it by bare name, and the load refuses the ambiguity. firn renames its
   command (firn#1126); `toolchain-image` stands in for whatever name firn picks, and `RENAMED` lets a
   test hold the rest of firn's surface to its golden.
-- simplon and firn place `support:ci-*` coordinates, which si#1194 moved to `runner:*` with no alias, so the load
-  refuses the old ones. Each product's own edit is the coordinate (`MOVED`); the command keeps its name here, so
-  the CLI surface is still the golden's, and a test maps the moved coordinates' classes back with `moved_impl`.
+- simplon and firn place `support:ci-*` coordinates, which si#1194 moved to `runner:*` with no alias, and a
+  `runner:` task may only stand under `support runner`. Each product's own edit moves the command there with the
+  new coordinate; a test folds the shelf back with `shelve_back` and the classes with `moved_impl`, so the rest
+  of the CLI surface is still held to the golden.
 """
 from pathlib import Path
 
@@ -30,11 +31,35 @@ HAND_EDITS = {
               '      toolchain-image:\n        task: "build:image"\n'),
              ("depends_on: [preflight, toolchain, extension, devcontainer-only]",
               "depends_on: [preflight, toolchain-image, extension, devcontainer-only]"),
-             ('task: "support:ci-arm64" }', 'task: "runner:arm64" }')],
+             ('      ci-arm64: { task: "support:ci-arm64" }\n', ""),
+             ("  support:\n    commands:\n",
+              '  support:\n    groups:\n      runner:\n        commands:\n          arm64: { task: "runner:arm64" }\n'
+              "    commands:\n")],
     # the frozen simplon predates `support:ci-docker-preflight`, so five of the six are there
-    "simplon": [(f'task: "{old}" }}', f'task: "{new}" }}') for old, new in MOVED.items()
-                if old != "support:ci-docker-preflight"],
+    "simplon": [*[(f'      ci-{new.split(":")[1]}: {{ task: "{old}" }}\n', "") for old, new in MOVED.items()
+                  if old != "support:ci-docker-preflight"],
+                ("  support:\n    commands:\n",
+                 "  support:\n    groups:\n      runner:\n        commands:\n"
+                 + "".join(f'          {new.split(":")[1]}: {{ task: "{new}" }}\n' for old, new in MOVED.items()
+                           if old != "support:ci-docker-preflight")
+                 + "    commands:\n")],
 }
+
+#: si#1194: where the products' own edit puts the moved commands, and the name the frozen golden holds them under.
+SHELF = "support.runner"
+
+
+def shelve_back(surface: dict, golden: dict) -> None:
+    """Fold `support runner <x>` back to the golden's `support ci-<x>`, at the golden's position, in place: the
+    move is the products' own edit (`HAND_EDITS`), and the rest of the surface is still held to the golden."""
+    names = surface["groups"].pop(SHELF, [])
+    specs = surface["commands"].pop(SHELF, {})
+    for name in names:
+        old = f"ci-{name}"
+        members = surface["groups"]["support"]
+        members.insert(golden["groups"]["support"].index(old), old)
+        surface["commands"]["support"][old] = specs[name]
+    surface["commands"]["support"] = dict(sorted(surface["commands"]["support"].items()))
 
 
 def moved_impl(impl: str) -> str:

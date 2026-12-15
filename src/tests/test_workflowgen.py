@@ -2161,9 +2161,11 @@ ci:
     commands:
       all: { task: suite }
 support:
-  commands:
-    ci-disk-preflight: { task: "runner:disk-preflight" }
-    ci-disk-cleanup: { task: "runner:disk-cleanup" }
+  groups:
+    runner:
+      commands:
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _SELF_HOSTED = """
@@ -2192,7 +2194,7 @@ def test_a_self_hosted_job_is_given_a_disk_preflight_before_its_own_first_step(d
 
     # assert: FIRST of the runs, so a machine that cannot finish the job says so in one second rather
     # than eight minutes into a docker build
-    assert runs[0] == "exec ./sample.sh support ci-disk-preflight"
+    assert runs[0] == "exec ./sample.sh support runner disk-preflight"
     assert runs[1] == "exec ./sample.sh test all"
 
 
@@ -2203,7 +2205,7 @@ def test_the_cleanup_step_runs_whatever_the_job_decided_and_cannot_turn_it_red(d
     # assert: last, `always()`, and explicitly not fatal - giving the disk back is not a verdict about
     # the product's code, so it must not be able to fail a run that passed
     last = steps[-1]
-    assert last["run"] == "exec ./sample.sh support ci-disk-cleanup"
+    assert last["run"] == "exec ./sample.sh support runner disk-cleanup"
     assert last["if"] == "always()"
     assert last["continue-on-error"] is True
 
@@ -2321,7 +2323,7 @@ def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manif
 @pytest.fixture(scope="module")
 def docker_manifest():
     """A product that placed the disk coordinates and the docker probe."""
-    return manifest_mod.load(_WITH_DISK_COMMANDS + '    ci-docker-preflight: { task: "runner:docker-preflight" }\n',
+    return manifest_mod.load(_WITH_DISK_COMMANDS + '        docker-preflight: { task: "runner:docker-preflight" }\n',
                              catalogue=catalogue_mod.load())
 
 
@@ -2331,7 +2333,7 @@ def test_a_self_hosted_job_probes_docker_before_anything_else(docker_manifest):
     runs = [s.get("run") for s in doc["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert: FIRST, ahead of the disk preflight - on ghr-8 that one was green while docker was refused
-    assert runs[:3] == ["exec ./sample.sh support ci-docker-preflight", "exec ./sample.sh support ci-disk-preflight",
+    assert runs[:3] == ["exec ./sample.sh support runner docker-preflight", "exec ./sample.sh support runner disk-preflight",
                         "exec ./sample.sh test all"]
 
 
@@ -2363,7 +2365,7 @@ def test_a_product_without_the_probe_keeps_its_disk_steps_and_is_told(disk_manif
     runs = [s.get("run") for s in yaml.safe_load(text)["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert
-    assert runs[0] == "exec ./sample.sh support ci-disk-preflight"
+    assert runs[0] == "exec ./sample.sh support runner disk-preflight"
     assert 'docker-preflight: { task: "runner:docker-preflight" }' in text
 
 
@@ -3296,10 +3298,12 @@ def test_a_release_job_on_a_self_hosted_runner_keeps_the_runners_disk_steps():
 # --- si#718: the launcher is provisioned in a step that holds no token -------------------------------------
 
 _SUPPORT_PROBES = """support:
-  commands:
-    ci-docker-preflight: { task: "runner:docker-preflight" }
-    ci-disk-preflight: { task: "runner:disk-preflight" }
-    ci-disk-cleanup: { task: "runner:disk-cleanup" }
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 

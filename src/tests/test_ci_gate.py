@@ -503,11 +503,14 @@ suites:
   gates:
     - { name: unit, command: "test unit", results: clear }
 support:
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
   commands:
     install: { task: "support:install" }
-    ci-docker-preflight: { task: "runner:docker-preflight" }
-    ci-disk-preflight: { task: "runner:disk-preflight" }
-    ci-disk-cleanup: { task: "runner:disk-cleanup" }
 cd:
   deploy:
     commands:
@@ -611,9 +614,9 @@ def test_deploy_members_prepare():
     assert "leaf_test_system" not in dataplane["if"]
     assert _lab_step(doc, "test report")["if"] == "always()"
     runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
-    assert runs == ["support ci-docker-preflight", "support ci-disk-preflight", "support install", "deploy down",
+    assert runs == ["support runner docker-preflight", "support runner disk-preflight", "support install", "deploy down",
                     "deploy up", "deploy seed", "test system", "test acceptance-dataplane", "test report",
-                    "support ci-disk-cleanup"]
+                    "support runner disk-cleanup"]
 
 
 _LAB_RUNNER = "runner: { kind: self-hosted-debian, labels: [self-hosted, lab] }"
@@ -633,7 +636,7 @@ def test_a_gated_job_on_a_hosted_runner_gets_that_machines_kernel_steps():
     jobs, so it gets no disk preflight or cleanup, though the product's self-hosted machine does."""
     doc = _lab_doc(_lab_text(more="runner: github-ubuntu"))
     runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
-    assert "support ci-disk-preflight" not in runs and "support ci-disk-cleanup" not in runs
+    assert "support runner disk-preflight" not in runs and "support runner disk-cleanup" not in runs
     assert doc["jobs"]["test-lab"]["runs-on"] == "ubuntu-latest"
     assert doc["jobs"]["decide"]["runs-on"] == "ghr-1"
 
@@ -1013,7 +1016,7 @@ def test_an_after_all_deploy_member_tears_down_last_and_always():
         "depends_on: [down, up, seed, system, acceptance-dataplane, report, teardown]")
     doc = _lab_doc(text)
     runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
-    assert runs[-3:] == ["test report", "deploy teardown", "support ci-disk-cleanup"]
+    assert runs[-3:] == ["test report", "deploy teardown", "support runner disk-cleanup"]
     teardown = _lab_step(doc, "deploy teardown")
     assert teardown["if"] == "always()" and "id" not in teardown
     assert "teardown" not in _lab_step(doc, "test system")["if"]
@@ -1064,9 +1067,9 @@ def test_a_before_all_after_all_command_runs_first_tolerated_and_last_always():
     command; the first run's red is tolerated and said, the last one brackets the job after every other leaf."""
     doc = _lab_doc(_bracketed())
     steps = _gated_steps(doc)
-    assert _gated_runs(doc) == ["support ci-docker-preflight", "support ci-disk-preflight", "support install",
+    assert _gated_runs(doc) == ["support runner docker-preflight", "support runner disk-preflight", "support install",
                                 "deploy down", "deploy up", "deploy seed", "test system", "test acceptance-dataplane",
-                                "test report", "deploy down", "support ci-disk-cleanup"]
+                                "test report", "deploy down", "support runner disk-cleanup"]
     early, late = [step for step in steps if step.get("run") == "exec ./netctl.sh deploy down"]
     assert early["continue-on-error"] is True and "if" not in early
     said = steps[steps.index(early) + 1]
@@ -1269,9 +1272,9 @@ def test_a_scheduled_aggregates_job_has_no_decide_job_and_keeps_the_gated_jobs_s
     assert job["env"]["NETCTL_MGMT_SUBNET"] == "10.128.0.0/24"
     assert job["concurrency"] == {"group": "ci-test-lab-${{ github.ref }}", "cancel-in-progress": False}
     runs = [step["run"].removeprefix("exec ./netctl.sh ") for step in _gated_steps(doc) if "run" in step]
-    assert runs == ["support ci-docker-preflight", "support ci-disk-preflight", "support install", "deploy down",
+    assert runs == ["support runner docker-preflight", "support runner disk-preflight", "support install", "deploy down",
                     "deploy up", "deploy seed", "test system", "test acceptance-dataplane", "test report",
-                    "support ci-disk-cleanup"]
+                    "support runner disk-cleanup"]
     # decision 6 holds here too: a Deploy member prepares, every later member waits for its success
     system = _lab_step(doc, "test system")
     assert all(f"steps.{_lab_step(doc, f'deploy {n}')['id']}.outcome == 'success'" in system["if"]

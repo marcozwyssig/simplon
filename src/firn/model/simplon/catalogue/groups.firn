@@ -200,7 +200,8 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // docker engine or register an emulator, and no host command appears in a CLI that did not ask for it. A
   // product that runs CI on its own hosts places the members it needs here (`support runner disk-preflight`);
   // the derived workflows call them by the words the product chose. Not `support ci`: `ci` is already the
-  // transparent area over build, test and release.
+  // transparent area over build, test and release. The one nested group a namespace is bound to: a `runner:`
+  // task placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).
   group runner typeOf simplon.pipeline.CatalogueGroup {
     help = "Set up and check a CI host"
   }

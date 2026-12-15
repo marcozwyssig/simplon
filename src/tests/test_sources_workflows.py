@@ -15,10 +15,12 @@ tasks:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 runner: { kind: self-hosted-debian, labels: ghr-8 }
 support:
-  commands:
-    ci-docker-preflight: { task: "runner:docker-preflight" }
-    ci-disk-preflight: { task: "runner:disk-preflight" }
-    ci-disk-cleanup: { task: "runner:disk-cleanup" }
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _SOURCES = """
@@ -89,8 +91,8 @@ def test_declared_job_gets_the_sources_step_after_checkout(tmp_path, monkeypatch
     build = _steps(doc, "build")
     assert build[0]["uses"] == workflowgen.CHECKOUT_ACTION
     assert build[1] == {"env": _ENV, "run": "exec ./demo.sh support sources"}
-    assert [step.get("run") for step in build[2:4]] == ["exec ./demo.sh support ci-docker-preflight",
-                                                       "exec ./demo.sh support ci-disk-preflight"]
+    assert [step.get("run") for step in build[2:4]] == ["exec ./demo.sh support runner docker-preflight",
+                                                       "exec ./demo.sh support runner disk-preflight"]
 
     lint = _steps(doc, "lint")
     assert [step.get("uses") for step in lint[:2]] == [workflowgen.CHECKOUT_ACTION, workflowgen.SETUP_PYTHON_ACTION]
@@ -184,10 +186,13 @@ def test_sources_without_placement_is_said(tmp_path, monkeypatch):
     every job says so in its note, and no step guesses a command line."""
     unplaced = """
     support:
+      groups:
+        runner:
+          commands:
+            docker-preflight: { task: "runner:docker-preflight" }
+            disk-preflight: { task: "runner:disk-preflight" }
+            disk-cleanup: { task: "runner:disk-cleanup" }
       commands:
-        ci-docker-preflight: { task: "runner:docker-preflight" }
-        ci-disk-preflight: { task: "runner:disk-preflight" }
-        ci-disk-cleanup: { task: "runner:disk-cleanup" }
         sources: { task: ship, override: true }
     """
     head = _HEAD.split("support:")[0]
@@ -231,10 +236,13 @@ def test_the_unplaced_advice_places_the_step_beside_the_override(tmp_path, monke
     advice = workflowgen.SOURCES_UNPLACED.strip().splitlines()[-1].strip()
     unplaced = f"""
     support:
+      groups:
+        runner:
+          commands:
+            docker-preflight: {{ task: "runner:docker-preflight" }}
+            disk-preflight: {{ task: "runner:disk-preflight" }}
+            disk-cleanup: {{ task: "runner:disk-cleanup" }}
       commands:
-        ci-docker-preflight: {{ task: "runner:docker-preflight" }}
-        ci-disk-preflight: {{ task: "runner:disk-preflight" }}
-        ci-disk-cleanup: {{ task: "runner:disk-cleanup" }}
         sources: {{ task: ship, override: true }}
         {advice}
     """
