@@ -2077,7 +2077,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1224: SIMPLON_ESTATE, the name si#883 shipped, is retired for DELIVERY_ESTATE (Marco on #1231). Nothing
     # reads it any more, so without this a name left under it would be ignored and the environment's estate
     # deployed in its place - si#862's `_refuse_retired_keys` reasoning, a diagnosis that names the new variable.
-    ("estates", "named", "is retired (si#1224)"): DIAGNOSIS,
+    ("estates", "named", "is retired (si#1224): the estate a run names"): DIAGNOSIS,
+    # si#1224: SIMPLON_ESTATE_FILE likewise, for DELIVERY_ESTATE_FILE (Marco on #1231), by the same reasoning.
+    ("estates", "named", "is retired (si#1224): the file an estate resolves to"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's

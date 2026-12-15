@@ -82,7 +82,11 @@ ESTATE_ENV = "DELIVERY_ESTATE"
 RETIRED_ESTATE_ENV = "SIMPLON_ESTATE"
 
 #: The file that name resolved to, absolute, for a product body that is not Python and cannot ask `current`.
-ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
+ESTATE_FILE_ENV = "DELIVERY_ESTATE_FILE"
+
+#: The name si#883 shipped `ESTATE_FILE_ENV` under, retired with `RETIRED_ESTATE_ENV` (si#1224, Marco on #1231)
+#: and for the same reason: read only to refuse it by name.
+RETIRED_ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
 
 #: Where the launcher's container route mounts the operator's directory (`launch.sh.j2` writes the same path).
 ESTATES_MOUNT = "/estates"
@@ -236,12 +240,18 @@ def named(document: Mapping[str, object], spec: EstateSpec, environment: str,
     AN EXPLICIT NAME THAT CONTRADICTS THE ENVIRONMENT'S IS REFUSED: two sources disagreeing about where a
     deployment goes is the defect, and either answer would deploy somewhere one of them did not name. One
     that agrees, or an environment that declares none, lets the explicit name stand. The retired
-    `RETIRED_ESTATE_ENV` is refused whenever it is set, so a name left under it is never read as no name."""
+    `RETIRED_ESTATE_ENV` and `RETIRED_ESTATE_FILE_ENV` are refused whenever they are set, so a value left
+    under either is never read as nothing."""
     if environ.get(RETIRED_ESTATE_ENV, "").strip():
         raise context.TaskRefused(
             f"{RETIRED_ESTATE_ENV} is retired (si#1224): the estate a run names is {ESTATE_ENV} now, which the "
             f"launcher's container route forwards with the rest of `DELIVERY_*`. Set {ESTATE_ENV} (or give "
             f"{FLAG} after the group) and unset {RETIRED_ESTATE_ENV}; nothing was deployed")
+    if environ.get(RETIRED_ESTATE_FILE_ENV, "").strip():
+        raise context.TaskRefused(
+            f"{RETIRED_ESTATE_FILE_ENV} is retired (si#1224): the file an estate resolves to is "
+            f"{ESTATE_FILE_ENV} now, which the kernel exports itself once it has resolved the estate. A body "
+            f"that reads the file reads {ESTATE_FILE_ENV}; unset {RETIRED_ESTATE_FILE_ENV}. Nothing was deployed")
     explicit = environ.get(ESTATE_ENV, "").strip()
     environment = _selected(document, environment)
     declared_there = ci_estate(document, spec, environment or None)

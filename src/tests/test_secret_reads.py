@@ -384,6 +384,7 @@ PLAIN: dict[str, str] = {
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",
     "SIMPLON_ESTATE": "the RETIRED name of DELIVERY_ESTATE (si#1224); read only to say so",
+    "SIMPLON_ESTATE_FILE": "the RETIRED name of DELIVERY_ESTATE_FILE (si#1224); read only to say so",
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,

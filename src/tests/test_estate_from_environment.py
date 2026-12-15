@@ -56,7 +56,7 @@ def product(tmp_path, monkeypatch):
     # What a CI runner or a container route may set; `main` and `current` export the estate themselves,
     # so monkeypatch takes each name first and hands it back afterwards.
     for name in (context.ENVIRONMENT_ENV, PRODUCT_ENV, "DELIVERY_ROUTE", estates.ESTATE_ENV,
-                 estates.ESTATE_FILE_ENV, hostpath.HOST_ROOT_ENV, hostpath.MOUNT_ROOT_ENV,
+                 estates.ESTATE_FILE_ENV, estates.RETIRED_ESTATE_ENV, estates.RETIRED_ESTATE_FILE_ENV, hostpath.HOST_ROOT_ENV, hostpath.MOUNT_ROOT_ENV,
                  hostpath.ESTATES_HOST_ENV, hostpath.ESTATES_MOUNT_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(sys, "stdout", sys.stdout)
@@ -221,11 +221,18 @@ def test_the_estate_variable_is_in_the_kernels_namespace_so_every_launcher_forwa
     assert launcherenv.forwarded_anyway(estates.ESTATE_ENV, "app")
 
 
+#: Each retired name (si#1224, Marco on #1231) and the one that replaced it.
+_RETIRED = [(estates.RETIRED_ESTATE_ENV, estates.ESTATE_ENV, "lab"),
+            (estates.RETIRED_ESTATE_FILE_ENV, estates.ESTATE_FILE_ENV, "/somewhere/lab.yml")]
+
+
+@pytest.mark.parametrize("retired, current, value", _RETIRED, ids=["name", "file"])
 @pytest.mark.parametrize("argv", [["dev", "deploy", "up"], ["dev", "deploy", "--estate", "lab", "up"],
                                   ["uat", "deploy", "up"]], ids=["environment", "flag", "no-estate"])
-def test_the_retired_name_is_refused_naming_the_one_that_replaced_it(product, monkeypatch, capsys, argv):
-    # arrange: the name si#883 shipped, left in an operator's shell; even when it agrees with the environment
-    env = {estates.RETIRED_ESTATE_ENV: "lab"}
+def test_the_retired_name_is_refused_naming_the_one_that_replaced_it(product, monkeypatch, capsys, argv,
+                                                                    retired, current, value):
+    # arrange: a name si#883 shipped, left in an operator's shell; even when it agrees with the environment
+    env = {retired: value}
 
     # act
     seen, code = _run(product, argv, monkeypatch, env)
@@ -233,4 +240,4 @@ def test_the_retired_name_is_refused_naming_the_one_that_replaced_it(product, mo
     # assert: loud, and never read as an estate
     said = capsys.readouterr().err
     assert code == 1 and "file" not in seen
-    assert f"{estates.RETIRED_ESTATE_ENV} is retired" in said and estates.ESTATE_ENV in said
+    assert f"{retired} is retired" in said and current in said
