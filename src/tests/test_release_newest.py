@@ -253,3 +253,23 @@ def test_without_a_hand_over_a_failed_listing_is_no_answer(lab, monkeypatch, cap
     # act / assert
     assert release.newest("v1.0.1") is None
     assert "could not list the tags on origin" in capsys.readouterr().err
+
+
+def test_the_token_never_reaches_a_command_line():
+    """Security review of si#1193: the runner is a shared self-hosted host, where any process reads another's argv
+    from /proc/<pid>/cmdline. The release job's checkout keeps no credential (`persist-credentials: false`, si#622),
+    so the step hands git the token itself - through exported `GIT_CONFIG_*` variables, never as arguments of `env`
+    or of git, and masked in the log before it is used."""
+    # arrange
+    (step,) = [s for s in _workflow_jobs()["release"]["steps"] if s.get("id") == releasepipeline.NEWEST_OUTPUT]
+    script = step["run"]
+
+    # act
+    lines = [line.strip() for line in script.splitlines()]
+
+    # assert
+    assert not any(line.startswith("env ") or " env " in f" {line}" for line in lines), "no `env` with arguments"
+    assert not any("GIT_CONFIG_VALUE" in line and "git " in line for line in lines), "no value on git's line"
+    assert not any(line.startswith("git -c") or " -c http" in line for line in lines)
+    assert 'echo "::add-mask::$basic"' in script
+    assert script.index('echo "::add-mask::$basic"') < script.index("export GIT_CONFIG_COUNT")

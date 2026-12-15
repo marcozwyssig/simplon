@@ -389,12 +389,16 @@ jobs:
           fi
           a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"
           server="${GITHUB_SERVER_URL:-https://github.com}"
-          auth=()
-          if [ -n "${GH_TOKEN:-}" ]; then
-            basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-            auth=(GIT_CONFIG_COUNT=2 "GIT_CONFIG_KEY_0=http.$server/.extraheader" GIT_CONFIG_VALUE_0= "GIT_CONFIG_KEY_1=http.$server/.extraheader" "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic $basic")
-          fi
-          if ! listed="$(env "${auth[@]}" GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs origin)"; then
+          if ! listed="$(
+            export GIT_TERMINAL_PROMPT=0
+            if [ -n "${GH_TOKEN:-}" ]; then
+              basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+              echo "::add-mask::$basic" >&2
+              export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$server/.extraheader" GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1="http.$server/.extraheader"
+              export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"
+            fi
+            git ls-remote --tags --refs origin
+          )"; then
             echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Start the release again"
             exit 1
           fi

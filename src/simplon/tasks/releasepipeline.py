@@ -279,14 +279,21 @@ def _newest_script() -> str:
         "  exit 1\n"
         "fi\n"
         'a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"\n'
+        # security review: the token reaches git through EXPORTED variables, in a subshell, and is masked first - never
+        # as an argument (`env X=...`, `git -c`), which any process on a shared runner reads from /proc/<pid>/cmdline.
+        # The checkout keeps no credential (`persist-credentials: false`, si#622), so the step hands it over itself.
         'server="${GITHUB_SERVER_URL:-https://github.com}"\n'
-        "auth=()\n"
-        'if [ -n "${GH_TOKEN:-}" ]; then\n'
-        "  basic=\"$(printf 'x-access-token:%s' \"$GH_TOKEN\" | base64 | tr -d '\\n')\"\n"
-        '  auth=(GIT_CONFIG_COUNT=2 "GIT_CONFIG_KEY_0=http.$server/.extraheader" GIT_CONFIG_VALUE_0= '
-        '"GIT_CONFIG_KEY_1=http.$server/.extraheader" "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic $basic")\n'
-        "fi\n"
-        'if ! listed="$(env "${auth[@]}" GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs origin)"; then\n'
+        'if ! listed="$(\n'
+        "  export GIT_TERMINAL_PROMPT=0\n"
+        '  if [ -n "${GH_TOKEN:-}" ]; then\n'
+        "    basic=\"$(printf 'x-access-token:%s' \"$GH_TOKEN\" | base64 | tr -d '\\n')\"\n"
+        '    echo "::add-mask::$basic" >&2\n'
+        '    export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$server/.extraheader" GIT_CONFIG_VALUE_0= '
+        'GIT_CONFIG_KEY_1="http.$server/.extraheader"\n'
+        '    export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"\n'
+        "  fi\n"
+        "  git ls-remote --tags --refs origin\n"
+        ')"; then\n'
         '  echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no '
         'answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Start the '
         'release again"\n'
