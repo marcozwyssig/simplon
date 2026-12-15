@@ -495,3 +495,75 @@ def test_a_pack_that_exits_0_and_staged_nothing_is_a_failed_step(_publishable, m
     # assert
     assert rc == 1
     assert "staged nothing for core" in capsys.readouterr().err
+
+
+# --- si#1216: the version is the release tag's, mapped the way the vsix maps it ----------------------------
+
+def _gradle_obeying_the_version(seen: list, tmp_path):
+    """A stand-in for `gradle publish` that stages under the `-Pversion=` it is handed, as a real build does."""
+    def _stream(argv, cwd=None):
+        seen.append(list(argv))
+        version = next(part.split("=", 1)[1] for part in argv if part.startswith("-Pversion="))
+        _stage(tmp_path / "build" / "maven", version=version)
+        return 0
+    return _stream
+
+
+def test_a_release_tag_packs_its_version_without_the_v(_publishable, monkeypatch, tmp_path):
+    # arrange: a release passes `--tag v1.2.3`; Maven's version is 1.2.3, the way `vsix.version_for` reads it
+    seen: list = []
+    monkeypatch.setattr(maven, "stream", _gradle_obeying_the_version(seen, tmp_path))
+
+    # act
+    rc = maven.pack("firn", tag="v1.2.3")
+
+    # assert: the line gradle ran and the directory `staged()` read agree on one version
+    assert rc == 0
+    assert "-Pversion=1.2.3" in seen[0]
+    assert (tmp_path / "build" / "maven" / "g" / "h" / "core" / "1.2.3" / "core-1.2.3.pom").is_file()
+
+
+def test_a_release_tag_reaches_the_push_as_the_same_version(_publishable, monkeypatch, tmp_path):
+    # arrange: the pack staged 1.2.3; the push is handed the same `--tag v1.2.3`
+    _stage(tmp_path / "build" / "maven", version="1.2.3")
+    versions: list = []
+    monkeypatch.setattr(maven, "may_publish", lambda *a: versions.append(a[3]) or (True, ""))
+    monkeypatch.setattr(maven, "upload", lambda registry, staging, files, token:
+                        versions.append({f.parent.name for f in files if f.suffix != ".xml"
+                                         and not f.name.startswith("maven-metadata")}) or (0, ""))
+    monkeypatch.setattr(maven, "verify", lambda *a: versions.append(a[3]) or (maven.PRESENT, []))
+
+    # act
+    rc = maven.push("firn", tag="v1.2.3")
+
+    # assert: the probe, the files uploaded and the read-back all speak of 1.2.3
+    assert rc == 0
+    assert versions == ["1.2.3", {"1.2.3"}, "1.2.3"]
+
+
+@pytest.mark.parametrize("tag", ["sha-abc", "1.2.3", "v1.2", "v1.2.3-rc1"])
+@pytest.mark.parametrize("task", [maven.pack, maven.push])
+def test_a_tag_that_is_no_release_is_refused_naming_the_form(_publishable, monkeypatch, task, tag):
+    # arrange: a published Maven version cannot be taken back, so a near miss is refused, never mapped
+    monkeypatch.setattr(maven, "stream", lambda *a, **k: pytest.fail("gradle ran on a refused tag"))
+    monkeypatch.setattr(maven, "upload", lambda *a: pytest.fail("uploaded on a refused tag"))
+
+    # act / assert
+    with pytest.raises(ValueError, match=rf"'{tag}' is no release tag vX\.Y\.Z"):
+        task("firn", tag=tag)
+
+
+def test_a_constant_tag_on_the_entry_stays_verbatim(_publishable, monkeypatch, tmp_path):
+    # arrange: a `tag:` the manifest declares is the product's own constant, not a release tag; even one the
+    # `--tag` rule would refuse stays as written
+    path = tmp_path / "firn.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("tag: '1.0'", "tag: 1.0-SNAPSHOT"), encoding="utf-8")
+    seen: list = []
+    monkeypatch.setattr(maven, "stream", _gradle_obeying_the_version(seen, tmp_path))
+
+    # act
+    rc = maven.pack("firn")
+
+    # assert
+    assert rc == 0
+    assert "-Pversion=1.0-SNAPSHOT" in seen[0]

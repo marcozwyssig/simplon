@@ -136,6 +136,43 @@ prune-branches:
     remote:  { help: "also delete merged branches on origin" }
 ```
 
+### A value the manifest must not spell: `test:denylist`
+
+A `with:` value may be a list or a mapping as well as a scalar, and `test:denylist` takes three of
+them. It fails when a tracked file, or a tracked path, names a word the product has ruled out:
+
+```yaml
+ci:
+  test:
+    commands:
+      denylist:
+        task: "test:denylist"
+        with:
+          needles: [["ac", "me"]]     # looks for "acme", case-insensitive
+          ceiling: 120                # occurrences still tolerated; the default is 0
+          exclude:
+            - { path: src/generated/, reason: "written by the upstream generator; goes with its next bump" }
+```
+
+- `needles` - each one a string, or a list of pieces joined with nothing. The manifest is a tracked file
+  too, so a word spelt out here would trip the check it configures; the pieces do not. The run never
+  prints a needle: it counts them, and every path it prints has each match masked with `*`. Matches of
+  one needle are counted without overlap; the counts of several needles are summed.
+- `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
+  an equality: above it is red and names the files with the most, below it is red and says "lower the
+  ceiling to N", so the ground a phase won is not given back quietly.
+- `exclude` - paths left out, each a file or a directory, each with a `reason`. An entry under which git
+  tracks nothing is red: it exempts nothing. Exclusions that leave nothing to scan are red too.
+
+What is scanned is what `git ls-files` lists, path names and contents as they are in the work tree; a
+submodule by its path name only, which the run says; a symlink by the target it points at, never followed.
+A tracked file it cannot read, or a `git ls-files` that fails, is red, never a count of 0.
+
+What a text match cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
+Latin-1 with a non-ASCII letter) or another Unicode normal form (NFD, a letter followed by a combining
+accent) is not found in a file that was read. A path name that is not UTF-8 is scanned and opened under its
+own bytes.
+
 ## Binding artifacts: `produces:` and `consumes:`
 
 A task that takes or gives an artifact has **ports**, listed with the kind each accepts on
@@ -729,6 +766,31 @@ than comparing `kind` to a string, so a kind that refines `image` is one too. Be
 `images:` was a section of its own, and an entry needed no `kind:`; the loader refuses each of those by
 name, and `simplon manifest migrate` rewrites all three (it derives a missing kind from the catalogue task
 that reads the entry, and refuses by name when nothing does).
+
+### `kind: maven` - the jar
+
+`build:maven-pack` stages the declared Gradle modules into the entry's `path:` as a Maven file repository, and
+`release:maven` uploads exactly those files to GitHub's registry and reads each module back
+([handing a package over](../../what/handing-a-package-over/)).
+
+```yaml
+artifacts:
+  jar:
+    kind: maven
+    registry: maven.pkg.github.com/example/myctl
+    image: gradle:9.7.1-jdk21
+    group: com.example.myctl
+    modules: [core]
+    path: build/maven
+    tag: 0.1.0-SNAPSHOT         # optional; a constant version, used as written
+```
+
+**A `--tag` is the release tag, and the version is its number.** `--tag v1.2.3` stages and uploads `1.2.3`, the
+mapping the vsix tasks use: both coordinates map the same tag to the same version, so what the pack staged is
+what the release finds. Any other `--tag` - `1.2.3`, `sha-1a2b3c4`, `v1.2.3-rc1` - is refused, naming the
+`vX.Y.Z` form, because a Maven release version is immutable on the registry and a near miss published cannot be
+taken back (si#1216). Without `--tag` the entry's `tag:` is the version, verbatim: a snapshot or a number you
+keep yourself is not a release tag and is not mapped.
 
 ### `kind: image` - the container image
 

@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 16 |
-| `test` | phase, agnostic | 19 |
+| `test` | phase, agnostic | 20 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Ninety-seven coordinates: eighty-three carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+Ninety-eight coordinates: eighty-four carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -242,7 +242,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 19 tasks.**
+**In the catalogue today: 20 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -259,6 +259,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:release-notes`
 - `test:kernel-pins`
 - `test:stale-branch`
+- `test:denylist`
 - `test:typecheck-python`
 - `test:unit`
 - `test:walk`
@@ -287,6 +288,14 @@ file the default branch origin names changed after the fork, and does it point a
 ancestor of the default branch's commit? Its verdict has three values rather than two: stale, fresh, and
 *could not tell* - a shallow clone, no fork point, a fetch that failed - which is red, because a guard
 that could not run has found nothing only in the sense that it did not look.
+
+`test:denylist` reads the repository as well, for a rule a maintainer can set for every product:
+no tracked file and no tracked path names a word the product has ruled out. The words, the number of
+occurrences still tolerated while a cleanup runs in phases (`ceiling`, default 0) and the paths left out,
+each with its reason, are the command's `with:` values; a word can be given in pieces, so the manifest that
+names it does not trip the check. Its verdict is an equality: above the ceiling is red and names the files
+with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
+never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so

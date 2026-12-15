@@ -382,6 +382,38 @@ test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
   details = "Compares the orchestrator's simplon== pin with the tag in image.pin."
   unattended = true
 }
+// THE DENYLIST GATE (si#1211). A maintainer can rule that no shipped artefact of any product names a word
+// (a vendor, in the case that raised it: firn#1599), and a rule for every product is a mechanism that needs no
+// product knowledge. First version (Marco, 2026-12-15): what `git ls-files` lists, path names and contents. The
+// declared artefacts (an image's filesystem, a binary read as `strings` reads it, the release notes) are a
+// second step. Named `test:denylist`, the ticket's working name, decided by Marco on 2026-12-15.
+//
+// `with:` parameters rather than a manifest section, by si#1052's precedent: only this task reads them. A
+// needle is a string or a list of pieces joined with nothing, so the manifest that configures the check does
+// not trip it. The verdict is an equality: above `ceiling` is red, BELOW it is red too ("lower the ceiling to
+// N"), and an unreadable tracked file or a failed listing is red, never 0.
+//
+// DECLARED, NOT PLACED: without a needle there is nothing to look for, so a product opts in.
+test_denylist typeOf simplon.pipeline.CatalogueTask {
+  key = "test:denylist"
+  body = "simplon.tasks.denylist:check"
+  help = "Check that no tracked file or path names a forbidden word"
+  details = "Scans the path names and contents git ls-files lists, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
+  unattended = true
+  params p_needles typeOf simplon.pipeline.TaskParam {
+    key = "needles"
+    required = true
+    help = "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it"
+  }
+  params p_ceiling typeOf simplon.pipeline.TaskParam {
+    key = "ceiling"
+    help = "the number of occurrences still tolerated (default 0); a count below it is red too, to be lowered"
+  }
+  params p_exclude typeOf simplon.pipeline.TaskParam {
+    key = "exclude"
+    help = "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is tracked is red"
+  }
+}
 test_report typeOf simplon.pipeline.CatalogueTask {
   key = "test:report"
   body = "simplon.tasks.testrun:report_cmd"
@@ -1806,7 +1838,7 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
-    help = "the version to stage, for one only known after a build"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to stage; without it, the entry's `tag:` as written"
   }
   output maven typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.maven
@@ -1836,7 +1868,7 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
-    help = "the version to upload, for one only known after a build"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to upload; without it, the entry's `tag:` as written"
   }
   input maven typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.maven
