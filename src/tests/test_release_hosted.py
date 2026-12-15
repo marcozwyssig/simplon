@@ -165,7 +165,7 @@ def test_every_host_job_checks_out_the_commit_the_commit_job_fixed_and_so_does_t
 def test_a_host_job_runs_on_its_cell_with_the_venv_route_and_no_container_reap(release):
     mac, win = release["jobs"]["test-native-macos"], release["jobs"]["test-native-windows"]
 
-    assert mac["runs-on"] == "macos-15" and win["runs-on"] == "windows-2025"
+    assert mac["runs-on"] == "macos-latest" and win["runs-on"] == "windows-latest"
     for job in (mac, win):
         assert job["env"]["DELIVERY_ROUTE"] == "venv"
         assert job["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
@@ -246,12 +246,21 @@ def test_a_member_of_a_hosted_aggregate_that_is_not_unattended_is_refused(tmp_pa
         _rendered(text, tmp_path)
 
 
+def test_a_weekly_hosted_aggregate_runs_once_in_a_release_never_also_as_a_called_nightly(release):
+    """Marco 2026-12-15: the smoke runs on a weekly cron. release.yml calls the `cadence: nightly` aggregates as its
+    complete test (`cipipeline.nightly_runs`); a weekly one is not among them, so a release bills each host once."""
+    called = [job["uses"] for job in release["jobs"].values() if "uses" in job]
+
+    assert not any("native" in uses for uses in called)
+    assert sum("native-macos-bin" in run for job in release["jobs"].values() for run in _runs(job)) == 1
+
+
 # --- the CI cadence --------------------------------------------------------------------------------------
 
 def test_the_hosted_aggregate_runs_on_its_cadence_on_its_cell_and_never_per_push(tmp_path):
     rendered = _rendered(_PRODUCT, tmp_path)
 
-    for name, label in (("ci-test-native-macos.yml", "macos-15"), ("ci-test-native-windows.yml", "windows-2025")):
+    for name, label in (("ci-test-native-macos.yml", "macos-latest"), ("ci-test-native-windows.yml", "windows-latest")):
         workflow = rendered[name]
         assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
         job = next(iter(workflow["jobs"].values()))

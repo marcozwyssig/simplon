@@ -69,10 +69,13 @@ self_hosted_container typeOf simplon.workflow.RunnerKind {
 // machines with NO DOCKER, so the launcher runs the kernel in a venv on the host (DELIVERY_ROUTE=venv, the route
 // `auto` picks there anyway: said, not left to the probe) with the runner's own python3, as the platform cells of
 // si#860 do. Each IS one of the platform cells below, and takes its label, shell and `uname -m` from it, so a label
-// is written once: `macos-15` (arm64) and `windows-2025`, which `windows-latest` points at (actions/runner-images
-// README, read 2026-12-15). Marco named `macos-14`; that image is retired (actions/runner-images#15417, merged
-// 2026-11-27: "macOS 14 runner images have retired from GitHub Actions"), and a job asking for a retired label
-// queues and never runs, so the cell's `macos-15` stands. Both are billed minutes on a private repository: a
+// is written once. Marco 2026-12-15 (si#686 #1228): the moving labels `macos-latest` and `windows-latest`, as firn's
+// request named them. On 2026-12-15 `macos-latest` is macOS 26 arm64 (image 20261207.0551.1) and `windows-latest` is
+// Windows Server 2025 with VS2026 (actions/runner-images README). A moving label changes with GitHub's images,
+// unannounced to the release that runs on it; the architecture check at the head of every job on a cell
+// (`workflowgen.ARCH_CHECK_SCRIPT`) is what refuses an image that is not the cell's architecture. `macos-14`, which
+// Marco named first, is retired (actions/runner-images#15417, merged 2026-11-27). Both are billed minutes on a
+// private repository: a
 // product uses them in its release and one CI cadence, never per push.
 //
 //   * NO DISK PERSISTS and NOTHING IS EMULATED: a hosted machine is destroyed after the job, and no docker means no
@@ -124,14 +127,15 @@ macos_x64 typeOf simplon.workflow.Platform {
   shell = "bash"
   windows = false
 }
+// si#686: `macos-arm64` and `windows-x64` moved to the moving labels (Marco 2026-12-15), see the hosted kinds above.
 macos_arm64 typeOf simplon.workflow.Platform {
-  label = "macos-15"
+  label = "macos-latest"
   arch = "arm64"
   shell = "bash"
   windows = false
 }
 windows_x64 typeOf simplon.workflow.Platform {
-  label = "windows-2025"
+  label = "windows-latest"
   arch = "x86_64"
   shell = "cmd"
   windows = true

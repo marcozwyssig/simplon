@@ -1102,9 +1102,12 @@ ci:
 - **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before the
   build. Without Visual Studio the build says so and runs anyway, because `native-image` on JDK 17 and later
   looks for MSVC itself.
-- **The cadence costs billed minutes.** `cadence: nightly` would run the macOS job every night and once more
-  in every release, which calls the nightly aggregates; a weekly cron or `manual` keeps it to releases plus
-  one smoke a week.
+- **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
+  only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
+  host job. `cadence: nightly` would bill the machine every night and twice in every release.
+- **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
+  what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
+  says what that costs and what catches it.
 
 ### `releases:` - where the notes live, and from when they are complete
 
@@ -1676,8 +1679,8 @@ comment in another product's manifest.
 | `github-ubuntu` (the default) | `ubuntu-latest` | yes | — |
 | `self-hosted-debian` | yours to name | **no** | `DELIVERY_DOCKER_BOOTSTRAP: "1"` |
 | `self-hosted-container` | yours to name | **no** | `DELIVERY_DOCKER_BOOTSTRAP: "1"` |
-| `github-macos-arm64` | the `macos-arm64` cell's (`macos-15`) | yes | `DELIVERY_ROUTE: venv` |
-| `github-windows-x64` | the `windows-x64` cell's (`windows-2025`) | yes | `DELIVERY_ROUTE: venv` |
+| `github-macos-arm64` | the `macos-arm64` cell's (`macos-latest`) | yes | `DELIVERY_ROUTE: venv` |
+| `github-windows-x64` | the `windows-x64` cell's (`windows-latest`) | yes | `DELIVERY_ROUTE: venv` |
 
 The two GitHub-hosted macOS and Windows kinds (si#686) take their label from the platform cell they
 name, so `ci: platforms:` and a runner kind cannot name two different machines for one system; see
