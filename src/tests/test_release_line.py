@@ -288,8 +288,9 @@ def test_the_commit_step_runs_before_the_launcher_is_provisioned():
     # act
     at = names.index(releasepipeline.COMMIT_OUTPUT)
 
-    # assert
-    assert names.index("Provision the launcher before any step holds a token") == at + 1
+    # assert: si#1193's decision, which runs nothing of the checkout either, may stand between them
+    after = 2 if names[at + 1] == releasepipeline.NEWEST_OUTPUT else 1
+    assert names.index("Provision the launcher before any step holds a token") == at + after
     assert all(not str(step.get("run", "")).startswith("exec ./") for step in steps[:at])
 
 

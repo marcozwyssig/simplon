@@ -44,8 +44,10 @@ def api(monkeypatch, product):
         stop()
 
 
-def _origin_has(monkeypatch, answer):
+def _origin_has(monkeypatch, answer, tags=("v1.0.0",)):
+    """What origin answers about the tag, and (si#1193) which tags it carries, which decide the "Latest" mark."""
     monkeypatch.setattr(gitops, "remote_tag_commit", lambda name: answer)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: list(tags))
 
 
 def _said(capsys) -> str:
@@ -642,3 +644,72 @@ def test_attach_says_nothing_was_changed_when_the_first_listing_fails(built, api
     said = _said(capsys)
     assert "nothing on the draft v1.2.3 was changed" in said and "not publishable" not in said
     assert [r for r in api["requests"] if r[0] in ("POST", "DELETE")] == []
+
+
+# --- si#1193: only the newest line is marked "Latest" ------------------------------------------------------------
+
+@pytest.mark.parametrize("tags, mark", [(("v1.0.0", "v1.0.1"), "true"), (("v1.0.0", "v1.1.0", "v1.0.1"), "false")],
+                         ids=["newest", "older-line"])
+def test_publish_marks_latest_only_for_the_newest_release(api, monkeypatch, capsys, tags, mark):
+    # arrange: no decision handed (a run by hand), so origin's tags decide
+    monkeypatch.delenv("RELEASE_NEWEST", raising=False)
+    _origin_has(monkeypatch, "a" * 40, tags)
+    api["releases"].append(githubstandin.release(7, "v1.0.1", draft=True, body=NOTES))
+
+    # act
+    rc = githubrelease.publish("v1.0.1")
+
+    # assert
+    [(_, _, body)] = _writes(api)
+    assert rc == 0, _said(capsys)
+    assert body["draft"] is False and body["make_latest"] == mark
+
+
+def test_publish_takes_the_release_jobs_decision_and_asks_origin_nothing_more(api, monkeypatch, capsys):
+    # arrange
+    _origin_has(monkeypatch, "a" * 40)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: pytest.fail("the handed decision is asked again"))
+    monkeypatch.setenv("RELEASE_NEWEST", "false")
+    api["releases"].append(githubstandin.release(7, "v1.0.1", draft=True))
+
+    # act
+    rc = githubrelease.publish("v1.0.1")
+
+    # assert
+    [(_, _, body)] = _writes(api)
+    assert rc == 0
+    assert body["make_latest"] == "false"
+    assert 'published without the "Latest" mark' in _said(capsys)
+
+
+@pytest.mark.parametrize("handed, tags, words", [("", None, "could not list the tags on origin"),
+                                                 ("yes", ("v1.0.1",), "neither `true` nor `false`")],
+                         ids=["failed-listing", "broken-hand-over"])
+def test_publish_with_no_answer_on_latest_leaves_the_draft(api, monkeypatch, capsys, handed, tags, words):
+    # arrange
+    _origin_has(monkeypatch, "a" * 40)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: None if tags is None else list(tags))
+    monkeypatch.setenv("RELEASE_NEWEST", handed)
+    api["releases"].append(githubstandin.release(7, "v1.0.1", draft=True))
+
+    # act
+    rc = githubrelease.publish("v1.0.1")
+
+    # assert
+    assert rc == 1
+    assert _writes(api) == []
+    said = _said(capsys)
+    assert words in said and "stays a draft" in said
+
+
+def test_publish_of_a_tag_that_is_no_release_version_keeps_githubs_rule(api, monkeypatch):
+    # arrange
+    _origin_has(monkeypatch, "a" * 40)
+    api["releases"].append({**githubstandin.release(7, "v2.0.0-rc1", draft=True), "prerelease": True})
+
+    # act
+    assert githubrelease.publish("v2.0.0-rc1") == 0
+
+    # assert
+    [(_, _, body)] = _writes(api)
+    assert "make_latest" not in body

@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.commit.outputs.commit }}
+      newest: ${{ steps.newest.outputs.newest }}
     permissions:
       contents: write
       actions: read
@@ -322,6 +323,53 @@ jobs:
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "$RELEASE_VERSION is cut from $sha: $how"
           echo "- **commit**: $RELEASE_VERSION is cut from \`$sha\` ($source): $how" >> "$GITHUB_STEP_SUMMARY"
+      # si#1193 (Marco, 2026-12-14, nothing in the manifest): only the newest line publishes "latest".
+      # This decides once whether the version is the highest release version on origin - a patch of an older line,
+      # cut from release/vX.Y after a newer line's release, is not - and hands it on as this job's output `newest`.
+      # Asked of origin (`git ls-remote --tags`) with the run's token; a listing that fails is red, never "newest".
+      # Not newest: the versioned artifacts still publish, and what moves a latest pointer does not, said here, in
+      # the log and in the run's summary:
+      # - 'release gh-publish' in `release` marks no GitHub Release Latest
+      - name: Decide whether this release is the newest
+        id: newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_LATEST_MOVERS: '''release gh-publish'' in `release` marks no GitHub Release Latest'
+        run: |
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a release version (vX.Y.Z), so whether it is the newest has no answer"
+            exit 1
+          fi
+          a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          auth=()
+          if [ -n "${GH_TOKEN:-}" ]; then
+            basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+            auth=(GIT_CONFIG_COUNT=2 "GIT_CONFIG_KEY_0=http.$server/.extraheader" GIT_CONFIG_VALUE_0= "GIT_CONFIG_KEY_1=http.$server/.extraheader" "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic $basic")
+          fi
+          if ! listed="$(env "${auth[@]}" GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs origin)"; then
+            echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Start the release again"
+            exit 1
+          fi
+          above=""
+          while IFS=$'\t' read -r _ ref; do
+            tag="${ref#refs/tags/}"
+            [[ "$tag" =~ $pattern ]] || continue
+            x="${BASH_REMATCH[1]}"; y="${BASH_REMATCH[2]}"; z="${BASH_REMATCH[3]}"
+            if (( x > a || (x == a && (y > b || (y == b && z > c))) )); then
+              above="$(printf '%s\n' $above "$tag" | sort -V | tail -n 1)"
+            fi
+          done <<< "$listed"
+          if [ -z "$above" ]; then
+            echo "newest=true" >> "$GITHUB_OUTPUT"
+            echo "$RELEASE_VERSION is the newest release: origin has no higher version tag, so what moves a latest pointer runs"
+            echo "- **newest**: $RELEASE_VERSION is the newest release, so what moves a latest pointer runs" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "newest=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$RELEASE_VERSION is not the newest release - origin has $above - so only the newest line publishes latest (si#1193): its versioned artifacts publish, and what moves a latest pointer does not: $RELEASE_LATEST_MOVERS"
+            echo "- **newest**: $RELEASE_VERSION is not the newest release (origin has \`$above\`), so what moves a latest pointer does not (si#1193): $RELEASE_LATEST_MOVERS" >> "$GITHUB_STEP_SUMMARY"
+          fi
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -385,6 +433,7 @@ jobs:
       - if: ${{ !inputs.dry_run }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NEWEST: ${{ steps.newest.outputs.newest }}
         run: exec ./app.sh release gh-publish --tag "$RELEASE_VERSION"
       - name: What a release would have published (dry run)
         if: ${{ inputs.dry_run }}

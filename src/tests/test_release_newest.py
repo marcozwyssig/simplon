@@ -1,0 +1,255 @@
+"""si#1193 (Marco, 2026-12-14, binding for every product, no manifest key): only the newest line publishes "latest".
+
+A release whose version is not the highest release version still builds and publishes its versioned artifacts and its
+tag; what moves a "latest" pointer - the website, the Homebrew formula, the pin pull request, an `also:` image tag, the
+GitHub Release "Latest" mark - does not run for it, and the run says so. The release job decides it once, from the
+tags on origin (`releasepipeline.RELEASE_NEWEST`), and hands it on as its output `newest`.
+
+Against REAL repositories, as `test_release_line.py` is: a bare origin with real tags, and a fresh clone of it as
+actions/checkout leaves one, in which the step of simplon's own release.yml runs (held equal to the manifest by `test
+generated`). GitHub's job selection is the one stand-in: `_skipped` reads `if:` and `needs:` as GitHub does for a job
+with no status function (skipped when its `if:` is false or a job it needs was skipped).
+
+AAA throughout.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from simplon.tasks import release, releasepipeline
+
+from conftest import ROOT
+from test_release_promotion import _jobs, _product
+from test_release_tag import Lab, _commit, _git, lab  # noqa: F401 - `lab` is a fixture
+
+RELEASE_YML = ROOT / ".github" / "workflows" / "release.yml"
+
+
+def _workflow_jobs() -> dict:
+    return yaml.safe_load(RELEASE_YML.read_text(encoding="utf-8"))["jobs"]
+
+
+def _tagged(lab: Lab, *tags: str) -> None:
+    """Each tag on its own commit of main, pushed to origin."""
+    for tag in tags:
+        _commit(lab.work, tag)
+        _git(lab.work, "tag", tag)
+        _git(lab.work, "push", "-q", "origin", "main", tag)
+
+
+class Step:
+    """The newest step of simplon's release.yml, run in a fresh clone of origin with GitHub's shell for `run:`."""
+
+    def __init__(self, lab: Lab, tmp_path: Path):
+        self.lab, self.tmp = lab, tmp_path
+        self.checkout = tmp_path / "runner"
+        self.output = tmp_path / "github_output"
+        self.summary = tmp_path / "summary"
+
+    def run(self, version: str) -> subprocess.CompletedProcess:
+        if not self.checkout.exists():
+            subprocess.run(["git", "clone", "-q", str(self.lab.origin), str(self.checkout)], check=True)
+        self.output.write_text("")
+        self.summary.write_text("")
+        (step,) = [s for s in _workflow_jobs()["release"]["steps"] if s.get("id") == releasepipeline.NEWEST_OUTPUT]
+        env = {**os.environ, **step["env"], "GH_TOKEN": "not-a-token", "GITHUB_OUTPUT": str(self.output),
+               "GITHUB_STEP_SUMMARY": str(self.summary), "RELEASE_VERSION": version}
+        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                              cwd=self.checkout, env=env, capture_output=True, text=True, timeout=60)
+
+    def newest(self) -> str:
+        lines = [line for line in self.output.read_text().splitlines()
+                 if line.startswith(f"{releasepipeline.NEWEST_OUTPUT}=")]
+        return lines[-1].split("=", 1)[1] if lines else ""
+
+
+@pytest.fixture
+def step(lab, tmp_path) -> Step:
+    return Step(lab, tmp_path)
+
+
+def _skipped(jobs: dict, newest: str) -> set[str]:
+    """The jobs GitHub skips when the release job's output `newest` is `newest`: a job whose `if:` names the decision
+    and is false, and every job that needs a skipped one."""
+    skipped: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, job in jobs.items():
+            needs = [job["needs"]] if isinstance(job.get("needs"), str) else job.get("needs", [])
+            gated = releasepipeline.NEWEST_IN_JOB in str(job.get("if", ""))
+            if name not in skipped and ((gated and newest != "true") or any(n in skipped for n in needs)):
+                skipped.add(name)
+                changed = True
+    return skipped
+
+
+#: What simplon's release moves a "latest" pointer with, and nothing else: the pin, the formula, the website.
+LATEST_MOVERS = {"pin-pr", "homebrew-tap", "docs", "pages"}
+
+
+# --- the one test the ticket asks for: v1.0.1 after v1.1.0 ----------------------------------------------------
+
+def test_a_patch_of_an_older_line_skips_what_moves_latest_and_says_why(lab, step):
+    # arrange: v1.1.0 is out; v1.0.1 is a patch of the older line
+    _tagged(lab, "v1.0.0", "v1.1.0")
+
+    # act
+    done = step.run("v1.0.1")
+
+    # assert: decided "not newest", and said in the log and in the summary with the reason and each job
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert step.newest() == "false"
+    notice = [line for line in done.stdout.splitlines() if line.startswith("::notice::")]
+    assert len(notice) == 1 and "v1.0.1 is not the newest release - origin has v1.1.0" in notice[0]
+    summary = step.summary.read_text()
+    assert "v1.0.1 is not the newest release (origin has `v1.1.0`)" in summary
+    for job in LATEST_MOVERS:
+        assert f"`{job}`" in notice[0] and f"`{job}`" in summary, job
+    # and GitHub then skips exactly those jobs; every versioned artifact still publishes
+    jobs = _workflow_jobs()
+    assert _skipped(jobs, step.newest()) == LATEST_MOVERS
+    assert {"artifacts", "pypi", "push-image"} <= set(jobs) - _skipped(jobs, step.newest())
+
+
+@pytest.mark.parametrize("version", ["v1.2.0", "v1.1.1", "v2.0.0", "v1.1.0"],
+                         ids=["next-minor", "patch-of-the-newest", "next-major", "a-rerun-of-the-newest"])
+def test_the_newest_release_runs_everything(lab, step, version):
+    # arrange
+    _tagged(lab, "v1.0.0", "v1.1.0")
+
+    # act
+    done = step.run(version)
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert step.newest() == "true"
+    assert f"{version} is the newest release" in done.stdout
+    assert _skipped(_workflow_jobs(), step.newest()) == set()
+
+
+def test_versions_are_compared_as_numbers_not_as_text(lab, step):
+    # arrange: v1.10.0 is above v1.9.1, which a text comparison would deny
+    _tagged(lab, "v1.9.0", "v1.10.0", "v1.10.0-rc1")
+
+    # act
+    done = step.run("v1.9.1")
+
+    # assert
+    assert step.newest() == "false"
+    assert "origin has v1.10.0 " in done.stdout
+
+
+def test_a_repository_with_no_tag_yet_is_newest(lab, step):
+    # act: an empty listing is an answer - origin was asked and carries no version tag
+    done = step.run("v0.1.0")
+
+    # assert
+    assert done.returncode == 0, done.stderr
+    assert step.newest() == "true"
+
+
+def test_a_failed_listing_is_red_and_decides_nothing(lab, step, tmp_path):
+    # arrange: the clone exists, then origin goes away - `ls-remote` cannot be answered
+    _tagged(lab, "v1.0.0", "v1.1.0")
+    subprocess.run(["git", "clone", "-q", str(lab.origin), str(step.checkout)], check=True)
+    lab.origin.rename(tmp_path / "gone.git")
+
+    # act
+    done = step.run("v1.0.1")
+
+    # assert: red, said, and no `newest` handed on - neither "true" nor "false"
+    assert done.returncode == 1
+    assert "::error::could not list the tags on origin" in done.stdout
+    assert step.newest() == ""
+
+
+def test_the_step_decides_after_the_commit_and_hands_its_output_on():
+    # arrange
+    release_job = _workflow_jobs()["release"]
+    ids = [s.get("id") for s in release_job["steps"]]
+
+    # act / assert: right after the commit step, before the launcher is provisioned; the job's output `newest`
+    assert ids.index(releasepipeline.NEWEST_OUTPUT) == ids.index(releasepipeline.COMMIT_OUTPUT) + 1
+    assert release_job["outputs"][releasepipeline.NEWEST_OUTPUT] == "${{ steps.newest.outputs.newest }}"
+    (newest,) = [s for s in release_job["steps"] if s.get("id") == releasepipeline.NEWEST_OUTPUT]
+    assert "${{" not in newest["run"], "si#488: every input through env"
+
+
+# --- the derivation: who is gated, who is handed the decision -------------------------------------------------
+
+def test_a_versioned_publish_beside_a_pointer_is_handed_the_decision_and_runs():
+    """firn's shape: `release:github-publish` in the release job publishes the versioned release and the "Latest"
+    mark; it always runs and is handed `newest`."""
+    # act
+    jobs = _jobs(_product())
+
+    # assert
+    steps = jobs["release"]["steps"]
+    (publish,) = [s for s in steps if "release gh-publish" in str(s.get("run", ""))]
+    assert publish["env"][releasepipeline.NEWEST_ENV] == "${{ steps.newest.outputs.newest }}"
+    assert "newest" not in str(publish.get("if", ""))
+    (decide,) = [s for s in steps if s.get("id") == releasepipeline.NEWEST_OUTPUT]
+    assert "'release gh-publish' in `release` marks no GitHub Release" in decide["env"][releasepipeline.MOVERS_ENV]
+
+
+def test_a_release_with_nothing_that_moves_latest_asks_nothing_more():
+    # arrange: the same release without the GitHub Release
+    text = _product("check, notes, extension, vsix, tag")
+    text = "".join(line for line in text.splitlines(keepends=True) if "gh-publish:" not in line)
+
+    # act
+    jobs = _jobs(text)
+
+    # assert: no step, no output, no gate
+    assert all(s.get("id") != releasepipeline.NEWEST_OUTPUT for s in jobs["release"]["steps"])
+    assert releasepipeline.NEWEST_OUTPUT not in jobs["release"].get("outputs", {})
+    assert not any(releasepipeline.NEWEST_IN_JOB in str(job.get("if", "")) for job in jobs.values())
+
+
+# --- the task side: `release.newest`, for a step handed the decision or run by hand -------------------------------
+
+@pytest.mark.parametrize("handed, expected", [("true", True), ("false", False)])
+def test_a_handed_decision_wins_and_origin_is_not_asked(monkeypatch, handed, expected):
+    # arrange
+    monkeypatch.setenv(release.NEWEST_ENV, handed)
+    monkeypatch.setattr(release.gitops, "remote_tags", lambda: pytest.fail("asked origin"))
+
+    # act / assert
+    assert release.newest("v1.0.1") is expected
+
+
+def test_a_broken_hand_over_is_no_answer(monkeypatch, capsys):
+    # arrange
+    monkeypatch.setenv(release.NEWEST_ENV, "True")
+
+    # act / assert
+    assert release.newest("v1.0.1") is None
+    assert "neither `true` nor `false`" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("version, expected", [("v1.0.1", False), ("v1.1.1", True), ("v1.1.0", True)])
+def test_without_a_hand_over_origins_tags_decide(lab, monkeypatch, version, expected):
+    # arrange: a run by hand, in the work tree whose origin is the lab's
+    monkeypatch.delenv(release.NEWEST_ENV, raising=False)
+    _tagged(lab, "v1.0.0", "v1.1.0")
+    release.gitops.configure(lab.work)
+
+    # act / assert
+    assert release.newest(version) is expected
+
+
+def test_without_a_hand_over_a_failed_listing_is_no_answer(lab, monkeypatch, capsys, tmp_path):
+    # arrange
+    monkeypatch.delenv(release.NEWEST_ENV, raising=False)
+    release.gitops.configure(lab.work)
+    lab.origin.rename(tmp_path / "gone.git")
+
+    # act / assert
+    assert release.newest("v1.0.1") is None
+    assert "could not list the tags on origin" in capsys.readouterr().err

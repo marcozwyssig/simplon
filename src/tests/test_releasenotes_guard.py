@@ -845,3 +845,106 @@ def test_a_missing_ticket_is_asked_for_in_the_spelling_its_merge_used(tmp_path, 
     assert asked in said, said
     if asked == "missing: #77":
         assert "si#77" not in said
+
+
+# --- si#1193: a patch of an older line ------------------------------------------------------------------------
+
+def _older_line(tmp_path: Path) -> Path:
+    """v0.4.0 and v0.5.0, then v0.6.0 cut from main; `release/v0.5` opened at v0.5.0 carries a fix for si#70 that is
+    the patch 0.5.1 being prepared (si#1170's line branch). HEAD is the line's branch."""
+    root = _complete_release(tmp_path)
+    _git(root, "tag", "v0.6.0")
+    _git(root, "checkout", "-q", "-b", "release/v0.5", "v0.5.0")
+    _git(root, "checkout", "-q", "-b", "si70-fix")
+    (root / "fix.txt").write_text("fix", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "fix(#70): the fix")
+    _git(root, "checkout", "-q", "release/v0.5")
+    _git(root, "merge", "-q", "--no-ff", "-m", "merge: si70-fix", "si70-fix")
+    return root
+
+
+LINE_PAGE = """---
+title: "Releases"
+---
+
+## 0.5.1
+
+The patch being prepared on its line, and it carries si#70.
+
+## 0.5.0
+
+si#40 brought the workflows and si#41 the thing.
+
+## 0.4.0
+
+Prose written before the rule, naming no numbers at all.
+"""
+
+MAIN_PAGE = LINE_PAGE.replace("## 0.5.1", "## 0.6.0\n\nThe newest line, si#61.\n\n## 0.5.1")
+
+
+def test_a_patch_prepared_on_an_older_lines_branch_passes(tmp_path, capsys, monkeypatch):
+    """si#1193: on `release/v0.5` after v0.6.0, the page documents the patch 0.5.1 below the highest tag and knows
+    nothing of 0.6.0 - both were red before: 0.6.0 "released but not on the page", 0.5.1 "not the one being
+    prepared"."""
+    # arrange
+    root = _older_line(tmp_path)
+    _product(monkeypatch, root, LINE_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert "HEAD is on an older release line than v0.6.0" in said.out
+    assert "v0.5.0..HEAD" in said.out
+
+
+def test_a_second_untagged_patch_of_an_older_line_is_still_refused(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _older_line(tmp_path)
+    _product(monkeypatch, root, LINE_PAGE.replace("## 0.5.1", "## 0.5.2\n\nAnother, si#70.\n\n## 0.5.1"))
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "not the one being prepared: v0.5.2 (highest tag: v0.6.0, being prepared: v0.5.1)" in said
+
+
+def test_an_older_lines_patch_carried_to_main_is_measured_over_its_lines_branch(tmp_path, capsys, monkeypatch):
+    """si#1193: the default branch's page carries the 0.5.1 section before the tag; its range is the line's branch
+    as origin has it, not main's history since v0.5.0 (which holds si#61 and would ask 0.5.1 to name it)."""
+    # arrange
+    root = _older_line(tmp_path)
+    _git(root, "update-ref", "refs/remotes/origin/release/v0.5", "release/v0.5")
+    _git(root, "checkout", "-q", "main")
+    _product(monkeypatch, root, MAIN_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert "v0.5.0..origin/release/v0.5" in said.out
+    assert "older release line" not in said.out, "main carries the newest line's tag"
+
+
+def test_an_older_lines_patch_on_main_without_its_branch_is_refused_and_says_so(tmp_path, capsys, monkeypatch):
+    # arrange: the line's branch was never fetched into this checkout
+    root = _older_line(tmp_path)
+    _git(root, "checkout", "-q", "main")
+    _product(monkeypatch, root, MAIN_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "v0.5.1 is a patch of release/v0.5, which this checkout does not carry as origin/release/v0.5" in said

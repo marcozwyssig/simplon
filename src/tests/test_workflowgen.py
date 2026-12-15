@@ -3204,11 +3204,12 @@ def test_without_the_check_first_the_cut_still_comes_first(monkeypatch):
     steps = [step for step in _release_steps(_release_text(product))
              if not str(step.get("uses", "")).startswith("actions/checkout")]
 
-    # assert: after the App question (si#1170 decision 8), the commit is fixed (si#1170) and the token-less
-    # provisioning (si#718), which run no member
-    assert [step.get("id") for step in steps[:3]] == ["app-prefix", "app", "commit"]
-    assert steps[3].get("name") == "Provision the launcher before any step holds a token"
-    assert steps[4].get("name") == "Cut the tag in this checkout"
+    # assert: after the App question (si#1170 decision 8), the commit is fixed (si#1170), whether the version is the
+    # newest decided (si#1193: this product publishes a GitHub Release) and the token-less provisioning (si#718),
+    # which run no member
+    assert [step.get("id") for step in steps[:4]] == ["app-prefix", "app", "commit", "newest"]
+    assert steps[4].get("name") == "Provision the launcher before any step holds a token"
+    assert steps[5].get("name") == "Cut the tag in this checkout"
 
 
 def test_a_leaf_that_cannot_run_unattended_is_refused():
