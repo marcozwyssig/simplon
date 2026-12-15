@@ -23,6 +23,25 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.65.1
+
+A patch for the package check 0.64.0 brought into `release:image` (si#1127), cut from `release/v0.65`.
+
+**A private package whose link GitHub does not name is not judged** (si#1209). After the push, `release:image`
+asks GitHub which repository the ghcr.io package is linked to. For a private package GitHub names no repository
+to the run's own `GITHUB_TOKEN`, even when the package is linked, and the check refused that as "linked to no
+repository this run's token can see". firn found it in its v0.27.0 release: the image was published, then the
+job was red, although the package is linked to marcozwyssig/firn. A private package whose answer names no
+repository now gets a warning that its link is NOT judged, and the run goes on; a declared `visibility:` is still
+held. A public package that names none, and a package linked to another repository, stay red. The cost, accepted
+by Marco: a private package linked to nothing only warns now.
+
+**What a product has to do:** pin 0.65.1. A product whose package is private and whose release was refused after
+the push cuts a new version on this pin: a rerun of the refused job keeps its commit, and so its old pin. Nothing
+in the manifest changes.
+
+Also in this release: the fix lands on main through #1210 and on the line through #1212.
+
 ## 0.65.0
 
 **What a product has to do:**
