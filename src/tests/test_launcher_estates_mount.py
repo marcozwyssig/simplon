@@ -179,8 +179,9 @@ def test_a_cache_root_cd_would_read_as_an_option_is_a_directory_under_the_root(t
 
 def test_the_estate_a_host_names_crosses_to_the_kernel(tmp_path):
     """si#1224: the kernel takes the environment's `estate:` when the run names none, so an explicit
-    `SIMPLON_ESTATE` the launcher dropped would not be refused as missing any more - it would be replaced by
-    the environment's estate, silently, and its contradiction check would never see it."""
+    estate the launcher dropped would not be refused as missing any more - it would be replaced by the
+    environment's estate, silently, and its contradiction check would never see it. `DELIVERY_ESTATE`
+    crosses by the kernel's namespace, so a launcher rendered before si#1224 forwards it too."""
     # arrange
     root = _with_estates(tmp_path, None)
 

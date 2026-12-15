@@ -3,7 +3,7 @@
 netctl's lab workflow is hand-written and calls `./netctl.sh up`, `seed` and the suites with no `--estate`;
 the kernel wrote `--estate` only into DERIVED run lines (`estates.ci_estate`). Marco's decision
 (2026-12-15): at run time the kernel reads the `estate:` of the environment the run selected - the env token
-on the line, else `cd: default:` - when neither `--estate` nor `SIMPLON_ESTATE` names one, and says so in
+on the line, else `cd: default:` - when neither `--estate` nor `DELIVERY_ESTATE` names one, and says so in
 the log. An explicit name that contradicts it is refused. With no `estate:` the si#883 c refusal stands.
 
 Driven through `cli.main` with a real manifest on disk, as `test_rollout_environment` does: the commands
@@ -130,7 +130,7 @@ def test_an_explicit_estate_contradicting_the_environments_is_refused(product, m
     # assert: both sources named, nothing deployed
     said = capsys.readouterr().err
     assert code == 1 and "file" not in seen
-    assert "names estate unifi (--estate or SIMPLON_ESTATE), and environment dev declares `estate: lab`" in said
+    assert "names estate unifi (--estate or DELIVERY_ESTATE), and environment dev declares `estate: lab`" in said
 
 
 @pytest.mark.parametrize("argv, env", [
@@ -213,8 +213,24 @@ class _UpToDate:
         return None
 
 
-def test_the_launchers_forward_the_kernels_estate_variable_by_its_one_name():
-    # `launcherenv` cannot import `estates` (estates reads launcherenv), so the name is spelled there twice
+
+def test_the_estate_variable_is_in_the_kernels_namespace_so_every_launcher_forwards_it():
+    # si#1224 (Marco on #1231): `DELIVERY_*` crosses the container route by namespace, with no re-render
     from simplon.manifest import launcherenv
 
-    assert estates.ESTATE_ENV in launcherenv.FORWARDED
+    assert launcherenv.forwarded_anyway(estates.ESTATE_ENV, "app")
+
+
+@pytest.mark.parametrize("argv", [["dev", "deploy", "up"], ["dev", "deploy", "--estate", "lab", "up"],
+                                  ["uat", "deploy", "up"]], ids=["environment", "flag", "no-estate"])
+def test_the_retired_name_is_refused_naming_the_one_that_replaced_it(product, monkeypatch, capsys, argv):
+    # arrange: the name si#883 shipped, left in an operator's shell; even when it agrees with the environment
+    env = {estates.RETIRED_ESTATE_ENV: "lab"}
+
+    # act
+    seen, code = _run(product, argv, monkeypatch, env)
+
+    # assert: loud, and never read as an estate
+    said = capsys.readouterr().err
+    assert code == 1 and "file" not in seen
+    assert f"{estates.RETIRED_ESTATE_ENV} is retired" in said and estates.ESTATE_ENV in said

@@ -44,8 +44,8 @@ deploy task that reads the estate on a manifest declaring `cd: estates:`, where 
 
 ON THE CONTAINER ROUTE the environment's `estate:` needs nothing to cross: the kernel resolves it inside,
 from the env token or `DELIVERY_ENVIRONMENT`, and the estate's directory is mounted whatever the name. What
-must cross is an explicit `SIMPLON_ESTATE` the host set, which is why the launchers forward it by name
-(`launcherenv.FORWARDED_ROLES`): dropped, it would be replaced by the environment's estate, unseen.
+must cross is an explicit `ESTATE_ENV` the host set - dropped, it would be replaced by the environment's
+estate, unseen - and it does, because it is in the `DELIVERY_*` namespace every launcher forwards (si#1224).
 """
 from __future__ import annotations
 
@@ -73,7 +73,13 @@ FLAG = "--estate"
 
 #: The estate this run names, in the kernel's own namespace (`context.ENVIRONMENT_ENV`'s reason): a step is
 #: frequently a subprocess that is itself a product command, and the name has to survive that boundary.
-ESTATE_ENV = "SIMPLON_ESTATE"
+#: `DELIVERY_*` since si#1224 (Marco on #1231): the launcher's container route forwards that namespace, so the
+#: name crosses with no re-render, where `SIMPLON_ESTATE` stopped at the launcher of every other product.
+ESTATE_ENV = "DELIVERY_ESTATE"
+
+#: The name si#883 shipped `ESTATE_ENV` under, read only to refuse it by name (si#1224). Retired loudly
+#: rather than kept as an alias: two names for one input would be two sources to contradict each other.
+RETIRED_ESTATE_ENV = "SIMPLON_ESTATE"
 
 #: The file that name resolved to, absolute, for a product body that is not Python and cannot ask `current`.
 ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
@@ -220,7 +226,7 @@ def named(document: Mapping[str, object], spec: EstateSpec, environment: str,
     """The estate this run names, and the environment it came from ("" when it was named outright), or
     ("", "") when nothing names one (si#1224, Marco 2026-12-15).
 
-        `--estate` / `SIMPLON_ESTATE`  >  the `estate:` of the run's environment  >  none
+        `--estate` / `DELIVERY_ESTATE`  >  the `estate:` of the run's environment  >  none
 
     `environment` is the one the run selected (`context.ENVIRONMENT_ENV`, which `cli.main` writes from the
     env token or `cd: default:`); "" reads `cd: default:` as `ci_estate` does. The environment's `estate:` is
@@ -229,7 +235,13 @@ def named(document: Mapping[str, object], spec: EstateSpec, environment: str,
 
     AN EXPLICIT NAME THAT CONTRADICTS THE ENVIRONMENT'S IS REFUSED: two sources disagreeing about where a
     deployment goes is the defect, and either answer would deploy somewhere one of them did not name. One
-    that agrees, or an environment that declares none, lets the explicit name stand."""
+    that agrees, or an environment that declares none, lets the explicit name stand. The retired
+    `RETIRED_ESTATE_ENV` is refused whenever it is set, so a name left under it is never read as no name."""
+    if environ.get(RETIRED_ESTATE_ENV, "").strip():
+        raise context.TaskRefused(
+            f"{RETIRED_ESTATE_ENV} is retired (si#1224): the estate a run names is {ESTATE_ENV} now, which the "
+            f"launcher's container route forwards with the rest of `DELIVERY_*`. Set {ESTATE_ENV} (or give "
+            f"{FLAG} after the group) and unset {RETIRED_ESTATE_ENV}; nothing was deployed")
     explicit = environ.get(ESTATE_ENV, "").strip()
     environment = _selected(document, environment)
     declared_there = ci_estate(document, spec, environment or None)

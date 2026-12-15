@@ -127,17 +127,11 @@ EXPORTED = "DELIVERY_ENV_PASS"
 #: `ACTIONS_*` tokens stay on the host. A runner name the kernel reads and does not forward is in
 #: `HELD_BACK` with its reason; `test_launch_container_env` holds every one the kernel reads to one or the
 #: other.
-#:
-#: THE ESTATE A RUN NAMES crosses too (si#1224), plain: `SIMPLON_ESTATE` is the kernel's own variable
-#: (`adapters.estates.ESTATE_ENV`) and not in `DELIVERY_*`. Since the kernel takes the environment's `estate:`
-#: when a run names none, a value the launcher dropped would not be refused as missing: it would be replaced
-#: by the environment's, past the contradiction check that exists to catch exactly that.
 FORWARDED_ROLES = {"CI": secrets.PLAIN, "NO_COLOR": secrets.PLAIN, "TERM": secrets.PLAIN, "TZ": secrets.PLAIN,
                    "GITHUB_TOKEN": secrets.SECRET, "GH_TOKEN": secrets.SECRET,
                    "GITHUB_ACTIONS": secrets.PLAIN, "GITHUB_ACTOR": secrets.PLAIN, "GITHUB_API_URL": secrets.PLAIN,
                    "GITHUB_REF": secrets.PLAIN, "GITHUB_REPOSITORY": secrets.PLAIN,
-                   "GITHUB_RUN_ID": secrets.PLAIN, "GITHUB_SERVER_URL": secrets.PLAIN,
-                   "SIMPLON_ESTATE": secrets.PLAIN}
+                   "GITHUB_RUN_ID": secrets.PLAIN, "GITHUB_SERVER_URL": secrets.PLAIN}
 FORWARDED = tuple(FORWARDED_ROLES)
 
 #: The variable the launcher exports the FIXED list it was rendered with through (si#1156), beside
