@@ -93,3 +93,11 @@ def test_an_artifact_that_is_no_directory_is_refused_by_kind(product):
 def test_without_a_name_it_asks_which(product):
     with pytest.raises(TaskRefused, match="which artifact"):
         directorytest.check("", "checked")
+
+
+def test_a_directory_holding_the_output_root_is_red_and_says_why(product, capsys):
+    """si#1195 review: `path: build` holds `build/test-directory/`, where the scratch archive goes."""
+    (product / "demo.yaml").write_text(MANIFEST.replace("path: build/tree", "path: build"), encoding="utf-8")
+    assert directorytest.check("tree", "checked") == 1
+    assert "would be written inside" in _record(product)["runs"][0]["problem"]
+    assert "could not be packed" in _said(capsys)

@@ -132,6 +132,7 @@ class _Upload:
     relative: str
     name: str
     sha256: str
+    archive: bool = False
 
 
 def attach(tag: str = "", assets: str = "") -> int:
@@ -280,7 +281,11 @@ def _attached(release: GitRelease, tag: str, plan: list[_Upload], owner: str, re
                      "sha256": hashlib.sha256(_sidecar(u)).hexdigest()}} for u in plan]}
     record_path.parent.mkdir(parents=True, exist_ok=True)
     record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    log.ok(f"attached {len(plan)} file{'' if len(plan) == 1 else 's'} and their sidecars to the draft {tag} ({release.html_url}), checked "
+    packed = sum(u.archive for u in plan)
+    files = len(plan) - packed
+    what = " and ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in ((files, "file"), (packed, "directory archive"))
+                        if n)
+    log.ok(f"attached {what} and their sidecars to the draft {tag} ({release.html_url}), checked "
            f"against GitHub's digests; the URLs in {record_path.name} are public only after publishing")
     return 0
 
@@ -333,7 +338,7 @@ def _planned(document: Mapping[str, Any], tag: str) -> list[_Upload] | None:
                 continue
             archive = outputs.root() / "release-assets" / asset
             try:
-                planned.append(_Upload(name, archive, relative, asset, treearchive.pack(path, archive)))
+                planned.append(_Upload(name, archive, relative, asset, treearchive.pack(path, archive), archive=True))
             except (treearchive.NotPackable, OSError) as unpacked:
                 problems.append(f"'{name}': {relative} could not be packed: {unpacked}")
             continue

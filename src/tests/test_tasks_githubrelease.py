@@ -752,6 +752,7 @@ def test_attach_puts_a_site_on_the_draft_as_the_archive_its_test_named(site, api
     tested = json.loads((site / "build" / "site-checked.json").read_text(encoding="utf-8"))["runs"][0]["id"]
     assert tested == _sha(held[SITE_NAME]), "the attached archive is not the bytes test:directory named"
     assert held[f"{SITE_NAME}.sha256"] == f"{_hex(held[SITE_NAME])}  {SITE_NAME}\n".encode()
+    assert "attached 2 files and 1 directory archive and their sidecars" in _said(capsys)
     import io
     import tarfile
     with tarfile.open(fileobj=io.BytesIO(held[SITE_NAME])) as tar:

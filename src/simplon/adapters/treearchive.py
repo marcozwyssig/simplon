@@ -68,6 +68,10 @@ def pack(directory: Path, target: Path) -> str:
     """Write `directory` to `target` as a reproducible tar.gz and return the archive's sha256 (hex)."""
     if not directory.is_dir():
         raise NotPackable(f"{directory} is not a directory")
+    if target.resolve().is_relative_to(directory.resolve()):
+        # the archive would be written into the tree it is packed from, and pack its own half-written self
+        raise NotPackable(f"the archive {target} would be written inside {directory}, the directory it packs: "
+                          f"declare the directory's `path:` outside the output root, e.g. build/site, not build")
     target.parent.mkdir(parents=True, exist_ok=True)
     with open(target, "wb") as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as zipped:

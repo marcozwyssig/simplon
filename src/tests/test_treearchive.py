@@ -94,3 +94,14 @@ def test_a_fifo_is_refused_by_name_rather_than_left_out(tmp_path):
 def test_no_directory_is_refused(tmp_path):
     with pytest.raises(treearchive.NotPackable, match="is not a directory"):
         treearchive.pack(tmp_path / "missing", tmp_path / "t.tar.gz")
+
+
+def test_an_archive_written_inside_the_tree_it_packs_is_refused_naming_both(tmp_path):
+    """si#1195 review: a directory whose `path:` holds the output root (`path: build`) would pack its own
+    half-written archive."""
+    tree = _build(tmp_path / "build", ["index.html"], 1_700_000_000, 0)
+    target = tree / "release-assets" / "x.tar.gz"
+    with pytest.raises(treearchive.NotPackable, match="would be written inside") as refused:
+        treearchive.pack(tree, target)
+    assert str(target) in str(refused.value) and str(tree) in str(refused.value)
+    assert not target.exists()
