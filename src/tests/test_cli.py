@@ -1210,6 +1210,10 @@ def test_every_group_the_shipped_catalogue_describes_renders_that_description():
     cd:
       deploy:  { commands: { one: { task: one } } }
       monitor: { commands: { one: { task: one } } }
+    support:
+      groups:
+        # si#1194: declared with help and no command, so it renders only where a product places a member
+        runner: { commands: { one: { task: one } } }
     """
     sys.modules["demo_impls"] = _impls_module()
     try:

@@ -65,9 +65,19 @@ def version_for(tag: str, committed: str) -> str:
     """
     if not tag:
         return committed
+    return release_version(tag, "the extension")
+
+
+def release_version(tag: str, what: str) -> str:
+    """`vX.Y.Z` -> `X.Y.Z`, or a refusal saying `what` has no version to take from `tag`. Pure.
+
+    THE ONE MAPPING FROM A RELEASE TAG TO A PUBLISHED VERSION, shared with `build:maven-pack` and
+    `release:maven` (si#1216) rather than parsed twice: both publish a version a registry never takes back,
+    so both refuse the same near misses, and a second parser is a second rule that can drift.
+    """
     matched = _TAG.fullmatch(tag)
     if matched is None:
-        raise VersionRefused(f"'{tag}' is no release tag vX.Y.Z, so the extension has no version to take from it")
+        raise VersionRefused(f"'{tag}' is no release tag vX.Y.Z, so {what} has no version to take from it")
     return ".".join(matched.groups())
 
 

@@ -82,6 +82,8 @@ AGNOSTIC_PHASE = "phase, agnostic"
 ENV_FIRST_PHASE = "phase, env-first"
 NOT_A_PHASE = "not a phase"
 FAMILY = "family"
+#: si#1194: a namespace bound to a nested group (`treeform.NAMESPACE_SHELVES`), placed there and nowhere else.
+SHELF = "shelf in `support`"
 
 #: What the diagram writes on a phase the catalogue carries nothing for.
 EMPTY_MARKER = "no catalogue task yet"
@@ -118,6 +120,8 @@ def _catalogue_coordinates() -> dict[str, set[str]]:
 def _expected_kind(namespace: str) -> str:
     """The wording the overview table must carry for one namespace, derived from the catalogue."""
     cat = catalogue_mod.load()
+    if namespace in treeform.namespace_shelves(cat.groups):
+        return SHELF
     if namespace not in _visible_groups(cat):
         return FAMILY
     if namespace not in PHASES:
@@ -321,9 +325,9 @@ def test_the_overview_table_lists_every_namespace_the_catalogue_has_and_no_other
     # act
     printed = _overview()
 
-    # assert: the six declared groups and the three families, exactly
+    # assert: the six declared groups and the families (si#1194 added `runner`), exactly
     assert set(printed) == set(expected)
-    assert len(printed) == 10
+    assert len(printed) == 11
 
 
 def test_the_overview_counts_are_the_catalogues_own():
@@ -461,7 +465,7 @@ def test_every_catalogue_coordinate_appears_somewhere_on_the_page():
 
     # assert
     assert listed == set(cat.tasks)
-    assert len(listed) == 97, "the count moved - update the page, then this number"
+    assert len(listed) == 99, "the count moved - update the page, then this number"
 
 
 # --- the empty rib --------------------------------------------------------------------------------
@@ -622,8 +626,9 @@ def test_the_summary_sentence_counts_the_catalogue_and_not_a_memory():
     """
     # arrange
     cat = catalogue_mod.load()
-    placed = [c for c in cat.tasks if c.split(":", 1)[0] in _visible_groups(cat)]
-    free = [c for c in cat.tasks if c.split(":", 1)[0] not in _visible_groups(cat)]
+    bound = set(_visible_groups(cat)) | set(treeform.namespace_shelves(cat.groups))  # si#1194: and the shelves
+    placed = [c for c in cat.tasks if c.split(":", 1)[0] in bound]
+    free = [c for c in cat.tasks if c.split(":", 1)[0] not in bound]
 
     # act
     sentence = (f"{_word(len(cat.tasks)).capitalize()} coordinates: {_word(len(placed))} carrying a "

@@ -54,17 +54,12 @@ from github.Repository import Repository
 from simplon.adapters import checksum, github, githubpackages
 from simplon.kernel import log
 from simplon.manifest import context, outputs
-from simplon.tasks import gitops
+from simplon.tasks import binary, gitops
 from simplon.tasks.githubrelease import _KEPT_NAME
 
 SECTION = "assets"
 COORDINATE = "release:asset"
 
-#: `platform.system()` / `platform.machine()`, lowercased, -> the `{os}` / `{arch}` an asset name says. The
-#: spelling is firn's (`firn-<tag>-darwin-arm64`, `firn-<tag>-windows-amd64.exe`; firn#1133, #1134) and
-#: `adapters.firnrelease`'s, which reads those names back.
-SYSTEMS = {"linux": "linux", "darwin": "darwin", "windows": "windows"}
-MACHINES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 _HOST_WORDS = ("{os}", "{arch}", "{exe}")
 
 #: The rate an upload is granted on top of `github.TIMEOUT_S`, so its time limit grows with the file. The limit is
@@ -89,11 +84,15 @@ class _File:
         return f"{self.sha256}  {self.name}\n".encode()
 
 
-def host_platform(system: str | None = None, machine: str | None = None) -> tuple[str, str] | None:
-    """(`{os}`, `{arch}`) for this host (or the one given), or None for one no asset name has a word for."""
-    os_name = SYSTEMS.get((system if system is not None else platform.system()).lower())
-    arch = MACHINES.get((machine if machine is not None else platform.machine()).lower())
-    return None if os_name is None or arch is None else (os_name, arch)
+def _host() -> tuple[str, str] | None:
+    """(`{os}`, `{arch}`) for this host, or None for one no asset name has a word for. The words are
+    `binary.host_platform()`'s, the kernel's one host mapping (si#447): firn's spelling (`firn-<tag>-darwin-arm64`,
+    `firn-<tag>-windows-amd64.exe`; firn#1133, #1134), which `adapters.firnrelease` reads back."""
+    said = binary.host_platform()
+    if said is None:
+        return None
+    os_name, _, arch = said.partition("/")
+    return os_name, arch
 
 
 def _declared(document: Mapping[str, Any], name: str) -> dict:
@@ -139,8 +138,8 @@ def _planned(document: Mapping[str, Any], name: str, tag: str, root: Path,
     source, template = str(spec.get("source", "")), str(spec.get("asset_name", "") or "")
     if host is None and any(word in source + template for word in _HOST_WORDS):
         log.error(f"asset '{name}' names its file by the host ({', '.join(_HOST_WORDS)}), and this host "
-                  f"({platform.system()} {platform.machine()}) is none of {sorted(SYSTEMS)} x "
-                  f"{sorted(set(MACHINES.values()))}: nothing was uploaded")
+                  f"({platform.system()} {platform.machine()}) is none of {sorted(binary.SYSTEMS)} x "
+                  f"{sorted(binary.ARCHES)}: nothing was uploaded")
         return spec, tag, None
     pattern = _expand(source, tag, host)
     if PurePosixPath(pattern).is_absolute() or PureWindowsPath(pattern).anchor:
@@ -176,7 +175,7 @@ def publish(name: str = "", tag: str = "") -> int:
         raise ValueError(f"which asset? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
     ctx = context.current()
-    spec, resolved, plan = _planned(ctx.manifest_data(), name, tag, ctx.root, host_platform())
+    spec, resolved, plan = _planned(ctx.manifest_data(), name, tag, ctx.root, _host())
     if plan is None:
         return 1
     try:

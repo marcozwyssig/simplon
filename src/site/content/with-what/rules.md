@@ -71,15 +71,25 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 591 | nothing - the declaration had no working meaning |
-| expression rule | 77 | something it could otherwise have said |
-| **all load-time refusals** | **668** | |
+| diagnosis | 594 | nothing - the declaration had no working meaning |
+| expression rule | 79 | something it could otherwise have said |
+| **all load-time refusals** | **673** | |
 
 si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
 `{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
 or that two files share. A fourth is an absolute `source:`, which has no meaning under the product root, and a fifth an `assets:` entry
 whose `draft:` is neither true nor false; the refusal
 `draft: true` exists for (no draft for the tag, or a published one) is decided on GitHub's answer, at run time.
+
+si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
+`vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.
+
+si#1194 added one expression rule: a `runner:` task (what a CI host needs) is placed under `support runner` and
+nowhere else. It widens si#34's placement rule by one namespace, which names a nested group rather than a top-level
+one; measured over the ten reachable manifests first, with no violation.
+
+si#447 added three diagnoses: `build:compile` bound to no binary or to one the manifest does not declare, and a
+binary whose `platform:` is no `<os>/<arch>` the body can hold the compiled file's header to.
 
 si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
@@ -584,7 +594,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 69 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 71 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -608,7 +618,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **97** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **99** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

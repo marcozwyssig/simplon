@@ -46,7 +46,7 @@ def product(tmp_path, monkeypatch):
     (root / "build-out" / "demo_linux.zip").write_bytes(ZIP)
     monkeypatch.setattr(context, "_current", context.ProductContext("demo", root, root / "demo.yaml"))
     gitops.configure(root)
-    monkeypatch.setattr(asset, "host_platform", lambda: ("linux", "amd64"))
+    monkeypatch.setattr(asset.binary, "host_platform", lambda: "linux/amd64")
     return root
 
 
@@ -374,7 +374,7 @@ def test_no_token_is_red_and_named(api, monkeypatch, product, capsys):
     (("linux", "arm64"), "demo", "demo-v1.0.0-linux-arm64"),
 ])
 def test_a_binary_is_named_for_the_host_that_built_it(api, monkeypatch, product, capsys, host, on_disk, attached):
-    monkeypatch.setattr(asset, "host_platform", lambda: host)
+    monkeypatch.setattr(asset.binary, "host_platform", lambda: "/".join(host))
     (product / "build-out" / "native" / on_disk).write_bytes(b"\x7fELF")
     api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
 
@@ -385,17 +385,15 @@ def test_a_binary_is_named_for_the_host_that_built_it(api, monkeypatch, product,
     assert _on(api, 7) == {attached: b"\x7fELF", f"{attached}.sha256": f"{digest}  {attached}\n".encode()}
 
 
-@pytest.mark.parametrize(("system", "machine", "expected"), [
-    ("Linux", "x86_64", ("linux", "amd64")), ("Linux", "aarch64", ("linux", "arm64")),
-    ("Darwin", "arm64", ("darwin", "arm64")), ("Windows", "AMD64", ("windows", "amd64")),
-    ("FreeBSD", "amd64", None), ("Linux", "riscv64", None)])
-def test_the_host_words_are_the_ones_firn_names_its_binaries_with(system, machine, expected):
-    """firn#1133/#1134: `firn-<tag>-darwin-arm64`, `firn-<tag>-windows-amd64.exe`."""
-    assert asset.host_platform(system, machine) == expected
+def test_the_host_words_are_the_kernels_one_mapping(monkeypatch):
+    """`{os}`/`{arch}` are `binary.host_platform()`'s words (si#447), split; its own table is tested there."""
+    monkeypatch.setattr(asset.binary, "host_platform", lambda: "windows/amd64")
+
+    assert asset._host() == ("windows", "amd64")
 
 
 def test_a_host_no_asset_name_has_a_word_for_is_red_before_github_is_asked(api, monkeypatch, product, capsys):
-    monkeypatch.setattr(asset, "host_platform", lambda: None)
+    monkeypatch.setattr(asset.binary, "host_platform", lambda: None)
     (product / "build-out" / "native" / "demo").write_bytes(b"bin")
 
     rc = asset.publish(name="binary", tag="v1.0.0")

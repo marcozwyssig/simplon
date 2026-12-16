@@ -106,6 +106,7 @@ from simplon.model import task
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
 from simplon.tasks import allure
+from simplon.tasks import binary as compiled
 from simplon.kernel.awake import keep_awake
 from simplon.model.command import TaskCommand
 from simplon.model.task import resolve_ref
@@ -189,6 +190,12 @@ ABANDONED_RC = 1
 #: pytest child does.
 SETUP_MARKER = "setup-failed"
 SETUP_MARKER_ENV = "SIMPLON_SETUP_FAILED"
+
+#: si#447: the coordinate whose `binary` input port a command binds, and the two variables the suite reads the
+#: bound binary from - its absolute path and its `<os>/<arch>`. Unset when no binary is bound.
+GATE_COORDINATE = "test:gate"
+BINARY_ENV = "SIMPLON_BINARY"
+BINARY_PLATFORM_ENV = "SIMPLON_BINARY_PLATFORM"
 #: The rc a setup failure gets when the thing that failed left none of its own - a suite that dropped the
 #: marker and still exited 0. The generic failure code, because the kernel has no better one to offer and
 #: the alternative (passing the 0 on) is a red record with a green exit.
@@ -1086,13 +1093,17 @@ def _assessed(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
         # suite left it no rc of its own to pass on.
         return _written(GateVerdict(gate.name, Verdict.SETUP_FAILED, rc or SETUP_FAILED_RC, stage),
                         results, earlier, filtered)
+    # si#1165: pytest's own code says whether the suite RAN. A usage error (4), an internal error (3), an
+    # interrupted collection (2) and an empty collection (5) never ran it, so they are `setup-failed` with
+    # the code named, and they get neither the results line nor the harvest, for the reason below.
+    gv = verdict.of_pytest(gate.name, rc)
+    if not gv.verdict.ran:
+        return _written(gv, results, earlier, filtered)
     log.ok(f"{gate.name} results written to {results}")
-    # AFTER the two checks above, deliberately: a suite that was shot reported nothing and a suite whose
+    # AFTER the checks above, deliberately: a suite that was shot reported nothing and a suite whose
     # own setup broke never ran, so neither has results to be judged on and both would meet an empty
     # directory that says nothing about them.
-    return _written(_harvested(GateVerdict(gate.name, verdict.of_subprocess(rc), rc),
-                               gate, cfg, results, since),
-                    results, earlier, filtered)
+    return _written(_harvested(gv, gate, cfg, results, since), results, earlier, filtered)
 
 
 #: What a gate a stop ended says (si#667). `killed` is the outcome that already means "ended by a signal,
@@ -1123,6 +1134,21 @@ def _writing_results() -> Iterator[None]:
 
 def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
                 earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
+    """Run ONE gate and leave its own record beside its JUnit report (si#1165, `verdict.write_gate_record`).
+
+    The record is cleared FIRST, so a gate that raises before it ends leaves none - and `test:failures`, which
+    reads it beside the XML, says NO VERDICT for its suite rather than reading the XML alone. A stopped gate
+    writes its `killed` record in `_stoppable` before the stop goes on.
+    """
+    reports = _reports_dir(cfg)
+    verdict.clear_gate_record(reports, gate.name, filtered=filtered)
+    gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
+    verdict.write_gate_record(reports, gv, filtered=filtered)
+    return gv
+
+
+def _stoppable(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
+               earlier: tuple[GateVerdict, ...] = ()) -> GateVerdict:
     """Run ONE gate (`_assessed` says how) and, when a stop ends it, RECORD it before the stop goes on.
 
     A STOPPED GATE IS `KILLED`, NOT ABSENT (si#667). si#649 made `run` hand a SIGINT or SIGTERM on to the
@@ -1175,6 +1201,7 @@ def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
         else:
             log.warn(f"{gv.gate}: {gv.line}")
         verdict.write_stamp(_reports_dir(cfg), RunVerdict(earlier + (gv,), filtered=filtered))
+        verdict.write_gate_record(_reports_dir(cfg), gv, filtered=filtered)
         signal.raise_signal(stop.signum)
         return gv
 
@@ -1405,7 +1432,7 @@ def _warn_filtered(cfg: Suites) -> None:
 # shared by several commands cannot carry per-command help in its docstring, so `simplon.cli.assemble`
 # takes the help from each command's manifest `help:` instead; that is the product's own wording anyway.
 
-def gate(ctx: typer.Context, name: str = "") -> int:
+def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
     """Run one declared test level against the running lab. Which suite that is, where its results go and
     whether it clears or appends to the shared allure results comes from the product manifest's `suites`
     section; trailing args reach pytest verbatim where the level declares `args: true`.
@@ -1427,7 +1454,46 @@ def gate(ctx: typer.Context, name: str = "") -> int:
     `with:` removes a parameter from the wrapper's signature entirely (`treeform`/`taskgen`'s pin logic).
     So an unpinned command grows a real, stray `--name` option, and a caller can then ask one gate to run
     another gate's suite. Pin it.
+
+    A BOUND BINARY IS WHAT THE SUITE RUNS AGAINST (si#447, Marco 2026-12-15). `binary` is the `binary` entry the
+    command consumes; unbound, nothing changes. Bound, the gate refuses before any test runs when the binary
+    is for another platform than this host's, is not at its `path:`, or has another platform's header
+    (`simplon.tasks.binary.for_this_host`), and the suite gets its absolute path in `BINARY_ENV` and its
+    platform in `BINARY_PLATFORM_ENV`. The suite reads them itself: the kernel does not know how a product's
+    tests start a binary, and an environment variable is how this gate already speaks to its suite
+    (`SETUP_MARKER_ENV`).
     """
+    if binary:
+        ready = compiled.for_this_host(binary, GATE_COORDINATE, "binary")
+        if ready is None:
+            return 1
+        with _exported(str(ready[0]), ready[1]):
+            return _run_level(ctx, name)
+    return _run_level(ctx, name)
+
+
+@contextlib.contextmanager
+def _exported(path: str, platform: str) -> Iterator[None]:
+    """The bound binary's path and platform in `os.environ` for the child pytest, and what was there before put
+    back afterwards - the `_setup_marker` shape, for the same reason (`run` takes no environment of its own)."""
+    previous = os.environ.get(BINARY_ENV), os.environ.get(BINARY_PLATFORM_ENV)
+    os.environ[BINARY_ENV] = path
+    os.environ[BINARY_PLATFORM_ENV] = platform
+    try:
+        yield
+    finally:
+        if previous[0] is None:
+            os.environ.pop(BINARY_ENV, None)
+        else:
+            os.environ[BINARY_ENV] = previous[0]
+        if previous[1] is None:
+            os.environ.pop(BINARY_PLATFORM_ENV, None)
+        else:
+            os.environ[BINARY_PLATFORM_ENV] = previous[1]
+
+
+def _run_level(ctx: typer.Context, name: str) -> int:
+    """`gate` after the binary, if one is bound, is ready and exported."""
     cfg = config()
     extra = list(ctx.args)
     filtered = bool(extra)

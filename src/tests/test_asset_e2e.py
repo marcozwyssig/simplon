@@ -83,7 +83,7 @@ def real(tmp_path, monkeypatch):
 
 def _binary(root: Path) -> str:
     """The binary under the name this host gives it, and the asset name it goes by."""
-    os_name, arch = asset.host_platform() or ("", "")
+    os_name, arch = asset._host() or ("", "")
     exe = ".exe" if os_name == "windows" else ""
     (root / "build" / "native" / f"sample{exe}").write_bytes(BIN)
     return f"si685-{{tag}}-{os_name}-{arch}{exe}"

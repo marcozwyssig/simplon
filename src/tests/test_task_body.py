@@ -14,7 +14,7 @@ from simplon.tasks.image import build
 def test_a_catalogue_coordinate_names_its_generated_class():
     # act / assert
     assert task.class_ref("build:image") == "simplon.tasks.build_image:BuildImage"
-    assert task.class_ref("support:ci-arm64") == "simplon.tasks.support_ci_arm64:SupportCiArm64"
+    assert task.class_ref("runner:arm64") == "simplon.tasks.runner_arm64:RunnerArm64"
 
 
 @pytest.mark.parametrize("coordinate", sorted(catalogue.load().tasks))
@@ -158,7 +158,7 @@ def test_a_product_task_naming_a_kernel_function_counts_as_that_coordinate_place
 
     # assert
     assert placed == "build pre"
-    assert "support:ci-disk-preflight" not in unplaced
+    assert "runner:disk-preflight" not in unplaced
 
 
 def test_one_body_behind_a_product_task_and_a_coordinate_is_one_shared_impl():

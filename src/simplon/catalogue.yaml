@@ -7,6 +7,7 @@ kinds:
   directory: { refines: artifact }
   file: { refines: artifact }
   homebrew-formula: { refines: file }
+  binary: { refines: file }
   vsix: { refines: file }
   site: { refines: directory }
   nuget: { refines: artifact }
@@ -74,6 +75,8 @@ groups:
         commands:
           workflows:
             task: "support:workflows"
+      runner:
+        help: "Set up and check a CI host"
       git:
         help: "Commit, push and tidy the repository"
         commands:
@@ -133,26 +136,26 @@ tasks:
   vcs:submodules:
     help: "Initialise the lib/platform submodule\n\nRuns git submodule update --init lib/platform, which a fresh worktree needs."
     unattended: true
-  support:ci-privileges:
+  runner:privileges:
     help: "Give a user passwordless sudo and the docker group\n\nChanges this host. Needs root; safe to repeat."
     unattended: true
-  support:ci-disk-hygiene:
+  runner:disk-hygiene:
     help: "Cap docker logs and bound the build cache on this host\n\nAlso installs a daily prune. Needs root."
     unattended: true
     params:
       dry_run: { help: "Show what would change on this host and write nothing.", short: "-n" }
-  support:ci-arm64:
+  runner:arm64:
     help: "Make sure this host can build linux/arm64\n\nRegisters the emulator when the host cannot build linux/arm64 yet. Works on a VM or an LXC container. Needs root."
     unattended: true
     params:
       dry_run: { help: "Show which recipe this host takes and what would run, and change nothing.", short: "-n" }
-  support:ci-disk-preflight:
+  runner:disk-preflight:
     help: "Stop a job early when the docker disk is too full\n\nRefuses to start a job on a runner whose docker disk is too full to finish one."
     unattended: true
-  support:ci-disk-cleanup:
+  runner:disk-cleanup:
     help: "Prune build cache older than a day\n\nThe step a job runs when it is done, whatever its outcome."
     unattended: true
-  support:ci-docker-preflight:
+  runner:docker-preflight:
     help: "Stop a job early when docker cannot run a container\n\nChecks that docker can run a container from where simplon uses it."
     unattended: true
   support:docker-preflight:
@@ -166,6 +169,7 @@ tasks:
     passthrough_args: true
     params:
       name: { help: "the declared suite level to run (normally pinned per command with `with:`)" }
+      binary: { help: "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)" }
   test:typecheck-python:
     help: "Type-check the product's Python sources with mypy\n\nRuns in the host venv: no Docker, no lab."
     unattended: true
@@ -193,6 +197,13 @@ tasks:
   test:kernel-pins:
     help: "Check that both simplon pins name the same version\n\nCompares the orchestrator's simplon== pin with the tag in image.pin."
     unattended: true
+  test:denylist:
+    help: "Check that no tracked file or path names a forbidden word\n\nScans the path names and contents git ls-files lists, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
+    unattended: true
+    params:
+      needles: { help: "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it" }
+      ceiling: { help: "the number of occurrences still tolerated (default 0); a count below it is red too, to be lowered" }
+      exclude: { help: "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is tracked is red" }
   test:report:
     help: "Merge the unit results into one Allure report\n\nRenders the HTML archive from the shared Allure results."
     unattended: true
@@ -413,6 +424,16 @@ tasks:
     unattended: true
     params:
       name: { help: "the file to fetch, a `kind: file` entry (normally pinned per command with `with:`)" }
+  build:compile:
+    help: "Build one binary from the source for this host's platform\n\nWith the toolchain `tool:` names; the binary is checked against its entry's `platform:`."
+    unattended: true
+    params:
+      name: { help: "the binary artifact to write, whose `path:` is where the toolchain writes it and whose `platform:` is this host's (normally bound with `produces:`)" }
+      tool: { help: "the toolchain that compiles: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)" }
+      target: { help: "what the toolchain builds: for gradle the task, e.g. `:cli:nativeCompile`" }
+      args: { help: "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]" }
+      cwd: { help: "the directory under the root the build runs in (a plain relative path); absent means the root" }
+      timeout: { help: "seconds the compile may take (default 3600); a compile past it is stopped and red" }
   build:model:
     help: "Generate from this product's firn model\n\nRefuses when firn kept or orphaned a protected region."
     unattended: true
@@ -538,7 +559,7 @@ tasks:
     unattended: true
     params:
       name: { help: "the artifact to stage (normally bound with `produces:`)" }
-      tag: { help: "the version to stage, for one only known after a build" }
+      tag: { help: "the release tag vX.Y.Z whose version X.Y.Z to stage; without it, the entry's `tag:` as written" }
   release:maven:
     help: "Upload the staged Maven modules to GitHub's registry\n\nWhat build:maven-pack staged; the coordinates are read back."
     unattended: true
@@ -546,7 +567,7 @@ tasks:
     token: github
     params:
       name: { help: "the artifact to upload (normally bound with `consumes:`)" }
-      tag: { help: "the version to upload, for one only known after a build" }
+      tag: { help: "the release tag vX.Y.Z whose version X.Y.Z to upload; without it, the entry's `tag:` as written" }
   build:homebrew-formula:
     help: "Render a Homebrew formula for the wheel\n\nWith its install closure as resources, into the artifact's path."
     unattended: true
@@ -696,4 +717,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,84dec43f73e963de]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,9fca9da5270b30cb]
