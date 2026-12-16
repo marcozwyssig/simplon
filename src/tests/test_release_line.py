@@ -28,6 +28,7 @@ from simplon.manifest.context import ProductContext
 from simplon.model import workflowschema
 from simplon.tasks import gitops, release, releasepipeline, workflowgen
 
+import sitepages
 from conftest import ROOT
 from test_release_tag import Lab, _commit, _git, _sha, lab  # noqa: F401 - `lab` is a fixture
 
@@ -113,15 +114,18 @@ def test_a_patch_commit_the_lines_branch_does_not_carry_is_refused(lab, asked, c
     _open_line(lab, "v1.0.0", "release/v1.0")
     _commit(lab.work, "only-on-main")
     _git(lab.work, "push", "-q", "origin", "main")
-    asked.green.add(_sha(lab.work))
+    head = _sha(lab.work)
+    asked.green.add(head)
 
     # act
     rc = release.check("v1.0.1")
 
-    # assert
+    # assert: si#1225, main's commit descends from the line's tip, so the way out is a fast-forward
     out = _out(capsys)
     assert rc == 1
-    assert "origin/release/v1.0 does not carry this commit" in out and "pick the fix onto release/v1.0" in out
+    assert "origin/release/v1.0 does not carry this commit" in out
+    assert release.FAST_FORWARD.format(line="release/v1.0", sha=head) in out
+    assert "cherry-pick" not in out
 
 
 def test_a_minor_whose_line_branch_is_elsewhere_is_refused(lab, asked, capsys):
@@ -963,3 +967,533 @@ def test_release_tag_is_told_the_jobs_decision_beside_the_token():
     (tag,) = [s for s in steps if "./app.sh release tag" in str(s.get("run", ""))]
     assert tag["env"][release.TAG_TOKEN_ENV] == "${{ steps.app.outputs.token }}"
     assert releasepipeline.TAG_TOKEN_ENV == release.TAG_TOKEN_ENV
+
+
+# --- si#1225: a patch dispatch of a commit its line does not carry names the way out -------------------------------
+#
+# The way out is decided by a real ancestry check: a commit that descends from the line's tip is a fast-forward
+# away, one that does not is picked onto the line. A git that could not answer is red with its own words and read as
+# neither. The git that fails is a wrapper on PATH around the real one, failing exactly one `merge-base` question:
+# a real repository cannot be made to fail that question between the step's own `rev-parse` and its ancestry checks.
+
+def _failing_git(tmp_path: Path, asked: str, *, says: str = "", rc: int = 128) -> Path:
+    """A `git` that prints `says` and exits `rc` (128: a failure) for the call whose arguments (after `-C <dir>`)
+    match the shell pattern `asked`; every other call is the real git's, `-C <dir>` included."""
+    real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True, check=True).stdout.strip()
+    stub = tmp_path / "git-stub"
+    stub.mkdir()
+    shim = stub / "git"
+    quoted = asked.replace("'", "'\\''")
+    shim.write_text(
+        "#!/bin/sh\n"
+        f"pat='{quoted}'\n"
+        'if [ "$1" = -C ]; then dir="$2"; shift 2; else dir=.; fi\n'
+        f'case "$*" in $pat) printf \'%s\' \'{says}\'; [ {rc} = 0 ] || echo "fatal: stand-in failure" >&2; '
+        f'exit {rc} ;; esac\n'
+        f'exec {real} -C "$dir" "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    return stub
+
+
+def _main_fix_after_the_line(lab: Lab) -> str:
+    """v1.0.0 opened release/v1.0; a fix then merged to main, which the line has not taken."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    fix = _commit(lab.work, "the-fix")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "fetch", "-q", "origin")
+    return fix
+
+
+def _main_fix_beside_a_moved_line(lab: Lab) -> str:
+    """As `_main_fix_after_the_line`, but the line moved on by a pick of its own first: main's fix no longer
+    descends from the line's tip. HEAD is main's fix."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _pick_onto(lab, "release/v1.0", "picked-earlier")
+    _git(lab.work, "checkout", "-q", "main")
+    fix = _commit(lab.work, "the-fix")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "fetch", "-q", "origin")
+    return fix
+
+
+def _pick_pr_head(lab: Lab, *, line_has_a_pick: bool) -> str:
+    """The head of a cherry-pick pull request against release/v1.0: a fix merged to main, picked onto a branch cut
+    from the line's tip and pushed for review - not to the line. With `line_has_a_pick`, the line already took a pick
+    of an earlier main fix. HEAD is the PR's head. `-x`, as pick bots do: without it a pick onto the fix's own parent
+    within the same second is the very same commit, which main then carries."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    if line_has_a_pick:
+        _git(lab.work, "checkout", "-q", "main")
+        earlier = _commit(lab.work, "earlier-fix")
+        _git(lab.work, "push", "-q", "origin", "main")
+        _git(lab.work, "checkout", "-q", "--detach", "origin/release/v1.0")
+        _git(lab.work, "cherry-pick", "-x", earlier)
+        _git(lab.work, "push", "-q", "origin", "HEAD:refs/heads/release/v1.0")
+    _git(lab.work, "checkout", "-q", "main")
+    fix = _commit(lab.work, "the-fix")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "fetch", "-q", "origin")
+    _git(lab.work, "checkout", "-q", "-b", "pick-the-fix", "origin/release/v1.0")
+    _git(lab.work, "cherry-pick", "-x", fix)
+    _git(lab.work, "push", "-q", "origin", "pick-the-fix")
+    _git(lab.work, "fetch", "-q", "origin")
+    return _sha(lab.work)
+
+
+def _clean_pick(lab: Lab) -> str:
+    return _pick_pr_head(lab, line_has_a_pick=False)
+
+
+#: Each question a patch asks git, as a pattern over its arguments, with the arrangement that reaches it.
+_QUESTIONS = {
+    "carries": ("merge-base --is-ancestor * *origin/release/v1.0", _main_fix_after_the_line),
+    "descends": ("merge-base --is-ancestor *origin/release/v1.0 *", _main_fix_after_the_line),
+    "merged": ("merge-base --is-ancestor * *origin/main", _main_fix_after_the_line),
+    "picks": ("cherry *", _clean_pick),
+}
+
+
+@pytest.mark.parametrize("line_has_a_pick", [False, True], ids=["clean-line", "line-with-a-pick"])
+def test_a_patch_dispatch_of_a_pick_pr_head_says_land_it_on_the_line(lab, runner, line_has_a_pick):
+    # arrange
+    head = _pick_pr_head(lab, line_has_a_pick=line_has_a_pick)
+
+    # act
+    done = runner.run("v1.0.1", commit=head)
+
+    # assert
+    assert done.returncode == 1
+    assert release.LAND_PICKS.format(line="release/v1.0", sha=head) in done.stdout
+    assert "merge " + head not in done.stdout and "cherry-pick " + head not in done.stdout
+    assert runner.chosen() == ""
+
+
+@pytest.mark.parametrize("line_has_a_pick", [False, True], ids=["clean-line", "line-with-a-pick"])
+def test_release_check_says_land_it_on_the_line_for_a_pick_pr_head(lab, asked, capsys, line_has_a_pick):
+    # arrange
+    head = _pick_pr_head(lab, line_has_a_pick=line_has_a_pick)
+    asked.green.add(head)
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert release.LAND_PICKS.format(line="release/v1.0", sha=head) in out
+    assert "merge " + head not in out and "cherry-pick " + head not in out
+
+
+def test_a_patch_dispatch_of_a_main_commit_ahead_of_its_line_names_the_fast_forward(lab, runner):
+    # arrange
+    fix = _main_fix_after_the_line(lab)
+
+    # act
+    done = runner.run("v1.0.1", commit=fix)
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/release/v1.0 does not carry {fix}" in done.stdout
+    assert release.FAST_FORWARD.format(line="release/v1.0", sha=fix) in done.stdout
+    assert "cherry-pick" not in done.stdout
+    assert runner.chosen() == ""
+
+
+def test_the_fast_forward_the_refusal_names_is_the_way_out(lab, runner):
+    """The command the refusal prints, run as printed, is what makes the next dispatch go through."""
+    # arrange
+    fix = _main_fix_after_the_line(lab)
+    said = runner.run("v1.0.1", commit=fix).stdout
+    command = said.split(f"fast-forward release/v1.0 to {fix}: ", 1)[1].split(";", 1)[0]
+
+    # act
+    pushed = subprocess.run(command.split(), cwd=lab.work, capture_output=True, text=True)
+    done = runner.run("v1.0.1", commit=fix)
+
+    # assert
+    assert command == f"git push origin {fix}:refs/heads/release/v1.0"
+    assert pushed.returncode == 0, pushed.stderr
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert runner.chosen() == fix
+
+
+def test_a_patch_dispatch_of_a_main_commit_beside_its_line_names_the_cherry_pick(lab, runner):
+    # arrange
+    fix = _main_fix_beside_a_moved_line(lab)
+
+    # act
+    done = runner.run("v1.0.1", commit=fix)
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/release/v1.0 does not carry {fix}" in done.stdout
+    assert release.CHERRY_PICK.format(line="release/v1.0", sha=fix) in done.stdout
+    assert "fast-forward" not in done.stdout
+
+
+@pytest.mark.parametrize("question", sorted(_QUESTIONS))
+def test_a_failed_ancestry_check_in_the_commit_step_is_red_and_read_as_neither(lab, runner, tmp_path, question):
+    # arrange
+    pattern, arrange = _QUESTIONS[question]
+    fix = arrange(lab)
+    stub = _failing_git(tmp_path, pattern)
+
+    # act
+    done = runner.run("v1.0.1", commit=fix, PATH=f"{stub}{os.pathsep}{runner.stub}{os.pathsep}{os.environ['PATH']}")
+
+    # assert
+    assert done.returncode == 1
+    assert "could not ask git whether" in done.stdout and "exited 128" in done.stdout
+    assert "the way out has no answer" in done.stdout or question == "carries"
+    assert "fast-forward" not in done.stdout and "cherry-pick" not in done.stdout and "merge " not in done.stdout
+    assert ("does not carry" in done.stdout) is (question != "carries"), "only a line that really does not carry it"
+    assert runner.chosen() == ""
+
+
+def test_release_check_names_the_cherry_pick_for_a_commit_beside_its_line(lab, asked, capsys):
+    # arrange
+    fix = _main_fix_beside_a_moved_line(lab)
+    asked.green.add(fix)
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert release.CHERRY_PICK.format(line="release/v1.0", sha=fix) in out
+    assert "fast-forward" not in out
+
+
+@pytest.mark.parametrize("question", sorted(_QUESTIONS))
+def test_a_failed_ancestry_check_in_release_check_is_red_and_read_as_neither(lab, asked, capsys, tmp_path,
+                                                                             monkeypatch, question):
+    # arrange
+    pattern, arrange = _QUESTIONS[question]
+    arrange(lab)
+    stub = _failing_git(tmp_path, pattern)
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "could not ask git whether" in out
+    assert ("the way out has no answer" in out) is (question != "carries")
+    assert "fast-forward" not in out and "cherry-pick" not in out and "merge " not in out
+    assert asked == [], "nothing is asked of GitHub about a commit whose line has no answer"
+
+
+def test_releasing_md_quotes_every_way_out_as_the_refusal_says_it():
+    # arrange
+    page = sitepages.chapter("releasing.md").read_text(encoding="utf-8")
+
+    # assert
+    assert release.FAST_FORWARD.format(line="release/vX.Y", sha="<sha>") in page
+    assert release.CHERRY_PICK.format(line="release/vX.Y", sha="<sha>") in page
+    assert release.MERGE_FIRST.format(line="release/vX.Y", sha="<sha>", main="main") in page
+    assert release.LAND_PICKS.format(line="release/vX.Y", sha="<sha>") in page
+    assert release.ONLY_MERGES.format(line="release/vX.Y", sha="<sha>", main="main") in page
+
+
+def _unmerged_ahead_of_the_line(lab: Lab) -> str:
+    """v1.0.0 opened release/v1.0; a feature branch on origin then carries a commit main never merged. HEAD is it."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    unmerged = _commit(lab.work, "unmerged")
+    _git(lab.work, "push", "-q", "origin", "feature")
+    _git(lab.work, "fetch", "-q", "origin")
+    return unmerged
+
+
+def test_a_patch_dispatch_of_an_unmerged_commit_ahead_of_its_line_says_merge_it_first(lab, runner):
+    # arrange
+    unmerged = _unmerged_ahead_of_the_line(lab)
+
+    # act
+    done = runner.run("v1.0.1", commit=unmerged)
+
+    # assert
+    assert done.returncode == 1
+    assert release.MERGE_FIRST.format(line="release/v1.0", sha=unmerged, main="main") in done.stdout
+    assert release.FAST_FORWARD.format(line="release/v1.0", sha=unmerged) not in done.stdout
+    assert release.CHERRY_PICK.format(line="release/v1.0", sha=unmerged) not in done.stdout
+    assert runner.chosen() == "" and _sha(runner.checkout) != unmerged
+
+
+def test_release_check_says_merge_it_first_for_an_unmerged_commit_ahead_of_its_line(lab, asked, capsys):
+    # arrange
+    unmerged = _unmerged_ahead_of_the_line(lab)
+    asked.green.add(unmerged)
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert release.MERGE_FIRST.format(line="release/v1.0", sha=unmerged, main="main") in out
+    assert release.FAST_FORWARD.format(line="release/v1.0", sha=unmerged) not in out
+    assert release.CHERRY_PICK.format(line="release/v1.0", sha=unmerged) not in out
+
+
+def test_a_failed_ancestry_check_for_a_minor_is_red_and_not_read_as_not_carried(lab, asked, capsys, tmp_path,
+                                                                               monkeypatch):
+    # arrange: vX.Y.0 is cut from main, which really carries HEAD
+    stub = _failing_git(tmp_path, "merge-base --is-ancestor * *origin/main")
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+
+    # act
+    rc = release.check("v2.0.0")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "could not ask git whether origin/main carries this commit" in out
+    assert "does not carry" not in out
+    assert asked == []
+
+
+def test_a_git_that_cannot_say_whether_origin_has_the_default_branch_is_red_for_a_minor(lab, asked, capsys, tmp_path,
+                                                                                       monkeypatch):
+    # arrange: origin really has main; the look at it fails
+    stub = _failing_git(tmp_path, "rev-parse --verify --quiet origin/main^{commit}")
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+
+    # act
+    rc = release.check("v2.0.0")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "could not ask git whether origin has main" in out
+    assert "does not carry" not in out
+    assert asked == []
+
+
+def test_the_commit_step_refuses_a_minor_commit_main_does_not_carry_with_merge_it_first(lab, runner):
+    # arrange
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    unmerged = _commit(lab.work, "unmerged")
+    _git(lab.work, "push", "-q", "origin", "feature")
+
+    # act
+    done = runner.run("v2.0.0", commit=unmerged)
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/main does not carry {unmerged}" in done.stdout and "merge it first" in done.stdout
+    assert "could not ask" not in done.stdout and "fast-forward" not in done.stdout
+    assert runner.chosen() == ""
+
+
+def test_a_failed_ancestry_check_for_a_minor_in_the_commit_step_is_red_and_not_read_as_not_carried(lab, runner,
+                                                                                                tmp_path):
+    # arrange: main really carries its own tip
+    stub = _failing_git(tmp_path, "merge-base --is-ancestor * *origin/main")
+
+    # act
+    done = runner.run("v2.0.0", commit=_sha(lab.work),
+                      PATH=f"{stub}{os.pathsep}{runner.stub}{os.pathsep}{os.environ['PATH']}")
+
+    # assert
+    assert done.returncode == 1
+    assert "could not ask git whether origin/main carries" in done.stdout and "exited 128" in done.stdout
+    assert "does not carry" not in done.stdout
+    assert runner.chosen() == ""
+
+
+def test_a_git_that_cannot_say_whether_origin_has_the_line_is_red_for_a_patch(lab, asked, capsys, tmp_path,
+                                                                             monkeypatch):
+    # arrange: origin really has release/v1.0; the look at it fails
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    stub = _failing_git(tmp_path, "rev-parse --verify --quiet origin/release/v1.0^{commit}")
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "could not ask git whether origin has release/v1.0" in out
+    assert "origin has no release/v1.0" not in out
+    assert asked == []
+
+
+
+# --- si#1225 re-review: a pick is told by patch identity OR by its `cherry-pick -x` trailer --------------------------
+
+def _drifted_pick(lab: Lab, *, x: bool) -> str:
+    """main changes line 3 of a file, then fixes line 5; the fix is picked onto a branch cut from release/v1.0, where
+    line 3 never changed. The pick applies cleanly, but its context differs, so `git cherry` marks it `+` (measured).
+    HEAD is the pick, pushed as a pull request's head."""
+    (lab.work / "f").write_text("".join(f"{n}\n" for n in range(1, 11)), encoding="utf-8")
+    _git(lab.work, "add", "f")
+    _git(lab.work, "commit", "-qm", "f")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    for old, new in (("3", "three"), ("5", "five")):
+        text = (lab.work / "f").read_text(encoding="utf-8").replace(f"\n{old}\n", f"\n{new}\n")
+        (lab.work / "f").write_text(text, encoding="utf-8")
+        _git(lab.work, "commit", "-qam", f"line {old}")
+    fix = _sha(lab.work)
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "checkout", "-q", "-b", "pick-the-fix", "origin/release/v1.0")
+    picked = _git(lab.work, "cherry-pick", *(["-x"] if x else []), fix)
+    assert picked.returncode == 0, picked.stderr
+    _git(lab.work, "push", "-q", "origin", "pick-the-fix")
+    _git(lab.work, "fetch", "-q", "origin")
+    head = _sha(lab.work)
+    assert _git(lab.work, "cherry", "origin/main", head, "origin/release/v1.0").stdout.startswith("+ ")
+    return head
+
+
+def _trailer_naming_an_unmerged_commit(lab: Lab) -> str:
+    """A commit on a branch cut from release/v1.0 whose `-x` trailer names a feature commit main never merged."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    unmerged = _commit(lab.work, "feature-work")
+    _git(lab.work, "push", "-q", "origin", "feature")
+    _git(lab.work, "checkout", "-q", "-b", "pick-the-feature", "origin/release/v1.0")
+    (lab.work / "picked").write_text("picked", encoding="utf-8")
+    _git(lab.work, "add", "picked")
+    _git(lab.work, "commit", "-qm", f"the feature\n\n(cherry picked from commit {unmerged})")
+    _git(lab.work, "push", "-q", "origin", "pick-the-feature")
+    _git(lab.work, "fetch", "-q", "origin")
+    return _sha(lab.work)
+
+
+def _main_merged_into_the_line(lab: Lab) -> str:
+    """A pull request that merges main into release/v1.0: its head is a merge, and every other commit since the line's
+    tip is one main carries, so `git cherry` lists nothing (rc 0)."""
+    fix = _main_fix_after_the_line(lab)
+    _git(lab.work, "checkout", "-q", "-b", "merge-main", "origin/release/v1.0")
+    _git(lab.work, "merge", "-q", "--no-ff", "-m", "merge main into the line", fix)
+    _git(lab.work, "push", "-q", "origin", "merge-main")
+    _git(lab.work, "fetch", "-q", "origin")
+    head = _sha(lab.work)
+    listed = _git(lab.work, "cherry", "origin/main", head, "origin/release/v1.0")
+    assert listed.returncode == 0 and listed.stdout == ""
+    return head
+
+
+_X_CASES = {
+    "drifted -x pick": (lambda lab: _drifted_pick(lab, x=True), "LAND_PICKS"),
+    "drifted plain pick (the recorded limit)": (lambda lab: _drifted_pick(lab, x=False), "MERGE_FIRST"),
+    "trailer naming a commit main does not carry": (_trailer_naming_an_unmerged_commit, "MERGE_FIRST"),
+    "main merged into the line": (_main_merged_into_the_line, "ONLY_MERGES"),
+}
+_WAYS = ("LAND_PICKS", "MERGE_FIRST", "ONLY_MERGES")
+
+
+def _says(text: str, sha: str) -> set[str]:
+    return {name for name in _WAYS
+            if getattr(release, name).format(line="release/v1.0", sha=sha, main="main") in text}
+
+
+@pytest.mark.parametrize("case", sorted(_X_CASES))
+def test_the_commit_step_tells_a_pick_by_identity_or_by_its_x_trailer(lab, runner, case):
+    # arrange
+    arrange, way = _X_CASES[case]
+    head = arrange(lab)
+
+    # act
+    done = runner.run("v1.0.1", commit=head)
+
+    # assert: ONLY_MERGES quotes both of the others, so it is told by its own text
+    assert done.returncode == 1
+    assert way in _says(done.stdout, head), done.stdout
+    assert "could not ask" not in done.stdout
+    if way != "ONLY_MERGES":
+        assert _says(done.stdout, head) == {way}
+
+
+@pytest.mark.parametrize("case", sorted(_X_CASES))
+def test_release_check_tells_a_pick_by_identity_or_by_its_x_trailer(lab, asked, capsys, case):
+    # arrange
+    arrange, way = _X_CASES[case]
+    head = arrange(lab)
+    asked.green.add(head)
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert way in _says(out, head), out
+    assert "could not ask" not in out
+    if way != "ONLY_MERGES":
+        assert _says(out, head) == {way}
+
+
+@pytest.mark.parametrize("says", ["? {head}", "+", "+ {head} extra"])
+def test_a_git_cherry_listing_neither_mark_nor_commit_is_red_in_both_places(lab, runner, asked, capsys, tmp_path,
+                                                                            monkeypatch, says):
+    # arrange
+    head = _clean_pick(lab)
+    asked.green.add(head)
+    stub = _failing_git(tmp_path, "cherry *", says=says.format(head=head) + "\n", rc=0)
+
+    # act
+    done = runner.run("v1.0.1", commit=head, PATH=f"{stub}{os.pathsep}{runner.stub}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    for text, code in ((done.stdout, done.returncode), (out, rc)):
+        assert code == 1
+        assert "could not ask git whether" in text and "the way out has no answer" in text
+        assert not _says(text, head)
+
+
+def test_a_trailer_git_cannot_place_is_red_in_both_places(lab, runner, asked, capsys, tmp_path, monkeypatch):
+    # arrange: the drifted -x pick, and the ancestry question about the commit its trailer names fails
+    head = _drifted_pick(lab, x=True)
+    asked.green.add(head)
+    (fix,) = gitops.PICKED_FROM.findall(_git(lab.work, "log", "-1", "--format=%B", head).stdout)
+    stub = _failing_git(tmp_path, f"merge-base --is-ancestor {fix} *origin/main")
+
+    # act
+    done = runner.run("v1.0.1", commit=head, PATH=f"{stub}{os.pathsep}{runner.stub}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    for text, code in ((done.stdout, done.returncode), (out, rc)):
+        assert code == 1
+        assert "could not ask git whether" in text and "cherry-pick -x trailer" in text
+        assert not _says(text, head)
+
+
+def test_a_trailer_naming_a_commit_this_clone_never_had_is_no_pick_in_both_places(lab, runner, asked, capsys):
+    """A pick of a pull request's commit that was later squash-merged and deleted: the trailer's sha is in no clone.
+    That is a plain "main does not carry it" - merge it first - and never a red that no retry can change."""
+    # arrange
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _git(lab.work, "checkout", "-q", "-b", "pick-the-gone", "origin/release/v1.0")
+    (lab.work / "picked").write_text("picked", encoding="utf-8")
+    _git(lab.work, "add", "picked")
+    gone = "0123456789abcdef0123456789abcdef01234567"
+    _git(lab.work, "commit", "-qm", f"the fix\n\n(cherry picked from commit {gone})")
+    _git(lab.work, "push", "-q", "origin", "pick-the-gone")
+    _git(lab.work, "fetch", "-q", "origin")
+    head = _sha(lab.work)
+    asked.green.add(head)
+    assert _git(lab.work, "cat-file", "-e", f"{gone}^{{commit}}").returncode != 0
+
+    # act
+    done = runner.run("v1.0.1", commit=head)
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    for text, code in ((done.stdout, done.returncode), (out, rc)):
+        assert code == 1
+        assert "could not ask" not in text
+        assert _says(text, head) == {"MERGE_FIRST"}, text

@@ -704,6 +704,50 @@ def carried_by(commit: str, ref: str) -> bool:
     return git(ROOT, "merge-base", "--is-ancestor", commit, ref).ok
 
 
+def is_ancestor(commit: str, ref: str) -> bool | None:
+    """`git merge-base --is-ancestor commit ref` with git's three answers kept apart: rc 0 yes, rc 1 no, None for
+    anything else - a question git could not answer is no "no" (si#1225). `carried_by` reads it as a bool for the
+    callers whose either answer refuses."""
+    result = git(ROOT, "merge-base", "--is-ancestor", commit, ref)
+    if result.rc in (0, 1) and not result.timed_out and not result.not_started:
+        return result.rc == 0
+    return None
+
+
+def ref_present(ref: str) -> bool | None:
+    """Whether `ref` resolves here, with git's three answers kept apart (si#1225): rc 0 yes, rc 1 no (`--quiet`
+    says nothing for a ref that is not there), None for anything else - a git that could not look is no "absent"."""
+    result = git(ROOT, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if result.rc in (0, 1) and not result.timed_out and not result.not_started:
+        return result.rc == 0
+    return None
+
+
+def cherry(upstream: str, head: str, limit: str) -> list[tuple[str, str]] | None:
+    """si#1225: `git cherry upstream head limit` - each non-merge commit of `limit..head` that `upstream` does not
+    carry, with its mark: `-` when `upstream` has a patch-equivalent, `+` when it has none. None when git failed or
+    listed a mark that is neither. An EMPTY list is an answer, not a failure: every commit there is a merge or one
+    `upstream` carries (a pull request that merged main into the line, say)."""
+    result = git(ROOT, "cherry", upstream, head, limit)
+    if not result.ok:
+        return None
+    listed = [line.split() for line in (result.out or "").splitlines() if line.strip()]
+    if any(len(entry) != 2 or entry[0] not in ("+", "-") for entry in listed):
+        return None
+    return [(mark, commit) for mark, commit in listed]
+
+
+#: `git cherry-pick -x`'s trailer, which names the commit picked.
+PICKED_FROM = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.MULTILINE)
+
+
+def picked_from(commit: str) -> list[str] | None:
+    """si#1225: the commits `commit`'s message names in `cherry-pick -x` trailers, or None when git could not read
+    the message."""
+    result = git(ROOT, "log", "-1", "--format=%B", commit)
+    return PICKED_FROM.findall(result.out or "") if result.ok else None
+
+
 def fetch_branches() -> bool:
     """Refresh the remote-tracking branches - and NOT the tags.
 

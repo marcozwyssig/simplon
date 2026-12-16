@@ -502,9 +502,109 @@ def _commit_script() -> str:
         "fi\n"
         # security review: the commit's own code runs next (the launcher, `release check` with the job's token), so
         # a commit - named, or the one a tag names - that the branch it is cut from does not carry stops here.
-        'if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then\n'
+        # si#1225: git's three answers kept apart, and for a patch the way out decided by real questions to git
+        # (`release.FAST_FORWARD` names the four and their limit). `if` keeps errexit off each question; an answer
+        # that is neither yes nor no is red and read as neither.
+        'if git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then carried=0; else carried=$?; fi\n'
+        'if [ "$carried" != 0 ] && [ "$carried" != 1 ]; then\n'
+        '  echo "::error::could not ask git whether origin/$source carries $sha ($how): git merge-base '
+        '--is-ancestor exited $carried, so where $RELEASE_VERSION is cut from has no answer and none is assumed '
+        '(si#1225). Nothing of it was run; start the release again"\n'
+        "  exit 1\n"
+        "fi\n"
+        'if [ "$carried" = 1 ] && [ "$source" != "$line" ]; then\n'
         '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
-        '(si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"\n'
+        '(si#1170). Nothing of it was run; merge it first"\n'
+        "  exit 1\n"
+        "fi\n"
+        'if [ "$carried" = 1 ]; then\n'
+        f'  base="refs/remotes/origin/${DEFAULT_BRANCH_ENV}"\n'
+        '  unanswered="::error::origin/$source does not carry $sha ($how), and could not ask git whether"\n'
+        '  answer="so the way out has no answer and none is assumed (si#1225). Nothing of it was run; start the '
+        'release again"\n'
+        '  if git merge-base --is-ancestor "refs/remotes/origin/$source" "$sha"; then ahead=0; else ahead=$?; fi\n'
+        '  if [ "$ahead" = 1 ]; then\n'
+        f'    way="does not descend from $source\'s tip, so: '
+        f'{release_task.CHERRY_PICK.format(line="$source", sha="$sha")}"\n'
+        '  elif [ "$ahead" != 0 ]; then\n'
+        '    echo "$unanswered $sha descends from origin/$source: git merge-base --is-ancestor exited $ahead, $answer"\n'
+        "    exit 1\n"
+        '  else\n'
+        '    if git merge-base --is-ancestor "$sha" "$base"; then merged=0; else merged=$?; fi\n'
+        '    if [ "$merged" = 0 ]; then\n'
+        f'      way="descends from $source\'s tip and ${DEFAULT_BRANCH_ENV} carries it, so: '
+        f'{release_task.FAST_FORWARD.format(line="$source", sha="$sha")}"\n'
+        '    elif [ "$merged" != 1 ]; then\n'
+        f'      echo "$unanswered origin/${DEFAULT_BRANCH_ENV} carries $sha: git merge-base --is-ancestor exited '
+        '$merged, $answer"\n'
+        "      exit 1\n"
+        '    else\n'
+        '      if listed="$(git cherry "$base" "$sha" "refs/remotes/origin/$source")"; then cherry=0; else cherry=$?; '
+        'fi\n'
+        '      if [ "$cherry" != 0 ]; then\n'
+        f'        echo "$unanswered the commits between origin/$source and $sha are picks from ${DEFAULT_BRANCH_ENV}: '
+        'git cherry exited $cherry, $answer"\n'
+        "        exit 1\n"
+        "      fi\n"
+        # si#1225: an empty listing is an answer - every commit there is a merge or one main carries
+        '      if [ -z "$listed" ]; then\n'
+        f'        way="descends from $source\'s tip, and every commit since is a merge or one ${DEFAULT_BRANCH_ENV} '
+        f'carries, which git cherry does not judge, so: '
+        f'{release_task.ONLY_MERGES.format(line="$source", sha="$sha", main="$" + DEFAULT_BRANCH_ENV)}"\n'
+        "      else\n"
+        "        unpicked=0\n"
+        '        while read -r mark commit rest; do\n'
+        '          if [ -z "$commit" ] || [ -n "$rest" ] || { [ "$mark" != + ] && [ "$mark" != - ]; }; then\n'
+        f'            echo "$unanswered the commits between origin/$source and $sha are picks from '
+        f'${DEFAULT_BRANCH_ENV}: git cherry listed \'$mark $commit $rest\', not a + or - mark and a commit, '
+        '$answer"\n'
+        "            exit 1\n"
+        "          fi\n"
+        '          if [ "$mark" = - ]; then continue; fi\n'
+        # a `cherry-pick -x` trailer naming a commit main carries is a pick too, whatever its context became
+        '          if body="$(git log -1 --format=%B "$commit")"; then logged=0; else logged=$?; fi\n'
+        '          if [ "$logged" != 0 ]; then\n'
+        f'            echo "$unanswered $commit\'s cherry-pick -x trailer names a commit ${DEFAULT_BRANCH_ENV} '
+        'carries: git log exited $logged, $answer"\n'
+        "            exit 1\n"
+        "          fi\n"
+        "          picked=no\n"
+        '          for from in $(printf \'%s\\n\' "$body" | sed -n -E \'s/^\\(cherry picked from commit '
+        '([0-9a-f]{40})\\)$/\\1/p\'); do\n'
+        # a trailer may name a commit this clone never had (squash-merged and deleted): absent is "main does not
+        # carry it"; only a git that could not look, or could not place a commit that is here, is red
+        '            if git rev-parse -q --verify "$from^{commit}" >/dev/null; then here=0; else here=$?; fi\n'
+        '            if [ "$here" = 1 ]; then continue; fi\n'
+        '            if [ "$here" != 0 ]; then\n'
+        f'              echo "$unanswered $commit\'s cherry-pick -x trailer names a commit ${DEFAULT_BRANCH_ENV} '
+        'carries ($from): git rev-parse --verify exited $here, $answer"\n'
+        "              exit 1\n"
+        "            fi\n"
+        '            if git merge-base --is-ancestor "$from" "$base"; then known=0; else known=$?; fi\n'
+        '            case "$known" in\n'
+        "              0) picked=yes ;;\n"
+        "              1) ;;\n"
+        f'              *) echo "$unanswered $commit\'s cherry-pick -x trailer names a commit '
+        f'${DEFAULT_BRANCH_ENV} carries ($from): git merge-base --is-ancestor exited $known, $answer"\n'
+        "                 exit 1 ;;\n"
+        "            esac\n"
+        "          done\n"
+        '          if [ "$picked" = no ]; then unpicked=$((unpicked + 1)); fi\n'
+        '        done <<< "$listed"\n'
+        '        if [ "$unpicked" = 0 ]; then\n'
+        f'          way="descends from $source\'s tip, and every commit since is a pick of one '
+        f'${DEFAULT_BRANCH_ENV} carries, so: {release_task.LAND_PICKS.format(line="$source", sha="$sha")}"\n'
+        "        else\n"
+        f'          way="descends from $source\'s tip, and $unpicked commit(s) since are on ${DEFAULT_BRANCH_ENV} '
+        f'neither as they are, nor as a pick git cherry matches, nor with a cherry-pick -x trailer naming a commit '
+        f'${DEFAULT_BRANCH_ENV} carries, so: '
+        f'{release_task.MERGE_FIRST.format(line="$source", sha="$sha", main="$" + DEFAULT_BRANCH_ENV)}"\n'
+        "        fi\n"
+        "      fi\n"
+        "    fi\n"
+        "  fi\n"
+        '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
+        '(si#1170). Nothing of it was run. It $way"\n'
         "  exit 1\n"
         "fi\n"
         # PR #1178 review, measured with a real Actions token on a scratch repository: GitHub refuses the run's token
