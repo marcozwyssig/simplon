@@ -42,6 +42,7 @@ import shlex
 import textwrap
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
@@ -2006,6 +2007,39 @@ def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
         f"'{site.SECTION}: pages: {site.PAGES_RELEASE}' deploys the site from the derived release.yml, and {why}, "
         f"so nothing would deploy it. Take `pages:` and `by:` out of `{site.SECTION}:`, or let the kernel derive "
         f"release.yml")
+
+
+#: The file whose runs `release:check` and the derived commit step ask for a verdict (si#789), as GitHub names it.
+CI_PATH = f"{workflowgen.DIRECTORY}/{CI_WORKFLOW}"
+
+
+def refuse_a_release_no_ci_speaks_for(workflows: Sequence[workflowgen.Workflow], root: Path | None = None) -> None:
+    """si#1234: a derived release.yml where no workflow is at `CI_PATH`: none derived, none declared, and (with the
+    product's `root`) no file on disk. Its commit step and its first leaf, `release:check`
+    (`ports._check_release_first`), ask the runs of that file by name, and GitHub runs only what the repository
+    holds, so with no such file the release fails its own first step on every dispatch. A DIAGNOSIS: the release
+    refused could never have passed. Two shapes reach it: `ci build` / `ci test` hold no unattended leaf, so
+    `cipipeline.workflows` derives no ci.yml beside the derived release; or `workflows: ci:` moves the product's own
+    push CI to another `path:`. A file at `CI_PATH` speaks for the release whoever writes it: declared under any key
+    (compared as a path, so `./.github/...` is the same file), or hand-written and declared nowhere, which
+    `workflowgen._refuse_foreign_files` leaves alone where no ci.yml is derived. Without `root` (no checkout to
+    look in) only the derived and declared workflows are asked."""
+    release = next((w for w in workflows if w.release and w.derived), None)
+    if release is None or any(PurePosixPath(w.path) == PurePosixPath(CI_PATH) for w in workflows):
+        return
+    if root is not None and (root / CI_PATH).is_file():
+        return
+    entry = next((w for w in workflows if w.key == cipipeline.KEY), None)
+    if entry is not None:
+        way = (f"`{workflowgen.SECTION}: {cipipeline.KEY}:` writes {entry.path}. Take `path:` off that entry so the "
+               f"product's own push CI is {CI_PATH}")
+    else:
+        way = (f"Place a leaf with `unattended: true` under `ci build` or `ci test` so the kernel derives {CI_PATH}, "
+               f"or declare `{workflowgen.SECTION}: {cipipeline.KEY}:` with a push CI of your own")
+    raise ValueError(
+        f"'{release.release}' derives release.yml, whose `release:check` asks {CI_PATH} for a green run of the "
+        f"commit it releases, and no workflow is written there and none is on disk, so the release would fail its "
+        f"own first step on every dispatch. {way}")
 
 
 def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,

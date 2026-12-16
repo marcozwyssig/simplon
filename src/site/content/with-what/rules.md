@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 601 | nothing - the declaration had no working meaning |
+| diagnosis | 602 | nothing - the declaration had no working meaning |
 | expression rule | 79 | something it could otherwise have said |
-| **all load-time refusals** | **680** | |
+| **all load-time refusals** | **681** | |
 
 si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
 `{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
