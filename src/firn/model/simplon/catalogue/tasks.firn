@@ -1442,7 +1442,8 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
 // (GitHub-hosted macOS and Windows, `runners.firn`), and `toolchains:` is optional. Absent, the host's toolchain
 // runs. Present, each entry is a `kind: file` with `url:` and `sha256:` (si#668), fetched through `build:fetch`'s
 // own body and cache, unpacked under the product's build directory, its `bin/` first on PATH (the one holding
-// `java` becomes JAVA_HOME and GRAALVM_HOME), and the gradle found there runs even where a wrapper exists. On
+// `java` becomes JAVA_HOME and GRAALVM_HOME); a gradle in a pinned `bin/` runs even where a wrapper exists, and a
+// pin with no Gradle in it keeps the wrapper-then-PATH order. On
 // Windows the MSVC environment comes from Visual Studio's vcvarsall.bat. `build:native`, which did the pinned half
 // with a free `argv`, is gone (it never shipped in a release); a free command line returns when a reachable product
 // needs a toolchain the kernel does not run.

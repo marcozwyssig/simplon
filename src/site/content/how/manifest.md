@@ -1165,8 +1165,9 @@ ci:
 of that system, because neither can be cross-compiled from Linux by GraalVM `native-image` (si#686), and those
 machines have no docker. `toolchains:` names `kind: file` entries with `url:` and `sha256:`; each is fetched
 through `build:fetch`'s cache and checksum, unpacked under `build/toolchains/`, and its `bin/` goes first on
-`PATH`, with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`. The `gradle` found there then runs, even
-where the build has a wrapper: pinning a Gradle is asking for it. **`test:host-file`** runs the binary on the
+`PATH`, with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`. A `gradle` in a pinned toolchain's `bin/` then
+runs, even where the build has a wrapper: pinning a Gradle is asking for it. A pin with no Gradle in it (a JDK
+alone) keeps the order above, the wrapper and then the host's PATH, and the log line says which one ran. **`test:host-file`** runs the binary on the
 same machine and records a `test:file` result, so `release:github-attach` takes it as evidence unchanged.
 
 ```yaml

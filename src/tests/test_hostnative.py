@@ -57,6 +57,9 @@ def _tarball(members: dict[str, tuple[bytes, int]]) -> bytes:
 TOOLCHAIN = _tarball({"jdk-1/Contents/Home/bin/java": (b"#!/bin/sh\n", 0o755),
                       "jdk-1/Contents/Home/bin/gradle": (GRADLE.encode(), 0o755)})
 SHA = hashlib.sha256(TOOLCHAIN).hexdigest()
+#: A JDK and nothing else: a pin that holds no Gradle, the shape of a GraalVM pinned alone.
+JDK_ONLY = _tarball({"jdk-2/bin/java": (b"#!/bin/sh\n", 0o755)})
+JDK_ONLY_SHA = hashlib.sha256(JDK_ONLY).hexdigest()
 
 #: A real executable of this host: the head of the interpreter running this suite.
 with open(os.path.realpath(sys.executable), "rb") as _interpreter:
@@ -74,6 +77,11 @@ artifacts:
     path: build/dist/jdk.tar.gz
     url: https://example.org/jdk.tar.gz
     sha256: "{sha}"
+  graalvm:
+    kind: file
+    path: build/dist/graalvm.tar.gz
+    url: https://example.org/graalvm.tar.gz
+    sha256: "{JDK_ONLY_SHA}"
   demo-bin:
     kind: binary
     path: {OUT}
@@ -99,7 +107,7 @@ def served(monkeypatch):
     def download(url, dest, **kwargs):
         calls.append(url)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(TOOLCHAIN)
+        dest.write_bytes(JDK_ONLY if "graalvm" in url else TOOLCHAIN)
         return dest
 
     monkeypatch.setattr(transfer, "download", download)
@@ -208,13 +216,51 @@ def test_a_pinned_build_that_fails_is_red_with_its_rc(tmp_path, monkeypatch, ser
     assert "failed with rc 3" in _said(capsys)
 
 
-def test_toolchains_without_a_gradle_are_red_and_say_so(tmp_path, monkeypatch, served, capsys):
-    _product(tmp_path / "p", monkeypatch)
-    monkeypatch.setattr(hostnative.shutil, "which", lambda name, *a, **k: None)
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
+def test_a_pinned_jdk_alone_leaves_the_wrapper_to_build_and_says_so(tmp_path, monkeypatch, served, capsys):
+    """si#1233 review: a pin with no Gradle in it does not drop the wrapper, and the run claims no pinned gradle."""
+    root = _product(tmp_path / "p", monkeypatch)
+    (root / "gradlew").write_text(GRADLE.replace("pinned", "wrapper"), encoding="utf-8")
 
-    assert _build() == 1
+    assert _build(toolchains=["graalvm"]) == 0
 
-    assert "no gradle on the PATH the toolchains put first" in _said(capsys)
+    home = root / "build" / hostnative.TOOLCHAINS / "graalvm" / "jdk-2"
+    assert (root / "called").read_text().split() == ["wrapper", ":cli:nativeCompile", f"JAVA_HOME={home}"]
+    said = _said(capsys)
+    assert "gradle is the build's own wrapper, with graalvm pinned first on PATH" in said
+    assert "pinned toolchain" not in said
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the stand-in gradle is a POSIX shell script")
+def test_a_pinned_jdk_alone_and_no_wrapper_builds_with_the_hosts_gradle_and_says_so(tmp_path, monkeypatch, served,
+                                                                                    capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    (root / "gradlew").unlink()
+    host_bin = tmp_path / "host-bin"
+    host_bin.mkdir()
+    (host_bin / "gradle").write_text(GRADLE.replace("pinned", "host"), encoding="utf-8")
+    (host_bin / "gradle").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{host_bin}{os.pathsep}{os.environ['PATH']}")
+
+    assert _build(toolchains=["graalvm"]) == 0
+
+    assert (root / "called").read_text().split()[0] == "host"
+    assert "gradle is gradle on the host's PATH, with graalvm pinned first on PATH" in _said(capsys)
+
+
+def test_no_gradle_pinned_no_wrapper_and_none_on_the_host_is_red_and_says_where_it_looked(tmp_path, monkeypatch,
+                                                                                          served, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    (root / "gradlew").unlink()
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+    assert _build(toolchains=["graalvm"]) == 1
+
+    assert ("no gradle in the `bin/` of the pinned graalvm, no gradlew in the product root and no gradle on the "
+            "host's PATH") in _said(capsys)
+    assert not (root / "called").exists()
 
 
 def test_a_toolchain_whose_checksum_does_not_match_builds_nothing(tmp_path, monkeypatch, served, capsys):
@@ -230,6 +276,7 @@ def test_a_toolchain_whose_checksum_does_not_match_builds_nothing(tmp_path, monk
 @pytest.mark.parametrize(("change", "said"), [
     ({"timeout": 0}, "`timeout: 0` is no limit"),
     ({"toolchains": "jdk"}, "it is the string 'jdk'"),
+    ({"args": "--no-daemon -Px"}, "`args:` is a list, one item per argument, and it is the string '--no-daemon -Px'"),
     ({"tool": "argv"}, "`tool: argv` is no toolchain this kernel runs"),
     ({"target": " "}, "no `target:`")])
 def test_a_build_without_what_it_needs_is_refused_by_name(tmp_path, monkeypatch, served, capsys, change, said):

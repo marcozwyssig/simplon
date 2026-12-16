@@ -217,7 +217,7 @@ def test_no_wrapper_and_no_gradle_on_the_path_is_red_and_says_so(product, monkey
     # assert
     assert rc == 1
     said = capsys.readouterr()
-    assert "no gradlew in the product root and no gradle on the PATH" in said.out + said.err
+    assert "no gradlew in the product root and no gradle on the host's PATH" in said.out + said.err
 
 
 @pytest.mark.parametrize("platform", ["linux/riscv64", "macos/arm64", "linux-amd64", "darwin"])

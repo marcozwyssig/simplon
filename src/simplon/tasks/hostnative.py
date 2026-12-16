@@ -3,8 +3,9 @@
 ONE TASK, THE TOOLCHAIN PINNED OR NOT (Marco, si#1233, 2026-12-16). `build:compile` runs the toolchain `tool:` names,
 `target:` and `args:` after it, and holds the file at the `binary` entry's `path:` to its `platform:`. Without
 `toolchains:` the host's toolchain runs: the build's own `gradlew` when there is one, else `gradle` on the PATH. With
-`toolchains:` each one named is fetched, checked and put first, and the `gradle` found there runs even where a wrapper
-exists, because pinning it is what was asked. `tool:` names the toolchain and this module holds one line per
+`toolchains:` each one named is fetched, checked and put first on PATH; a `gradle` in a pinned toolchain's `bin/` runs
+even where a wrapper exists, because pinning it is what was asked, and a pin with no Gradle in it (a JDK alone) leaves
+the order above as it is. The log line says which gradle ran, so a run never claims a pin it did not use. `tool:` names the toolchain and this module holds one line per
 toolchain (si#447: "the catalogue decides the ports and the toolchain decides how"); `gradle` is the one so far, and
 cmake or dotnet join here when a product compiles with them. A free `argv` is not offered (si#1233): reopened when a
 reachable product needs a toolchain the kernel does not run.
@@ -310,15 +311,20 @@ def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path)
     return env
 
 
-def _gradle(workdir: Path, path: str | None) -> str | None:
-    """The gradle that builds: with toolchains pinned (`path` is their PATH, each `bin/` in front), the one found
-    there, so the pinned Gradle runs even where the build has a wrapper - pinning it is what was asked. Without, the
-    build's own wrapper in `workdir` when it has one, else gradle on the host's PATH. None when there is none."""
-    if path is None:
-        wrapper = workdir / ("gradlew.bat" if os.name == "nt" else "gradlew")
-        if wrapper.is_file():
-            return str(wrapper)
-    return shutil.which("gradle", path=path)
+def _gradle(workdir: Path, pinned: Sequence[tuple[str, str]]) -> tuple[str, str] | None:
+    """The gradle that builds, and which one it is in words a log line can say. A Gradle among the pinned toolchains
+    (`pinned`: each name with its `bin/`) first, so a pinned Gradle runs even where the build has a wrapper - pinning
+    it is what was asked. Otherwise exactly what runs with nothing pinned: the build's own wrapper in `workdir`, else
+    gradle on the host's PATH. A pinned JDK alone does not drop the wrapper. None when there is none."""
+    for name, directory in pinned:
+        found = shutil.which("gradle", path=directory)
+        if found:
+            return found, f"the pinned toolchain '{name}'"
+    wrapper = workdir / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    if wrapper.is_file():
+        return str(wrapper), "the build's own wrapper"
+    found = shutil.which("gradle")
+    return (found, "gradle on the host's PATH") if found else None
 
 
 def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] | None = None,
@@ -342,6 +348,10 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
     if timeout <= 0:
         log.error(f"{where}: `timeout: {timeout}` is no limit, and a compile without one has no verdict; give "
                   f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
+        return 1
+    if isinstance(args, str):
+        log.error(f"{where}: `args:` is a list, one item per argument, and it is the string {args!r}; write "
+                  f"`args: [{args}]`, splitting it where the words part")
         return 1
     if isinstance(toolchains, str):
         log.error(f"{where}: `toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, "
@@ -369,26 +379,30 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
         return 1
     pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
     env: dict[str, str] = {}
+    bins: list[tuple[str, str]] = []
     if pinned:
         fetched = _toolchain_env(pinned, outputs.root() / TOOLCHAINS)
         if fetched is None:
             return 1
         env = fetched
+        # Each toolchain's `bin/`, in the order named: the first entries of the PATH `_toolchain_env` built.
+        bins = list(zip((n for n, _ in pinned), env["PATH"].split(os.pathsep)))
     if windows():
         env = with_msvc({"PATH": os.environ.get("PATH", ""), **env}, msvc_environment() or {}, len(pinned))
-    gradle = _gradle(workdir, env["PATH"] if pinned else None)
-    if gradle is None:
-        log.error(f"{where}: " + (f"no gradle on the PATH the toolchains put first ({env['PATH']}); is one of "
-                                  f"{', '.join(n for n, _ in pinned)} a Gradle distribution?" if pinned else
-                                  f"there is no gradlew in {cwd or 'the product root'} and no gradle on the PATH, "
-                                  f"so nothing can compile; install Gradle on this host, check in the build's "
-                                  f"wrapper, or pin one in `toolchains:`"))
+    chosen = _gradle(workdir, bins)
+    if chosen is None:
+        log.error(f"{where}: " + (f"no gradle in the `bin/` of the pinned {', '.join(n for n, _ in pinned)}, " if pinned
+                                  else "") +
+                  f"no gradlew in {cwd or 'the product root'} and no gradle on the host's PATH, so nothing can "
+                  f"compile; pin a Gradle in `toolchains:`, check in the build's wrapper, or install Gradle on this "
+                  f"host")
         return 1
+    gradle, which = chosen
     # Removed first, so a file there afterwards is this run's (the module docstring).
     out.unlink(missing_ok=True)
     argv = [gradle, target, *(args or [])]
-    log.info(f"{where}: {shown(argv)} in {cwd or '.'} for {platform}, with "
-             + (f"the pinned {', '.join(n for n, _ in pinned)}" if pinned else "the host's toolchain"))
+    log.info(f"{where}: {shown(argv)} in {cwd or '.'} for {platform}: {tool} is {which}"
+             + (f", with {', '.join(n for n, _ in pinned)} pinned first on PATH" if pinned else ""))
     result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
     if result.timed_out:
         log.error(f"{where}: {tool} did not finish within {timeout} s and was stopped; the compile has no "
