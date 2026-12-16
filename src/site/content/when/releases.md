@@ -23,6 +23,61 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.68.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (`support github workflows`). The derived release.yml's
+  commit step now names the way out of a patch dispatch (si#1225, below), so `support github workflows --check`
+  reports drift until you regenerate. No manifest line changes.
+- **No launcher re-render is needed for this release.**
+- **A product with a release port and no ci.yml now fails at derivation, not at release time** (si#1234, below).
+  No reachable manifest is in that shape: all ten carry `.github/workflows/ci.yml`.
+
+**What changed in every release:**
+
+- **A patch dispatch of a commit its line does not carry names the way out** (si#1225, Marco's decisions). Both the
+  release job's commit step and `release check` decide it by asking git, not by guessing:
+  - the commit descends from the tip of `release/vX.Y` and main carries it: fast-forward the line to it (the exact
+    `git push` is printed), wait for ci.yml there, dispatch again;
+  - it descends, main does not carry it, and every commit since the line's tip is a pick: land it on the line
+    (merge its pull request against `release/vX.Y`, or push it as a fast-forward). A commit counts as a pick when
+    `git cherry` finds a patch-equivalent commit on main, or when its `cherry-pick -x` trailer names a commit main
+    carries;
+  - it descends and some commit there is neither (an unmerged feature commit): merge it to main first;
+  - it descends and only merge commits lie in between: the refusal names both ways;
+  - it does not descend: cherry-pick it onto the line with `git cherry-pick -x`.
+  **Recorded limit:** a pick made without `-x` whose context drifted near the fix, a pick resolved through a
+  conflict, or a squash of several main commits matches nothing on main and carries no trailer, so it gets "merge it
+  first". how/releasing.md quotes every phrase as the refusal says it.
+- **A git that cannot answer is red, never a "no"** (si#1225). Before, the commit step's `if ! git merge-base`
+  read a failing git as "the line does not carry this commit", and `release check` did the same on the vX.Y.0
+  path and when looking for `origin/release/vX.Y`. Each question now keeps git's answers apart: yes, no, and
+  "could not ask git whether ...", which is red and names the command. A `-x` trailer naming a commit this clone
+  never had (a pull request's commit, squash-merged and deleted) is a plain "main does not carry it".
+- **A derived release.yml that no ci.yml speaks for is refused at derivation** (si#1234), a diagnosis. The release's
+  first step asks `.github/workflows/ci.yml` for a green run, so a product with a release port whose `ci build` /
+  `ci test` hold no unattended leaf, or whose `workflows: ci:` entry writes another path, derived a release that
+  was red on every dispatch. A workflow at that path counts whether it is derived, declared under any key (a `./`
+  spelling included) or hand-written on disk. The message names the way out for each shape.
+
+**Inside the kernel:**
+
+- **The refusal census follows a loop over a `with:` list** (si#1221). A refusal raised inside `for x in <with:
+  list>`, on the loop variable or on a local computed only from handed-in values, now counts as decided on the
+  `with:` value and is excluded by rule, as si#928 intends. The printed excluded set grows from 53 to 65 sites; the
+  population is unchanged. Bindings the walk cannot vouch for (stores through a subscript or attribute, mutating
+  methods, `global`, `match` captures, names imported from `os`) keep a local out. **Recorded limits:** handed-in
+  parameters are tainted wholesale, and a mutation through an alias, a callee or a loop variable is not followed.
+- **A test holds that `release check` asks the CI verdict for HEAD, not main's tip** (si#1136). Until now every
+  fixture had HEAD at the tip, so asking for the tip stayed green.
+
+**Still open:** si#1239 (`test:maven`, so firn can place `release:maven`); si#686, si#447, si#1211 and si#1220 as
+listed under 0.66.0.
+
+**Also in this release:** the kernel pins its own 0.67.0 image (#1244). The changes land through the batch #1245.
+These notes came through #1246.
+
 ## 0.67.0
 
 **What a product has to do:**
