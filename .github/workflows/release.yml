@@ -362,7 +362,13 @@ jobs:
           if [ "$carried" = 1 ]; then
             if git merge-base --is-ancestor "refs/remotes/origin/$source" "$sha"; then ahead=0; else ahead=$?; fi
             case "$ahead" in
-              0) way="descends from $source's tip, so: fast-forward $source to $sha: git push origin $sha:refs/heads/$source; ci.yml runs on the push; dispatch again" ;;
+              0) if git merge-base --is-ancestor "$sha" "refs/remotes/origin/$RELEASE_DEFAULT_BRANCH"; then merged=0; else merged=$?; fi
+                 case "$merged" in
+                   0) way="descends from $source's tip and $RELEASE_DEFAULT_BRANCH carries it, so: fast-forward $source to $sha: git push origin $sha:refs/heads/$source; ci.yml runs on the push; dispatch again" ;;
+                   1) way="descends from $source's tip and $RELEASE_DEFAULT_BRANCH does not carry it, so: merge $sha to $RELEASE_DEFAULT_BRANCH first, through a pull request against $RELEASE_DEFAULT_BRANCH; then fast-forward $source to the commit $RELEASE_DEFAULT_BRANCH carries it as: git push origin <that commit>:refs/heads/$source; ci.yml runs on the push; dispatch again" ;;
+                   *) echo "::error::origin/$source does not carry $sha ($how), and could not ask git whether origin/$RELEASE_DEFAULT_BRANCH carries $sha: git merge-base --is-ancestor exited $merged, so the way out has no answer and none is assumed (si#1225). Nothing of it was run; start the release again"
+                      exit 1 ;;
+                 esac ;;
               1) way="does not descend from $source's tip, so: cherry-pick $sha onto $source (a pull request against $source or a push to it), let ci.yml go green there, and dispatch again with the picked commit" ;;
               *) echo "::error::origin/$source does not carry $sha ($how), and could not ask git whether $sha descends from origin/$source: git merge-base --is-ancestor exited $ahead, so the way out has no answer and none is assumed (si#1225). Nothing of it was run; start the release again"
                  exit 1 ;;
