@@ -399,6 +399,12 @@ jobs:
                     fi
                     picked=no
                     for from in $(printf '%s\n' "$body" | sed -n -E 's/^\(cherry picked from commit ([0-9a-f]{40})\)$/\1/p'); do
+                      if git rev-parse -q --verify "$from^{commit}" >/dev/null; then here=0; else here=$?; fi
+                      if [ "$here" = 1 ]; then continue; fi
+                      if [ "$here" != 0 ]; then
+                        echo "$unanswered $commit's cherry-pick -x trailer names a commit $RELEASE_DEFAULT_BRANCH carries ($from): git rev-parse --verify exited $here, $answer"
+                        exit 1
+                      fi
                       if git merge-base --is-ancestor "$from" "$base"; then known=0; else known=$?; fi
                       case "$known" in
                         0) picked=yes ;;

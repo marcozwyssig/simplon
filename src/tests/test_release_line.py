@@ -1469,3 +1469,31 @@ def test_a_trailer_git_cannot_place_is_red_in_both_places(lab, runner, asked, ca
         assert code == 1
         assert "could not ask git whether" in text and "cherry-pick -x trailer" in text
         assert not _says(text, head)
+
+
+def test_a_trailer_naming_a_commit_this_clone_never_had_is_no_pick_in_both_places(lab, runner, asked, capsys):
+    """A pick of a pull request's commit that was later squash-merged and deleted: the trailer's sha is in no clone.
+    That is a plain "main does not carry it" - merge it first - and never a red that no retry can change."""
+    # arrange
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _git(lab.work, "checkout", "-q", "-b", "pick-the-gone", "origin/release/v1.0")
+    (lab.work / "picked").write_text("picked", encoding="utf-8")
+    _git(lab.work, "add", "picked")
+    gone = "0123456789abcdef0123456789abcdef01234567"
+    _git(lab.work, "commit", "-qm", f"the fix\n\n(cherry picked from commit {gone})")
+    _git(lab.work, "push", "-q", "origin", "pick-the-gone")
+    _git(lab.work, "fetch", "-q", "origin")
+    head = _sha(lab.work)
+    asked.green.add(head)
+    assert _git(lab.work, "cat-file", "-e", f"{gone}^{{commit}}").returncode != 0
+
+    # act
+    done = runner.run("v1.0.1", commit=head)
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    for text, code in ((done.stdout, done.returncode), (out, rc)):
+        assert code == 1
+        assert "could not ask" not in text
+        assert _says(text, head) == {"MERGE_FIRST"}, text

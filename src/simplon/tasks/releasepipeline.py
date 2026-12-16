@@ -571,6 +571,15 @@ def _commit_script() -> str:
         "          picked=no\n"
         '          for from in $(printf \'%s\\n\' "$body" | sed -n -E \'s/^\\(cherry picked from commit '
         '([0-9a-f]{40})\\)$/\\1/p\'); do\n'
+        # a trailer may name a commit this clone never had (squash-merged and deleted): absent is "main does not
+        # carry it"; only a git that could not look, or could not place a commit that is here, is red
+        '            if git rev-parse -q --verify "$from^{commit}" >/dev/null; then here=0; else here=$?; fi\n'
+        '            if [ "$here" = 1 ]; then continue; fi\n'
+        '            if [ "$here" != 0 ]; then\n'
+        f'              echo "$unanswered $commit\'s cherry-pick -x trailer names a commit ${DEFAULT_BRANCH_ENV} '
+        'carries ($from): git rev-parse --verify exited $here, $answer"\n'
+        "              exit 1\n"
+        "            fi\n"
         '            if git merge-base --is-ancestor "$from" "$base"; then known=0; else known=$?; fi\n'
         '            case "$known" in\n'
         "              0) picked=yes ;;\n"

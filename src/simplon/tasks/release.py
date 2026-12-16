@@ -163,11 +163,16 @@ _ci_verdict = github.main_ci_verdict
 
 def _picked_with_x(commit: str, branch: str) -> bool | None:
     """si#1225: whether `commit` carries a `cherry-pick -x` trailer naming a commit origin/`branch` carries; None when
-    git could not read the message or answer the ancestry."""
+    git could not read the message, look for the named commit, or answer the ancestry of one that is here."""
     named = gitops.picked_from(commit)
     if named is None:
         return None
-    answers = [gitops.is_ancestor(source, f"origin/{branch}") for source in named]
+    answers: list[bool | None] = []
+    for source in named:
+        # a trailer may name a commit this clone never had (a pull request's commit, squash-merged and deleted):
+        # absent is a plain "the default branch does not carry it"; only a git that could not look is red
+        present = gitops.ref_present(source)
+        answers.append(gitops.is_ancestor(source, f"origin/{branch}") if present else present)
     return None if None in answers else any(answers)
 
 
