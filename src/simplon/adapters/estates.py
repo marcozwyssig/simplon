@@ -90,6 +90,19 @@ ESTATE_FILE_ENV = "DELIVERY_ESTATE_FILE"
 #: and for the same reason: read only to refuse it by name.
 RETIRED_ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
 
+#: Each retired name and what to do instead, the one wording both the kernel (`named`) and the launchers
+#: (`launchers.retired_check`) say. The launchers refuse them before they pick a route (si#1224 review): on
+#: the container route neither name is forwarded, so the kernel alone would never hear them and the run
+#: would go on as if nothing was said. Written so both shells can print it unquoted-safe: no quotes,
+#: parentheses or shell metacharacters (`launchers.retired_check` holds that).
+RETIRED = {
+    RETIRED_ESTATE_ENV: (f"the estate a run names is {ESTATE_ENV} now, which every launcher forwards with the "
+                         f"rest of DELIVERY_*. Set {ESTATE_ENV}, or give {FLAG} after the group, and unset "
+                         f"{RETIRED_ESTATE_ENV}"),
+    RETIRED_ESTATE_FILE_ENV: (f"the file an estate resolves to is {ESTATE_FILE_ENV} now, and the kernel sets it "
+                              f"itself for the estate of the run. Unset {RETIRED_ESTATE_FILE_ENV}"),
+}
+
 #: Where the launcher's container route mounts the operator's directory (`launch.sh.j2` writes the same path).
 ESTATES_MOUNT = "/estates"
 
@@ -255,16 +268,9 @@ def named(document: Mapping[str, object], spec: EstateSpec, environment: str,
     that agrees, or an environment that declares none, lets the explicit name stand. The retired
     `RETIRED_ESTATE_ENV` and `RETIRED_ESTATE_FILE_ENV` are refused whenever they are set, so a value left
     under either is never read as nothing."""
-    if environ.get(RETIRED_ESTATE_ENV, "").strip():
-        raise context.TaskRefused(
-            f"{RETIRED_ESTATE_ENV} is retired (si#1224): the estate a run names is {ESTATE_ENV} now, which the "
-            f"launcher's container route forwards with the rest of `DELIVERY_*`. Set {ESTATE_ENV} (or give "
-            f"{FLAG} after the group) and unset {RETIRED_ESTATE_ENV}; nothing was deployed")
-    if environ.get(RETIRED_ESTATE_FILE_ENV, "").strip():
-        raise context.TaskRefused(
-            f"{RETIRED_ESTATE_FILE_ENV} is retired (si#1224): the file an estate resolves to is "
-            f"{ESTATE_FILE_ENV} now, which the kernel exports itself once it has resolved the estate. A body "
-            f"that reads the file reads {ESTATE_FILE_ENV}; unset {RETIRED_ESTATE_FILE_ENV}. Nothing was deployed")
+    for retired, instead in RETIRED.items():
+        if environ.get(retired, "").strip():
+            raise context.TaskRefused(f"{retired} is retired (si#1224): {instead}; nothing was deployed")
     explicit = environ.get(ESTATE_ENV, "").strip()
     environment = _selected(document, environment)
     declared_there = ci_estate(document, spec, environment or None)

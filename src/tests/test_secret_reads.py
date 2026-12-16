@@ -385,8 +385,6 @@ PLAIN: dict[str, str] = {
     "RUNNER_TOOL_CACHE": _PATH,
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",
-    "SIMPLON_ESTATE": "the RETIRED name of DELIVERY_ESTATE (si#1224); read only to say so",
-    "SIMPLON_ESTATE_FILE": "the RETIRED name of DELIVERY_ESTATE_FILE (si#1224); read only to say so",
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,
@@ -398,6 +396,9 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.adapters.estates", "named"):
+        "si#1224: the keys of `estates.RETIRED`, the retired SIMPLON_ESTATE and SIMPLON_ESTATE_FILE: each is only "
+        "tested for being set, to refuse it, and its value is never kept",
     ("simplon.adapters.credentials", "ask_for_name"):
         "a credential's USER half, which `credentials.variable_roles` declares plain",
     ("simplon.adapters.credentials", "ask_for_secret"):

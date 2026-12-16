@@ -191,3 +191,34 @@ def test_the_estate_a_host_names_crosses_to_the_kernel(tmp_path):
     # assert: by name, so the value is on no command line
     assert done.returncode == 0, done.stderr
     assert f" -e {estates.ESTATE_ENV} " in f" {done.docker[-1]} "
+
+
+@pytest.mark.parametrize("route", ["container", "venv", "auto"])
+@pytest.mark.parametrize("retired, current", [(estates.RETIRED_ESTATE_ENV, estates.ESTATE_ENV),
+                                              (estates.RETIRED_ESTATE_FILE_ENV, estates.ESTATE_FILE_ENV)],
+                         ids=["name", "file"])
+def test_a_retired_estate_variable_is_refused_by_the_launcher_on_every_route(tmp_path, route, retired, current):
+    """si#1224 review: on the container route the launcher forwards neither retired name (they are not
+    `DELIVERY_*`), so the kernel's refusal never heard them and the run went on as if nothing was said. The
+    launcher refuses them itself, before it picks a route, so every route answers alike."""
+    # arrange
+    root = _product(tmp_path / "p")
+
+    # act
+    done = _run(root, "support", "doctor", env={retired: "lab", "DELIVERY_ROUTE": route})
+
+    # assert: refused, naming the replacement, and nothing started
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"{retired} is retired (si#1224)" in done.stderr and current in done.stderr
+    assert done.docker == []
+
+
+def test_the_batch_launcher_refuses_the_retired_estate_variables_too(tmp_path):
+    # arrange / act: cmd.exe is not on this host, so the rendered text is what can be held
+    root = _product(tmp_path / "p")
+    text = (root / "democtl.cmd").read_text(encoding="utf-8")
+
+    # assert
+    for retired, current in ((estates.RETIRED_ESTATE_ENV, estates.ESTATE_ENV),
+                             (estates.RETIRED_ESTATE_FILE_ENV, estates.ESTATE_FILE_ENV)):
+        assert f"if defined {retired} (" in text and f"{retired} is retired ^(si#1224^)" in text and current in text

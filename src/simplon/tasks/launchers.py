@@ -164,6 +164,36 @@ VENV_CHECK = (
 )
 
 
+#: What a refusal both shells print verbatim may not hold: quotes and the metacharacters of bash (inside
+#: single quotes) and cmd.exe (an `echo`). Parentheses are escaped for cmd.exe, inside whose `if (...)` block
+#: a bare `)` would end the block.
+_UNSAFE_IN_A_SHELL_LINE = set("'\"%!^&|<>`$")
+
+
+def retired_check(shell: str, product: str) -> str:
+    """The launcher lines that refuse a retired variable before a route is picked (si#1224 review), from the one
+    table `estates.RETIRED`. `shell` is `sh` or `cmd`; `product` is the name the batch launcher prints."""
+    from simplon.adapters import estates
+
+    lines: list[str] = []
+    for retired, instead in estates.RETIRED.items():
+        said = f"{retired} is retired (si#1224): {instead}"
+        unsafe = sorted(_UNSAFE_IN_A_SHELL_LINE & set(said))
+        if unsafe:
+            raise ValueError(f"the refusal of {retired} holds {''.join(unsafe)}, which a launcher cannot print as it is")
+        if shell == "sh":
+            lines += [f'if [ -n "${{{retired}:-}}" ]; then',
+                      f"    printf '%s: %s\\n' \"$LAUNCH_PRODUCT\" '{said}' >&2",
+                      "    exit 1",
+                      "fi"]
+        else:
+            lines += [f"if defined {retired} (",
+                      f"    >&2 echo {product}: {said.replace('(', '^(').replace(')', '^)')}",
+                      "    exit /b 1",
+                      ")"]
+    return "\n".join(lines)
+
+
 def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
                      templated: bool = True, estates_var: str = "") -> str:
     """Read a launcher template from package data and fill in the product name + the block dir.
@@ -213,6 +243,8 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ product_env_prefix }}", env_var_name(name).removesuffix("_ENV"))
                .replace("{{ env_pass }}", " ".join(env_pass))
                .replace("{{ estates_var }}", estates_var)
+               .replace("{{ retired_check_sh }}", retired_check("sh", name))
+               .replace("{{ retired_check_cmd }}", retired_check("cmd", name))
                .replace("{{ forwarded_sh }}", "|".join(launcherenv.FORWARDED))
                .replace("{{ forwarded }}", " ".join(launcherenv.FORWARDED))
                .replace("{{ python_root_hint }}", "" if templated else "src/python/")
