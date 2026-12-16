@@ -3085,9 +3085,13 @@ def _generation_callers() -> tuple[tuple[str, str], ...]:
 #   - a value is HANDED IN when it is one of the body's parameters, or the parameter of a module-local
 #     helper the body (or such a helper) passes a handed-in value to BY NAME - followed transitively. A call
 #     into ANOTHER module is not followed (`docker`, `toolchain` and the adapters rule on their own arguments
-#     for every caller), and a local computed from a parameter is not followed either: measured, following
-#     locals took the set from 49 sites to 229 (measured before the condition test below existed), nearly all
-#     of them run-time verdicts on a tool's answer;
+#     for every caller);
+#   - a LOCAL is handed in too when every binding of it - an assignment, or a `for`/comprehension over an
+#     iterable - reads a handed-in value and passes the same purity test a condition must (`_handed_on`,
+#     si#1221): `for entry in exclude:` binds `entry`, and `pieces = [needle] if ... else needle` binds
+#     `pieces`. Following locals with no purity test took the set from 49 sites to 229 (si#928), nearly all
+#     run-time verdicts on a tool's answer; with it, si#1221 read every site it added as with:-decided.
+#     Reopens if a printed site turns out to be a run-time verdict;
 #   - a refusal (any of `_own_raises`' three shapes) is class B when the test of an `if` around it names a
 #     handed-in value, and the walk from the two seams does not reach it. A refusal inside a reader the walk
 #     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`);
@@ -3136,11 +3140,12 @@ def _refusal_statements(function: ast.AST) -> list[tuple[ast.AST, str]]:
 
 #: Calls a condition may make and still be decided on its inputs alone: no tool, no environment, no disk.
 _PURE_BUILTINS = frozenset({"isinstance", "len", "str", "int", "float", "bool", "type", "sorted", "set", "list",
-                            "tuple", "dict", "any", "all", "min", "max", "repr", "frozenset"})
+                            "tuple", "dict", "any", "all", "min", "max", "repr", "frozenset", "enumerate", "zip",
+                            "reversed", "range"})
 _PURE_METHODS = frozenset({"startswith", "endswith", "strip", "lstrip", "rstrip", "lower", "upper", "split",
                            "partition", "rpartition", "isdigit", "isdecimal", "isalnum", "isidentifier", "get",
                            "keys", "values", "items", "count", "fullmatch", "match", "removeprefix",
-                           "removesuffix"})
+                           "removesuffix", "join"})
 
 #: Kernel modules a with:-decided condition may consult: tables of the kernel's own, no host behind them.
 #: Every other simplon module counts as the host (`kernel.secrets` reads the environment, adapters run tools),
@@ -3203,6 +3208,75 @@ def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> boo
     return True
 
 
+def _bindings(function: ast.AST) -> dict[str, list[ast.AST | None]]:
+    """Every name `function` binds, with the expression each binding takes its value from: an assignment's
+    value, a `for`'s or a comprehension's iterable, a `with ... as`'s context. `None` for a binding whose
+    value is not an expression here (`except ... as`, an import)."""
+    out: dict[str, list[ast.AST | None]] = {}
+
+    def bind(target: ast.AST, source: ast.AST | None) -> None:
+        for name in ast.walk(target):
+            if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                out.setdefault(name.id, []).append(source)
+
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                bind(target, node.value)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            bind(node.target, node.value)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            bind(node.target, node.iter)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            bind(node.optional_vars, node.context_expr)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            out.setdefault(node.name, []).append(None)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                out.setdefault((alias.asname or alias.name).split(".")[0], []).append(None)
+    return out
+
+
+def _handed_on(function: ast.AST, handed: set[str], module: _Module) -> set[str]:
+    """`handed` grown by every local whose value is decided on handed-in values alone (si#1221).
+
+    `for entry in exclude:` makes `entry` handed in, and so does `pieces = [needle] if ... else needle` after
+    it: a refusal on either is decided on the `with:` list. A local qualifies when EVERY binding of it reads a
+    handed-in value and passes `_reads_only_handed` - the same test a condition must pass - so a loop over a
+    tool's answer (`for line in result.out.split()`), a local computed by a call into a module-local helper,
+    or one rebound anywhere from the host stays out. Followed to a fixed point, so a local computed from a
+    loop variable binds too. The parameters themselves are handed in whatever they are rebound to, as before
+    si#1221."""
+    bindings = _bindings(function)
+    grown = set(handed)
+    while True:
+        bound = {name for name, sources in bindings.items() if name not in grown and all(
+            source is not None and _names_in(source) & grown and _reads_only_handed(source, grown, module)
+            for source in sources)}
+        if not bound:
+            return grown
+        grown |= bound
+
+
+def _decided_on_handed(function: ast.AST, tainted: set[str], module: _Module) -> list[str]:
+    """The message of each refusal in `function` whose NEAREST condition is decided on `tainted` alone: an
+    `if` on a handed-in value around a check of the disk (`if binary:` ... `if not on_host.is_file():`) is a
+    run-time verdict, and so is an `except`."""
+    parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
+    out: list[str] = []
+    for statement, message in _refusal_statements(function):
+        at = parents.get(id(statement))
+        while at is not None and at is not function:
+            if isinstance(at, ast.ExceptHandler):
+                break
+            if isinstance(at, (ast.If, ast.While)):
+                if _names_in(at.test) & tainted and _reads_only_handed(at.test, tainted, module):
+                    out.append(message)
+                break
+            at = parents.get(id(at))
+    return out
+
+
 @functools.lru_cache(maxsize=None)
 def _decided_on_a_with_value() -> tuple[tuple[str, str, str], ...]:
     """Class B, computed: the refusals in the task bodies and their module-local helpers that are decided on a
@@ -3219,22 +3293,11 @@ def _decided_on_a_with_value() -> tuple[tuple[str, str, str], ...]:
         module = _module(dotted)
         for function in module.funcs.get(name, []):
             params = {a.arg for a in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)}
-            tainted = set(params if handed is None else handed)
-            parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
-            for statement, message in _refusal_statements(function):
-                # The NEAREST condition decides: an `if` on a handed-in value around a check of the disk
-                # (`if binary:` ... `if not on_host.is_file():`) is a run-time verdict, and so is an `except`.
-                at = parents.get(id(statement))
-                while at is not None and at is not function:
-                    if isinstance(at, ast.ExceptHandler):
-                        break
-                    if isinstance(at, (ast.If, ast.While)):
-                        site = (dotted.rsplit(".", 1)[-1], function.name, message)
-                        if (_names_in(at.test) & tainted and site not in population
-                                and _reads_only_handed(at.test, tainted, module)):
-                            found.add(site)
-                        break
-                    at = parents.get(id(at))
+            tainted = _handed_on(function, set(params if handed is None else handed), module)
+            for message in _decided_on_handed(function, tainted, module):
+                site = (dotted.rsplit(".", 1)[-1], function.name, message)
+                if site not in population:
+                    found.add(site)
             for call in ast.walk(function):
                 if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
                         and call.func.id in module.funcs):
@@ -4273,6 +4336,8 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
     # assert: a with:-decided site is in, and the run-time verdicts beside it are not
     by_function = {(module, function) for module, function, _ in excluded}
     assert ("imagefile", "extract") in by_function            # `inside:` not absolute
+    assert sum(1 for module, function, _ in excluded          # raised in a loop over a with: list (si#1221)
+               if (module, function) in {("denylist", "_needles"), ("denylist", "_excluded")}) >= 6
     for run_time in [("image", "_run_once"),                   # `result.rc != rc`
                      ("imagefile", "_run_file"),               # the same, for a copied file
                      ("firngen", "_run"),                      # `if binary:` around `on_host.is_file()`
@@ -4280,6 +4345,52 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
         assert run_time not in by_function, run_time
     assert not [m for module, function, m in excluded if (module, function) == ("vsix", "publish")
                 and "TOKEN_VAR" in m], "an unset token is the environment's, not a with: value's"
+
+
+_LOOPED = """
+import os
+
+
+def check(exclude, needles):
+    for number, entry in enumerate(exclude, 1):
+        if not isinstance(entry, str):
+            raise ValueError(f"exclude entry {number} is no path")
+    for needle in needles:
+        pieces = [needle] if isinstance(needle, str) else needle
+        if not pieces:
+            raise ValueError("a needle is empty")
+    names = [entry.strip() for entry in exclude]
+    if not all(names):
+        raise ValueError("a blank exclude entry")
+    for line in os.popen(" ".join(exclude)).read().split():
+        if not line:
+            raise ValueError("the tool answered a blank line")
+    for entry in exclude:
+        path = entry
+        path = os.environ.get(entry)
+        if not path:
+            raise ValueError("an entry the environment does not set")
+"""
+
+
+def test_a_refusal_raised_in_a_loop_over_a_with_list_is_decided_on_it():
+    """si#1221: a refusal inside `for entry in <with: list>` - on the loop variable, or on a local computed
+    from it alone - is decided on the `with:` value, and class B must see it. Red when the walk stops at the
+    parameters (the 5 of `denylist`'s 8 sites #1218 found missing). A loop over a tool's answer, or a local
+    rebound from the environment, stays a run-time verdict."""
+    # arrange
+    module = _Module.__new__(_Module)
+    module.tree = ast.parse(_LOOPED)
+    module.funcs, module.classes, module.imports = {}, {}, {}
+    module._index(module.tree)
+    [function] = module.funcs["check"]
+
+    # act
+    decided = _decided_on_handed(function, _handed_on(function, {"exclude", "needles"}, module), module)
+
+    # assert
+    assert sorted(decided) == ["'a blank exclude entry'", "'a needle is empty'",
+                               "f'exclude entry {number} is no path'"]
 
 
 def test_refusals_decided_on_disk_are_outside_the_population():
