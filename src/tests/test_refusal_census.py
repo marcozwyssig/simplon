@@ -2005,6 +2005,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("fetchfile", "declared", "takes exactly"): DIAGNOSIS,
     # a version read and written nowhere: inert, so refusing it takes nothing away
     ("fetchfile", "declared", "the version would reach nothing"): DIAGNOSIS,
+    # si#447: `build:compile`'s binary entry. The platform outside `<os>/<arch>` of linux|darwin|windows and
+    # amd64|arm64 is a diagnosis, not an expression rule: the body holds the produced file to the declared platform
+    # by its header, and with a platform it cannot read it would have to call an unchecked file green, which is the
+    # defect, not another way of saying the same thing. Measured 2026-12-15: none of the ten reachable manifests
+    # declares `kind: binary` (it is new), and every `platform:` they write on a file entry is linux/amd64 or
+    # linux/arm64, inside the set.
+    ("binary", "declared", "which binary?"): DIAGNOSIS,
+    ("binary", "declared", "no artifact '{name}'"): DIAGNOSIS,
+    ("binary", "declared", "could not check this one"): DIAGNOSIS,
     ("nuget", "_declared", "which artifact?"): DIAGNOSIS,
     ("nuget", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("nuget", "_version", "has no tag"): DIAGNOSIS,

@@ -145,7 +145,7 @@ the number that says whether a rib is filled:
 
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
-| `build` | phase, agnostic | 16 |
+| `build` | phase, agnostic | 17 |
 | `test` | phase, agnostic | 20 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-Ninety-eight coordinates: eighty-four carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+Ninety-nine coordinates: eighty-five carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -181,9 +181,10 @@ it - or **placed**, written into the tree for everybody. The bar a placed comman
 *Produce the artefacts.* Whatever a product ships: a wheel, a container image, a bundle, a generated
 site.
 
-**In the catalogue today: 16 tasks.**
+**In the catalogue today: 17 tasks.**
 
 - `build:cmake-files`
+- `build:compile`
 - `build:conan-cache`
 - `build:dotnet-solution`
 - `build:editor-binary`

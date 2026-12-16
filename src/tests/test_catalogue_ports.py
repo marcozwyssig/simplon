@@ -23,6 +23,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "build:image": (P("file", "input", "file", "", ()), P("image", "output", "image", "name", IMAGE_NEEDS),
                         P("archive", "output", "directory", "archive", ("path",))),
         "build:fetch": (P("file", "output", "file", "name", ("path", "url", "sha256")),),
+        "build:compile": (P("binary", "output", "binary", "name", ("path", "platform")),),
+        "test:gate": (P("binary", "input", "binary", "binary", ("path", "platform")),),
         # si#1094: the directory the run mounts, an edge with no parameter
         "test:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
                        P("source", "input", "directory", "", ("path",)),

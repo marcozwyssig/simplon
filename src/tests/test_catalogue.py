@@ -207,7 +207,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # `image-file` (si#552) copies one platform's file out of an image. `vsix-pack` (si#549) packages a VS
     # Code extension in the pinned node image.
     # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project.
-    assert sorted(cat.namespace("build")) == ["cmake-files", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
+    assert sorted(cat.namespace("build")) == ["cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
                                               "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate", "nuget-config",
                                               "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
@@ -802,8 +802,10 @@ ci:
     # assert: both resolve, each keeps its own pin, and `name` renders as a stray option for neither
     system = mf.spec_for("test", "system")
     dataplane = mf.spec_for("test", "acceptance-dataplane")
-    assert system.with_ == {"name": "system"} and system.params == {}
-    assert dataplane.with_ == {"name": "acceptance-dataplane"} and dataplane.params == {}
+    # (si#447: the template's `binary` port parameter is documented too and pinned by neither, so it is the one
+    # parameter the template still presents; `name` is not among them)
+    assert system.with_ == {"name": "system"} and set(system.params) == {"binary"}
+    assert dataplane.with_ == {"name": "acceptance-dataplane"} and set(dataplane.params) == {"binary"}
 
 
 def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():

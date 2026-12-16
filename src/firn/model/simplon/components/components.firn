@@ -378,6 +378,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_fetchfile typeOf simplon.architecture.Module {
     path = "tasks.fetchfile"
   }
+  module m_tasks_binary typeOf simplon.architecture.Module {
+    path = "tasks.binary"
+  }
   module m_tasks_firneditor typeOf simplon.architecture.Module {
     path = "tasks.firneditor"
   }
