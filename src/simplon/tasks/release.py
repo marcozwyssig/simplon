@@ -68,6 +68,16 @@ NEWEST_ENV = "RELEASE_NEWEST"
 LINE_PREFIX = "release/"
 
 
+#: si#1225: the two ways out of a patch dispatch whose commit its line's branch does not carry, decided by a real
+#: ancestry check: the commit descends from the line's tip (a fix merged to main after the line's last release), or
+#: it does not (the line moved on by a pick of its own). Said by `check` and by the release job's commit step
+#: (`releasepipeline._commit_script`, with shell variables for `{line}` and `{sha}`), quoted by how/releasing.md.
+FAST_FORWARD = ("fast-forward {line} to {sha}: git push origin {sha}:refs/heads/{line}; ci.yml runs on the push; "
+                "dispatch again")
+CHERRY_PICK = ("cherry-pick {sha} onto {line} (a pull request against {line} or a push to it), let ci.yml go green "
+               "there, and dispatch again with the picked commit")
+
+
 def line_of(tag: str) -> str:
     """The branch of `tag`'s release line, `release/vX.Y`, or "" for a tag not spelled `vX.Y.Z` (si#1170)."""
     found = VERSION.fullmatch(tag)
@@ -185,10 +195,20 @@ def check(tag: str) -> int:
                       f"release (`git push origin {minor}.<newest>^{{commit}}:refs/heads/{line}`), pick the fixes "
                       f"onto it, let ci.yml go green there, then start the release again")
             return 1
-        if not gitops.carried_by(head, f"origin/{line}"):
+        carried = gitops.is_ancestor(head, f"origin/{line}")
+        # si#1225: the way out is decided by the reverse question; a git that answers neither is red on its own
+        ahead = gitops.is_ancestor(f"origin/{line}", head) if carried is False else None
+        if carried is None or (carried is False and ahead is None):
+            asked = (f"origin/{line} carries" if carried is None else f"this commit descends from origin/{line}")
+            log.error(f"could not ask git whether {asked} ({gitops.describe(head)}; `git merge-base --is-ancestor` "
+                      f"exited neither 0 nor 1), so where {tag} is cut from has no answer and none is assumed "
+                      f"(si#1225). Check the checkout and start the release again")
+            return 1
+        if not carried:
+            way = (FAST_FORWARD if ahead else CHERRY_PICK).format(line=line, sha=head)
             log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is "
-                      f"cut from its line's branch (si#1170) - pick the fix onto {line}, let ci.yml go green there, "
-                      f"and release what {line} then carries")
+                      f"cut from its line's branch (si#1170). It "
+                      f"{'descends' if ahead else 'does not descend'} from {line}'s tip, so: {way}")
             return 1
     else:
         if not gitops.ref_exists(f"origin/{branch}") or not gitops.carried_by(head, f"origin/{branch}"):

@@ -28,6 +28,7 @@ from simplon.manifest.context import ProductContext
 from simplon.model import workflowschema
 from simplon.tasks import gitops, release, releasepipeline, workflowgen
 
+import sitepages
 from conftest import ROOT
 from test_release_tag import Lab, _commit, _git, _sha, lab  # noqa: F401 - `lab` is a fixture
 
@@ -113,15 +114,18 @@ def test_a_patch_commit_the_lines_branch_does_not_carry_is_refused(lab, asked, c
     _open_line(lab, "v1.0.0", "release/v1.0")
     _commit(lab.work, "only-on-main")
     _git(lab.work, "push", "-q", "origin", "main")
-    asked.green.add(_sha(lab.work))
+    head = _sha(lab.work)
+    asked.green.add(head)
 
     # act
     rc = release.check("v1.0.1")
 
-    # assert
+    # assert: si#1225, main's commit descends from the line's tip, so the way out is a fast-forward
     out = _out(capsys)
     assert rc == 1
-    assert "origin/release/v1.0 does not carry this commit" in out and "pick the fix onto release/v1.0" in out
+    assert "origin/release/v1.0 does not carry this commit" in out
+    assert release.FAST_FORWARD.format(line="release/v1.0", sha=head) in out
+    assert "cherry-pick" not in out
 
 
 def test_a_minor_whose_line_branch_is_elsewhere_is_refused(lab, asked, capsys):
@@ -963,3 +967,159 @@ def test_release_tag_is_told_the_jobs_decision_beside_the_token():
     (tag,) = [s for s in steps if "./app.sh release tag" in str(s.get("run", ""))]
     assert tag["env"][release.TAG_TOKEN_ENV] == "${{ steps.app.outputs.token }}"
     assert releasepipeline.TAG_TOKEN_ENV == release.TAG_TOKEN_ENV
+
+
+# --- si#1225: a patch dispatch of a commit its line does not carry names the way out -------------------------------
+#
+# The way out is decided by a real ancestry check: a commit that descends from the line's tip is a fast-forward
+# away, one that does not is picked onto the line. A git that could not answer is red with its own words and read as
+# neither. The git that fails is a wrapper on PATH around the real one, failing exactly one `merge-base` question:
+# a real repository cannot be made to fail that question between the step's own `rev-parse` and its ancestry checks.
+
+def _failing_git(tmp_path: Path, *, ref_first: bool) -> Path:
+    """A `git` that exits 128 for `merge-base --is-ancestor` when origin's ref is the first commit asked about
+    (`ref_first`, "does the line's tip descend into it?") or the second ("does the line carry it?"); every other
+    call is the real git's, `-C <dir>` included."""
+    real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True, check=True).stdout.strip()
+    stub = tmp_path / "git-stub"
+    stub.mkdir()
+    position = "$3" if ref_first else "$4"
+    shim = stub / "git"
+    shim.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = -C ]; then dir="$2"; shift 2; else dir=.; fi\n'
+        f'if [ "$1" = merge-base ] && [ "$2" = --is-ancestor ] && case "{position}" in *origin/*) true;; '
+        "*) false;; esac; then\n"
+        '  echo "fatal: stand-in failure" >&2; exit 128\n'
+        "fi\n"
+        f'exec {real} -C "$dir" "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    return stub
+
+
+def _main_fix_after_the_line(lab: Lab) -> str:
+    """v1.0.0 opened release/v1.0; a fix then merged to main, which the line has not taken."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    fix = _commit(lab.work, "the-fix")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "fetch", "-q", "origin")
+    return fix
+
+
+def _main_fix_beside_a_moved_line(lab: Lab) -> str:
+    """As `_main_fix_after_the_line`, but the line moved on by a pick of its own first: main's fix no longer
+    descends from the line's tip. HEAD is main's fix."""
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    _pick_onto(lab, "release/v1.0", "picked-earlier")
+    _git(lab.work, "checkout", "-q", "main")
+    fix = _commit(lab.work, "the-fix")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "fetch", "-q", "origin")
+    return fix
+
+
+def test_a_patch_dispatch_of_a_main_commit_ahead_of_its_line_names_the_fast_forward(lab, runner):
+    # arrange
+    fix = _main_fix_after_the_line(lab)
+
+    # act
+    done = runner.run("v1.0.1", commit=fix)
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/release/v1.0 does not carry {fix}" in done.stdout
+    assert release.FAST_FORWARD.format(line="release/v1.0", sha=fix) in done.stdout
+    assert "cherry-pick" not in done.stdout
+    assert runner.chosen() == ""
+
+
+def test_the_fast_forward_the_refusal_names_is_the_way_out(lab, runner):
+    """The command the refusal prints, run as printed, is what makes the next dispatch go through."""
+    # arrange
+    fix = _main_fix_after_the_line(lab)
+    said = runner.run("v1.0.1", commit=fix).stdout
+    command = said.split(f"fast-forward release/v1.0 to {fix}: ", 1)[1].split(";", 1)[0]
+
+    # act
+    pushed = subprocess.run(command.split(), cwd=lab.work, capture_output=True, text=True)
+    done = runner.run("v1.0.1", commit=fix)
+
+    # assert
+    assert command == f"git push origin {fix}:refs/heads/release/v1.0"
+    assert pushed.returncode == 0, pushed.stderr
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert runner.chosen() == fix
+
+
+def test_a_patch_dispatch_of_a_main_commit_beside_its_line_names_the_cherry_pick(lab, runner):
+    # arrange
+    fix = _main_fix_beside_a_moved_line(lab)
+
+    # act
+    done = runner.run("v1.0.1", commit=fix)
+
+    # assert
+    assert done.returncode == 1
+    assert f"origin/release/v1.0 does not carry {fix}" in done.stdout
+    assert release.CHERRY_PICK.format(line="release/v1.0", sha=fix) in done.stdout
+    assert "fast-forward" not in done.stdout
+
+
+@pytest.mark.parametrize("ref_first", [True, False], ids=["descends", "carries"])
+def test_a_failed_ancestry_check_in_the_commit_step_is_red_and_read_as_neither(lab, runner, tmp_path, ref_first):
+    # arrange
+    fix = _main_fix_after_the_line(lab)
+    stub = _failing_git(tmp_path, ref_first=ref_first)
+
+    # act
+    done = runner.run("v1.0.1", commit=fix, PATH=f"{stub}{os.pathsep}{runner.stub}{os.pathsep}{os.environ['PATH']}")
+
+    # assert
+    assert done.returncode == 1
+    assert "could not ask git whether" in done.stdout and "exited 128" in done.stdout
+    assert "fast-forward" not in done.stdout and "cherry-pick" not in done.stdout
+    assert ("does not carry" in done.stdout) is ref_first, "only a line that really does not carry it says so"
+    assert runner.chosen() == ""
+
+
+def test_release_check_names_the_cherry_pick_for_a_commit_beside_its_line(lab, asked, capsys):
+    # arrange
+    fix = _main_fix_beside_a_moved_line(lab)
+    asked.green.add(fix)
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert release.CHERRY_PICK.format(line="release/v1.0", sha=fix) in out
+    assert "fast-forward" not in out
+
+
+@pytest.mark.parametrize("ref_first", [True, False], ids=["descends", "carries"])
+def test_a_failed_ancestry_check_in_release_check_is_red_and_read_as_neither(lab, asked, capsys, tmp_path,
+                                                                             monkeypatch, ref_first):
+    # arrange
+    _main_fix_after_the_line(lab)
+    stub = _failing_git(tmp_path, ref_first=ref_first)
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "could not ask git whether" in out
+    assert "fast-forward" not in out and "cherry-pick" not in out
+    assert asked == [], "nothing is asked of GitHub about a commit whose line has no answer"
+
+
+def test_releasing_md_quotes_both_ways_out_as_the_refusal_says_them():
+    # arrange
+    page = sitepages.chapter("releasing.md").read_text(encoding="utf-8")
+
+    # assert
+    assert release.FAST_FORWARD.format(line="release/vX.Y", sha="<sha>") in page
+    assert release.CHERRY_PICK.format(line="release/vX.Y", sha="<sha>") in page

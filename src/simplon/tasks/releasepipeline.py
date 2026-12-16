@@ -502,9 +502,34 @@ def _commit_script() -> str:
         "fi\n"
         # security review: the commit's own code runs next (the launcher, `release check` with the job's token), so
         # a commit - named, or the one a tag names - that the branch it is cut from does not carry stops here.
-        'if ! git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then\n'
+        # si#1225: git's three answers kept apart, and for a patch the way out decided by the reverse question - a
+        # commit ahead of the line's tip is a fast-forward away, one beside it is picked onto it. `if` keeps errexit
+        # off the question; an answer that is neither yes nor no is red and read as neither.
+        'if git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then carried=0; else carried=$?; fi\n'
+        'if [ "$carried" != 0 ] && [ "$carried" != 1 ]; then\n'
+        '  echo "::error::could not ask git whether origin/$source carries $sha ($how): git merge-base '
+        '--is-ancestor exited $carried, so where $RELEASE_VERSION is cut from has no answer and none is assumed '
+        '(si#1225). Nothing of it was run; start the release again"\n'
+        "  exit 1\n"
+        "fi\n"
+        'if [ "$carried" = 1 ] && [ "$source" != "$line" ]; then\n'
         '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
-        '(si#1170). Nothing of it was run; merge it first (for a patch, pick it onto $source)"\n'
+        '(si#1170). Nothing of it was run; merge it first"\n'
+        "  exit 1\n"
+        "fi\n"
+        'if [ "$carried" = 1 ]; then\n'
+        '  if git merge-base --is-ancestor "refs/remotes/origin/$source" "$sha"; then ahead=0; else ahead=$?; fi\n'
+        '  case "$ahead" in\n'
+        f'    0) way="descends from $source\'s tip, so: {release_task.FAST_FORWARD.format(line="$source", sha="$sha")}" ;;\n'
+        f'    1) way="does not descend from $source\'s tip, so: '
+        f'{release_task.CHERRY_PICK.format(line="$source", sha="$sha")}" ;;\n'
+        '    *) echo "::error::origin/$source does not carry $sha ($how), and could not ask git whether $sha '
+        'descends from origin/$source: git merge-base --is-ancestor exited $ahead, so the way out has no answer and '
+        'none is assumed (si#1225). Nothing of it was run; start the release again"\n'
+        "       exit 1 ;;\n"
+        "  esac\n"
+        '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
+        '(si#1170). Nothing of it was run. It $way"\n'
         "  exit 1\n"
         "fi\n"
         # PR #1178 review, measured with a real Actions token on a scratch repository: GitHub refuses the run's token

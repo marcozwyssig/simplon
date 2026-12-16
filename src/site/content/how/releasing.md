@@ -450,6 +450,24 @@ the dispatch above, with the patch version. A line released before si#1170 has n
 once at the line's newest release, `git push origin vX.Y.Z^{commit}:refs/heads/release/vX.Y`, and the
 check says so when it is missing.
 
+**A patch dispatch that names a commit the line does not carry - typically the fix as it merged to `main` -
+is refused, and the refusal names the way out** ([si#1225](https://github.com/marcozwyssig/simplon/issues/1225)).
+Which one is decided by `git merge-base --is-ancestor`, never guessed. When the commit descends from the
+line's tip (nothing was picked onto the line since its last release), it is a fast-forward away:
+
+```text
+fast-forward release/vX.Y to <sha>: git push origin <sha>:refs/heads/release/vX.Y; ci.yml runs on the push; dispatch again
+```
+
+When it does not descend (the line moved on by a pick of its own), the fix is picked instead:
+
+```text
+cherry-pick <sha> onto release/vX.Y (a pull request against release/vX.Y or a push to it), let ci.yml go green there, and dispatch again with the picked commit
+```
+
+A git that cannot answer either question is red with its own diagnosis and read as neither. The commit step
+of `release.yml` and `release check` say the same.
+
 {{< callout type="warning" >}}
 **The run's token cannot tag a commit whose workflows differ from the default branch's.** Measured with a real
 Actions `GITHUB_TOKEN` on a scratch repository (si#1170): GitHub refuses that token every tag and branch at a

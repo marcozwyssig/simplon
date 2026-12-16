@@ -704,6 +704,16 @@ def carried_by(commit: str, ref: str) -> bool:
     return git(ROOT, "merge-base", "--is-ancestor", commit, ref).ok
 
 
+def is_ancestor(commit: str, ref: str) -> bool | None:
+    """`git merge-base --is-ancestor commit ref` with git's three answers kept apart: rc 0 yes, rc 1 no, None for
+    anything else - a question git could not answer is no "no" (si#1225). `carried_by` reads it as a bool for the
+    callers whose either answer refuses."""
+    result = git(ROOT, "merge-base", "--is-ancestor", commit, ref)
+    if result.rc in (0, 1) and not result.timed_out and not result.not_started:
+        return result.rc == 0
+    return None
+
+
 def fetch_branches() -> bool:
     """Refresh the remote-tracking branches - and NOT the tags.
 
