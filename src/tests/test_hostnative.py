@@ -23,7 +23,7 @@ from simplon.adapters import fetch as transfer
 from simplon.kernel.run import Result
 from simplon.manifest import context
 from simplon.manifest.context import ProductContext
-from simplon.tasks import fetchfile, hostnative
+from simplon.tasks import binary, fetchfile, hostnative
 
 HERE = hostnative.host_platform()
 
@@ -61,7 +61,7 @@ artifacts:
     url: https://example.org/jdk.tar.gz
     sha256: "{sha}"
   demo-bin:
-    kind: file
+    kind: binary
     path: build/release/files/demo-bin
     platform: {platform}
   demo-version: {{ kind: test-result, path: build/test/demo-version.json }}
@@ -103,11 +103,14 @@ def _build(**kwargs) -> int:
 
 # --- the platform --------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize(("system", "machine", "spelt"), [
-    ("Darwin", "arm64", "darwin/arm64"), ("Windows", "AMD64", "windows/amd64"), ("Linux", "x86_64", "linux/amd64"),
-    ("Linux", "aarch64", "linux/arm64"), ("Plan9", "x86_64", ""), ("Linux", "mips", "")])
-def test_the_host_is_spelt_as_a_file_entry_spells_its_platform(system, machine, spelt):
-    assert hostnative.host_platform(system, machine) == spelt
+@pytest.mark.parametrize(("said", "spelt", "windows"), [
+    ("darwin/arm64", "darwin/arm64", False), ("windows/amd64", "windows/amd64", True), (None, "", False)])
+def test_the_host_is_the_one_mapping_binary_keeps(monkeypatch, said, spelt, windows):
+    """si#447 (#1226): `binary.host_platform` is the one host mapping; this module keeps no table of its own."""
+    monkeypatch.setattr(binary, "host_platform", lambda: said)
+
+    assert hostnative.host_platform() == spelt
+    assert hostnative.windows() is windows
 
 
 def test_a_file_for_another_platform_is_refused_before_anything_is_fetched(tmp_path, monkeypatch, served, capsys):
@@ -146,6 +149,25 @@ def test_the_toolchain_is_fetched_unpacked_put_on_path_and_the_binary_copied_to_
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
+def test_without_built_the_binary_is_where_its_entry_says_and_nothing_is_copied(tmp_path, monkeypatch, served):
+    """The `binary` kind's `path:` is where the toolchain writes it (#1226), so `built:` is needed only elsewhere."""
+    root = _product(tmp_path / "p", monkeypatch)
+
+    assert _build(argv="fakebuild build/release/files/demo-bin", built="") == 0
+
+    assert (root / "build/release/files/demo-bin").stat().st_mode & stat.S_IXUSR
+    assert not list((root / "build/release/files").glob("*.partial"))
+
+
+def test_a_file_entry_that_is_not_a_binary_is_refused_by_the_port(tmp_path, monkeypatch, served):
+    _product(tmp_path / "p", monkeypatch, _manifest().replace("    kind: binary\n", "    kind: file\n"))
+
+    with pytest.raises(ValueError, match="this task reads a 'binary'"):
+        _build()
+    assert served == []
+
+
 def test_a_build_that_exits_0_and_leaves_no_binary_is_red_naming_the_path(tmp_path, monkeypatch, served, capsys):
     root = _product(tmp_path / "p", monkeypatch)
     (root / "build/release/files").mkdir(parents=True)
@@ -190,7 +212,7 @@ def test_a_toolchain_whose_checksum_does_not_match_builds_nothing(tmp_path, monk
     ({"timeout": 0}, "has no `timeout`"),
     ({"toolchains": []}, "names none"),
     ({"toolchains": "jdk"}, "names 'jdk'"),
-    ({"built": ""}, "both are needed")])
+    ({"argv": " "}, "`argv:` is the build command")])
 def test_a_build_without_what_it_needs_is_refused_by_name(tmp_path, monkeypatch, served, capsys, change, said):
     _product(tmp_path / "p", monkeypatch)
 

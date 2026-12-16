@@ -36,7 +36,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "test:file": (P("file", "input", "file", "file", ("path",)),
                       P("test-result", "output", "test-result", "results", ("path",))),
         # si#686: the host's binary and its smoke, each with the file's platform, which must be the host's
-        "build:native": (P("file", "output", "file", "file", ("path", "platform")),),
+        "build:native": (P("binary", "output", "binary", "file", ("path", "platform")),),
         "test:host-file": (P("file", "input", "file", "file", ("path", "platform")),
                            P("test-result", "output", "test-result", "results", ("path",))),
         "build:vsix-pack": (P("vsix", "output", "vsix", "name", ("path", "image", "extension")),),

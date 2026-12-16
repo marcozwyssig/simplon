@@ -27,8 +27,8 @@ tasks:
 artifacts:
   app-release: { kind: release }
   app-notes: { kind: release-notes, path: build/release/notes.md }
-  app-darwin-arm64: { kind: file, path: build/release/files/app-darwin-arm64, platform: darwin/arm64, asset_name: "app-{tag}-darwin-arm64" }
-  app-windows-amd64: { kind: file, path: build/release/files/app-windows-amd64.exe, platform: windows/amd64, asset_name: "app-{tag}-windows-amd64.exe" }
+  app-darwin-arm64: { kind: binary, path: build/release/files/app-darwin-arm64, platform: darwin/arm64, asset_name: "app-{tag}-darwin-arm64" }
+  app-windows-amd64: { kind: binary, path: build/release/files/app-windows-amd64.exe, platform: windows/amd64, asset_name: "app-{tag}-windows-amd64.exe" }
   app-darwin-version: { kind: test-result, path: build/test/app-darwin-version.json }
   app-windows-version: { kind: test-result, path: build/test/app-windows-version.json }
   graalvm-macos: { kind: file, path: build/dist/graalvm-macos.tar.gz, url: "https://example.org/g.tar.gz", sha256: "0000000000000000000000000000000000000000000000000000000000000000" }
@@ -38,11 +38,11 @@ ci:
     commands:
       native-macos-bin:
         task: "build:native"
-        produces: { file: app-darwin-arm64 }
+        produces: { binary: app-darwin-arm64 }
         with: { toolchains: [graalvm-macos], argv: "gradle :cli:nativeCompile", built: build/native/app, timeout: 1800 }
       native-windows-bin:
         task: "build:native"
-        produces: { file: app-windows-amd64 }
+        produces: { binary: app-windows-amd64 }
         with: { toolchains: [graalvm-windows], argv: "gradle :cli:nativeCompile", built: build/native/app.exe, timeout: 1800 }
   test:
     commands:

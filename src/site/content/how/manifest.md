@@ -1112,14 +1112,16 @@ cross-compiled from Linux by GraalVM `native-image` (si#686). Two catalogue task
 container: **`build:native`** fetches each toolchain named in `toolchains:` (`kind: file` entries with
 `url:` and `sha256:`, through `build:fetch`'s cache and checksum), unpacks it under `build/toolchains/`, puts
 its `bin/` first on `PATH` with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`, runs `argv` and
-copies what it left at `built` to the file entry; **`test:host-file`** runs that file on the same machine and
-records a `test:file` result, so `release:github-attach` takes it as evidence unchanged.
+checks the [`kind: binary`](#a-binary-compiled-from-your-source-for-the-hosts-platform) entry it produces at
+its `path:` (or copies it there from `built:`, where the build writes elsewhere); **`test:host-file`** runs that
+binary on the same machine and records a `test:file` result, so `release:github-attach` takes it as evidence
+unchanged. Unlike `build:compile`, which runs the Gradle the host has, it brings its toolchains pinned.
 
 ```yaml
 artifacts:
   graalvm-macos:   { kind: file, path: build/dist/graalvm-macos.tar.gz, url: "https://...", sha256: "..." }
-  firn-darwin-arm64: { kind: file, path: build/files/firn-darwin-arm64, platform: darwin/arm64,
-                       asset_name: "firn-{tag}-darwin-arm64" }
+  firn-darwin-arm64: { kind: binary, path: src/java/firn-cli/build/native/nativeCompile/firn,
+                       platform: darwin/arm64, asset_name: "firn-{tag}-darwin-arm64" }
   firn-darwin-arm64-runs: { kind: test-result, path: build/test/firn-darwin-arm64.json }
 
 ci:
@@ -1127,9 +1129,9 @@ ci:
     commands:
       native-macos:
         task: "build:native"
-        with: { toolchains: [graalvm-macos], argv: "./gradlew :firn-cli:nativeCompile",
-                built: firn-cli/build/native/nativeCompile/firn, timeout: 3600 }
-        produces: { file: firn-darwin-arm64 }
+        with: { toolchains: [graalvm-macos], argv: "gradle :firn-cli:nativeCompile -PnativeStatic=false",
+                cwd: src/java, timeout: 3600 }
+        produces: { binary: firn-darwin-arm64 }
   test:
     commands:
       native-macos-version:
@@ -1158,7 +1160,7 @@ ci:
 - **The file's `platform:` must be the host's.** `build:native` and `test:host-file` refuse a file entry
   for another platform, so a binary is never uploaded under another system's name; neither has a container
   route.
-- **A build that exits 0 and leaves nothing at `built` is red**, and a file an earlier run left there is
+- **A build that exits 0 and leaves nothing at the binary's `path:` (or `built:`) is red**, and a file an earlier run left there is
   deleted first, so it cannot stand in for this run's. A smoke that could not run writes no record, so
   `attach` finds no evidence rather than an old one.
 - **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before the

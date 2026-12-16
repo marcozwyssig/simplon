@@ -28,8 +28,10 @@ platform's name, and run elsewhere it would be a green smoke of a binary nobody 
 that does not run writes no record, and `release:github-attach` refuses a file no record names (si#553). A run past
 `timeout` is red and says so: a run that hangs is no verdict.
 
-si#447 (`build:compile`, the `binary` kind) will own the port this task writes; until it lands the output is a plain
-`file`, which `release:github-attach` uploads with its `.sha256` (si#552, si#553) and si#685 moves onto PyGithub.
+The output is si#447's `binary` kind (#1226), the port `build:compile` writes; `test:host-file` and
+`release:github-attach` read it as the `file` it refines, the attach with its `.sha256` (si#552, si#553). The host's
+platform is `binary.host_platform`, the one mapping. NOT YET HERE: `binary.file_platform`'s header check after the
+build (`build:compile` has it); the smoke on the host is what proves the binary runs there.
 """
 from __future__ import annotations
 
@@ -51,17 +53,12 @@ from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import fetchfile, image
+from simplon.tasks import binary, fetchfile, image
 
 #: The manifest section both tasks read.
 SECTION = "artifacts"
 BUILD = "build:native"
 CHECK = "test:host-file"
-
-#: `platform.system()` and `platform.machine()` as a file entry's `platform:` spells them (buildx's `os/arch`).
-SYSTEMS: Mapping[str, str] = {"Darwin": "darwin", "Windows": "windows", "Linux": "linux"}
-MACHINES: Mapping[str, str] = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64", "AMD64": "amd64",
-                               "amd64": "amd64"}
 
 #: Where the toolchains are unpacked, under the output root (beside `tools/bin`, not among the kinds), and the
 #: marker beside each tree naming the archive's sha256.
@@ -78,15 +75,18 @@ MSVC_TIMEOUT = 120
 Runner = Callable[..., Result]
 
 
-def host_platform(system: str | None = None, machine: str | None = None) -> str:
-    """This machine as a file entry's `platform:` spells it, e.g. `darwin/arm64`; "" when either half is unknown."""
-    os_name = SYSTEMS.get(system if system is not None else host.system(), "")
-    arch = MACHINES.get(machine if machine is not None else host.machine(), "")
-    return f"{os_name}/{arch}" if os_name and arch else ""
+def host_platform() -> str:
+    """This host as `<os>/<arch>`, "" for one no file can be declared for: `binary.host_platform`, the one mapping
+    (si#447), so this module keeps no table of its own."""
+    return binary.host_platform() or ""
 
 
-def _file_entry(document: Mapping[str, object], name: str, coordinate: str,
-                port: str) -> artifactschema.FileEntry:
+def windows() -> bool:
+    """Whether this host is Windows, by the same mapping."""
+    return host_platform().startswith("windows/")
+
+def _file_entry(document: Mapping[str, object], name: str, coordinate: str, port: str,
+                schema: type[artifactschema.FileEntry] = artifactschema.FileEntry) -> artifactschema.FileEntry:
     """The `kind: file` entry `name` with its `path` validated. Handed the DOCUMENT, so the refusal census walks it
     (si#928). `imagefile.file_entry`'s reading, not imported: that module imports `pwd`, which Windows has not."""
     if not name:
@@ -98,7 +98,7 @@ def _file_entry(document: Mapping[str, object], name: str, coordinate: str,
     if name not in section:
         raise ValueError(f"{source}: no artifact '{name}' in the `{SECTION}:` section; declared are: "
                          f"{', '.join(sorted(str(k) for k in section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, artifactschema.FileEntry, source, coordinate, param="file")
+    entry = artifactsection.entry(section, name, schema, source, coordinate, param="file")
     path = validate_relative_dir(entry.path or "", f"{source}: '{SECTION}.{name}': 'path'",
                                  "give the file's path under the product root, e.g. 'build/release/files/x'",
                                  inside="the product root")
@@ -293,7 +293,8 @@ def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path)
 
 def build(file: str = "", toolchains: Sequence[str] = (), argv: str = "", built: str = "", cwd: str = "",
           timeout: int = 0) -> int:
-    """Fetch and unpack `toolchains`, run `argv` with them, and copy what it left at `built` to the file artifact."""
+    """Fetch and unpack `toolchains`, run `argv` with them, and check the binary it left at the entry's `path:` -
+    or, given `built`, at that path, copied to the entry's."""
     if timeout <= 0:
         log.error(f"{BUILD} has no `timeout`, and a build without a limit has no verdict; give `timeout:` in "
                   f"seconds, greater than 0")
@@ -302,12 +303,12 @@ def build(file: str = "", toolchains: Sequence[str] = (), argv: str = "", built:
         log.error(f"{BUILD}: `toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, Gradle), "
                   f"and it names {'none' if not toolchains else repr(toolchains)}")
         return 1
-    if not argv.strip() or not built:
-        log.error(f"{BUILD}: `argv:` is the build command and `built:` where it leaves the binary; both are needed")
+    if not argv.strip():
+        log.error(f"{BUILD}: `argv:` is the build command, and it is needed")
         return 1
     ctx = context.current()
     document = ctx.manifest_data()
-    entry = _file_entry(document, file, BUILD, "produces")
+    entry = _file_entry(document, file, BUILD, "produces", artifactschema.BinaryEntry)
     here = host_platform()
     other = _other_platform(entry, file, BUILD, here)
     if other:
@@ -316,16 +317,16 @@ def build(file: str = "", toolchains: Sequence[str] = (), argv: str = "", built:
     root = ctx.root
     workdir = root / validate_relative_dir(cwd, "`cwd`", "give a directory under the product root",
                                            inside="the product root") if cwd else root
+    dest = root / str(entry.path)
     left = root / validate_relative_dir(built, "`built`", "give the binary's path under the product root",
-                                        inside="the product root")
+                                        inside="the product root") if built else dest
     pinned = [(name, fetchfile._from_document(document, name, ctx.manifest_path.name)) for name in toolchains]
     env = _toolchain_env(pinned, outputs.root() / TOOLCHAINS)
     if env is None:
         return 1
-    windows = host.system() == "Windows"
-    if windows:
+    if windows():
         env = with_msvc(env, msvc_environment() or {}, len(pinned))
-    words = words_of(argv, windows)
+    words = words_of(argv, windows())
     program = shutil.which(words[0], path=env["PATH"])
     if program is None:
         log.error(f"{BUILD}: '{words[0]}' is on no PATH entry the toolchains put first nor on the runner's: "
@@ -342,16 +343,17 @@ def build(file: str = "", toolchains: Sequence[str] = (), argv: str = "", built:
         log.error(f"{BUILD}: `{argv}` exited {result.rc}")
         return result.rc
     if not left.is_file():
-        log.error(f"{BUILD}: `{argv}` exited 0 and left nothing at {built}, so there is no binary to hand on - "
-                  f"is `built:` where the build writes it?")
+        where = "`built:`" if built else "the entry's `path:`"
+        log.error(f"{BUILD}: `{argv}` exited 0 and left nothing at {built or entry.path}, so there is no binary to "
+                  f"hand on - is {where} where the build writes it?")
         return 1
-    dest = root / str(entry.path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    staged = dest.with_name(dest.name + ".partial")
-    shutil.copyfile(left, staged)
-    if host.system() != "Windows":
-        os.chmod(staged, 0o755)
-    os.replace(staged, dest)
+    if left != dest:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        staged = dest.with_name(dest.name + ".partial")
+        shutil.copyfile(left, staged)
+        os.replace(staged, dest)
+    if not windows():
+        os.chmod(dest, 0o755)
     log.ok(f"{entry.path} for {here}, sha256 {checksum.sha256_of(dest)}")
     return 0
 
@@ -411,7 +413,7 @@ def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
               timeout: int) -> tuple[int, int | None]:
     """One run of the file: its verdict and its own rc, None when it gave none."""
     shown = PurePosixPath(path.as_posix()).name
-    result = run([str(path), *words_of(argv, host.system() == "Windows")], timeout=timeout, input_text=stdin_text, cwd=str(path.parent))
+    result = run([str(path), *words_of(argv, windows())], timeout=timeout, input_text=stdin_text, cwd=str(path.parent))
     if result.timed_out:
         log.error(f"{shown} gave no answer within {timeout} s; it was stopped")
         return (1, None)

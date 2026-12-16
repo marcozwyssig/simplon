@@ -1127,7 +1127,7 @@ build_native typeOf simplon.pipeline.CatalogueTask {
   key = "build:native"
   body = "simplon.tasks.hostnative:build"
   help = "Build a native binary on this host with pinned toolchains"
-  details = "Fetches each toolchain by url and sha256, runs the build, and copies the binary to the file artifact."
+  details = "Fetches each toolchain by url and sha256, runs the build, and checks the binary artifact it leaves."
   unattended = true
   params p_file typeOf simplon.pipeline.TaskParam {
     key = "file"
@@ -1146,8 +1146,7 @@ build_native typeOf simplon.pipeline.CatalogueTask {
   }
   params p_built typeOf simplon.pipeline.TaskParam {
     key = "built"
-    required = true
-    help = "where the build leaves the binary, a path under the product root"
+    help = "where the build leaves the binary, when not at the binary entry's `path:`; it is copied there"
   }
   params p_cwd typeOf simplon.pipeline.TaskParam {
     key = "cwd"
@@ -1158,8 +1157,9 @@ build_native typeOf simplon.pipeline.CatalogueTask {
     required = true
     help = "seconds the build may take; a build past it is red"
   }
-  output file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+  // si#447: the `binary` kind (#1226), as `build:compile`'s port; `test:host-file` reads it as the file it refines.
+  output binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
     param = "file"
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.file.f_platform
