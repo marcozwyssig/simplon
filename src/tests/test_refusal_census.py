@@ -1707,6 +1707,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#786: moved from `workflowgen._workflow`, where it refused every rollout without `on:`; only the derivation
     # knows whether a derived release dispatches it. GitHub refuses a workflow without a trigger.
     ("releasepipeline", "refuse_untriggered_rollouts", "declares no `on:` trigger"): DIAGNOSIS,
+    # si#1234: a derived release.yml with no workflow at .github/workflows/ci.yml: none derived, none declared (as a
+    # path, `./` and all) and, where the verb hands in the product root, no hand-written file on disk. Its commit
+    # step and `release:check` ask that file's runs by name (`github.main_ci_verdict`), and a repository without it
+    # answers "none" or a 404, so the release is red at its first step on every dispatch: the refused manifest could
+    # never have released. Two shapes reach it (no unattended `ci build`/`ci test` leaf beside other workflows, or
+    # `workflows: ci:` at another `path:`); none of the ten reachable manifests is in either (measured 2026-12-16).
+    ("releasepipeline", "refuse_a_release_no_ci_speaks_for", "so the release would fail its own first step"):
+        DIAGNOSIS,
     # si#789 meets si#903: a producer on the tag whose required parameter only `ci: params:` binds; the
     # `artifacts` job does not apply them, so its step would be red on every release.
     ("releasepipeline", "_refuse_unbound_on_tag", "so its step would be red on every release"): DIAGNOSIS,
@@ -3085,9 +3093,19 @@ def _generation_callers() -> tuple[tuple[str, str], ...]:
 #   - a value is HANDED IN when it is one of the body's parameters, or the parameter of a module-local
 #     helper the body (or such a helper) passes a handed-in value to BY NAME - followed transitively. A call
 #     into ANOTHER module is not followed (`docker`, `toolchain` and the adapters rule on their own arguments
-#     for every caller), and a local computed from a parameter is not followed either: measured, following
-#     locals took the set from 49 sites to 229 (measured before the condition test below existed), nearly all
-#     of them run-time verdicts on a tool's answer;
+#     for every caller);
+#   - a LOCAL is handed in too when every binding of it - an assignment, or a `for`/comprehension over an
+#     iterable - reads a handed-in value and passes the same purity test a condition must (`_handed_on`,
+#     si#1221): `for entry in exclude:` binds `entry`, and `pieces = [needle] if ... else needle` binds
+#     `pieces`. Following locals with no purity test took the set from 49 sites to 229 (si#928), nearly all
+#     run-time verdicts on a tool's answer; with it, si#1221 read every site it added as with:-decided.
+#     Reopens if a printed site turns out to be a run-time verdict. Anything that changes what a local holds
+#     without the walk seeing the value - a store through `items[0] =`, a mutating method, a helper parameter
+#     nobody handed in, a `global`, a `match` capture - is a binding it cannot vouch for, so the local stays out.
+#     KNOWN LIMIT: a handed-in parameter is tainted wholesale, so an attribute read off it passes; it reopens
+#     when a body is handed a parameter that is no `with:` value and a printed site reads through it. Nor is
+#     a mutation through an alias, a callee or a loop variable followed (`alias = items; alias.append(...)`);
+#     it reopens when a printed site's local is mutated that way;
 #   - a refusal (any of `_own_raises`' three shapes) is class B when the test of an `if` around it names a
 #     handed-in value, and the walk from the two seams does not reach it. A refusal inside a reader the walk
 #     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`);
@@ -3136,11 +3154,12 @@ def _refusal_statements(function: ast.AST) -> list[tuple[ast.AST, str]]:
 
 #: Calls a condition may make and still be decided on its inputs alone: no tool, no environment, no disk.
 _PURE_BUILTINS = frozenset({"isinstance", "len", "str", "int", "float", "bool", "type", "sorted", "set", "list",
-                            "tuple", "dict", "any", "all", "min", "max", "repr", "frozenset"})
+                            "tuple", "dict", "any", "all", "min", "max", "repr", "frozenset", "enumerate", "zip",
+                            "reversed", "range"})
 _PURE_METHODS = frozenset({"startswith", "endswith", "strip", "lstrip", "rstrip", "lower", "upper", "split",
                            "partition", "rpartition", "isdigit", "isdecimal", "isalnum", "isidentifier", "get",
                            "keys", "values", "items", "count", "fullmatch", "match", "removeprefix",
-                           "removesuffix"})
+                           "removesuffix", "join"})
 
 #: Kernel modules a with:-decided condition may consult: tables of the kernel's own, no host behind them.
 #: Every other simplon module counts as the host (`kernel.secrets` reads the environment, adapters run tools),
@@ -3160,14 +3179,18 @@ def _module_level_names(module: _Module) -> set[str]:
 
 
 def _host_modules(module: _Module) -> set[str]:
-    """The names `module` binds to a module that is not simplon's (`os`, `shutil`, `subprocess`, ...), `re` and
-    friends excepted: asking one of them is asking the host."""
+    """The names `module` binds to a module that is not simplon's (`os`, `shutil`, `subprocess`, ...), or to a
+    name imported from one (`from os import environ`), `re` and friends excepted: asking one of them is asking
+    the host."""
     pure = {"re", "string", "posixpath", "typing", "collections", "dataclasses"}
     out: set[str] = set()
     for node in module.tree.body:
         if isinstance(node, ast.Import):
             out |= {(alias.asname or alias.name).split(".")[0] for alias in node.names
                     if not alias.name.startswith("simplon") and alias.name.split(".")[0] not in pure}
+        if (isinstance(node, ast.ImportFrom) and node.module and not node.level
+                and not node.module.startswith("simplon") and node.module.split(".")[0] not in pure | {"__future__"}):
+            out |= {alias.asname or alias.name for alias in node.names}
     return out
 
 
@@ -3189,7 +3212,7 @@ def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> boo
                 and module.imports.get(node.id) in _KERNEL_TABLES)
 
     for node in ast.walk(test):
-        if isinstance(node, ast.Name) and node.id not in allowed:
+        if isinstance(node, ast.Name) and (node.id not in allowed or node.id in host):
             return False
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in host:
             return False
@@ -3201,6 +3224,127 @@ def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> boo
                     and not kernel_data(called.value)):
                 return False
     return True
+
+
+#: Method calls that change the object they are called on: a local they are called on is rebound to whatever
+#: went in, so the call is a binding whose value is not decided here.
+_MUTATING_METHODS = frozenset({"append", "extend", "insert", "update", "setdefault", "add"})
+
+
+def _base_name(node: ast.AST) -> str | None:
+    """The name a subscript or attribute chain hangs off (`items` for `items[0].x`), or None."""
+    while isinstance(node, (ast.Subscript, ast.Attribute)):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _bindings(function: ast.AST) -> dict[str, list[ast.AST | None]]:
+    """Every name `function` binds, with the expression each binding takes its value from: an assignment's
+    value, a `for`'s or a comprehension's iterable, a `with ... as`'s context. `None` for a binding whose
+    value is not an expression here: an incoming parameter, `global`/`nonlocal`, `except ... as`, an import,
+    a `match` capture, and anything that changes the object a name holds rather than the name - a store
+    through `items[0] =` or `obj.x =`, a `del items[0]`, a mutating method (`items.append(...)`) or any method
+    called on the name as a statement. `_handed_on` decides which parameters are handed in."""
+    out: dict[str, list[ast.AST | None]] = {}
+
+    def bind(target: ast.AST, source: ast.AST | None) -> None:
+        for node in ast.walk(target):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                out.setdefault(node.id, []).append(source)
+            elif isinstance(node, (ast.Subscript, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                changed(node)
+
+    def changed(node: ast.AST) -> None:
+        name = _base_name(node)
+        if name is not None:
+            out.setdefault(name, []).append(None)
+
+    if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        arguments = function.args
+        for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs,
+                         *[a for a in (arguments.vararg, arguments.kwarg) if a is not None]):
+            out.setdefault(argument.arg, []).append(None)
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                bind(target, node.value)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            bind(node.target, node.value)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            bind(node.target, node.iter)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            bind(node.optional_vars, node.context_expr)
+        elif isinstance(node, ast.Delete):
+            for target in node.targets:
+                bind(target, None)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                out.setdefault(name, []).append(None)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            out.setdefault(node.name, []).append(None)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            out.setdefault(node.name, []).append(None)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            out.setdefault(node.rest, []).append(None)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                out.setdefault((alias.asname or alias.name).split(".")[0], []).append(None)
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) \
+                and isinstance(node.value.func, ast.Attribute):
+            changed(node.value.func.value)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _MUTATING_METHODS:
+            changed(node.func.value)
+    return out
+
+
+def _handed_on(function: ast.AST, handed: set[str], module: _Module) -> set[str]:
+    """`handed` grown by every local whose value is decided on handed-in values alone (si#1221).
+
+    `for entry in exclude:` makes `entry` handed in, and so does `pieces = [needle] if ... else needle` after
+    it: a refusal on either is decided on the `with:` list. A local qualifies when EVERY binding of it reads a
+    handed-in value and passes `_reads_only_handed` - the same test a condition must pass - so a loop over a
+    tool's answer (`for line in result.out.split()`), a local computed by a call into a module-local helper,
+    or one rebound or mutated anywhere from the host stays out, and so does a helper's parameter nobody
+    handed in (its incoming value is a binding `_bindings` cannot see). Followed to a fixed point, so a
+    local computed from a loop variable binds too.
+
+    KNOWN LIMIT: the handed-in parameters themselves are tainted WHOLESALE, whatever they are rebound to and
+    whatever is read off them, as before si#1221 - so an attribute read off a handed parameter
+    (`ctx.obj.manifest.get(...)`) passes as decided on the `with:` value. No task body hands such an object
+    today. Reopens when a body or helper is handed a parameter that is not a `with:`/`params:` value (a
+    context, a client) and a printed class-B site reads through it. Nor is aliasing followed: a local
+    mutated through another name (`alias = items; alias.append(os.environ[...])`), inside a callee
+    (`_fill(items)`), or through a loop variable over it (`for row in rows: row.append(...)`) keeps its
+    binding. Reopens when a printed class-B site's local is mutated through an alias, a callee or a loop
+    variable."""
+    bindings = _bindings(function)
+    grown = set(handed)
+    while True:
+        bound = {name for name, sources in bindings.items() if name not in grown and all(
+            source is not None and _names_in(source) & grown and _reads_only_handed(source, grown, module)
+            for source in sources)}
+        if not bound:
+            return grown
+        grown |= bound
+
+
+def _decided_on_handed(function: ast.AST, tainted: set[str], module: _Module) -> list[str]:
+    """The message of each refusal in `function` whose NEAREST condition is decided on `tainted` alone: an
+    `if` on a handed-in value around a check of the disk (`if binary:` ... `if not on_host.is_file():`) is a
+    run-time verdict, and so is an `except`."""
+    parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
+    out: list[str] = []
+    for statement, message in _refusal_statements(function):
+        at = parents.get(id(statement))
+        while at is not None and at is not function:
+            if isinstance(at, ast.ExceptHandler):
+                break
+            if isinstance(at, (ast.If, ast.While)):
+                if _names_in(at.test) & tainted and _reads_only_handed(at.test, tainted, module):
+                    out.append(message)
+                break
+            at = parents.get(id(at))
+    return out
 
 
 @functools.lru_cache(maxsize=None)
@@ -3219,22 +3363,11 @@ def _decided_on_a_with_value() -> tuple[tuple[str, str, str], ...]:
         module = _module(dotted)
         for function in module.funcs.get(name, []):
             params = {a.arg for a in (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)}
-            tainted = set(params if handed is None else handed)
-            parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
-            for statement, message in _refusal_statements(function):
-                # The NEAREST condition decides: an `if` on a handed-in value around a check of the disk
-                # (`if binary:` ... `if not on_host.is_file():`) is a run-time verdict, and so is an `except`.
-                at = parents.get(id(statement))
-                while at is not None and at is not function:
-                    if isinstance(at, ast.ExceptHandler):
-                        break
-                    if isinstance(at, (ast.If, ast.While)):
-                        site = (dotted.rsplit(".", 1)[-1], function.name, message)
-                        if (_names_in(at.test) & tainted and site not in population
-                                and _reads_only_handed(at.test, tainted, module)):
-                            found.add(site)
-                        break
-                    at = parents.get(id(at))
+            tainted = _handed_on(function, set(params if handed is None else handed), module)
+            for message in _decided_on_handed(function, tainted, module):
+                site = (dotted.rsplit(".", 1)[-1], function.name, message)
+                if site not in population:
+                    found.add(site)
             for call in ast.walk(function):
                 if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
                         and call.func.id in module.funcs):
@@ -4273,6 +4406,8 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
     # assert: a with:-decided site is in, and the run-time verdicts beside it are not
     by_function = {(module, function) for module, function, _ in excluded}
     assert ("imagefile", "extract") in by_function            # `inside:` not absolute
+    assert sum(1 for module, function, _ in excluded          # raised in a loop over a with: list (si#1221)
+               if (module, function) in {("denylist", "_needles"), ("denylist", "_excluded")}) >= 6
     for run_time in [("image", "_run_once"),                   # `result.rc != rc`
                      ("imagefile", "_run_file"),               # the same, for a copied file
                      ("firngen", "_run"),                      # `if binary:` around `on_host.is_file()`
@@ -4280,6 +4415,107 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
         assert run_time not in by_function, run_time
     assert not [m for module, function, m in excluded if (module, function) == ("vsix", "publish")
                 and "TOKEN_VAR" in m], "an unset token is the environment's, not a with: value's"
+
+
+_LOOPED = """
+import os
+from os import environ
+
+
+def check(exclude, needles):
+    for number, entry in enumerate(exclude, 1):
+        if not isinstance(entry, str):
+            raise ValueError(f"exclude entry {number} is no path")
+    for needle in needles:
+        pieces = [needle] if isinstance(needle, str) else needle
+        if not pieces:
+            raise ValueError("a needle is empty")
+    names = [entry.strip() for entry in exclude]
+    if not all(names):
+        raise ValueError("a blank exclude entry")
+    for line in os.popen(" ".join(exclude)).read().split():
+        if not line:
+            raise ValueError("the tool answered a blank line")
+    for entry in exclude:
+        path = entry
+        path = os.environ.get(entry)
+        if not path:
+            raise ValueError("an entry the environment does not set")
+    for entry in exclude:
+        items = [entry]
+        items[0] = os.environ.get(entry)
+        if not items[0]:
+            raise ValueError("stored through a subscript from the host")
+        holder = dict(value=entry)
+        holder.value = os.popen(entry).read()
+        if not holder.get("value"):
+            raise ValueError("stored through an attribute from the host")
+        found = list(exclude)
+        found.append(os.popen(entry).read())
+        if not all(found):
+            raise ValueError("appended from the host")
+        kept = dict(value=entry)
+        kept.pop("value")
+        if not kept:
+            raise ValueError("changed by a method called as a statement")
+        given = dict(value=entry)
+        _ = given.setdefault("other", os.popen(entry).read())
+        if not all(given.values()):
+            raise ValueError("changed by a mutating method inside an expression")
+
+
+def _helper(name, answer):
+    if not answer:
+        raise ValueError("the incoming answer nobody handed in")
+    answer = name
+
+
+def _shared(name):
+    global CACHE
+    CACHE = name
+    if not CACHE:
+        raise ValueError("a global another caller may set")
+
+
+def _matched(name):
+    value = name
+    match os.environ.get(name):
+        case value:
+            if not value:
+                raise ValueError("a match capture of the host's answer")
+
+
+def _from_environ(name):
+    if not environ.get(name):
+        raise ValueError("asked through a name imported from the host")
+    if name not in environ:
+        raise ValueError("looked up in a name imported from the host")
+"""
+
+
+def test_a_refusal_raised_in_a_loop_over_a_with_list_is_decided_on_it():
+    """si#1221: a refusal inside `for entry in <with: list>` - on the loop variable, or on a local computed
+    from it alone - is decided on the `with:` value, and class B must see it. Red when the walk stops at the
+    parameters (the 5 of `denylist`'s 8 sites #1218 found missing). A loop over a tool's answer, or a local
+    rebound from the environment, stays a run-time verdict - and so does every other way a local or a
+    parameter comes to hold what the walk did not see (si#1221 review): a store through a subscript or an
+    attribute, a mutating method, a helper parameter nobody handed in, a `global`, a `match` capture, and a
+    host value imported by name."""
+    # arrange
+    module = _Module.__new__(_Module)
+    module.tree = ast.parse(_LOOPED)
+    module.funcs, module.classes, module.imports = {}, {}, {}
+    module._index(module.tree)
+    handed = {"check": {"exclude", "needles"}, "_helper": {"name"}, "_shared": {"name"}, "_matched": {"name"},
+              "_from_environ": {"name"}}
+
+    # act
+    decided = [message for name, given in handed.items() for function in module.funcs[name]
+               for message in _decided_on_handed(function, _handed_on(function, given, module), module)]
+
+    # assert
+    assert sorted(decided) == ["'a blank exclude entry'", "'a needle is empty'",
+                               "f'exclude entry {number} is no path'"]
 
 
 def test_refusals_decided_on_disk_are_outside_the_population():

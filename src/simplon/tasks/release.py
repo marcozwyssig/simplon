@@ -68,6 +68,44 @@ NEWEST_ENV = "RELEASE_NEWEST"
 LINE_PREFIX = "release/"
 
 
+#: si#1225: the ways out of a patch dispatch whose commit its line's branch does not carry, each decided by real
+#: questions to git:
+#: - it descends from the line's tip and the default branch carries it (a fix merged to main after the line's last
+#:   release): fast-forward;
+#: - it descends, the default branch does not carry it, and every non-merge commit between the line's tip and it is a
+#:   pick of a commit the default branch carries (the head of a cherry-pick pull request against the line): land it on
+#:   the line. A commit is a pick when `git cherry` finds a patch-equivalent on the default branch (`-`), or when its
+#:   message carries a `cherry-pick -x` trailer naming a commit the default branch carries;
+#: - it descends and some commit there is neither (an unmerged feature commit): merge it first. A LIMIT: a pick made
+#:   WITHOUT `-x` onto context that drifted near the fix, or resolved through a conflict, or squashing several commits
+#:   into one, is patch-equivalent to nothing on the default branch and falls here too;
+#: - it descends and `git cherry` judges no commit there, because each is a merge or one the default branch carries
+#:   (a pull request that merged main into the line): both ways are named, `ONLY_MERGES`;
+#: - it does not descend (the line moved on by a pick of its own): cherry-pick, with `-x`.
+#: Said by `check` and by the release job's commit step (`releasepipeline._commit_script`, with shell variables for
+#: `{line}`, `{sha}` and `{main}`), quoted by how/releasing.md.
+FAST_FORWARD = ("fast-forward {line} to {sha}: git push origin {sha}:refs/heads/{line}; ci.yml runs on the push; "
+                "dispatch again")
+LAND_PICKS = ("land {sha} on {line}: merge its pull request against {line}, or git push origin {sha}:refs/heads/{line} "
+              "(a fast-forward of the line); ci.yml runs on the push; dispatch again")
+MERGE_FIRST = ("merge {sha} to {main} first, through a pull request against {main}; then fast-forward {line} to the "
+               "commit {main} carries it as: git push origin <that commit>:refs/heads/{line}; ci.yml runs on the "
+               "push; dispatch again")
+CHERRY_PICK = ("cherry-pick {sha} onto {line} with git cherry-pick -x {sha} (a pull request against {line} or a push "
+               "to it), let ci.yml go green there, and dispatch again with the picked commit")
+ONLY_MERGES = ("if those merges add nothing of their own, " + LAND_PICKS + "; otherwise, " + MERGE_FIRST)
+
+
+def _unanswered(question: str, head: str, tag: str, *, way: bool,
+                asked: str = "git merge-base --is-ancestor") -> int:
+    """si#1225: a question git answered neither yes nor no - red, and read as neither. `way` when the question was
+    only which way out to name, as the commit step says it."""
+    log.error(f"could not ask git whether {question} ({gitops.describe(head)}; `{asked}` failed), so "
+              f"{'the way out' if way else f'where {tag} is cut from'} has no answer and none is assumed (si#1225). "
+              f"Nothing was cut; start the release again")
+    return 1
+
+
 def line_of(tag: str) -> str:
     """The branch of `tag`'s release line, `release/vX.Y`, or "" for a tag not spelled `vX.Y.Z` (si#1170)."""
     found = VERSION.fullmatch(tag)
@@ -121,6 +159,61 @@ _RANK = {"green": 0, "running": 1, "red": 2, "none": 3}
 
 #: The seam to GitHub's API for main's CI (si#789); tests replace it.
 _ci_verdict = github.main_ci_verdict
+
+
+def _picked_with_x(commit: str, branch: str) -> bool | None:
+    """si#1225: whether `commit` carries a `cherry-pick -x` trailer naming a commit origin/`branch` carries; None when
+    git could not read the message, look for the named commit, or answer the ancestry of one that is here."""
+    named = gitops.picked_from(commit)
+    if named is None:
+        return None
+    answers: list[bool | None] = []
+    for source in named:
+        # a trailer may name a commit this clone never had (a pull request's commit, squash-merged and deleted):
+        # absent is a plain "the default branch does not carry it"; only a git that could not look is red
+        present = gitops.ref_present(source)
+        answers.append(gitops.is_ancestor(source, f"origin/{branch}") if present else present)
+    return None if None in answers else any(answers)
+
+
+def _way_out(tag: str, head: str, line: str, branch: str) -> int:
+    """si#1225: refuse a patch commit `line` does not carry, naming the way out its ancestry decides (`FAST_FORWARD`
+    and the phrases beside it). A question git did not answer is red on its own and names no way out."""
+    ahead = gitops.is_ancestor(f"origin/{line}", head)
+    if ahead is None:
+        return _unanswered(f"this commit descends from origin/{line}", head, tag, way=True)
+    if not ahead:
+        why, way = f"does not descend from {line}'s tip", CHERRY_PICK
+    else:
+        merged = gitops.is_ancestor(head, f"origin/{branch}")
+        if merged is None:
+            return _unanswered(f"origin/{branch} carries this commit", head, tag, way=True)
+        if merged:
+            why, way = f"descends from {line}'s tip and {branch} carries it", FAST_FORWARD
+        else:
+            listed = gitops.cherry(f"origin/{branch}", head, f"origin/{line}")
+            if listed is None:
+                return _unanswered(f"the commits between {line}'s tip and this one are picks from {branch}", head,
+                                   tag, way=True, asked=f"git cherry origin/{branch} HEAD origin/{line}")
+            if not listed:
+                why, way = (f"descends from {line}'s tip, and every commit since is a merge or one {branch} carries, "
+                            f"which git cherry does not judge", ONLY_MERGES)
+            else:
+                unpicked = 0
+                for mark, commit in listed:
+                    picked = mark == "-" or _picked_with_x(commit, branch)
+                    if picked is None:
+                        return _unanswered(f"{commit}'s cherry-pick -x trailer names a commit {branch} carries", head,
+                                           tag, way=True, asked=f"git log -1 {commit} / git merge-base --is-ancestor")
+                    unpicked += not picked
+                why, way = ((f"descends from {line}'s tip, and every commit since is a pick of one {branch} carries",
+                             LAND_PICKS) if unpicked == 0 else
+                            (f"descends from {line}'s tip, and {unpicked} commit(s) since are on {branch} neither "
+                             f"as they are, nor as a pick git cherry matches, nor with a cherry-pick -x trailer naming "
+                             f"a commit {branch} carries", MERGE_FIRST))
+    log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is cut from "
+              f"its line's branch (si#1170). It {why}, so: {way.format(line=line, sha=head, main=branch)}")
+    return 1
 
 
 def check(tag: str) -> int:
@@ -178,20 +271,30 @@ def check(tag: str) -> int:
     head = gitops.head_commit()
     line, patch = line_of(tag), is_patch(tag)
     if patch:
-        if not gitops.ref_exists(f"origin/{line}"):
+        present = gitops.ref_present(f"origin/{line}")
+        if present is None:
+            return _unanswered(f"origin has {line}", head, tag, way=False, asked="git rev-parse --verify")
+        if not present:
             minor = line[len(LINE_PREFIX):]
             log.error(f"{tag} is a patch release, cut from {line} (si#1170), and origin has no {line}. The release "
                       f"of {minor}.0 creates it; for a line released before that, create it at the line's newest "
                       f"release (`git push origin {minor}.<newest>^{{commit}}:refs/heads/{line}`), pick the fixes "
                       f"onto it, let ci.yml go green there, then start the release again")
             return 1
-        if not gitops.carried_by(head, f"origin/{line}"):
-            log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is "
-                      f"cut from its line's branch (si#1170) - pick the fix onto {line}, let ci.yml go green there, "
-                      f"and release what {line} then carries")
-            return 1
+        carried = gitops.is_ancestor(head, f"origin/{line}")
+        if carried is None:
+            return _unanswered(f"origin/{line} carries this commit", head, tag, way=False)
+        if not carried:
+            return _way_out(tag, head, line, branch)
     else:
-        if not gitops.ref_exists(f"origin/{branch}") or not gitops.carried_by(head, f"origin/{branch}"):
+        # si#1225: git's three answers kept apart here too - a git that answers neither is not "does not carry"
+        present = gitops.ref_present(f"origin/{branch}")
+        if present is None:
+            return _unanswered(f"origin has {branch}", head, tag, way=False, asked="git rev-parse --verify")
+        carried = gitops.is_ancestor(head, f"origin/{branch}") if present else False
+        if carried is None:
+            return _unanswered(f"origin/{branch} carries this commit", head, tag, way=False)
+        if not carried:
             log.error(f"origin/{branch} does not carry this commit ({gitops.describe(head)}), so it would be "
                       f"released from outside {branch} - merge it first and release what {branch} then carries")
             return 1

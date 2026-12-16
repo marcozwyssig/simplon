@@ -443,6 +443,35 @@ def test_check_asks_for_the_head_commit_on_the_default_branch(lab, no_ref, monke
     assert asked == [(_sha(lab.work), "main")]
 
 
+@pytest.mark.parametrize("head_state, tip_state, rc", [("green", "none", 0), ("none", "green", 1)],
+                         ids=["head-green-tip-unrun", "head-unrun-tip-green"])
+def test_check_asks_the_ci_verdict_for_head_not_for_the_default_branchs_tip(lab, no_ref, monkeypatch, capsys,
+                                                                           head_state, tip_state, rc):
+    """si#1136: the release job checks out the commit it releases before `check` runs, so HEAD can sit behind
+    origin/main's tip when main moved meanwhile; the verdict is HEAD's. The test above cannot tell HEAD from the
+    tip, because in `lab` they are one commit. Here they differ and each answers its own verdict: the tip's green
+    must not release an unrun HEAD, and an unrun tip must not refuse a green HEAD."""
+    # arrange
+    _commit(lab.work, "two")
+    _git(lab.work, "push", "-q", "origin", "main")
+    tip = _sha(lab.work)
+    _git(lab.work, "checkout", "-q", "HEAD~1")
+    head = _sha(lab.work)
+    states = {head: head_state, tip: tip_state}
+    asked = []
+    monkeypatch.setattr(release, "_ci_verdict",
+                        lambda sha, branch, origin="": asked.append((sha, branch))
+                        or github.CiVerdict(states[sha], "https://github.com/o/r/actions/runs/9", "success"))
+
+    # act
+    got = release.check("v1.2.0")
+
+    # assert
+    assert head != tip
+    assert asked == [(head, "main")]
+    assert got == rc, _out(capsys)
+
+
 def _run(status, conclusion, n):
     return SimpleNamespace(status=status, conclusion=conclusion, html_url=f"https://github.com/o/r/actions/runs/{n}")
 
