@@ -587,6 +587,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.kernel.secrets", "register"): _MASK,
     ("simplon.kernel.steps", "write"): _ROUTER,
     ("simplon.kernel.verdict", "write_stamp"): _RECORD,
+    ("simplon.kernel.verdict", "write_gate_record"): _RECORD,
     ("simplon.tasks.acceptance", "document"): _GENERATED,
     ("simplon.tasks.allure", "merge_results"): "the test tools' own result files, merged into one directory",
     ("simplon.tasks.allure", "write_environment"): _RECORD,
