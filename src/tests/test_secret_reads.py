@@ -361,6 +361,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_PRODUCT_ROOT": _PATH,
     "DELIVERY_ROUTE": _SWITCH,
     "DELIVERY_VERBOSE": _SWITCH,
+    "BUILDX_CONFIG": "buildx's own client setting: the directory its builder instances live in (si#1235)",
     "DOCKER_CONFIG": _DOCKER,
     "DOCKER_CONTEXT": _DOCKER,
     "DOCKER_HOST": _DOCKER,

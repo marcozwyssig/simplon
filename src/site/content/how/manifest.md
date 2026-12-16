@@ -943,6 +943,16 @@ and if the cache was pruned in between it is a second build, which this check tu
 publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
 
+**A base image on ghcr.io** (si#1235). When the Dockerfile of the build, or of a context baked alongside,
+names `ghcr.io/` on a line that is not a comment (a `FROM`, an `ARG` default a `FROM` expands, a
+`COPY --from=`, a `RUN --mount=from=`), or a build argument does, `build:image` logs in to ghcr.io with the
+GitHub token for the build alone. The login goes into a docker config of its own, which is deleted when the
+build ends, green or red. A builder resolves a `FROM` against the registry, and a release job keeps no login of
+its own (si#1135), so a private base image needs this. The derived workflows hand the `build image` step the
+run's `GITHUB_TOKEN` (`token: github`); in a workflow the package also has to grant the repository Actions
+access. With no token the build runs as before, on this host's own docker config, and says so. A token that
+ghcr.io refuses is red before anything is built. A build that names no GitHub host asks for no token.
+
 **`contexts:`** names other `kind: image` entries of `artifacts:` that the Dockerfile starts `FROM`. The name the
 `FROM` line uses is not typed again: it is the named image's own `registry/repository:tag` (its `tag:`,
 or the derived `VERSION` when it declares none), so the two cannot drift apart. With `platforms:`, the

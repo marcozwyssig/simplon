@@ -213,8 +213,16 @@ def scoped_credentials() -> Iterator[Path]:
     `cli-plugins` directory is added to `cliPluginsExtraDirs`, because that directory is found through
     the config directory and a plugin installed per user (buildx) would otherwise vanish for the block.
     The environment is restored and the directory removed on every way out, a failure included.
+
+    THE CALLER'S BUILDX BUILDERS COME ALONG TOO (si#1235). buildx keeps its builder instances under
+    `$DOCKER_CONFIG/buildx` unless `BUILDX_CONFIG` says otherwise, so inside a bare scope `docker buildx bake
+    --builder simplon` answered `no builder "simplon" found` (measured, buildx 0.39.1). `BUILDX_CONFIG` is pointed
+    at the caller's own buildx directory for the block, unless the caller set it already. That directory holds
+    builder instances and no credential: a bake reads its registry login from `DOCKER_CONFIG`, measured by an
+    anonymous bake of a private ghcr.io `FROM` answering 401 with the same `BUILDX_CONFIG`.
     """
     previous = os.environ.get("DOCKER_CONFIG")
+    previous_buildx = os.environ.get("BUILDX_CONFIG")
     original = Path(previous) if previous else Path.home() / ".docker"
     try:
         config = json.loads((original / "config.json").read_text(encoding="utf-8"))
@@ -228,12 +236,16 @@ def scoped_credentials() -> Iterator[Path]:
     try:
         (scratch / "config.json").write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
         os.environ["DOCKER_CONFIG"] = str(scratch)
+        if previous_buildx is None:
+            os.environ["BUILDX_CONFIG"] = str(original / "buildx")
         yield scratch
     finally:
         if previous is None:
             os.environ.pop("DOCKER_CONFIG", None)
         else:
             os.environ["DOCKER_CONFIG"] = previous
+        if previous_buildx is None:
+            os.environ.pop("BUILDX_CONFIG", None)
         shutil.rmtree(scratch, ignore_errors=True)
 
 
