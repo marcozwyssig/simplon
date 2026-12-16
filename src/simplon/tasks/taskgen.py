@@ -190,6 +190,61 @@ def receivers(mf: Manifest, group: str, name: str,
     return out
 
 
+#: si#1124: the parameter a rehearsal hands a publishing leaf, and the switch a plan is rehearsed with.
+DRY_RUN = "dry_run"
+DRY_RUN_FLAG = "--dry-run"
+DRY_RUN_HELP = ("Rehearse the plan: run every leaf that publishes nothing, hand --dry-run to every leaf that "
+                "publishes and takes it, and refuse before anything runs where a publishing leaf takes none.")
+
+
+class Rehearsal(NamedTuple):
+    """What a plan rehearsed with `--dry-run` hands its leaves (si#1124): the flag each publishing leaf that takes
+    `dry_run` unpinned gets, by leaf word, and, for each publishing leaf that cannot be rehearsed, why."""
+    flags: dict[str, str]
+    blocked: tuple[str, ...]
+
+
+def rehearsal(mf: Manifest, group: str, name: str, *, exclude: str = "") -> Rehearsal:
+    """How command `group name`'s plan is rehearsed (si#1124), decided once for both CLI mechanisms - the rule
+    the derived release workflow already reads off `publishes:` (si#490 decision 5, si#916):
+
+    - a leaf whose task does not publish runs as it is: building and testing IS the rehearsal;
+    - a publishing leaf that takes `dry_run` unpinned is handed its own flag for it (`signatures.shape`);
+    - one that pins `dry_run: true` with `with:` is rehearsed already and handed nothing;
+    - one that takes no `dry_run`, pins it to anything but true, or reads it positionally cannot be rehearsed,
+      and is named in `blocked` - the caller refuses the whole rehearsal before a leaf runs, because running it
+      for real would be a dry run that published, and skipping it a rehearsal that reads green over a leaf
+      nobody rehearsed.
+
+    `exclude` is a leaf that plans (si#1126): its own `--dry-run` reaches its own step through the line it replays.
+    Decides; refuses nothing - the refusal is the caller's, at run time, when `--dry-run` was given."""
+    flags: dict[str, str] = {}
+    blocked: list[str] = []
+    for leaf in mf.plan_tree_for(name, group=group).leaves():
+        spec = cast(TaskCommand, leaf.spec)
+        if leaf.name == exclude or not spec.publishes:
+            continue
+        what = f"`{leaf.path}` ({spec.task or spec.impl})"
+        params = {p.name: p for p in signatures.bindable(resolve_impl(spec))}
+        param = params.get(DRY_RUN)
+        if param is None:
+            blocked.append(f"{what} publishes and takes no `{DRY_RUN}`")
+            continue
+        pinned = (spec.with_ or {})
+        if DRY_RUN in pinned:
+            if pinned[DRY_RUN] is not True:
+                blocked.append(f"{what} publishes and pins `{DRY_RUN}` to {pinned[DRY_RUN]!r} with `with:`")
+            continue
+        presentation = (spec.params or {}).get(DRY_RUN)
+        if signatures.positional(param, presentation):
+            blocked.append(f"{what} publishes and takes `{DRY_RUN}` positionally, not as a flag")
+            continue
+        form = signatures.shape(DRY_RUN, required=param.required, presentation=presentation)
+        flags[leaf.name] = next((d for d in form.decls if d.startswith("--")), DRY_RUN_FLAG) if form.declared \
+            else DRY_RUN_FLAG
+    return Rehearsal(flags, tuple(blocked))
+
+
 class Passed(NamedTuple):
     """One option an aggregate that `passes:` takes on its own command line (si#433): its name, whether the
     command line requires it, and its help."""
@@ -270,6 +325,7 @@ def render(manifest: Manifest, *, source: str, product: str,
     uses_derived = False
     uses_sources = False
     uses_plan_args = False
+    uses_rehearsal = False
 
     # Every function first, so the module reads as a list of what a task IS before how it is wired.
     funcs = _function_names(manifest)
@@ -343,7 +399,13 @@ def render(manifest: Manifest, *, source: str, product: str,
                                                 [p.name for p in params if not p.pinned])
                     handed = f"**{_handed(takers)}, " if takers else ""
                     own_line = f"{manifest.word_for(group, name)!r}: _cli.replayed()"
-                    plan = f"_plan_with({name!r}, {group!r}, {{{handed}{own_line}}})"
+                    given = f"{{{handed}{own_line}}}"
+                    if DRY_RUN in [p.name for p in params if not p.pinned]:
+                        # si#1124: its own `--dry-run` rehearses its plan too, as `simplon.cli._planning_leaf`
+                        uses_rehearsal = True
+                        rehearse = _rehearsed(manifest, group, name, given, exclude=manifest.word_for(group, name))
+                        given = f"({rehearse} if {DRY_RUN} is True else {given})"
+                    plan = f"_plan_with({name!r}, {group!r}, {given})"
                     if passes_any:
                         plan, derived, sourced = _confined_plan(manifest, name, group, plan)
                         uses_derived, uses_sources = uses_derived or derived, uses_sources or sourced
@@ -362,13 +424,19 @@ def render(manifest: Manifest, *, source: str, product: str,
                 #
                 # `passes:` (si#433, si#1155): one option per passed name, decided as `simplon.cli` decides it
                 # (`passed_options`), handed on through the dispatcher's `leaf_args`.
-                signature = ""
-                call = f"_plan({name!r}, {group!r})"
+                # si#1124: and `--dry-run`, the rehearsal `simplon.cli` gives every aggregate (`rehearsal`).
+                uses_rehearsal = True
+                signature = _DRY_RUN_DECL
+                rehearse = _rehearsed(manifest, group, name, "{}")
+                call = f"(_plan_with({name!r}, {group!r}, {rehearse}) if {DRY_RUN} else _plan({name!r}, {group!r}))"
                 if isinstance(spec, AggregateCommand) and spec.passes:
                     uses_plan_args = True
                     takers = receivers(manifest, group, name, spec)
-                    signature = ", ".join(_passed_decl(option) for option in passed_options(takers))
-                    call = f"_plan_with({name!r}, {group!r}, {_handed(takers)})"
+                    signature = ", ".join([*(_passed_decl(option) for option in passed_options(takers)),
+                                           _DRY_RUN_DECL])
+                    handed = _handed(takers)
+                    rehearse = _rehearsed(manifest, group, name, handed)
+                    call = f"_plan_with({name!r}, {group!r}, {rehearse} if {DRY_RUN} else {handed})"
                 has_aggregate = True
                 if passes_any:
                     call, derived, sourced = _confined_plan(manifest, name, group, call)
@@ -467,7 +535,8 @@ def render(manifest: Manifest, *, source: str, product: str,
                                                 tasks=tasks, body=body, covered=covered,
                                                 has_aggregate=has_aggregate, uses_results=uses_results, uses_bound=uses_bound,
                                                 uses_env_pass=uses_env_pass, uses_derived=uses_derived,
-                                                uses_sources=uses_sources, uses_plan_args=uses_plan_args)
+                                                uses_sources=uses_sources, uses_plan_args=uses_plan_args,
+                                                uses_rehearsal=uses_rehearsal)
 
 
 def _confined_plan(manifest: Manifest, name: str, group: str, call: str) -> tuple[str, bool, bool]:
@@ -492,6 +561,18 @@ def _handed(takers: Mapping[str, list[Receiver]]) -> str:
                       for passed, takers_of in takers.items())
     values = ", ".join(f"{passed!r}: {passed}" for passed in takers)
     return f"_cli.leaf_arguments({{{found}}}, {{{values}}})"
+
+
+#: si#1124: `simplon.cli._dry_run_parameter` as source - `Annotated`, so a direct call is a real run.
+_DRY_RUN_DECL = f"{DRY_RUN}: Annotated[bool, typer.Option({DRY_RUN_FLAG!r}, help={DRY_RUN_HELP!r})] = False"
+
+
+def _rehearsed(manifest: Manifest, group: str, name: str, handed: str, *, exclude: str = "") -> str:
+    """The source that hands a rehearsed plan its arguments (si#1124): `handed` through `simplon.cli.rehearsed`, with
+    the `rehearsal` this render decided and the dispatcher `register` bound."""
+    plan = rehearsal(manifest, group, name, exclude=exclude)
+    words = f"{group} {name}".replace(".", " ")
+    return f"_cli.rehearsed({words!r}, _cli.{plan!r}, {handed}, _aggregate)"
 
 
 def _passed_decl(option: Passed) -> str:

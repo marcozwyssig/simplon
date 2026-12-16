@@ -23,7 +23,7 @@ import inspect
 import contextlib
 import os
 import sys
-from typing import (Any, Callable, Collection, Iterable, Mapping, Protocol, Sequence, TypedDict,
+from typing import (Annotated, Any, Callable, Collection, Iterable, Mapping, Protocol, Sequence, TypedDict,
                     cast)
 
 import click
@@ -43,7 +43,8 @@ from simplon.kernel.product import StepFactoryContext, planned_step, run_command
 from simplon.kernel.steps import NO_TUI_ENV, Pipeline
 from simplon.kernel.provenance import version_line
 from simplon.tasks import testrun
-from simplon.tasks.taskgen import Receiver, _docstring, passed_options, planning_receivers, receivers
+from simplon.tasks.taskgen import (DRY_RUN, DRY_RUN_FLAG, DRY_RUN_HELP, Receiver, Rehearsal, _docstring,
+                                   passed_options, planning_receivers, receivers, rehearsal)
 
 # The passthrough context settings: a passthrough command forwards unrecognised trailing args to its
 # underlying tool (e.g. accept -> pytest). The manifest declares the intent (passthrough_args); this maps
@@ -382,15 +383,59 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
     if isinstance(spec, AggregateCommand) and spec.passes:
         return _passing_aggregate(mf, group, name, spec, step_context)
 
-    def _aggregate() -> None:
+    words = f"{group} {name}".replace(".", " ")
+
+    def _aggregate(dry_run: bool = False) -> None:
         # si#757: the plan's leaves run as processes that inherit this one's environment, so it keeps theirs.
         keep = _plan_keep(mf, name, group)
+        if dry_run:     # si#1124
+            handed = rehearsed(words, rehearsal(mf, group, name), {})
+            raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
+                name, mf, step_context, group=group, leaf_args=handed)))
         raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(name, mf, step_context,
                                                                              group=group)))
 
     _aggregate.__name__ = name.replace("-", "_")
-    _aggregate.__doc__ = spec.help
-    return _aggregate
+    callback = cast(_Introspectable, _aggregate)
+    callback.__doc__ = spec.help
+    callback.__signature__ = inspect.Signature([_dry_run_parameter()])
+    return callback
+
+
+def _dry_run_parameter() -> inspect.Parameter:
+    """The `--dry-run` a plan is rehearsed with (si#1124), as the generated module declares it too: `Annotated`, so
+    a direct call - a group's default member, `_group_default_app` - is a real run and not an OptionInfo's truth."""
+    return inspect.Parameter(DRY_RUN, inspect.Parameter.KEYWORD_ONLY, default=False,
+                             annotation=Annotated[bool, typer.Option(DRY_RUN_FLAG, help=DRY_RUN_HELP)])
+
+
+def rehearsed(words: str, plan: Rehearsal, leaf_args: Mapping[str, Sequence[str]],
+              dispatcher: object = None) -> dict[str, tuple[str, ...]]:
+    """What each leaf of a plan rehearsed with `--dry-run` is handed (si#1124): `leaf_args`, with each publishing
+    leaf's own dry-run flag among its options (before a `--`). The one run-time decision both CLI mechanisms take.
+
+    Refuses the rehearsal, naming every publishing leaf it cannot reach, with exit 1 and before a leaf runs: run
+    for real it would publish under a dry run, skipped it would leave a rehearsal that reads green over a leaf
+    nobody rehearsed. A DIAGNOSIS: the way out is said. `dispatcher` is a generated module's (`register(aggregate=
+    ...)`): one that cannot take `leaf_args` cannot hand the flag on, so the rehearsal is refused as well."""
+    if plan.blocked:
+        log.error(f"{words} --dry-run: cannot rehearse this plan, so nothing ran - "
+                  + "; ".join(plan.blocked)
+                  + ". Give each a `dry_run` (or pin `with: { dry_run: true }`), or rehearse the leaves that take "
+                    "one by themselves.")
+        raise typer.Exit(code=1)
+    out = {leaf: tuple(args) for leaf, args in leaf_args.items()}
+    for leaf, flag in plan.flags.items():
+        args = out.get(leaf, ())
+        cut = args.index("--") if "--" in args else len(args)
+        out[leaf] = (*args[:cut], flag, *args[cut:])
+    if out and dispatcher is not None and not takes_leaf_args(dispatcher):
+        log.error(f"{words} --dry-run: the product's dispatcher (register(aggregate=...)) takes no `leaf_args`, so "
+                  f"the dry-run flag cannot reach {', '.join(sorted(plan.flags))}; nothing ran")
+        raise typer.Exit(code=1)
+    rehearsed_by = ", ".join(sorted(plan.flags)) or "no leaf"
+    log.info(f"{words}: a rehearsal - {rehearsed_by} gets --dry-run; every other leaf publishes nothing and runs")
+    return out
 
 
 def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskCommand,
@@ -413,6 +458,8 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
             leaf(*args, **kwargs)
             return
         leaf_args = {**leaf_arguments(takers, kwargs), word: replayed()}
+        if kwargs.get(DRY_RUN) is True:     # si#1124: its own flag rehearses its plan too
+            leaf_args = rehearsed(words, rehearsal(mf, group, name, exclude=word), leaf_args)
         keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`
         raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
             name, mf, step_context, group=group, leaf_args=leaf_args)))
@@ -496,12 +543,16 @@ def _passing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: Aggre
         default=typer.Option(... if option.required else None, f"--{option.name.replace('_', '-')}",
                              help=option.help, show_default=not option.required),
         annotation=str if option.required else (str | None))
-        for option in passed_options(takers)]
+        for option in passed_options(takers)] + [_dry_run_parameter()]
+    words = f"{group} {name}".replace(".", " ")
 
-    def _aggregate(**values: object) -> None:
+    def _aggregate(dry_run: bool = False, **values: object) -> None:
         keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`
+        handed = leaf_arguments(takers, values)
+        if dry_run:     # si#1124
+            handed = rehearsed(words, rehearsal(mf, group, name), handed)
         raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
-            name, mf, step_context, group=group, leaf_args=leaf_arguments(takers, values))))
+            name, mf, step_context, group=group, leaf_args=handed)))
 
     _aggregate.__name__ = name.replace("-", "_")
     callback = cast(_Introspectable, _aggregate)
