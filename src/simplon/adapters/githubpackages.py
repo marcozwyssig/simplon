@@ -67,6 +67,11 @@ class PackageError(TaskRefused):
     """
 
 
+class LoginTimedOut(PackageError):
+    """A login that did not finish within `limits.REGISTRY_LOGIN` (si#773): no credential was refused, so a
+    caller that names a refusal tells this one apart (si#1235)."""
+
+
 def scope_advice(scopes: Sequence[str] = PACKAGE_SCOPES) -> str:
     """The one command that grants a `gh` token the package permissions - or, inside GitHub Actions, what
     applies there instead.
@@ -75,12 +80,15 @@ def scope_advice(scopes: Sequence[str] = PACKAGE_SCOPES) -> str:
     scopes `gh auth refresh` cannot touch; measured on firn's first publish, refused with
     `denied: permission_denied: read_package` because the package already existed without Actions access
     for the repository. One string still serves every publish path, so the branch lives here.
+
+    A READ (`scopes` without `write:packages`, si#1235) needs `packages: read` and the role Read, and is told so.
     """
     if os.getenv("GITHUB_ACTIONS", "").strip().lower() == "true":
+        level, role = ("write", "Write") if "write:packages" in scopes else ("read", "Read")
         return ("in a workflow the token is the job's GITHUB_TOKEN, and `gh auth refresh` cannot change it. "
-                "The job needs `permissions: packages: write`, and a package that already exists has to "
+                f"The job needs `permissions: packages: {level}`, and a package that already exists has to "
                 "grant THIS repository access: the package's Package settings -> Manage Actions access -> "
-                "add the repository with role Write")
+                f"add the repository with role {role}")
     return ("`gh auth login` does not request package permissions. Run:\n"
             f"    gh auth refresh -h github.com -s {','.join(scopes)}")
 
@@ -157,7 +165,8 @@ def is_github_packages(registry: str) -> bool:
     return registry_host(registry).lower() in GITHUB_PACKAGE_HOSTS
 
 
-def _login(command: Sequence[str], registry: str, username: str) -> None:
+def _login(command: Sequence[str], registry: str, username: str, *, secret: str = "",
+           scopes: Sequence[str] = PACKAGE_SCOPES) -> None:
     """Hand `command` (`oras login`, `docker login`, ...) this module's credential and check the rc.
 
     The token goes over STDIN, never as an argv element: argv is world-readable in /proc.
@@ -170,6 +179,9 @@ def _login(command: Sequence[str], registry: str, username: str) -> None:
     a second copy is the copy that would stop naming `gh auth refresh` the day somebody edited only one
     of them. What differs is the executable, and that is all the caller passes.
 
+    `secret` is a token the caller already holds (si#1235: `gh auth token` is then not run twice), and
+    `scopes` the package scopes a refusal's advice names.
+
     UNDER THE LOGIN LIMIT, AND NEEDING NO TERMINAL (si#773). A registry that accepts and never answers
     held the run for as long as the client chose. A login past `limits.REGISTRY_LOGIN` is a timeout and
     says so, without the scope advice: no credential was refused. Neither client reads the terminal with
@@ -180,12 +192,12 @@ def _login(command: Sequence[str], registry: str, username: str) -> None:
     user = username or os.getenv("GITHUB_ACTOR") or os.getenv("GITHUB_USERNAME") or "x"
 
     result = run.run([*command, host, "-u", user, "--password-stdin"],
-                     capture=True, input_text=token(), timeout=limits.REGISTRY_LOGIN, terminal=False)
+                     capture=True, input_text=secret or token(), timeout=limits.REGISTRY_LOGIN, terminal=False)
     if result.timed_out:
-        raise PackageError(f"{' '.join(command)} to {host} did not finish: {result.err}")
+        raise LoginTimedOut(f"{' '.join(command)} to {host} did not finish: {result.err}")
     if result.rc != 0:
         raise PackageError(f"{' '.join(command)} to {host} failed: {result.err or result.out}\n"
-                           + scope_advice())
+                           + scope_advice(scopes))
 
 
 #: The keys of a docker config that hold or route credentials. A scoped config carries none of them over:
@@ -213,8 +225,17 @@ def scoped_credentials() -> Iterator[Path]:
     `cli-plugins` directory is added to `cliPluginsExtraDirs`, because that directory is found through
     the config directory and a plugin installed per user (buildx) would otherwise vanish for the block.
     The environment is restored and the directory removed on every way out, a failure included.
+
+    THE CALLER'S BUILDX BUILDERS COME ALONG TOO (si#1235). buildx keeps its builder instances under
+    `$DOCKER_CONFIG/buildx` unless `BUILDX_CONFIG` says otherwise, so inside a bare scope `docker buildx bake
+    --builder simplon` answered `no builder "simplon" found` (measured, buildx 0.39.1). `BUILDX_CONFIG` is pointed
+    at the caller's own buildx directory for the block, unless the caller set it already (to a non-empty value). That directory holds
+    builder instances and no credential: a bake reads its registry login from `DOCKER_CONFIG`, measured by an
+    anonymous bake of a private ghcr.io `FROM` answering 401 with the same `BUILDX_CONFIG`.
     """
     previous = os.environ.get("DOCKER_CONFIG")
+    previous_buildx = os.environ.get("BUILDX_CONFIG")
+    derive_buildx = not previous_buildx      # si#1235: an empty BUILDX_CONFIG is unset to buildx too
     original = Path(previous) if previous else Path.home() / ".docker"
     try:
         config = json.loads((original / "config.json").read_text(encoding="utf-8"))
@@ -228,12 +249,19 @@ def scoped_credentials() -> Iterator[Path]:
     try:
         (scratch / "config.json").write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
         os.environ["DOCKER_CONFIG"] = str(scratch)
+        if derive_buildx:
+            os.environ["BUILDX_CONFIG"] = str(original / "buildx")
         yield scratch
     finally:
         if previous is None:
             os.environ.pop("DOCKER_CONFIG", None)
         else:
             os.environ["DOCKER_CONFIG"] = previous
+        if derive_buildx:
+            if previous_buildx is None:
+                os.environ.pop("BUILDX_CONFIG", None)
+            else:
+                os.environ["BUILDX_CONFIG"] = previous_buildx
         shutil.rmtree(scratch, ignore_errors=True)
 
 
@@ -243,7 +271,8 @@ def login(registry: str, *, username: str = "") -> None:
     _login(["oras", "login"], registry, username)
 
 
-def docker_login(registry: str, *, username: str = "") -> None:
+def docker_login(registry: str, *, username: str = "", secret: str = "",
+                 scopes: Sequence[str] = PACKAGE_SCOPES) -> None:
     """Log in to the registry that `registry` names, for the DOCKER client.
 
     WHY A SECOND LOGIN, STATED FROM A MEASUREMENT RATHER THAN FROM THE OBVIOUS GUESS. The obvious guess
@@ -269,7 +298,7 @@ def docker_login(registry: str, *, username: str = "") -> None:
     GitHub's (`is_github_packages`) before handing a GitHub token to it; this reports what the client
     said, it decides neither.
     """
-    _login(["docker", "login"], registry, username)
+    _login(["docker", "login"], registry, username, secret=secret, scopes=scopes)
 
 
 def push(reference_: str, file_path: str, media_type: str) -> None:

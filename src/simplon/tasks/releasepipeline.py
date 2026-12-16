@@ -1465,7 +1465,11 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
               workflowschema.Step(kernel_step=RELEASE_STAMP), *leaves]
     return (workflowschema.Job(key=ARTIFACTS_JOB, runner=release.runner, needs=(release,), step=tuple(steps),
                                timeout_minutes=spec.ci.artifacts_timeout_minutes or release.timeout_minutes,
-                               permission=_permissions({"contents": "read"}), env=(_VERSION_ENV,)),)
+                               # si#1235: the scopes the catalogue gives the leaves it runs - `build:image`
+                               # resolves a base image on GitHub Packages with the run's token (`packages: read`).
+                               permission=_permissions(_raised({"contents": "read"}, *(
+                                   artifactschema.PERMISSIONS.get(leaf.spec.task, {}) for leaf in selected))),
+                               env=(_VERSION_ENV,)),)
 
 
 def _refuse_unbound_on_tag(leaf: cipipeline.Leaf, step: workflowschema.Step, where: str) -> None:

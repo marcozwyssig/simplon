@@ -13,13 +13,14 @@ the generated model (`simplon.model.workflowschema`, #857), and `to_workflow` tu
 from __future__ import annotations
 
 import dataclasses
+import posixpath
 import re
 import shlex
 import textwrap
 from collections.abc import Collection, Mapping, Sequence, Set
 from typing import TYPE_CHECKING, NamedTuple
 
-from simplon.adapters import githubpackages
+from simplon.adapters import estates, githubpackages
 from simplon.kernel import log
 from simplon.kernel.plan import aggregate_of
 from simplon.kernel.product import PLANNED
@@ -352,6 +353,48 @@ def glob_pattern(globs: Sequence[str]) -> str:
     refuses `paths: []` and a glob with `!`, `?`, `+`, `[` or `]`, which GitHub's syntax reads otherwise.
     """
     return "|".join("^" + _glob_re(glob) + "$" for glob in globs)
+
+
+class EstateFiles(NamedTuple):
+    """The estate files a gate with `paths:` opens on (`inside`), and the entries left out (`outside`)."""
+
+    inside: tuple[str, ...]
+    outside: tuple[str, ...]
+
+
+def estate_paths(data: Mapping[str, object], env: Mapping[str, str]) -> EstateFiles:
+    """The product's estate files a gate with `paths:` opens on besides them (si#1058, netctl#2042): every entry of
+    `cd: estates: paths:` (si#883), as a path from the product's root the way GitHub lists a changed file.
+
+    EVERY estate, and not only the one a gated deploy's environment names: a run can name another through
+    `DELIVERY_ESTATE` or the gate's `ci: env:`, and a narrower set that missed it would read a changed estate as
+    "nothing to do". An entry is resolved as `estates.resolve` resolves it on the gated job: relative to the
+    directory the section's `env_var` names where the gate's own `ci: env:` sets it (itself relative to the root
+    unless absolute), else relative to the root. The gate's `ci: env:` is the one setting of that variable the
+    manifest carries; a value the runner's machine or a repository variable gives it is not read here, and is a
+    stated limit. An entry that resolves to an absolute path, or above the root, is no file a pull request of
+    this repository changes: it is left out and returned in `outside`, which the decide note names. A manifest
+    without the section has none; a section that is declared and cannot be read refuses (`estates.declared`),
+    because a swallowed one would read as "no estate files" and the gate would stay shut on every estate change.
+    """
+    spec = estates.declared(data)
+    if spec is None:
+        return EstateFiles((), ())
+    base = env.get(spec.env_var, "").strip() if spec.env_var else ""
+    inside: dict[str, None] = {}
+    outside: dict[str, None] = {}
+    for path in spec.paths.values():
+        resolved = path if posixpath.isabs(path) else posixpath.normpath(posixpath.join(base, path))
+        if posixpath.isabs(resolved) or resolved == ".." or resolved.startswith("../"):
+            outside[resolved] = None
+        else:
+            inside[resolved] = None
+    return EstateFiles(tuple(inside), tuple(outside))
+
+
+def literal_pattern(paths: Sequence[str]) -> str:
+    """One POSIX ERE for `grep -E` matching exactly each of `paths`, every ERE metacharacter escaped (si#1058)."""
+    return "|".join("^" + re.sub(r"([.\[\]()*+?{}|^$\\])", r"\\\1", path) + "$" for path in paths)
 
 
 def _glob_re(glob: str) -> str:
@@ -1266,6 +1309,13 @@ DECIDE_NOTE = (
     "GitHub's files endpoint lists at most 3000 files: where the pull request changes more files than are "
     "listed, the gate takes that as a match rather than trust a truncated list. The changed files are logged "
     "with workflow commands stopped, since a file name is the pull request author's.")
+#: si#1058 (netctl#2042): what the decide note says of the estate files a gate with `paths:` opens on and leaves out.
+DECIDE_NOTE_ESTATES = (
+    "si#1058: the gate also opens on the product's estate files, as if its `paths:` named them: an estate is what a "
+    "deployment acts on, so a pull request changing only one needs the gate as much as one changing its code. Every "
+    "entry of `cd: estates: paths:`, resolved from the product's root (through the directory `env_var` names where "
+    "this gate's `ci: env:` sets it), each read literally. It opens on: {inside}. Left out, as no file of this "
+    "repository (absolute, or above its root): {outside}.")
 #: si#1058: what the decide note says of a gate with `synchronize: false`, after DECIDE_NOTE.
 DECIDE_NOTE_WITHOUT_SYNCHRONIZE = (
     "si#1058: the gate of `{words}` declares `synchronize: false`, so this file listens to no `synchronize`: a push to "
@@ -1389,11 +1439,17 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun, *,
                     if called else ()))
         model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(job,), trigger=events)
         return Derivation(model, selection, run)
+    # si#1058: the estate files open a gate that has `paths:` too (Marco, 2026-12-16: a label-only gate stays
+    # label-only); read before the decide job, so a broken section refuses here whatever the gate.
+    estate = estate_paths(data, ci.env)
+    opening = estate.inside if gate.paths else ()
     decide = workflowschema.Job(
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
-        gate=workflowschema.Gate(paths=gate.paths, label=gate.label,
-                                 pattern=glob_pattern(gate.paths) if gate.paths else "",
+        gate=workflowschema.Gate(paths=gate.paths, label=gate.label, estate_paths=opening,
+                                 estate_paths_outside=estate.outside if gate.paths else (),
+                                 pattern="|".join(part for part in (glob_pattern(gate.paths) if gate.paths else "",
+                                                                    literal_pattern(opening)) if part),
                                  without_synchronize=gate.synchronize is False))
     gated = dataclasses.replace(
         _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
@@ -1428,8 +1484,13 @@ def _decide_job(job: workflowschema.Job, run: GateRun) -> workflowgen.Job:
         "timeout-minutes": job.timeout_minutes, "permissions": {"contents": "read", "pull-requests": "read"},
         "outputs": {"run": f"${{{{ steps.{DECIDE_STEP}.outputs.run }}}}",
                     "why": f"${{{{ steps.{DECIDE_STEP}.outputs.why }}}}"}}
-    parts = (*DECIDE_NOTE, *((DECIDE_NOTE_WITHOUT_SYNCHRONIZE,) if job.gate.without_synchronize else ()))
-    note = "\n\n".join(textwrap.fill(part.format(words=run.words), width=95) for part in parts)
+    parts = [part.format(words=run.words)
+             for part in (*DECIDE_NOTE, *((DECIDE_NOTE_WITHOUT_SYNCHRONIZE,) if job.gate.without_synchronize else ()))]
+    if job.gate.estate_paths or job.gate.estate_paths_outside:
+        parts.append(DECIDE_NOTE_ESTATES.format(
+            inside=", ".join(job.gate.estate_paths) or "none",
+            outside=", ".join(job.gate.estate_paths_outside) or "none"))
+    note = "\n\n".join(textwrap.fill(part, width=95) for part in parts)
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=(decide, verdict),
                            checkout=False, note=note, runner=runners.TABLE[kind], prepared=True, extras=extras)
 
