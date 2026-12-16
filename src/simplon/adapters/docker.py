@@ -296,7 +296,7 @@ def provide_client() -> None:
     when no `docker` is on PATH, install the engine with root/sudo, else fetch the static client. A no-op when
     docker is there; dies naming why when no client could be had.
 
-    IT DOES NOT TOUCH DAEMON ACCESS, and `support:ci-docker-preflight` (si#1141) calls this half alone for that
+    IT DOES NOT TOUCH DAEMON ACCESS, and `runner:docker-preflight` (si#1141) calls this half alone for that
     reason: Marco decided 2026-12-13, after the review measured that the whole gate - `systemctl`, `groupadd`,
     `usermod`, `setfacl` - turned the preflight green on a socket that refused the runner's process, which is
     exactly the si#623/si#87 class the preflight exists to show. The self-fix stays in `ensure_docker`, for the
@@ -595,7 +595,7 @@ def _socket_state() -> str:
         # BOTH SHAPES, because the cure differs and si#360 measured the wrong one being named: a runner
         # straight on the host lost the docker group on a reboot, and was told about `--group-add`.
         return (f"{path} mounted but NOT WRITABLE by uid {os.getuid()}: on a host runner, put its user in "
-                f"the docker group - sudo <product>.sh support ci-privileges <user> - and RESTART the runner "
+                f"the docker group - sudo <product>.sh support runner privileges <user> - and RESTART the runner "
                 f"service, because a group is inherited at process start; on a container runner, missing "
                 f"--group-add with the socket's gid")
     return f"{path} mounted and writable, but the daemon did not answer"

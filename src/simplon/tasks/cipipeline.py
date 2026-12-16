@@ -1682,7 +1682,7 @@ def _emulates(leaves: Sequence[Leaf]) -> tuple[str, ...]:
 EMULATION_GAP = ("si#860: {leaves} {verb} `ci: emulates:` ({platforms}), and this job's runner kind `{kind}` "
                  "cannot register emulation, so no step does it here and a leaf running a foreign binary "
                  "fails with `Exec format error` unless the emulator is registered once on the machine, by "
-                 "hand and as root, with `support:ci-arm64` (si#358, #722).")
+                 "hand and as root, with `runner:arm64` (si#358, #722).")
 
 EMULATION_NOTE = ("si#860: the leaves' `ci: emulates:`, registered once for the job before any leaf runs; every "
                   "later leaf waits for its success. The image is the kernel's binfmt pin, as the release uses.")

@@ -1211,7 +1211,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # struck: a declared task whose name no command has taken is an offer and still loads.
     ("treeform", "check_no_shadowed_task_declaration",
      "is declared under `tasks:` and instantiated by no command"): DIAGNOSIS,
-    ("treeform", "check_coordinate_placement", "places the coordinate"): EXPRESSION,
+    ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): EXPRESSION,
+    # si#1194 (Marco 2026-12-15): the same rule, widened by one namespace. `runner:` names no top-level group, so
+    # until then it was a family, `runner:disk-preflight` under `test` loaded, and a derived job finding the
+    # task by body took whichever group came first. EXPRESSION, because such a command would have run: it
+    # is a placement that may no longer be said. Measured over the ten reachable manifests before it was
+    # written: zero violations (only simplon, firn and cleon-firn place a `runner:` task, all under
+    # `support runner` once they take the move). Reach MERGED: it is handed the merged tree with the rest.
+    ("treeform", "check_coordinate_placement", "task belongs under `"): EXPRESSION,
     # si#344, the transparent level. All three are DIAGNOSIS: none forbids a shape that would have
     # produced a working product. Two names reaching one command-line path would be two groups the CLI
     # cannot tell apart; a command on a transparent node would have no path at all and, unrefused, would
@@ -2020,6 +2027,17 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("maven", "_modules", "declares no `modules:`"): DIAGNOSIS,
     ("maven", "_modules", "is a list of module NAMES"): DIAGNOSIS,
     ("maven", "_resolved", "has no tag"): DIAGNOSIS,
+    # si#1216 (Marco, 2026-12-15): a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag,
+    # `vX.Y.Z` publishes `X.Y.Z`, and anything else is refused - by `vsix.release_version`, the one mapping the
+    # vsix tasks use, so the walk reaches it through `maven._resolved`. AN EXPRESSION RULE: `--tag 1.2.3` staged
+    # and published 1.2.3 before, and `--tag sha-abc` would have published the version `sha-abc`; both worked,
+    # merely differently. Does it forbid something a product might want? Measured 2026-12-15 over the ten
+    # reachable manifests (GitHub API): none declares a `kind: maven` entry or a command on either coordinate,
+    # so the count it refuses is a zero over an empty set. A release passes `vX.Y.Z` (`release.VERSION`), so
+    # the derived release never hits it. Would deleting be cheaper? No: the rule is the reason, a Maven
+    # release version is immutable on the registry and a near miss published cannot be taken back. What the
+    # fix costs: pass the release tag, or declare a constant `tag:` on the entry, which stays verbatim.
+    ("vsix", "release_version", "is no release tag vX.Y.Z"): EXPRESSION,
     ("maven", "repository_url", "carries a scheme"): DIAGNOSIS,
     # THE EXPRESSION RULES the fronts carry, each weighed against CLAUDE.md's three questions. The
     # population for the first question is the ten reachable manifests (fetched 2026-12-07 through the
@@ -2192,7 +2210,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("treeform", "_resolve_one", "takes that port from `deploy: source:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from the `contexts:`"): REACH_MERGED,
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
-    ("treeform", "check_coordinate_placement", "places the coordinate"): REACH_MERGED,
+    ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
+    ("treeform", "check_coordinate_placement", "task belongs under `"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,
     # Labelled SEAM, not MERGED, on a measurement: `load` does run this over the catalogue's own `ci`
     # groups, but those carry no command at all (every coordinate the catalogue places is under `support`),
@@ -2222,6 +2241,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_workflow", "is retired (si#864)"): REACH_MERGED,
     ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,
     ("maven", "repository_url", "is not GitHub's"): REACH_MERGED,
+    # si#1216: no exemption - a vsix or a jar the kernel's own manifest declared would take its version the same way.
+    ("vsix", "release_version", "is no release tag vX.Y.Z"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,

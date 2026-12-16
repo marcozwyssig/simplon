@@ -565,44 +565,48 @@ support:
   commands:
     doctor: { task: doctor }
 
-    # PLACED DELIBERATELY, which is what the catalogue asks of this one (si#92). It is declared there
-    # and placed nowhere, because it grants `NOPASSWD: ALL` and a docker group - "a change nobody wants
-    # appearing in a CLI they did not ask for it in". The reason simplon may now ask for it is that
-    # simplon now PROVISIONS A CI HOST: its own workflows run on a self-hosted runner, and the machine
-    # needs exactly the two privileges this grants before a job on it can reach docker.
-    #
-    # IT DOES NOT FIX A RUNNER THAT EXECUTES AS ROOT, and that is worth writing here because the two
-    # look like one problem. Measured on ghr-8: the job runs with `os.getuid() == 0`, and for root a
-    # docker GROUP is not the obstacle. The order is the other way round - give the runner a normal
-    # user first, then grant that user these privileges, then restart the service, because a group is
-    # inherited at process start and this command deliberately does not know what the service is
-    # called.
-    ci-privileges: { task: "support:ci-privileges" }
-
-    # PLACED FOR THE SAME REASON AND WITH THE SAME CAVEAT (si#327). simplon provisions a CI host, so
-    # simplon is the product that may ask for the command that configures one. `ci-disk-hygiene` needs
-    # root and RESTARTS THE DOCKER ENGINE when the configuration actually moves, which kills every
-    # container on the machine - so it is a command a person types on a host, once, and never a step in
-    # a job.
-    #
-    # The other two are the in-job halves and need no privilege at all. They are placed here because
-    # the generated `ci.yml` below CALLS them by coordinate: the kernel will not write a step for a
-    # command a product has not placed, and says so in the generated file instead - which is the reason
-    # these two lines are load-bearing rather than decorative. Remove them and the workflow loses its
-    # preflight, visibly, in a diff.
-    ci-disk-hygiene: { task: "support:ci-disk-hygiene" }
-    ci-arm64: { task: "support:ci-arm64" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
-    # si#623, load-bearing for the same reason: the generated `ci.yml` starts the self-hosted job with it.
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-
     # si#1022: the per-product table of derived, declared, exception and foreign workflows, written where the
     # site's `with-what/workflows` page reads it. Placed here, by hand, until the nightly leaf that opens a pull
     # request has a token that may read the owner's private repositories and write one (see the PR).
     workflows-census:
       task: "docs:workflows-census"
       with: { output: "src/site/data/workflow-census.json" }
+  groups:
+    # si#1194: the CI-host tasks have their own coordinates, `runner:*`, and their own shelf, `support runner`,
+    # which the catalogue declares with help and no command. Each is placed here by hand, for the reasons below.
+    runner:
+      commands:
+        # PLACED DELIBERATELY, which is what the catalogue asks of this one (si#92). It is declared there
+        # and placed nowhere, because it grants `NOPASSWD: ALL` and a docker group - "a change nobody wants
+        # appearing in a CLI they did not ask for it in". The reason simplon may now ask for it is that
+        # simplon now PROVISIONS A CI HOST: its own workflows run on a self-hosted runner, and the machine
+        # needs exactly the two privileges this grants before a job on it can reach docker.
+        #
+        # IT DOES NOT FIX A RUNNER THAT EXECUTES AS ROOT, and that is worth writing here because the two
+        # look like one problem. Measured on ghr-8: the job runs with `os.getuid() == 0`, and for root a
+        # docker GROUP is not the obstacle. The order is the other way round - give the runner a normal
+        # user first, then grant that user these privileges, then restart the service, because a group is
+        # inherited at process start and this command deliberately does not know what the service is
+        # called.
+        privileges: { task: "runner:privileges" }
+
+        # PLACED FOR THE SAME REASON AND WITH THE SAME CAVEAT (si#327). simplon provisions a CI host, so
+        # simplon is the product that may ask for the command that configures one. `disk-hygiene` needs
+        # root and RESTARTS THE DOCKER ENGINE when the configuration actually moves, which kills every
+        # container on the machine - so it is a command a person types on a host, once, and never a step in
+        # a job.
+        #
+        # The other two are the in-job halves and need no privilege at all. They are placed here because
+        # the generated `ci.yml` below CALLS them by coordinate: the kernel will not write a step for a
+        # command a product has not placed, and says so in the generated file instead - which is the reason
+        # these two lines are load-bearing rather than decorative. Remove them and the workflow loses its
+        # preflight, visibly, in a diff.
+        disk-hygiene: { task: "runner:disk-hygiene" }
+        arm64: { task: "runner:arm64" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
+        # si#623, load-bearing for the same reason: the generated `ci.yml` starts the self-hosted job with it.
+        docker-preflight: { task: "runner:docker-preflight" }
 
 # The documentation website's data (#2). Five values since si#344 B1. `source:` was ABSENT from si#183 on,
 # so this manifest was the first consumer of the kernel's `docs/site` default; it names `src/site` now,

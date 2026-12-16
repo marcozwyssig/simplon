@@ -497,6 +497,8 @@ def test_firns_own_manifest_loads_with_its_toolchain_named_by_its_group_path():
 
     # arrange
     raw = (realmanifests.FIXTURES / "firn.yaml").read_text(encoding="utf-8")
+    for anchor, edited in realmanifests.HAND_EDITS["firn"][2:]:  # si#1194: firn's own move to `support runner`
+        raw = raw.replace(anchor, edited)
     raw = raw.replace("depends_on: [preflight, toolchain, extension, devcontainer-only]",
                       "depends_on: [preflight, build toolchain, extension, devcontainer-only]")
     text = realmanifests.answer_release_rule("firn", migrate_text(raw).text)

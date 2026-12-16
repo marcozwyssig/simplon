@@ -274,10 +274,12 @@ suites:
 _SELF_HOSTED = """
 runner: { kind: self-hosted-debian, labels: ghr-8 }
 support:
-  commands:
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _TOOLCHAINS = """
@@ -345,7 +347,7 @@ def test_every_leaf_after_the_first_runs_unless_cancelled():
 
 def test_a_red_preparation_stops_the_leaves():
     doc, _ = _rendered(_preparing(_THREE), _SELF_HOSTED)
-    assert _runs(doc)[:3] == ["support ci-docker-preflight", "support ci-disk-preflight", "support install"]
+    assert _runs(doc)[:3] == ["support runner docker-preflight", "support runner disk-preflight", "support install"]
     prepared = [_step(doc, words) for words in _runs(doc)[:3]]
     assert [step["id"] for step in prepared] == ["prepare_docker", "prepare_disk", "prepare_install"]
     assert all("if" not in step for step in prepared)
@@ -354,9 +356,9 @@ def test_a_red_preparation_stops_the_leaves():
             "steps.prepare_disk.outcome == 'success' && steps.prepare_install.outcome == 'success' }}")
     assert _step(doc, "test two")["if"] == gate
     assert _step(doc, "test three")["if"] == gate
-    cleanup = _step(doc, "support ci-disk-cleanup")
+    cleanup = _step(doc, "support runner disk-cleanup")
     assert cleanup["if"] == "always()" and cleanup["continue-on-error"] is True
-    assert _runs(doc)[-1] == "support ci-disk-cleanup"
+    assert _runs(doc)[-1] == "support runner disk-cleanup"
 
 
 def test_a_consumer_is_skipped_when_its_producer_went_red():
@@ -1465,15 +1467,18 @@ def test_a_product_command_at_a_kernel_coordinates_words_is_still_named(tmp_path
 
 @pytest.mark.parametrize("check", [False, True])
 def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path, monkeypatch, capsys, check):
-    """The kernel's preflight placed as `support disk-check` is still the kernel's step: its name is the product's."""
+    """The kernel's preflight placed as `support runner disk-check` is still the kernel's step: its name is the
+    product's."""
     _product(tmp_path, monkeypatch, _THREE + """
         support:
-          commands:
-            disk-check: { task: "support:ci-disk-preflight" }
+          groups:
+            runner:
+              commands:
+                disk-check: { task: "runner:disk-preflight" }
         """)
     target = tmp_path / _CI_PATH
     target.parent.mkdir(parents=True)
-    target.write_text(_SWI_LIKE.replace("support completion-check", "support disk-check"), encoding="utf-8")
+    target.write_text(_SWI_LIKE.replace("support completion-check", "support runner disk-check"), encoding="utf-8")
 
     workflows_task.generate(check=check)
 
@@ -1961,7 +1966,7 @@ def test_python_cell_runs_on_github_ubuntu_under_a_self_hosted_runner(tmp_path, 
 
     push, _ = files[_CI_PATH]
     assert push["jobs"]["ci"]["runs-on"] == "ghr-8"
-    assert "support ci-disk-preflight" in _job_runs(push, "ci")
+    assert "support runner disk-preflight" in _job_runs(push, "ci")
     cell = push["jobs"]["test-suite-python"]
     assert cell["runs-on"] == "ubuntu-latest"
     assert "env" not in cell
@@ -2277,7 +2282,7 @@ def test_no_emulation_on_a_kind_that_cannot(tmp_path, monkeypatch):
                    for job in push["jobs"].values() for step in job["steps"])
     said = _comments(text)
     assert "self-hosted-container" in said and "cannot register emulation" in said, said
-    assert "`support:ci-arm64`" in said, said
+    assert "`runner:arm64`" in said, said
     assert "#722" in said and "linux/arm64, linux/arm/v7" in said
     # two leaves, so the plural verb; simplon's own ci.yml holds the singular (test_own_workflows)
     assert "`test arm`, `test more` name `ci: emulates:`" in said, said
@@ -2665,8 +2670,8 @@ def test_route_cells_replace_the_main_run_on_the_product_machine(tmp_path, monke
     # prepared as the main job is: the product's machine keeps its disk, so the preflight and cleanup are there
     assert _job_runs(push, "test-suite-routes") == [
         'echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config-anonymous" >> "$GITHUB_ENV"',
-        "support ci-docker-preflight", "support ci-disk-preflight", "support install", "test suite",
-        "support ci-disk-cleanup"]
+        "support runner docker-preflight", "support runner disk-preflight", "support install", "test suite",
+        "support runner disk-cleanup"]
     assert "once on each launcher route its `ci: routes:` names" in _comments(text)
 
 
@@ -2873,16 +2878,16 @@ def test_an_aggregates_route_cells_run_its_members_on_the_product_machine(tmp_pa
 
     push, text = files[_CI_PATH]
     assert list(push["jobs"]) == ["ci", "build-chain-routes"]
-    assert _job_runs(push, "ci") == ["support ci-docker-preflight", "support ci-disk-preflight", "support install",
-                                     "test unit", "support ci-disk-cleanup"]
+    assert _job_runs(push, "ci") == ["support runner docker-preflight", "support runner disk-preflight", "support install",
+                                     "test unit", "support runner disk-cleanup"]
     cell = push["jobs"]["build-chain-routes"]
     assert cell["runs-on"] == "ghr-8"
     assert cell["strategy"] == {"fail-fast": False, "matrix": {"route": ["venv", "container"]}}
     assert cell["env"] == {"DELIVERY_ROUTE": "${{ matrix.route }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
     assert _job_runs(push, "build-chain-routes") == [
         'echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config-anonymous" >> "$GITHUB_ENV"',
-        "support ci-docker-preflight", "support ci-disk-preflight", "support install",
-        "build fetch", "build compile", "build package", "support ci-disk-cleanup"]
+        "support runner docker-preflight", "support runner disk-preflight", "support install",
+        "build fetch", "build compile", "build package", "support runner disk-cleanup"]
     (pull,) = [step for step in _cell_steps(push, "build-chain-routes") if "DOCKER_CONFIG" in step.get("run", "")]
     assert pull["if"] == cipipeline.ANONYMOUS_PULL_IF
     assert "once on each launcher route its `ci: routes:` names" in _comments(text)

@@ -195,7 +195,7 @@ def test_an_unwritable_socket_names_the_host_runner_cure_and_the_container_one(m
     said = docker._socket_state()
 
     # assert
-    assert "support ci-privileges <user>" in said and "RESTART the runner service" in said
+    assert "support runner privileges <user>" in said and "RESTART the runner service" in said
     assert "--group-add" in said
 
 

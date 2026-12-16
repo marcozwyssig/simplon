@@ -32,7 +32,7 @@
 # si#623's in-job probe's), and src/tests/test_ci_hosts.py holds the two equal.
 #
 # WHY IT IS NOT A SIMPLON COMMAND, for runner-disk-alert.sh's reason: the in-job half is the kernel's
-# (si#623, `support ci-docker-preflight`), and the host half belongs to whoever operates the machine.
+# (si#623, `support runner docker-preflight`), and the host half belongs to whoever operates the machine.
 #
 # Exit 0: every checked runner ran a container. Exit 1: at least one could not, or there was nothing to
 # check - no running unit matched, which is a runner taking no jobs and not a healthy one.
@@ -56,7 +56,7 @@ facts() {
     fi
     printf '  way out: the socket wants gid %s with mode 0660; add the runner user to that group\n' \
         "$(stat -c %g "$SOCKET")"
-    printf '    (usermod -aG %s <user>, or simplon support ci-privileges <user>) and RESTART the runner\n' \
+    printf '    (usermod -aG %s <user>, or simplon support runner privileges <user>) and RESTART the runner\n' \
         "$(stat -c %G "$SOCKET")"
     printf '    service - a group is inherited at process start; a socket at 0600 needs SocketMode=0660\n'
     printf '    in docker.socket and a docker restart\n'

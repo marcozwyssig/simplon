@@ -31,7 +31,7 @@ SELF_HOSTED_CONTAINER = RunnerKind(
     why="A self-hosted runner that is itself an LXC container. Python and docker are reached as on a self-hosted "
         "Debian machine; emulation cannot be registered from inside a job, because "
         "`/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once by hand with "
-        "`support:ci-arm64`.",
+        "`runner:arm64`.",
     env=(RunnerEnv(env_name="DELIVERY_DOCKER_BOOTSTRAP", env_value="1"),))
 
 

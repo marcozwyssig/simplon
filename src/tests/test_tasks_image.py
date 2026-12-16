@@ -2878,7 +2878,7 @@ def test_an_image_a_test_runs_on_a_platform_this_host_cannot_run_is_refused_befo
     assert fake.argv_starting("docker", "buildx", "bake") == []
     assert "is run on linux/arm64 by `./demo.sh test arm-check`" in err
     assert _EXEC_FORMAT in err
-    assert "support ci-arm64" in err
+    assert "support runner arm64" in err
 
 
 def test_an_image_a_test_runs_on_a_platform_this_host_runs_is_built(monkeypatch, _no_provenance, _multi):

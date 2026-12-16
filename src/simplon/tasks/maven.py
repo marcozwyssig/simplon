@@ -71,6 +71,8 @@ from simplon.kernel.run import stream
 # in its `-e` flags, which is why it now takes them as an argument. The SECTION READER below is copied instead - see its
 # own docstring for why the asymmetry is the right way round.
 from simplon.tasks.nuget import WORKDIR, _env_file, _inside_the_output_root, docker_argv
+# si#1216: the one tag-to-version mapping, shared with the vsix tasks rather than parsed a second time.
+from simplon.tasks.vsix import release_version
 
 #: The manifest section this module reads - the same one `tasks/artifact`, `tasks/asset`, `tasks/nuget` and
 #: `tasks/conan` read. si#127's reasoning, applied a fourth time: a registry, a package and a scope are the
@@ -401,7 +403,16 @@ def _modules(spec: artifactschema.MavenEntry, name: str) -> list[str]:
 
 
 def _resolved(spec: artifactschema.MavenEntry, name: str, tag: str) -> str:
-    resolved = tag or spec.tag or ""
+    """The version `build:maven-pack` stages and `release:maven` uploads, one answer for both (si#1216).
+
+    A `--tag` IS A RELEASE TAG: `vX.Y.Z` publishes `X.Y.Z`, by `vsix.release_version`, the mapping the vsix
+    tasks use. Anything else is refused rather than passed on, because a published Maven version cannot be
+    taken back; before si#1216 `v1.2.3` went to gradle verbatim. A `tag:` declared on the entry is the
+    product's own constant and stays as written - a snapshot such as `0.1.0-SNAPSHOT` is one.
+    """
+    if tag:
+        return release_version(tag, f"artifact '{name}'")
+    resolved = spec.tag or ""
     if not resolved:
         raise ValueError(
             f"artifact '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant "

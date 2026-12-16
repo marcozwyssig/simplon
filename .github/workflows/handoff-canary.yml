@@ -23,7 +23,7 @@ jobs:
   # A self-hosted runner that is itself an LXC container. Python and docker are reached as on a
   # self-hosted Debian machine; emulation cannot be registered from inside a job, because
   # `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once
-  # by hand with `support:ci-arm64`.
+  # by hand with `runner:arm64`.
   #
   # The job hand-off canary (si#639), and this job and the next exist for it alone. One command here
   # writes a one-line file, the command in the next job reads it back; nothing in this manifest moves
@@ -209,7 +209,7 @@ jobs:
       # while the disk preflight stayed green, and the run went thirty steps before it stopped. So this runs a
       # pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
       # `--group-add` gids and the way out.
-      - run: exec ./simplon.sh support ci-docker-preflight
+      - run: exec ./simplon.sh support runner docker-preflight
       # si#327, and it is a fact about the MACHINE rather than about this product. A self-hosted-container runner is
       # the same machine on the next job, so what a build leaves behind - images, stopped containers, build cache -
       # accumulates until something fails a long way from the cause. This account's own CI lost a day to it: every
@@ -221,7 +221,7 @@ jobs:
       # instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
       # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
       # run that passed.
-      - run: exec ./simplon.sh support ci-disk-preflight
+      - run: exec ./simplon.sh support runner disk-preflight
       - run: exec ./simplon.sh build handoff-canary
       # si#344 C.4: 'handoff-canary' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
@@ -243,12 +243,12 @@ jobs:
           overwrite: true
       - if: always()
         continue-on-error: true
-        run: exec ./simplon.sh support ci-disk-cleanup
+        run: exec ./simplon.sh support runner disk-cleanup
 
   # A self-hosted runner that is itself an LXC container. Python and docker are reached as on a
   # self-hosted Debian machine; emulation cannot be registered from inside a job, because
   # `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once
-  # by hand with `support:ci-arm64`.
+  # by hand with `runner:arm64`.
   #
   # The canary's reading half (si#639). Red when the file is missing or does not hold the line the
   # writer writes for this commit and this run, so a file the hand-off did not bring cannot pass.
@@ -432,7 +432,7 @@ jobs:
       # while the disk preflight stayed green, and the run went thirty steps before it stopped. So this runs a
       # pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
       # `--group-add` gids and the way out.
-      - run: exec ./simplon.sh support ci-docker-preflight
+      - run: exec ./simplon.sh support runner docker-preflight
       # si#327, and it is a fact about the MACHINE rather than about this product. A self-hosted-container runner is
       # the same machine on the next job, so what a build leaves behind - images, stopped containers, build cache -
       # accumulates until something fails a long way from the cause. This account's own CI lost a day to it: every
@@ -444,7 +444,7 @@ jobs:
       # instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
       # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
       # run that passed.
-      - run: exec ./simplon.sh support ci-disk-preflight
+      - run: exec ./simplon.sh support runner disk-preflight
       # si#344 C.4: 'handoff-canary' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
@@ -463,4 +463,4 @@ jobs:
       - run: exec ./simplon.sh test handoff-canary
       - if: always()
         continue-on-error: true
-        run: exec ./simplon.sh support ci-disk-cleanup
+        run: exec ./simplon.sh support runner disk-cleanup
