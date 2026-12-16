@@ -23,6 +23,161 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.66.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (`support github workflows`). Every derived release.yml
+  that runs something which moves a pointer changes: the release job decides once whether this release is the
+  newest (si#1193, below). A release job that runs a leaf naming a ghcr.io pin the job does not build gains a
+  pull step and `packages: read` (si#1135, below; today that is cleon-firn's `release` job). netctl and
+  secure-windows-images change no manifest line, but their derived workflows change in comment lines that name
+  the moved `runner:*` coordinates (si#1194), so `support github workflows --check` reports drift until they
+  regenerate.
+- **Re-render the launchers** (`simplon init --dir . --launchers-only`):
+  - **required where the manifest runs `release:github-publish`, or `release:image` with `also:`** (si#1193).
+    The launcher then carries `RELEASE_NEWEST` on the container route, and the stale-launcher check (si#1156)
+    names it until you do. biz-cockpit, firn and cleon-firn run `release:github-publish`; agile-cockpit runs
+    `release:image` with `also: [latest]`. Until the re-render those steps ask origin's tags themselves, by the
+    same rule.
+  - **recommended everywhere else**, because nothing reminds you. A re-rendered `<product>.sh` mounts the
+    job's ghcr.io login into the kernel's container where a derived workflow names it in
+    `DELIVERY_REGISTRY_CONFIG` (si#1135); an older one lets the container pull anonymously, as before. No
+    reachable product's container route pulls a private image today. Both re-rendered launchers also refuse the
+    retired `SIMPLON_ESTATE` and `SIMPLON_ESTATE_FILE` before they pick a route (si#1224); an older one drops
+    them on the container route. No reachable product sets either.
+- **firn and cleon-firn: the CI-host tasks moved to `runner:*`, with no alias** (si#1194, Marco's decision). An
+  old `support:ci-*` coordinate is refused at load, and the message names the new one
+  (`'support:ci-arm64' moved to 'runner:arm64' (si#1194); there is no alias`). Edit the manifest with the pin
+  bump, then regenerate the workflows. firn:
+
+  ```yaml
+  # before
+  support:
+    commands:
+      ci-arm64: { task: "support:ci-arm64" }
+  # after
+  support:
+    groups:
+      runner:
+        commands:
+          arm64: { task: "runner:arm64" }
+  ```
+
+  cleon-firn moves `ci-docker-preflight`, `ci-disk-preflight` and `ci-disk-cleanup` the same way, to
+  `support: groups: runner: commands:` as `docker-preflight: { task: "runner:docker-preflight" }`,
+  `disk-preflight: { task: "runner:disk-preflight" }` and `disk-cleanup: { task: "runner:disk-cleanup" }`. The
+  commands become `./firn.sh support runner arm64` and `./cleon-firn.sh support runner docker-preflight` and so
+  on. A `runner:` task belongs under `support runner` and nowhere else (si#34, widened by one namespace): placed
+  under `test`, say, it is refused at load, naming the shelf.
+- **netctl: cut patches of the newest line only until `release publish` moves to `release:image` with
+  `also: [latest]`** (si#899, Marco's decision). Its own publisher pushes `:latest` on every release, and the
+  kernel holds only its own publishers to the newest line. netctl also regenerates its committed
+  `_generated_cli.py` (`support tasks generate`): its `release all` plans a publisher and so gains `--dry-run`
+  (si#1124, below).
+- **cleon-firn: the release gets one step further and is still red.** The new pull step (si#1135) lets
+  `build editor-binary` run in its private firn-builder; the release then reaches `build image`, whose private
+  ghcr.io `FROM` buildx resolves with no credential, and stays red there until si#1235.
+
+**What changed in every release:**
+
+- **Only the newest line moves "latest"** (si#1193, Marco's decision). The release job lists origin's tags once
+  and decides whether this version is the highest (`v1.10.0` is above `v1.9.1`; a re-run of the same version and
+  a repository with no tag yet count as newest; a failed listing is red, never "newest"). When it is not the
+  newest:
+  - `docs`/`pages`, `release:homebrew-tap` and `release:pin-pr` jobs do not run;
+  - `release:image` pushes the version tag but no `also:` tag;
+  - `release:github-publish` does not mark the release "Latest".
+  The log and the run's summary name the higher tag and every job or step that was held. A release with nothing
+  that moves a pointer gets no step. A job a product declares under `workflows: release:` is not held: no
+  reachable product declares one that moves latest (only firn's `builder`, without `also:`), and how/releasing.md
+  says so with the trigger that reopens it. The releases-page gate now accepts the section of a patch being
+  prepared on an older line. The callout "cut patches of the newest line only" is gone.
+- **The ghcr.io login reaches the container route, release.yml and pages.yml** (si#1135, part; Marco's options A
+  and D). The registry login step of ci.yml and the gate and cadence files (si#1130) also writes a config holding
+  the run's token for ghcr.io alone, under `RUNNER_TEMP`, and names its directory in `DELIVERY_REGISTRY_CONFIG`;
+  `simplon.sh` mounts it at the kernel container's `~/.docker`, on the kernel's line only. `simplon.cmd` mounts
+  nothing. In release.yml and pages.yml, a job whose leaves name in `with: image:` a ghcr.io pin it does not build
+  gets a pull step right before its first product command: it writes the token into a docker config of its own,
+  pulls exactly those pins and deletes the config on every way out, exporting nothing, so the token of a job with
+  write scopes stays off the disk (si#622). A failed pull, a missing docker client and an empty pull list are red.
+  A credential helper the client config names but PATH lacks is now named in the pull refusal. The rest of the
+  ticket is si#1235.
+- **A promotion leaf that leaves an input port unbound is refused at derive time** (si#1164, a diagnosis). A
+  release promotion job starts from a fresh checkout and downloads only what its leaves `consumes:`. A product
+  task with an unbound input port, or a catalogue task that binds none of its ports with a `param:`, used to
+  derive green and fail at run time. The message names the job, the command, the port and its kind, and says:
+  bind it with `consumes:`, or plan the command in the release aggregate. No reachable manifest is refused.
+- **`build:maven-pack` and `release:maven` take the Maven version from the release tag** (si#1216): `--tag vX.Y.Z`
+  is version `X.Y.Z` everywhere (the pack, the staging, the upload, the read-back), the rule `release:open-vsx`
+  already used. Any other `--tag` is refused before anything runs; a constant `tag:` on the entry stays verbatim.
+  No reachable product uses either task yet.
+- **`release:asset` goes through PyGithub and puts a `.sha256` beside every file** (si#685). `gh` is no longer
+  needed. The step is green only after the asset list shows every file and sidecar with the expected size and
+  GitHub's digest; a source that matches no file is red, never an empty success. `asset_name:` may use `{tag}`,
+  `{os}`, `{arch}` and `{exe}`, filled in by the host. A new `draft: true` attaches only to the one draft for the
+  tag and never creates or touches a published release. cleon and asbundle get one more asset per zip, its
+  `.sha256`, with no opt-out (Marco's decision); nothing else changes for them.
+- **The test gate names pytest's exit code** (si#1165). A usage error (rc 4), an interrupted session (2), an
+  internal error (3), no tests collected (5) and an unknown code are "setup failed" with the code named, no longer
+  "the suite ran and reported failures"; rc 6 says every test passed but the warnings were over the limit. Each
+  gate writes `gate-verdict-<gate>.json` beside its report, and `test:failures` reads the two together, so a red
+  gate over an all-green JUnit file is FAILED and its check run `failure`; a report with no record is NO VERDICT.
+- **Two load refusals print the diagnosis alone** (si#1166): a retired `handoff-canary`/`handwritten:` form and a
+  hand-written ci.yml now print one line, rc 1, instead of a traceback.
+- **The `macos-arm64` and `windows-x64` platform cells use `macos-latest` and `windows-latest`** (si#686, Marco's
+  decision; `windows-x64` was `windows-2025`). asbundle's derived `ci-manual` file changes its label at its next
+  bump.
+
+**What a product can now do:**
+
+- **`kind: binary` and `build:compile`: source in, a binary out, for the host's platform** (si#447, part; si#1233).
+  `binary` refines `file`, so `release:github-attach` and `test:file` read it unchanged. `build:compile` runs
+  `tool: gradle` with `target:` and `args:` (a list), `cwd:` and an optional `timeout:` (default 3600); with
+  `toolchains:`, entries fetched by url and sha256 are unpacked, put first on PATH, and a Gradle among them runs;
+  otherwise the build's own `gradlew`, then gradle on PATH, and the log names which one ran. On Windows MSVC comes
+  from `vswhere`. A build that leaves nothing at `path:`, a header naming another platform, or an entry declared
+  for another platform than the host's is red. `test:gate` takes an optional `binary` input and hands the suite
+  `SIMPLON_BINARY` and `SIMPLON_BINARY_PLATFORM`. `build:native`, added on the way, was folded into
+  `build:compile` before any release carried it (si#1233), so there is no alias.
+- **Native binaries per OS runner in the release** (si#686, part). Runner kinds `github-macos-arm64` and
+  `github-windows-x64` (venv route, no docker). A member of the release aggregate that is an aggregate with
+  `ci: { runner: <host kind> }` gets a job of its own on that machine, after a new `commit` job and before
+  `release`, which needs it; its `cadence:` gives it a CI file of its own (the smoke). `test:host-file` runs the
+  binary on the host and writes the record `release:github-attach` takes as `evidence:`. A release with no such
+  member is unchanged. No macOS or Windows job of this kernel has run yet.
+- **`release:github-attach` attaches a site or directory as a reproducible archive** (si#1195). `directory` (and
+  so `site`) takes `asset_name:`; the attach's new `directories` port packs each tree as a tar.gz that is the same
+  bytes for the same tree, with a `.sha256`. Its evidence is the new `test:directory`, green when the tree holds a
+  file and, for a `site`, an `index.html`; a tree changed after the test uploads nothing. firn is the one product
+  that would use it.
+- **`test:denylist` fails when tracked files name a forbidden word** (si#1211, first step). Path names and
+  contents from `git ls-files`, case-insensitive, needles given as `with:` values (as pieces, so the manifest does
+  not spell them), a `ceiling:` that is red above and red below ("lower the ceiling to N"), and excluded paths
+  with a reason each. A file that cannot be read, a failed listing, nothing tracked and nothing left after the
+  exclusions are red, never 0. The needle is never printed. Declared artefacts (images, binaries, release notes)
+  are the ticket's second step.
+- **A run that names an environment takes the estate that environment declares** (si#1224, Marco's order):
+  explicit (`--estate` / `DELIVERY_ESTATE`), else the selected environment's `estate:`, else refused. An explicit
+  name that contradicts the environment's is refused. `SIMPLON_ESTATE` and `SIMPLON_ESTATE_FILE` are retired for
+  `DELIVERY_ESTATE` and `DELIVERY_ESTATE_FILE` and refused where the estate is read, with no alias. No reachable
+  manifest declares an estate, so no run changes.
+- **`--dry-run` on a plan that publishes** (si#1124, Marco's option B). An aggregate whose plan holds a publishing
+  leaf offers `--dry-run`: a leaf that publishes nothing runs as it is, a publisher that takes `dry_run` gets its
+  own flag, and a publisher without one refuses the whole rehearsal by name before anything runs. `release:tag`
+  and `release:github-*` take no `dry_run` yet, so today biz-cockpit's `release publish` and agile-cockpit's
+  rehearse, and the `release all` of firn, netctl, simplon and biz-cockpit, and cleon-firn's `release tag`, are
+  refused by name.
+
+**Still open:** si#1235 (the rest of si#1135, cleon-firn's `build image`); si#686 (firn declares its host jobs,
+and a real release cut produces every binary); si#447 (cmake and dotnet); si#1211 (declared artefacts); si#1220
+removes the moved-coordinate hint once firn and cleon-firn are on `runner:*`.
+
+**Also in this release:** the 0.65.1 fix of the package check (si#1209), merged on main through #1210 and picked
+onto `release/v0.65`, so it is counted here again; the 0.65.1 notes on main (#1214). The kernel pins its own
+0.65.0 and 0.65.1 images (#1208, #1213). The changes land through #1215, #1217, #1218, #1222, #1226 and #1229,
+through the batch #1232 (with #1230, #1231, #1227 and #1228) and the batch #1236. These notes came through #1237.
+
 ## 0.65.1
 
 A patch for the package check 0.64.0 brought into `release:image` (si#1127), cut from `release/v0.65`.
