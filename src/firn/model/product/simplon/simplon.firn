@@ -207,30 +207,6 @@ simplon typeOf simplon.manifest.Product {
       key = "doctor"
       task = product.simplon.simplon.t_doctor
     }
-    command ci_privileges typeOf simplon.pipeline.TaskCommand {
-      key = "ci-privileges"
-      task = simplon.catalogue.support_ci_privileges
-    }
-    command ci_disk_hygiene typeOf simplon.pipeline.TaskCommand {
-      key = "ci-disk-hygiene"
-      task = simplon.catalogue.support_ci_disk_hygiene
-    }
-    command ci_arm64 typeOf simplon.pipeline.TaskCommand {
-      key = "ci-arm64"
-      task = simplon.catalogue.support_ci_arm64
-    }
-    command ci_disk_preflight typeOf simplon.pipeline.TaskCommand {
-      key = "ci-disk-preflight"
-      task = simplon.catalogue.support_ci_disk_preflight
-    }
-    command ci_disk_cleanup typeOf simplon.pipeline.TaskCommand {
-      key = "ci-disk-cleanup"
-      task = simplon.catalogue.support_ci_disk_cleanup
-    }
-    command ci_docker_preflight typeOf simplon.pipeline.TaskCommand {
-      key = "ci-docker-preflight"
-      task = simplon.catalogue.support_ci_docker_preflight
-    }
     command workflows_census typeOf simplon.pipeline.TaskCommand {
       key = "workflows-census"
       task = simplon.catalogue.docs_workflows_census
@@ -261,6 +237,34 @@ simplon typeOf simplon.manifest.Product {
       command workflows typeOf simplon.pipeline.TaskCommand {
         key = "workflows"
         task = simplon.catalogue.support_workflows
+      }
+    }
+    group runner typeOf simplon.pipeline.Group {
+      key = "runner"
+      area = simplon.pipeline.Area.support
+      command privileges typeOf simplon.pipeline.TaskCommand {
+        key = "privileges"
+        task = simplon.catalogue.runner_privileges
+      }
+      command disk_hygiene typeOf simplon.pipeline.TaskCommand {
+        key = "disk-hygiene"
+        task = simplon.catalogue.runner_disk_hygiene
+      }
+      command arm64 typeOf simplon.pipeline.TaskCommand {
+        key = "arm64"
+        task = simplon.catalogue.runner_arm64
+      }
+      command disk_preflight typeOf simplon.pipeline.TaskCommand {
+        key = "disk-preflight"
+        task = simplon.catalogue.runner_disk_preflight
+      }
+      command disk_cleanup typeOf simplon.pipeline.TaskCommand {
+        key = "disk-cleanup"
+        task = simplon.catalogue.runner_disk_cleanup
+      }
+      command docker_preflight typeOf simplon.pipeline.TaskCommand {
+        key = "docker-preflight"
+        task = simplon.catalogue.runner_docker_preflight
       }
     }
     group git typeOf simplon.pipeline.Group {

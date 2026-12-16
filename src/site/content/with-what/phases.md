@@ -135,6 +135,7 @@ where that rule lives:
 
 - a coordinate whose namespace **is** a group name carries a **placement** - `build:image` sits under
   `build`, in every product, always;
+- `runner` names the nested group `support runner` and carries that placement the same way (si#1194);
 - any other namespace is a **family**, and the product files it where it likes - `docs:site` is under
   `build` in simplon and could be under `release` somewhere else.
 
@@ -149,7 +150,8 @@ the number that says whether a rib is filled:
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 22 |
+| `support` | not a phase | 16 |
+| `runner` | shelf in `support` | 6 |
 | `vcs` | family | 6 |
 | `docs` | family | 5 |
 | `tasks` | family | 2 |
@@ -656,7 +658,7 @@ environment.
 
 *Check and set up the host and its tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 22 tasks.**
+**In the catalogue today: 16 tasks.**
 
 - `support:install`
 - `support:nexus`
@@ -670,12 +672,6 @@ environment.
 - `support:launchers`
 - `support:migrate`
 - `support:model`
-- `support:ci-privileges`
-- `support:ci-disk-hygiene`
-- `support:ci-arm64`
-- `support:ci-disk-preflight`
-- `support:ci-disk-cleanup`
-- `support:ci-docker-preflight`
 - `support:docker-preflight`
 - `support:toolchain`
 - `support:sources`
@@ -690,7 +686,8 @@ this list disagrees. Each is useful in every product: `support install` touches 
 manifest at all; `support completion` writes the product's shell completion out of the command tree every
 manifest already has, and a completion that has to be asked for is a completion nobody has; `support sources`
 tells a product with no `sources:` so in one line and succeeds. The rest read a section a product may not have
-(`nexus:`, `environments:`) or prepare a CI runner, and are therefore offered.
+(`nexus:`, `environments:`), and are therefore offered. The tasks that prepare a CI runner are the
+`runner` shelf below.
 
 `support:toolchain` was offered for a reason of its own until si#550 (si#95): it WRITES the product's own
 manifest, and a command that edits the file a product is defined by should be one the product asked for.
@@ -718,39 +715,6 @@ passes through, and the product's own `firn.toml` is not touched. simplon runs i
 and in CI. (The wheel's top level is still `simplon` only: `firn*` is excluded since si#378 and `site*`
 since si#344 B1, when the website moved to `src/site`, and `test_wheel` holds both.)
 
-`support:ci-privileges` is the one that is offered for a different reason (si#92). It reads no section at
-all, so by the test above it could be placed - and it deliberately is not, because it grants
-`NOPASSWD: ALL` and a docker group. A command that changes who may become root on a machine has to be
-something a product asked for, not something it received with the kernel. It refuses unless it is run as root, and says so: the privilege it hands out is the one the kernel
-needs in order to be allowed to do anything, so it cannot take it from inside a job.
-
-`support:ci-arm64` is offered for that reason at a third place (si#358). It registers a linux/arm64
-emulator, which changes the host kernel for every process on it, so it is a command a person types on a
-runner, as root, once. It checks first, against the same `simplon` builder a multi-platform build uses, and
-installs only when that builder cannot run arm64: `qemu-user-binfmt` on a VM or bare metal, a boot-time
-`binfmt_misc` registration in an LXC container. Any other `systemd-detect-virt` answer is refused by name.
-
-**The three `ci-disk-*` coordinates are one mechanism split across three moments (si#327)**, and the split
-is the point rather than an accident of naming. `support:ci-disk-hygiene` is the one a person runs ONCE on
-each runner, as root: it caps container logs, bounds the build cache through the engine's own GC and
-installs a daily prune timer. It is offered for `ci-privileges`' reason at a second place - it restarts the
-docker engine, which kills every container on the machine, and that is not something anybody wants
-appearing in a CLI they did not ask for it in.
-
-The other two run inside a job and need no privilege at all. `support:ci-disk-preflight` refuses to start
-work on a machine that cannot finish it; `support:ci-disk-cleanup` hands back what a run took, whatever
-that run decided. They are offered rather than placed because a product on a GitHub-hosted runner has no
-use for either - the machine is destroyed after every job - and a generated workflow places them for the
-product automatically when its runner kind says the disk survives. That is the one place in this catalogue
-where the KIND OF MACHINE, not the manifest, decides whether a command ends up in a pipeline.
-
-`support:ci-docker-preflight` (si#623) is the third in-job half and goes first: it runs a pinned container
-from where the kernel uses docker and, on a refusal, names the uid and groups, the socket's uid, gid and
-mode, the `--group-add` gids and the way out. The same runner kinds get it, placed on its own. Where the
-runner kind sets `DELIVERY_DOCKER_BOOTSTRAP` it provisions a docker client before it probes (si#1141), and
-leaves daemon access unfixed so a refused socket stays red; the
-bootstrap the kind asks for runs in the job's first docker step instead of after a refusal.
-
 `support:docker-preflight` (si#564) asks whether docker answers on this host's **active context** - the
 one `docker context inspect` names, honouring `DOCKER_HOST` and `DOCKER_CONTEXT` - instead of assuming
 `/var/run/docker.sock`, which Colima, Rancher Desktop, Podman and a rootless daemon do not use. It is red
@@ -762,6 +726,56 @@ started from the Dock inherits no shell export), and names the ways in (si#689):
 `{"hostPath": ..., "settings": {"context": ...}}` rather than of the bare folder path, which the
 extension reads as `default`. It runs no `sudo` and writes no editor setting.
 It is offered, not placed: only a product with an editor path or a docker it cannot assume needs it.
+
+### `runner`
+
+**In the catalogue today: 6 tasks.**
+
+- `runner:privileges`
+- `runner:disk-hygiene`
+- `runner:arm64`
+- `runner:disk-preflight`
+- `runner:disk-cleanup`
+- `runner:docker-preflight`
+
+*Set up and check a CI host.* A shelf in `support`, not a phase and not a family (si#1194): until then these
+were `support:ci-*`. The catalogue declares the group `support runner` with help and no command, a product
+that runs CI on its own hosts places the members it needs there, and a `runner:` coordinate placed anywhere
+else is refused. None is placed by the catalogue. [Preparing a CI host](../../how/ci-hosts/) is the page
+for a host's operator.
+
+`runner:privileges` is offered for a reason of its own (si#92). It reads no section at
+all, so by the placement bar it could be placed - and it deliberately is not, because it grants
+`NOPASSWD: ALL` and a docker group. A command that changes who may become root on a machine has to be
+something a product asked for, not something it received with the kernel. It refuses unless it is run as root, and says so: the privilege it hands out is the one the kernel
+needs in order to be allowed to do anything, so it cannot take it from inside a job.
+
+`runner:arm64` is offered for that reason at a third place (si#358). It registers a linux/arm64
+emulator, which changes the host kernel for every process on it, so it is a command a person types on a
+runner, as root, once. It checks first, against the same `simplon` builder a multi-platform build uses, and
+installs only when that builder cannot run arm64: `qemu-user-binfmt` on a VM or bare metal, a boot-time
+`binfmt_misc` registration in an LXC container. Any other `systemd-detect-virt` answer is refused by name.
+
+**The three `disk-*` coordinates are one mechanism split across three moments (si#327)**, and the split
+is the point rather than an accident of naming. `runner:disk-hygiene` is the one a person runs ONCE on
+each runner, as root: it caps container logs, bounds the build cache through the engine's own GC and
+installs a daily prune timer. It is offered for `privileges`' reason at a second place - it restarts the
+docker engine, which kills every container on the machine, and that is not something anybody wants
+appearing in a CLI they did not ask for it in.
+
+The other two run inside a job and need no privilege at all. `runner:disk-preflight` refuses to start
+work on a machine that cannot finish it; `runner:disk-cleanup` hands back what a run took, whatever
+that run decided. They are offered rather than placed because a product on a GitHub-hosted runner has no
+use for either - the machine is destroyed after every job - and a generated workflow places them for the
+product automatically when its runner kind says the disk survives. That is the one place in this catalogue
+where the KIND OF MACHINE, not the manifest, decides whether a command ends up in a pipeline.
+
+`runner:docker-preflight` (si#623) is the third in-job half and goes first: it runs a pinned container
+from where the kernel uses docker and, on a refusal, names the uid and groups, the socket's uid, gid and
+mode, the `--group-add` gids and the way out. The same runner kinds get it, placed on its own. Where the
+runner kind sets `DELIVERY_DOCKER_BOOTSTRAP` it provisions a docker client before it probes (si#1141), and
+leaves daemon access unfixed so a refused socket stays red; the
+bootstrap the kind asks for runs in the job's first docker step instead of after a refusal.
 
 ## The empty rib
 
@@ -794,7 +808,7 @@ provider as a separate package, or provider in the product - is open as
 
 ## The families, and where they land
 
-The other ten coordinates name no group, so they say what a task **is** without saying when it runs. A
+The other coordinates name no group, so they say what a task **is** without saying when it runs. A
 product files each one where it belongs in *its* loop:
 
 ### `vcs`

@@ -630,6 +630,20 @@ def _refuse_a_folded_release(where: str, ref: str, spec: dict, task_ports: tuple
         f"`task:` off '{where}'")
 
 
+#: Catalogue coordinates that moved, old -> new (si#1194). NOT AN ALIAS: the old one still resolves to nothing
+#: and is refused like any unknown coordinate; this only lets that refusal name where the task went, instead
+#: of leaving the reader to find it in the list of everything the catalogue carries. si#1220 removes it once firn
+#: and cleon-firn, the two products that placed these, are on this kernel.
+MOVED_COORDINATES: dict[str, str] = {
+    "support:ci-privileges": "runner:privileges",
+    "support:ci-disk-hygiene": "runner:disk-hygiene",
+    "support:ci-arm64": "runner:arm64",
+    "support:ci-disk-preflight": "runner:disk-preflight",
+    "support:ci-disk-cleanup": "runner:disk-cleanup",
+    "support:ci-docker-preflight": "runner:docker-preflight",
+}
+
+
 def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: dict,
                  section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]]) -> dict:
     if "impl" in spec:
@@ -670,8 +684,10 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
                                                                                   "this manifest")
     if ref not in (source or {}):
         offered = ", ".join(sorted(source or {})) or "(none)"
+        moved = MOVED_COORDINATES.get(ref)
+        went = f"'{ref}' moved to '{moved}' (si#1194); there is no alias. " if moved else ""
         raise ValueError(
-            f"command '{where}' names no task: '{ref}' is not declared by {kind}. A name with a colon "
+            f"command '{where}' names no task: '{ref}' is not declared by {kind}. {went}A name with a colon "
             f"is a platform coordinate, a name without one is a task in this manifest's `tasks:`. "
             f"Available there: {offered}")
 
@@ -1181,8 +1197,32 @@ def check_no_shadowed_task_declaration(flat: dict, product_tasks: dict,
 # --- placement or family: what a coordinate's namespace says about where it may go (si#34) ------------
 
 
+#: si#1194 (Marco 2026-12-15): the one namespace that is bound to a NESTED group rather than a top-level one. A
+#: `runner:` task prepares a CI host, and `support runner` is the shelf the catalogue declares for exactly that, so
+#: a product placing one elsewhere (`runner:disk-preflight` under `test`) loads with a command that is not where its
+#: kind is, and a derived job finding it by task picks whichever group comes first. Not a general mechanism: the
+#: other nested groups (`support tasks`, `support git`, ...) hold families, and binding `tasks:` would be a new rule.
+NAMESPACE_SHELVES: dict[str, str] = {"runner": "support.runner"}
+
+
+def namespace_shelves(tree: dict) -> dict[str, str]:
+    """`NAMESPACE_SHELVES`, kept to the shelves the catalogue `tree` really declares (dotted, as the flat map keys
+    them). A loader without a catalogue has no shelves, as it has no platform groups."""
+    declared: set[str] = set()
+
+    def walk(node: dict, prefix: str) -> None:
+        for name, child in (node or {}).items():
+            path = f"{prefix}.{name}" if prefix else name
+            declared.add(path)
+            walk((child or {}).get("groups") or {}, path)
+
+    walk(elide_transparent(tree or {})[0], "")
+    return {namespace: path for namespace, path in NAMESPACE_SHELVES.items() if path in declared}
+
+
 def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
-                               areas: dict[str, str] | None = None) -> int:
+                               areas: dict[str, str] | None = None,
+                               shelves: "dict[str, str] | None" = None) -> int:
     """Reject a coordinate that names a platform group and is placed in a different one.
 
     THE RULE. A catalogue coordinate is `<namespace>:<name>`, and the namespace answers one of two
@@ -1227,6 +1267,10 @@ def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
     under `support git` would be oddly filed and is not a rule violation, because the rule is about which
     group a task runs in, not about the shelf it sits on inside one.
 
+    ONE NAMESPACE NAMES A SHELF (si#1194). `shelves` maps a namespace to the nested group it is bound to
+    (`runner` -> `support.runner`, see `NAMESPACE_SHELVES`): such a coordinate is ruled on like a group name,
+    against that group or a group below it.
+
     RETURNS how many placements it ruled on, and that return value is the point of the function being
     written this way. A manifest whose coordinates are all families passes this check without the rule
     ever applying to anything, and a manifest with twenty group-named placements passes it too - both
@@ -1246,6 +1290,19 @@ def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
             if ref is None or ":" not in str(ref):
                 continue
             namespace = str(ref).split(":", 1)[0]
+            shelf = (shelves or {}).get(namespace)
+            if shelf is not None:
+                if str(group_path) == shelf or str(group_path).startswith(shelf + "."):
+                    ruled += 1
+                    continue
+                spaced = shelf.replace(".", " ")
+                home = written_at(tree_path(shelf, areas or {}))
+                raise ValueError(
+                    f"command '{placed_in} {name}' places the coordinate '{ref}' under '{placed_in}', and a "
+                    f"`{namespace}:` task belongs under `{spaced}` and nowhere else (si#1194): it prepares or "
+                    f"checks a CI host, and that is the group the platform declares for it. Move the command "
+                    f"to `{home} commands: {name}:`; a derived workflow "
+                    f"runs it under whatever name you give it there")
             if namespace not in platform_groups:
                 continue
             if namespace == group:

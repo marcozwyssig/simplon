@@ -1211,7 +1211,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # struck: a declared task whose name no command has taken is an offer and still loads.
     ("treeform", "check_no_shadowed_task_declaration",
      "is declared under `tasks:` and instantiated by no command"): DIAGNOSIS,
-    ("treeform", "check_coordinate_placement", "places the coordinate"): EXPRESSION,
+    ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): EXPRESSION,
+    # si#1194 (Marco 2026-12-15): the same rule, widened by one namespace. `runner:` names no top-level group, so
+    # until then it was a family, `runner:disk-preflight` under `test` loaded, and a derived job finding the
+    # task by body took whichever group came first. EXPRESSION, because such a command would have run: it
+    # is a placement that may no longer be said. Measured over the ten reachable manifests before it was
+    # written: zero violations (only simplon, firn and cleon-firn place a `runner:` task, all under
+    # `support runner` once they take the move). Reach MERGED: it is handed the merged tree with the rest.
+    ("treeform", "check_coordinate_placement", "task belongs under `"): EXPRESSION,
     # si#344, the transparent level. All three are DIAGNOSIS: none forbids a shape that would have
     # produced a working product. Two names reaching one command-line path would be two groups the CLI
     # cannot tell apart; a command on a transparent node would have no path at all and, unrefused, would
@@ -2194,7 +2201,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("treeform", "_resolve_one", "takes that port from `deploy: source:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from the `contexts:`"): REACH_MERGED,
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
-    ("treeform", "check_coordinate_placement", "places the coordinate"): REACH_MERGED,
+    ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
+    ("treeform", "check_coordinate_placement", "task belongs under `"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,
     # Labelled SEAM, not MERGED, on a measurement: `load` does run this over the catalogue's own `ci`
     # groups, but those carry no command at all (every coordinate the catalogue places is under `support`),

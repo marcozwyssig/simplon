@@ -28,7 +28,7 @@
 //
 //   * EMULATION CANNOT BE REGISTERED FROM INSIDE IT. `tonistiigi/binfmt --install` is refused with `permission
 //     denied` on `/proc/sys/fs/binfmt_misc/register` (si#358), and `docker/setup-qemu-action` runs exactly that.
-//     So it is registered once, by hand and as root, with `support:ci-arm64`'s boot-time registration (si#358),
+//     So it is registered once, by hand and as root, with `runner:arm64`'s boot-time registration (si#358),
 //     never by a step in a job. A derived CI job names the gap instead of the step (si#860); a release whose
 //     `emulates:` would run here is refused at generation (#722).
 package simplon.workflow.runners
@@ -58,7 +58,7 @@ self_hosted_container typeOf simplon.workflow.RunnerKind {
   setup_python = false
   disk_persists = true
   can_emulate = false
-  why = "A self-hosted runner that is itself an LXC container. Python and docker are reached as on a self-hosted Debian machine; emulation cannot be registered from inside a job, because `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once by hand with `support:ci-arm64`."
+  why = "A self-hosted runner that is itself an LXC container. Python and docker are reached as on a self-hosted Debian machine; emulation cannot be registered from inside a job, because `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once by hand with `runner:arm64`."
   env e_bootstrap typeOf simplon.workflow.RunnerEnv {
     env_name = "DELIVERY_DOCKER_BOOTSTRAP"
     env_value = "1"

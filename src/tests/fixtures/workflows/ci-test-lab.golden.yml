@@ -500,7 +500,7 @@ jobs:
       # pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
       # `--group-add` gids and the way out.
       - id: prepare_docker
-        run: exec ./netctl.sh support ci-docker-preflight
+        run: exec ./netctl.sh support runner docker-preflight
       # si#327, and it is a fact about the MACHINE rather than about this product. A self-hosted-debian runner is
       # the same machine on the next job, so what a build leaves behind - images, stopped containers, build cache -
       # accumulates until something fails a long way from the cause. This account's own CI lost a day to it: every
@@ -513,7 +513,7 @@ jobs:
       # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
       # run that passed.
       - id: prepare_disk
-        run: exec ./netctl.sh support ci-disk-preflight
+        run: exec ./netctl.sh support runner disk-preflight
       # si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
       # before any leaf. Every later leaf waits for their success: a failed preparation would otherwise turn every
       # leaf red.
@@ -544,4 +544,4 @@ jobs:
           retention-days: 90
       - if: always()
         continue-on-error: true
-        run: exec ./netctl.sh support ci-disk-cleanup
+        run: exec ./netctl.sh support runner disk-cleanup

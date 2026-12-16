@@ -27,12 +27,12 @@ jobs:
   # A self-hosted runner that is itself an LXC container. Python and docker are reached as on a
   # self-hosted Debian machine; emulation cannot be registered from inside a job, because
   # `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once
-  # by hand with `support:ci-arm64`.
+  # by hand with `runner:arm64`.
   #
   # si#860: `test suite` names `ci: emulates:` (linux/arm64), and this job's runner kind `self-
   # hosted-container` cannot register emulation, so no step does it here and a leaf running a
   # foreign binary fails with `Exec format error` unless the emulator is registered once on the
-  # machine, by hand and as root, with `support:ci-arm64` (si#358, #722).
+  # machine, by hand and as root, with `runner:arm64` (si#358, #722).
   #
   # si#858: derived from this product's command tree, which declares no `workflows: ci:`. This job
   # runs every unattended leaf of `ci build` and `ci test` in manifest order, a consumer after its
@@ -348,7 +348,7 @@ jobs:
       # pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
       # `--group-add` gids and the way out.
       - id: prepare_docker
-        run: exec ./simplon.sh support ci-docker-preflight
+        run: exec ./simplon.sh support runner docker-preflight
       # si#327, and it is a fact about the MACHINE rather than about this product. A self-hosted-container runner is
       # the same machine on the next job, so what a build leaves behind - images, stopped containers, build cache -
       # accumulates until something fails a long way from the cause. This account's own CI lost a day to it: every
@@ -361,7 +361,7 @@ jobs:
       # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
       # run that passed.
       - id: prepare_disk
-        run: exec ./simplon.sh support ci-disk-preflight
+        run: exec ./simplon.sh support runner disk-preflight
       - id: leaf_build_wheel
         run: exec ./simplon.sh build wheel
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
@@ -414,7 +414,7 @@ jobs:
           retention-days: 90
       - if: always()
         continue-on-error: true
-        run: exec ./simplon.sh support ci-disk-cleanup
+        run: exec ./simplon.sh support runner disk-cleanup
 
   # si#860: `test suite` runs here once per Python version its `ci: python:` names, on GitHub-
   # hosted Ubuntu, and once more in the main job. A cell carries no report: its result is this
