@@ -1908,6 +1908,33 @@ def refuse_pages_nobody_derives(data: Mapping[str, object], why: str) -> None:
         f"release.yml")
 
 
+#: The file whose runs `release:check` and the derived commit step ask for a verdict (si#789), as GitHub names it.
+CI_PATH = f"{workflowgen.DIRECTORY}/{CI_WORKFLOW}"
+
+
+def refuse_a_release_no_ci_speaks_for(workflows: Sequence[workflowgen.Workflow]) -> None:
+    """si#1234: a derived release.yml where no workflow, derived or declared, is written at `CI_PATH`. Its commit step
+    and its first leaf, `release:check` (`ports._check_release_first`), ask the runs of that file by name, so with no
+    such file the release fails its own first step on every dispatch. A DIAGNOSIS: the release refused could never
+    have passed. Two shapes reach it: `ci build` / `ci test` hold no unattended leaf, so `cipipeline.workflows`
+    derives no ci.yml beside the derived release; or `workflows: ci:` moves the product's own push CI to another
+    `path:`. A hand-written file at `CI_PATH` under any key is the product's own ci.yml and speaks for it."""
+    release = next((w for w in workflows if w.release and w.derived), None)
+    if release is None or any(w.path == CI_PATH for w in workflows):
+        return
+    entry = next((w for w in workflows if w.key == cipipeline.KEY), None)
+    if entry is not None:
+        way = (f"`{workflowgen.SECTION}: {cipipeline.KEY}:` writes {entry.path}. Take `path:` off that entry so the "
+               f"product's own push CI is {CI_PATH}")
+    else:
+        way = (f"Place a leaf with `unattended: true` under `ci build` or `ci test` so the kernel derives {CI_PATH}, "
+               f"or declare `{workflowgen.SECTION}: {cipipeline.KEY}:` with a push CI of your own")
+    raise ValueError(
+        f"'{release.release}' derives release.yml, whose `release:check` asks {CI_PATH} for a green run of the "
+        f"commit it releases, and no workflow is written there, so the release would fail its own first step on "
+        f"every dispatch. {way}")
+
+
 def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
              release: workflowschema.Job, promoted: Sequence[workflowschema.Job] = ()
              ) -> tuple[workflowschema.Job, ...]:

@@ -733,6 +733,9 @@ artifacts:
   app-tag: { kind: tag }
   app-release: { kind: release }
 ci:
+  test:
+    commands:
+      unit: { task: "toolchain:run", unattended: true, with: { command: "true" } }
   release:
     commands:
       check: { task: "release:check" }

@@ -2240,6 +2240,10 @@ derivation is refused, because generating nothing would look green. Where every 
 `cadence:`, the refusal names the cadence files they run in: the push path verifies nothing, so place a
 leaf without `cadence:`, or declare `workflows: ci:` with a push CI of your own.
 
+A product with a ReleaseCommand is the exception to the first sentence (si#1234): its derived release.yml
+asks the runs of `.github/workflows/ci.yml` whether the commit is green, so a release with no workflow at
+that file name, derived or your own, is refused rather than left to fail its first step on every dispatch.
+
 **A ci.yml the kernel did not write is refused, not overwritten.** If `.github/workflows/ci.yml` exists
 without the generated header and nothing declares `workflows: ci:`, the run stops and names the file:
 keep it by declaring it as `exception: "<why>"`, or delete it and let the kernel derive it. Without the

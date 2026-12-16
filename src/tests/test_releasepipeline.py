@@ -84,18 +84,31 @@ ci:
         help: "The release."
 """
 
+#: si#1234: an unattended push leaf, so the kernel derives ci.yml beside the release: the derived release asks ci.yml's
+#: runs for its verdict, and a release with no workflow at that file name is refused. PRODUCT has none, so a test that
+#: adds its own `ci test` or `ci build` group can still write it; one that derives the release without adds this.
+CI_LEAF = '  test:\n    commands:\n      unit: { task: "toolchain:run", unattended: true, with: { command: "true" } }\n'
+
+
+def _with_a_ci_leaf(product: str) -> str:
+    return product.replace("ci:\n", "ci:\n" + CI_LEAF, 1)
+
+
+#: The release beside a derived ci.yml, which the release asks for its verdict.
+RELEASED = _with_a_ci_leaf(PRODUCT)
+
 
 def _with_ci(product: str, ci: str) -> str:
     return product.replace("        stop_on_failure: true\n", f"        stop_on_failure: true\n        ci: {ci}\n")
 
 
-def _workflows(product: str = PRODUCT, extra: str = "") -> dict[str, workflowgen.Workflow]:
+def _workflows(product: str = RELEASED, extra: str = "") -> dict[str, workflowgen.Workflow]:
     text = product + extra
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
     return {w.key: w for w in cipipeline.workflows(loaded, yaml.safe_load(text), product="app")}
 
 
-def _rendered(product: str = PRODUCT, extra: str = "") -> dict:
+def _rendered(product: str = RELEASED, extra: str = "") -> dict:
     text = product + extra
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
     release = _workflows(product, extra)["release"]
@@ -106,7 +119,7 @@ def test_a_release_command_and_no_workflows_entry_derives_release_yml_on_the_pro
     """(a) The ReleaseCommand alone derives release.yml: the dispatch with its two inputs, and the `release` job
     on the product's top-level `runner:`."""
     # arrange
-    product = PRODUCT + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n"
+    product = RELEASED + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n"
 
     # act
     release = _workflows(product)["release"]
@@ -135,7 +148,7 @@ def _python_versions(job: dict) -> list[str]:
 
 def test_the_product_runners_python_reaches_the_release_job_on_it():
     # arrange: si#997 (Marco, 2026-12-08, option 1) - every derived job on the product runner
-    product = PRODUCT + 'runner: { kind: github-ubuntu, python: "3.14" }\n'
+    product = RELEASED + 'runner: { kind: github-ubuntu, python: "3.14" }\n'
 
     # act
     doc = _rendered(product)
@@ -146,7 +159,7 @@ def test_the_product_runners_python_reaches_the_release_job_on_it():
 
 def test_a_release_on_its_own_machine_takes_no_python_from_the_product_runner():
     # arrange: `ci: { runner: }` names another machine, which the product runner's pin does not describe
-    product = _with_ci(PRODUCT + 'runner: { kind: github-ubuntu, python: "3.14" }\n',
+    product = _with_ci(RELEASED + 'runner: { kind: github-ubuntu, python: "3.14" }\n',
                        "{ runner: { kind: self-hosted-container, labels: firn } }")
 
     # act
@@ -158,7 +171,7 @@ def test_a_release_on_its_own_machine_takes_no_python_from_the_product_runner():
 
 def test_the_release_aggregates_ci_names_the_machine_and_the_time_limit():
     # arrange
-    product = _with_ci(PRODUCT + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n",
+    product = _with_ci(RELEASED + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n",
                        "{ runner: { kind: self-hosted-container, labels: firn }, timeout_minutes: 45 }")
 
     # act
@@ -267,7 +280,7 @@ def test_emulates_on_a_runner_that_cannot_register_it_is_refused_naming_722():
 
 def test_emulates_with_a_runner_that_can_renders_the_qemu_step():
     # arrange
-    product = _with_ci(PRODUCT + "runner: { kind: self-hosted-container, labels: ghr-8 }\n",
+    product = _with_ci(RELEASED + "runner: { kind: self-hosted-container, labels: ghr-8 }\n",
                        "{ runner: github-ubuntu, emulates: [linux/arm64] }")
 
     # act
@@ -723,7 +736,7 @@ def test_the_release_job_logs_in_to_ghcr_io_before_its_first_command_and_after_t
     assert doc["permissions"] == {"contents": "read"}
 
 
-@pytest.mark.parametrize("product", [PRODUCT, PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1)],
+@pytest.mark.parametrize("product", [RELEASED, PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1)],
                          ids=["no-pin", "pinned-where-the-release-does-not-run-it"])
 def test_a_release_that_runs_no_pinned_image_logs_in_nowhere(product):
     """The second is biz-cockpit (measured with its manifest): its gate image is pinned and built only in ci.yml,
@@ -1418,7 +1431,7 @@ def test_a_rollout_without_on_beside_a_derived_release_is_started_by_dispatch():
 
 def test_the_dispatched_rollout_renders_with_the_dispatch_as_its_trigger():
     # arrange
-    text = PRODUCT + ROLLOUT
+    text = RELEASED + ROLLOUT
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
     data = yaml.safe_load(text)
 
@@ -1505,7 +1518,7 @@ def test_the_release_jobs_scopes_are_the_union_of_its_tasks_scopes():
 def test_a_release_without_a_task_that_writes_keeps_contents_read():
     """si#984: the kernel's own steps (checkout, cut, stamp) need no write; only a task's scope raises one."""
     # arrange
-    product = (PRODUCT.replace('      tag: { task: "release:tag", consumes: { release-notes: app-notes }, '
+    product = (RELEASED.replace('      tag: { task: "release:tag", consumes: { release-notes: app-notes }, '
                                'produces: { tag: app-tag } }\n', "")
                .replace("depends_on: [check, notes, tag]", "depends_on: [check, notes]")
                .replace("  app-tag: { kind: tag }\n", ""))
@@ -1748,3 +1761,50 @@ def test_the_branch_values_are_the_ones_the_body_and_the_load_read():
     assert ports.READS_THE_BUILD == (name, imagefile.SOURCE_LOCAL)
     assert ports.READS_THE_PUBLISHED_COORDINATE == imagefile.COORDINATE
     assert releasepipeline.PUBLISHER_AND_PORT[0] == ports.PUBLISHES_THE_IMAGE_COORDINATE
+
+
+# --- si#1234: the derived release asks ci.yml for its verdict, so a workflow must stand at that file name ---------
+
+def test_a_release_with_no_leaf_for_ci_yml_is_refused_naming_the_way_out():
+    # arrange: a ReleaseCommand, and `ci build` / `ci test` hold no unattended leaf, so no ci.yml is derived
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"'release all' derives release.yml, whose `release:check` asks "
+                                         r"\.github/workflows/ci\.yml.*no workflow is written there.*"
+                                         r"`unattended: true` under `ci build` or `ci test`"):
+        _workflows(PRODUCT)
+
+
+def test_a_release_beside_a_ci_entry_at_another_path_is_refused_naming_the_way_out():
+    # arrange: the product's own push CI, at another file name than the one the release asks
+    extra = 'workflows:\n  ci: { path: .github/workflows/build.yml, exception: "ours" }\n'
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"`workflows: ci:` writes \.github/workflows/build\.yml.*"
+                                         r"Take `path:` off"):
+        _workflows(_with_a_ci_leaf(PRODUCT), extra)
+
+
+@pytest.mark.parametrize("product, extra", [
+    (_with_a_ci_leaf(PRODUCT), ""),
+    (PRODUCT, 'workflows:\n  ci: { exception: "ours" }\n'),
+    (PRODUCT, 'workflows:\n  push: { path: .github/workflows/ci.yml, exception: "ours" }\n'),
+], ids=["derived-ci-yml", "own-ci-yml", "own-ci-yml-under-another-key"])
+def test_a_release_with_a_workflow_at_ci_yml_derives(product, extra):
+    # act
+    workflows = _workflows(product, extra)
+
+    # assert
+    assert workflows["release"].derived
+    assert any(w.path == ".github/workflows/ci.yml" for w in workflows.values())
+
+
+def test_a_handwritten_release_needs_no_ci_yml_from_the_kernel():
+    # arrange: no release.yml is derived, so nothing derived asks ci.yml
+    extra = 'workflows:\n  release: { exception: "ours" }\n'
+
+    # act
+    workflows = _workflows(PRODUCT, extra)
+
+    # assert
+    assert not workflows["release"].derived and "ci" not in workflows

@@ -1707,6 +1707,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#786: moved from `workflowgen._workflow`, where it refused every rollout without `on:`; only the derivation
     # knows whether a derived release dispatches it. GitHub refuses a workflow without a trigger.
     ("releasepipeline", "refuse_untriggered_rollouts", "declares no `on:` trigger"): DIAGNOSIS,
+    # si#1234: a derived release.yml with no workflow, derived or declared, at .github/workflows/ci.yml. Its commit
+    # step and `release:check` ask that file's runs by name (`github.main_ci_verdict`), and a repository without it
+    # answers "none" or a 404, so the release is red at its first step on every dispatch: the refused manifest could
+    # never have released. Two shapes reach it (no unattended `ci build`/`ci test` leaf beside other workflows, or
+    # `workflows: ci:` at another `path:`); none of the ten reachable manifests is in either (measured 2026-12-16).
+    ("releasepipeline", "refuse_a_release_no_ci_speaks_for", "so the release would fail its own first step"):
+        DIAGNOSIS,
     # si#789 meets si#903: a producer on the tag whose required parameter only `ci: params:` binds; the
     # `artifacts` job does not apply them, so its step would be red on every release.
     ("releasepipeline", "_refuse_unbound_on_tag", "so its step would be red on every release"): DIAGNOSIS,

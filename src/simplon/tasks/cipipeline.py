@@ -2790,7 +2790,9 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     A PRODUCT WITH NO LEAF A MACHINE MAY RUN gets no ci.yml when it declares other workflows: there is something
     to generate, and a refusal would withhold it over a file nobody asked for, so the run says why in one line.
     The cadence workflows are still derived then. With nothing declared, `derive`'s refusal stands, cadence
-    leaves or not: the push path would verify nothing (Review Focus 2 of si#860).
+    leaves or not: the push path would verify nothing (Review Focus 2 of si#860). Where the other workflow is a
+    derived release.yml, which asks ci.yml for its verdict, the missing file is refused after all
+    (`releasepipeline.refuse_a_release_no_ci_speaks_for`, si#1234).
     Only that case is told apart, and before deriving, so every other refusal of the derivation still reaches
     the caller.
 
@@ -2847,6 +2849,8 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
                                    {_key_of(run.path): keyed[_key_of(run.path)] for run in runs}, read)
         out = (*out, to_workflow(merging, manifest, data, product=product))
     workflowgen._reject_duplicate_paths(out)
+    # si#1234: the derived release asks ci.yml's runs by file name, so a workflow must be written there.
+    releasepipeline.refuse_a_release_no_ci_speaks_for(out)
     return out
 
 
