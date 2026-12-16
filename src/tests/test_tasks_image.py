@@ -4514,7 +4514,8 @@ def _scratch_left(tmp_path):
 @pytest.mark.parametrize("bake_rc", [0, 1])
 def test_a_bake_of_a_private_ghcr_from_runs_logged_in_and_leaves_no_credential(
         monkeypatch, _no_provenance, _multi, _caller_config, _github_login, bake_rc, capsys):
-    # arrange: `multi` bakes FROM a private ghcr.io image
+    # arrange: `multi` bakes FROM a private ghcr.io image, off a runner (the advice is the local one)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     (_multi / "Dockerfile").write_text(_PRIVATE_FROM, encoding="utf-8")
     fake = _fake(monkeypatch)
     seen = _seen_at(monkeypatch, fake, ("docker", "buildx", "bake"))
