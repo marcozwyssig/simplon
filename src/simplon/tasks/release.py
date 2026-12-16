@@ -68,17 +68,20 @@ NEWEST_ENV = "RELEASE_NEWEST"
 LINE_PREFIX = "release/"
 
 
-#: si#1225: the four ways out of a patch dispatch whose commit its line's branch does not carry, each decided by a
-#: real question to git:
+#: si#1225: the ways out of a patch dispatch whose commit its line's branch does not carry, each decided by real
+#: questions to git:
 #: - it descends from the line's tip and the default branch carries it (a fix merged to main after the line's last
 #:   release): fast-forward;
-#: - it descends, the default branch does not carry it, and every commit between the line's tip and it is a pick of
-#:   a commit the default branch carries (`git cherry`: the head of a cherry-pick pull request against the line): land
-#:   it on the line;
-#: - it descends and some commit there has no patch-equivalent on the default branch (an unmerged feature commit):
-#:   merge it first. A LIMIT, by `git cherry`'s own rule: a squash of several commits of main into one pick is not
-#:   patch-equivalent to any of them and falls here too;
-#: - it does not descend (the line moved on by a pick of its own): cherry-pick.
+#: - it descends, the default branch does not carry it, and every non-merge commit between the line's tip and it is a
+#:   pick of a commit the default branch carries (the head of a cherry-pick pull request against the line): land it on
+#:   the line. A commit is a pick when `git cherry` finds a patch-equivalent on the default branch (`-`), or when its
+#:   message carries a `cherry-pick -x` trailer naming a commit the default branch carries;
+#: - it descends and some commit there is neither (an unmerged feature commit): merge it first. A LIMIT: a pick made
+#:   WITHOUT `-x` onto context that drifted near the fix, or resolved through a conflict, or squashing several commits
+#:   into one, is patch-equivalent to nothing on the default branch and falls here too;
+#: - it descends and `git cherry` judges no commit there, because each is a merge or one the default branch carries
+#:   (a pull request that merged main into the line): both ways are named, `ONLY_MERGES`;
+#: - it does not descend (the line moved on by a pick of its own): cherry-pick, with `-x`.
 #: Said by `check` and by the release job's commit step (`releasepipeline._commit_script`, with shell variables for
 #: `{line}`, `{sha}` and `{main}`), quoted by how/releasing.md.
 FAST_FORWARD = ("fast-forward {line} to {sha}: git push origin {sha}:refs/heads/{line}; ci.yml runs on the push; "
@@ -88,8 +91,9 @@ LAND_PICKS = ("land {sha} on {line}: merge its pull request against {line}, or g
 MERGE_FIRST = ("merge {sha} to {main} first, through a pull request against {main}; then fast-forward {line} to the "
                "commit {main} carries it as: git push origin <that commit>:refs/heads/{line}; ci.yml runs on the "
                "push; dispatch again")
-CHERRY_PICK = ("cherry-pick {sha} onto {line} (a pull request against {line} or a push to it), let ci.yml go green "
-               "there, and dispatch again with the picked commit")
+CHERRY_PICK = ("cherry-pick {sha} onto {line} with git cherry-pick -x {sha} (a pull request against {line} or a push "
+               "to it), let ci.yml go green there, and dispatch again with the picked commit")
+ONLY_MERGES = ("if those merges add nothing of their own, " + LAND_PICKS + "; otherwise, " + MERGE_FIRST)
 
 
 def _unanswered(question: str, head: str, tag: str, *, way: bool,
@@ -157,6 +161,16 @@ _RANK = {"green": 0, "running": 1, "red": 2, "none": 3}
 _ci_verdict = github.main_ci_verdict
 
 
+def _picked_with_x(commit: str, branch: str) -> bool | None:
+    """si#1225: whether `commit` carries a `cherry-pick -x` trailer naming a commit origin/`branch` carries; None when
+    git could not read the message or answer the ancestry."""
+    named = gitops.picked_from(commit)
+    if named is None:
+        return None
+    answers = [gitops.is_ancestor(source, f"origin/{branch}") for source in named]
+    return None if None in answers else any(answers)
+
+
 def _way_out(tag: str, head: str, line: str, branch: str) -> int:
     """si#1225: refuse a patch commit `line` does not carry, naming the way out its ancestry decides (`FAST_FORWARD`
     and the phrases beside it). A question git did not answer is red on its own and names no way out."""
@@ -172,14 +186,26 @@ def _way_out(tag: str, head: str, line: str, branch: str) -> int:
         if merged:
             why, way = f"descends from {line}'s tip and {branch} carries it", FAST_FORWARD
         else:
-            unpicked = gitops.unpicked(f"origin/{branch}", head, f"origin/{line}")
-            if unpicked is None:
+            listed = gitops.cherry(f"origin/{branch}", head, f"origin/{line}")
+            if listed is None:
                 return _unanswered(f"the commits between {line}'s tip and this one are picks from {branch}", head,
                                    tag, way=True, asked=f"git cherry origin/{branch} HEAD origin/{line}")
-            why, way = ((f"descends from {line}'s tip, and every commit since is a pick of one {branch} carries",
-                         LAND_PICKS) if unpicked == 0 else
-                        (f"descends from {line}'s tip, and {unpicked} commit(s) since are on {branch} neither as "
-                         f"they are nor as a pick", MERGE_FIRST))
+            if not listed:
+                why, way = (f"descends from {line}'s tip, and every commit since is a merge or one {branch} carries, "
+                            f"which git cherry does not judge", ONLY_MERGES)
+            else:
+                unpicked = 0
+                for mark, commit in listed:
+                    picked = mark == "-" or _picked_with_x(commit, branch)
+                    if picked is None:
+                        return _unanswered(f"{commit}'s cherry-pick -x trailer names a commit {branch} carries", head,
+                                           tag, way=True, asked=f"git log -1 {commit} / git merge-base --is-ancestor")
+                    unpicked += not picked
+                why, way = ((f"descends from {line}'s tip, and every commit since is a pick of one {branch} carries",
+                             LAND_PICKS) if unpicked == 0 else
+                            (f"descends from {line}'s tip, and {unpicked} commit(s) since are on {branch} neither "
+                             f"as they are, nor as a pick git cherry matches, nor with a cherry-pick -x trailer naming "
+                             f"a commit {branch} carries", MERGE_FIRST))
     log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is cut from "
               f"its line's branch (si#1170). It {why}, so: {way.format(line=line, sha=head, main=branch)}")
     return 1

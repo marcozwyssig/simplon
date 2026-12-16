@@ -459,29 +459,37 @@ commit descends from the line's tip and `main` carries it, it is a fast-forward 
 fast-forward release/vX.Y to <sha>: git push origin <sha>:refs/heads/release/vX.Y; ci.yml runs on the push; dispatch again
 ```
 
-When it descends, `main` does not carry it, and every commit between the line's tip and it is a pick of a commit
-`main` carries (`git cherry` finds a patch-equivalent for each - the head of a cherry-pick pull request against
-the line), it lands on the line:
+When it descends, `main` does not carry it, and every non-merge commit between the line's tip and it is a pick
+of a commit `main` carries - the head of a cherry-pick pull request against the line - it lands on the line. A
+commit counts as a pick when `git cherry` finds a patch-equivalent on `main`, or when its message carries the
+`(cherry picked from commit <sha>)` trailer of `git cherry-pick -x` and `main` carries that commit:
 
 ```text
 land <sha> on release/vX.Y: merge its pull request against release/vX.Y, or git push origin <sha>:refs/heads/release/vX.Y (a fast-forward of the line); ci.yml runs on the push; dispatch again
 ```
 
-When it descends and some commit there is on `main` neither as it is nor as a pick (a commit no pull request
-has merged yet), it merges first:
+When it descends and some commit there is neither (a commit no pull request has merged yet), it merges first:
 
 ```text
 merge <sha> to main first, through a pull request against main; then fast-forward release/vX.Y to the commit main carries it as: git push origin <that commit>:refs/heads/release/vX.Y; ci.yml runs on the push; dispatch again
 ```
 
-**A limit, by `git cherry`'s own rule:** a pick that squashes several commits of `main` into one is
-patch-equivalent to none of them, so its pull request's head gets "merge it first" too. Land it on the line
-anyway, as above, if the squash is what you meant.
+**A limit:** a pick made *without* `-x` whose context drifted near the fix, or that was resolved through a
+conflict, or that squashes several commits of `main` into one, is patch-equivalent to nothing on `main` and
+carries no trailer, so its pull request's head gets "merge it first" too. Pick with `-x`, as the cherry-pick
+advice below says; or land it on the line anyway, as above, if it is what you meant.
+
+When it descends and every commit since the line's tip is a merge or one `main` carries - a pull request that
+merged `main` into the line - `git cherry` has no commit to judge, and the refusal names both ways:
+
+```text
+if those merges add nothing of their own, land <sha> on release/vX.Y: merge its pull request against release/vX.Y, or git push origin <sha>:refs/heads/release/vX.Y (a fast-forward of the line); ci.yml runs on the push; dispatch again; otherwise, merge <sha> to main first, through a pull request against main; then fast-forward release/vX.Y to the commit main carries it as: git push origin <that commit>:refs/heads/release/vX.Y; ci.yml runs on the push; dispatch again
+```
 
 When it does not descend (the line moved on by a pick of its own), the fix is picked instead:
 
 ```text
-cherry-pick <sha> onto release/vX.Y (a pull request against release/vX.Y or a push to it), let ci.yml go green there, and dispatch again with the picked commit
+cherry-pick <sha> onto release/vX.Y with git cherry-pick -x <sha> (a pull request against release/vX.Y or a push to it), let ci.yml go green there, and dispatch again with the picked commit
 ```
 
 A git that cannot answer any of these questions is red with its own diagnosis and read as none of them. The commit step

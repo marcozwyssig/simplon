@@ -723,15 +723,29 @@ def ref_present(ref: str) -> bool | None:
     return None
 
 
-def unpicked(upstream: str, head: str, limit: str) -> int | None:
-    """si#1225: how many commits of `limit..head` have no patch-equivalent on `upstream` - `git cherry`'s `+` lines.
-    0 means every one of them is a pick of a commit `upstream` carries. None when git did not answer, and when it
-    listed nothing: `limit..head` is never empty where this is asked, so an empty listing is no "all picked"."""
+def cherry(upstream: str, head: str, limit: str) -> list[tuple[str, str]] | None:
+    """si#1225: `git cherry upstream head limit` - each non-merge commit of `limit..head` that `upstream` does not
+    carry, with its mark: `-` when `upstream` has a patch-equivalent, `+` when it has none. None when git failed or
+    listed a mark that is neither. An EMPTY list is an answer, not a failure: every commit there is a merge or one
+    `upstream` carries (a pull request that merged main into the line, say)."""
     result = git(ROOT, "cherry", upstream, head, limit)
-    marks = [line[:1] for line in (result.out or "").splitlines() if line.strip()] if result.ok else []
-    if not marks or any(mark not in "+-" for mark in marks):
+    if not result.ok:
         return None
-    return marks.count("+")
+    listed = [line.split() for line in (result.out or "").splitlines() if line.strip()]
+    if any(len(entry) != 2 or entry[0] not in ("+", "-") for entry in listed):
+        return None
+    return [(mark, commit) for mark, commit in listed]
+
+
+#: `git cherry-pick -x`'s trailer, which names the commit picked.
+PICKED_FROM = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.MULTILINE)
+
+
+def picked_from(commit: str) -> list[str] | None:
+    """si#1225: the commits `commit`'s message names in `cherry-pick -x` trailers, or None when git could not read
+    the message."""
+    result = git(ROOT, "log", "-1", "--format=%B", commit)
+    return PICKED_FROM.findall(result.out or "") if result.ok else None
 
 
 def fetch_branches() -> bool:

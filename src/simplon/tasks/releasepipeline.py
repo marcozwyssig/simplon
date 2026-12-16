@@ -539,20 +539,59 @@ def _commit_script() -> str:
         '$merged, $answer"\n'
         "      exit 1\n"
         '    else\n'
-        '      if picks="$(git cherry "$base" "$sha" "refs/remotes/origin/$source")"; then cherry=0; else cherry=$?; '
+        '      if listed="$(git cherry "$base" "$sha" "refs/remotes/origin/$source")"; then cherry=0; else cherry=$?; '
         'fi\n'
-        '      if [ "$cherry" != 0 ] || [ -z "$picks" ]; then\n'
+        '      if [ "$cherry" != 0 ]; then\n'
         f'        echo "$unanswered the commits between origin/$source and $sha are picks from ${DEFAULT_BRANCH_ENV}: '
-        'git cherry exited $cherry and listed ${picks:-nothing}, $answer"\n'
+        'git cherry exited $cherry, $answer"\n'
         "        exit 1\n"
         "      fi\n"
-        '      case "$picks" in\n'
-        f'        *"+ "*) way="descends from $source\'s tip, and a commit since is on ${DEFAULT_BRANCH_ENV} neither as '
-        f'it is nor as a pick, so: '
-        f'{release_task.MERGE_FIRST.format(line="$source", sha="$sha", main="$" + DEFAULT_BRANCH_ENV)}" ;;\n'
-        f'        *) way="descends from $source\'s tip, and every commit since is a pick of one '
-        f'${DEFAULT_BRANCH_ENV} carries, so: {release_task.LAND_PICKS.format(line="$source", sha="$sha")}" ;;\n'
-        "      esac\n"
+        # si#1225: an empty listing is an answer - every commit there is a merge or one main carries
+        '      if [ -z "$listed" ]; then\n'
+        f'        way="descends from $source\'s tip, and every commit since is a merge or one ${DEFAULT_BRANCH_ENV} '
+        f'carries, which git cherry does not judge, so: '
+        f'{release_task.ONLY_MERGES.format(line="$source", sha="$sha", main="$" + DEFAULT_BRANCH_ENV)}"\n'
+        "      else\n"
+        "        unpicked=0\n"
+        '        while read -r mark commit rest; do\n'
+        '          if [ -z "$commit" ] || [ -n "$rest" ] || { [ "$mark" != + ] && [ "$mark" != - ]; }; then\n'
+        f'            echo "$unanswered the commits between origin/$source and $sha are picks from '
+        f'${DEFAULT_BRANCH_ENV}: git cherry listed \'$mark $commit $rest\', not a + or - mark and a commit, '
+        '$answer"\n'
+        "            exit 1\n"
+        "          fi\n"
+        '          if [ "$mark" = - ]; then continue; fi\n'
+        # a `cherry-pick -x` trailer naming a commit main carries is a pick too, whatever its context became
+        '          if body="$(git log -1 --format=%B "$commit")"; then logged=0; else logged=$?; fi\n'
+        '          if [ "$logged" != 0 ]; then\n'
+        f'            echo "$unanswered $commit\'s cherry-pick -x trailer names a commit ${DEFAULT_BRANCH_ENV} '
+        'carries: git log exited $logged, $answer"\n'
+        "            exit 1\n"
+        "          fi\n"
+        "          picked=no\n"
+        '          for from in $(printf \'%s\\n\' "$body" | sed -n -E \'s/^\\(cherry picked from commit '
+        '([0-9a-f]{40})\\)$/\\1/p\'); do\n'
+        '            if git merge-base --is-ancestor "$from" "$base"; then known=0; else known=$?; fi\n'
+        '            case "$known" in\n'
+        "              0) picked=yes ;;\n"
+        "              1) ;;\n"
+        f'              *) echo "$unanswered $commit\'s cherry-pick -x trailer names a commit '
+        f'${DEFAULT_BRANCH_ENV} carries ($from): git merge-base --is-ancestor exited $known, $answer"\n'
+        "                 exit 1 ;;\n"
+        "            esac\n"
+        "          done\n"
+        '          if [ "$picked" = no ]; then unpicked=$((unpicked + 1)); fi\n'
+        '        done <<< "$listed"\n'
+        '        if [ "$unpicked" = 0 ]; then\n'
+        f'          way="descends from $source\'s tip, and every commit since is a pick of one '
+        f'${DEFAULT_BRANCH_ENV} carries, so: {release_task.LAND_PICKS.format(line="$source", sha="$sha")}"\n'
+        "        else\n"
+        f'          way="descends from $source\'s tip, and $unpicked commit(s) since are on ${DEFAULT_BRANCH_ENV} '
+        f'neither as they are, nor as a pick git cherry matches, nor with a cherry-pick -x trailer naming a commit '
+        f'${DEFAULT_BRANCH_ENV} carries, so: '
+        f'{release_task.MERGE_FIRST.format(line="$source", sha="$sha", main="$" + DEFAULT_BRANCH_ENV)}"\n'
+        "        fi\n"
+        "      fi\n"
         "    fi\n"
         "  fi\n"
         '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
