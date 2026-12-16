@@ -603,6 +603,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.cliref", "reference"): _GENERATED,
     ("simplon.tasks.completiongen", "write"): _GENERATED,
     ("simplon.tasks.fetchfile", "_record"): _RECORD,
+    # si#686: the smoke's test:file-shaped record, and the marker naming the sha256 a toolchain tree was unpacked from
+    ("simplon.tasks.hostnative", "check"): _RECORD,
+    ("simplon.tasks.hostnative", "unpack"): _RECORD,
     ("simplon.tasks.githubrelease", "_attached"): f"{_FETCHED}, and {_RECORD}",
     ("simplon.tasks.homebrewformula", "build"): _GENERATED,
     ("simplon.tasks.homebrewtap", "check"): _RECORD,
