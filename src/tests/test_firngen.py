@@ -325,15 +325,14 @@ def test_build_model_is_build_model_on_simplons_own_project():
     assert gen["task"] == "build:model" and gen["with"]["cwd"] == "src"
 
 
-#: si#645: firn v0.2.0 keeps the renamed task's old class file with rc 0 (W301) and only build:model refuses
-#: it; from v0.3.0 on (measured on v0.3.0, v0.4.0, v0.5.0, v0.8.0 to v0.11.0, and v0.21.0) firn itself leaves it with
-#: W305, "not deleted ... firn has no record of writing it", and exits 4. Both are held: a product may pin either.
-RENAMED = [("ghcr.io/marcozwyssig/firn:v0.2.0", 0, "W301"), (None, 4, "W305")]
+#: si#645: firn v0.2.0 kept the renamed task's old class file with rc 0 (W301) and only build:model refused it;
+#: from v0.3.0 on (measured on v0.3.0, v0.4.0, v0.5.0, v0.8.0 to v0.11.0, and v0.21.0) firn itself leaves it with
+#: W305, "not deleted ... firn has no record of writing it", and exits 4. The v0.2.0 case ran here until firn
+#: deleted every ghcr.io tag but v0.27.1 (2026-12-16): a tag that no longer pulls is no product's pin.
 
 
 @needs_docker
-@pytest.mark.parametrize("image,firn_says,code", RENAMED, ids=["firn-v0.2.0", "pinned-firn"])
-def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path, image, firn_says, code):
+def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path):
     # arrange: simplon's own project, then one catalogue instance renamed - firn leaves the old class file
     from firnrun import firn_rc
     project = tmp_path / "src"
@@ -343,16 +342,6 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path, image, firn_s
     (project / "site" / "content" / "with-what").mkdir(parents=True)
     (project / "tests" / "generated").mkdir(parents=True)
     shutil.rmtree(project / "firn" / "model" / "product")   # its commands reference the instance by name
-    if image:
-        # si#926: the tree is written by the pinned firn, whose region markers (v0.19.0 on, firn#1408) are
-        # `[[id]]`; a firn before v0.19.0 reads them as the region `[id]` and orphans every one (W300), and its
-        # id line's hash is not the old firn's. A product on such a firn holds that firn's own output, so the
-        # markers are put back into the old form and the old firn writes the tree once, before the rename.
-        for path in [*(project / "simplon" / "tasks").glob("*.py"), project / "simplon" / "model" / "command.py"]:
-            path.write_text(re.sub(r"(Begin|End) Protected Region +\[\[([^\]]*)\]\]",
-                                   lambda m: f"{m[1]} Protected Region {'' if m[1] == 'Begin' else ' '}[{m[2]}]",
-                                   path.read_text()))
-        assert firn_rc(tmp_path, "gen", "--force", cwd="src", image=image)[0] == 0
     tasks = project / "firn" / "model" / "simplon" / "catalogue" / "tasks.firn"
     tasks.write_text(tasks.read_text().replace("vcs_push typeOf", "vcs_pushed typeOf", 1))
     # si#561: the catalogue's placed `push` names the instance too, so the rename reaches it as a rename would
@@ -362,12 +351,12 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path, image, firn_s
     groups.write_text(groups.read_text().replace(placed, "task = simplon.catalogue.vcs_pushed\n"))
 
     # act
-    rc, out = firn_rc(tmp_path, "gen", "--format=json", cwd="src", image=image or FIRN_IMAGE)
+    rc, out = firn_rc(tmp_path, "gen", "--format=json", cwd="src", image=FIRN_IMAGE)
 
     # assert
-    assert rc == firn_says
-    assert [d["code"] for d in json.loads(out)["diagnostics"]] == [code]
-    assert firngen.verdict(rc, out, project) == 4          # build:model: output not current either way (si#568)
+    assert rc == 4
+    assert [d["code"] for d in json.loads(out)["diagnostics"]] == ["W305"]
+    assert firngen.verdict(rc, out, project) == 4          # build:model: output not current (si#568)
 
 
 @needs_docker

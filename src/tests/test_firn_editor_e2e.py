@@ -12,13 +12,15 @@ import pytest
 import yaml
 
 from conftest import docker_is_usable
+from firnrun import FIRN_IMAGE
 from simplon.manifest import context
 from simplon.tasks import firnaggregate
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
-#: The first firn with the aggregate behaviour (firn#1460); the rendering itself needs nothing newer.
-IMAGE = "ghcr.io/marcozwyssig/firn:v0.21.0"
+#: A firn with the aggregate behaviour (firn#1460, v0.21.0 on): the pinned one, since firn deleted every ghcr.io tag
+#: but v0.27.1 (2026-12-16) and v0.21.0 no longer pulls.
+IMAGE = FIRN_IMAGE
 CTX = SimpleNamespace(command_path="sample support firn editor")
 
 
