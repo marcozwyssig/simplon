@@ -44,7 +44,7 @@ from simplon.kernel.steps import NO_TUI_ENV, Pipeline
 from simplon.kernel.provenance import version_line
 from simplon.tasks import testrun
 from simplon.tasks.taskgen import (DRY_RUN, DRY_RUN_FLAG, DRY_RUN_HELP, Receiver, Rehearsal, _docstring,
-                                   passed_options, planning_receivers, receivers, rehearsal)
+                                   passed_options, planning_receivers, receivers, rehearsal, rehearses)
 
 # The passthrough context settings: a passthrough command forwards unrecognised trailing args to its
 # underlying tool (e.g. accept -> pytest). The manifest declares the intent (passthrough_args); this maps
@@ -383,12 +383,28 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
     if isinstance(spec, AggregateCommand) and spec.passes:
         return _passing_aggregate(mf, group, name, spec, step_context)
 
+    if rehearses(mf, group, name):
+        return _rehearsing_aggregate(mf, group, name, spec, step_context)
+
+    def _aggregate() -> None:
+        # si#757: the plan's leaves run as processes that inherit this one's environment, so it keeps theirs.
+        keep = _plan_keep(mf, name, group)
+        raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(name, mf, step_context,
+                                                                             group=group)))
+
+    _aggregate.__name__ = name.replace("-", "_")
+    _aggregate.__doc__ = spec.help
+    return _aggregate
+
+
+def _rehearsing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: Command,
+                          step_context: StepFactoryContext) -> Callable[..., object]:
+    """An aggregate whose plan publishes (`taskgen.rehearses`), with the `--dry-run` that rehearses it (si#1124)."""
     words = f"{group} {name}".replace(".", " ")
 
     def _aggregate(dry_run: bool = False) -> None:
-        # si#757: the plan's leaves run as processes that inherit this one's environment, so it keeps theirs.
-        keep = _plan_keep(mf, name, group)
-        if dry_run:     # si#1124
+        keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`
+        if dry_run:
             handed = rehearsed(words, rehearsal(mf, group, name), {})
             raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
                 name, mf, step_context, group=group, leaf_args=handed)))
@@ -451,6 +467,7 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
     word = mf.word_for(group, name)
     words = f"{group} {name}".replace(".", " ")     # what `run_command` marks its step with: the plan node's path
     takers = planning_receivers(mf, group, name, spec, set(inspect.signature(leaf).parameters))
+    rehearsing = rehearses(mf, group, name, exclude=word)
 
     @functools.wraps(leaf)
     def _planning(*args: object, **kwargs: object) -> None:
@@ -458,7 +475,7 @@ def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskComma
             leaf(*args, **kwargs)
             return
         leaf_args = {**leaf_arguments(takers, kwargs), word: replayed()}
-        if kwargs.get(DRY_RUN) is True:     # si#1124: its own flag rehearses its plan too
+        if kwargs.get(DRY_RUN) is True and rehearsing:     # si#1124: its own flag rehearses its plan too
             leaf_args = rehearsed(words, rehearsal(mf, group, name, exclude=word), leaf_args)
         keep = _plan_keep(mf, name, group)     # si#757, as `_command_callback`
         raise typer.Exit(code=launcherenv.confined(keep, lambda: run_command(
@@ -543,7 +560,10 @@ def _passing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: Aggre
         default=typer.Option(... if option.required else None, f"--{option.name.replace('_', '-')}",
                              help=option.help, show_default=not option.required),
         annotation=str if option.required else (str | None))
-        for option in passed_options(takers)] + [_dry_run_parameter()]
+        for option in passed_options(takers)]
+    rehearsing = rehearses(mf, group, name)     # si#1124
+    if rehearsing:
+        params.append(_dry_run_parameter())
     words = f"{group} {name}".replace(".", " ")
 
     def _aggregate(dry_run: bool = False, **values: object) -> None:

@@ -306,5 +306,5 @@ def test_the_generated_module_asks_for_the_carriers_names_when_the_command_runs(
     # assert
     assert "_launcherenv.confined(() + _deploy.variables_kept('deploy:carrier'), lambda: " in text
     assert ("_launcherenv.confined(() + _deploy.variables_kept('deploy:carrier'), "
-            "lambda: (_plan_with('both', 'deploy', ") in text
-    assert "_launcherenv.confined((), lambda: (_plan_with('quiet', 'deploy', " in text
+            "lambda: _plan('both', 'deploy'))") in text
+    assert "_launcherenv.confined((), lambda: _plan('quiet', 'deploy'))" in text

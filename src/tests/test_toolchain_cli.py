@@ -543,11 +543,8 @@ def test_the_generated_module_confines_every_command_to_its_own_names(product):
     # assert: each command and each aggregate keeps what it (or its plan) declares, and nothing else
     assert "_launcherenv.confined(('VSCE_PAT',), lambda: _launcherenv.within(('VSCE_PAT',)" in text
     assert "_launcherenv.confined((), lambda: _rc(" in text
-    # (si#1124: an aggregate's plan is dispatched rehearsed or real, inside the same confinement)
-    assert "_launcherenv.confined(('VSCE_PAT',), lambda: (_plan_with('everything', 'build'," in text
-    assert "if dry_run else _plan('everything', 'build')))" in text
-    assert "_launcherenv.confined((), lambda: (_plan_with('quiet', 'build'," in text
-    assert "if dry_run else _plan('quiet', 'build')))" in text
+    assert "_launcherenv.confined(('VSCE_PAT',), lambda: _plan('everything', 'build'))" in text
+    assert "_launcherenv.confined((), lambda: _plan('quiet', 'build'))" in text
 
 
 def test_a_command_that_runs_the_gates_keeps_every_forwarded_name(product):

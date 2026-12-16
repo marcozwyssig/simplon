@@ -209,9 +209,8 @@ ci:
 
     # assert
     assert "def seed(" in text
-    assert "def build(dry_run: Annotated[bool, typer.Option('--dry-run'" in text
-    # si#1124: a real run dispatches as before; `--dry-run` rehearses the plan through `simplon.cli.rehearsed`
-    assert "if dry_run else _plan('build', 'build'))" in text
+    assert "def build() -> None:" in text
+    assert "raise typer.Exit(_plan('build', 'build'))" in text
 
 
 
@@ -429,6 +428,7 @@ ci:
       push-wet: { task: "push", with: { dry_run: false } }
       chain: { help: "Rehearsable.", depends_on: [make, scrub, push], passes: [tag], stop_on_failure: true }
       plain: { help: "Passes nothing.", depends_on: [make, push] }
+      checks: { help: "Publishes nothing.", depends_on: [make, scrub] }
       tagged: { help: "Cuts a tag.", depends_on: [make, push, cut], passes: [tag], stop_on_failure: true }
       pinned-dry: { help: "Pinned true.", depends_on: [make, push-dry] }
       pinned-wet: { help: "Pinned false.", depends_on: [make, push-wet] }
@@ -625,6 +625,31 @@ def test_a_rehearsal_through_a_dispatcher_without_leaf_args_is_refused_where_it_
     assert "takes no `leaf_args`" in needs.output
     assert needs_none.exit_code == 0, needs_none.output
     assert dispatched == ["pinned-dry"]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_plan_that_publishes_nothing_offers_no_dry_run(rehearsing, key, tmp_path):
+    # arrange: Marco's choice (b) - offered there, `--dry-run` would run the plan for real (`deploy all` deploying)
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "checks", "--dry-run"])
+
+    # assert: the command line refuses the option, nothing ran, and the command has no such parameter
+    assert result.exit_code == 2, result.output
+    assert built[key] == []
+    assert all(opts != ("--dry-run",) for _, opts, *_ in _shape(apps[key], "release", "checks")[1])
+
+
+def test_a_plan_that_publishes_nothing_keeps_its_generated_bytes():
+    # arrange / act
+    sys.modules.setdefault("si1124_impls", _si1124_impls())
+    text = taskgen.render(_load(_REHEARSING), source="demo.yaml", product="demo")
+
+    # assert: as before si#1124, while the publishing `plain` beside it is rehearsable
+    assert "def checks() -> None:" in text
+    assert "raise typer.Exit(_plan('checks', 'release'))" in text
+    assert "if dry_run else _plan('plain', 'release'))" in text
 
 
 @pytest.mark.parametrize("path", [("release", "chain"), ("release", "plain"), ("release", "ship")])

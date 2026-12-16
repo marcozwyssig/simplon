@@ -344,8 +344,8 @@ def test_the_generated_module_asks_for_the_derived_names_when_the_command_runs(p
     assert "_launcherenv.confined(() + _deploy.variables_kept('deploy:up'), lambda: " in text
     assert "_launcherenv.confined(() + _deploy.variables_kept('deploy:down'), lambda: " in text
     assert ("_launcherenv.confined(() + _deploy.variables_kept('deploy:up', 'deploy:down'), "
-            "lambda: (_plan_with('both', 'deploy', ") in text
-    assert "_launcherenv.confined((), lambda: (_plan_with('quiet', 'deploy', " in text
+            "lambda: _plan('both', 'deploy'))") in text
+    assert "_launcherenv.confined((), lambda: _plan('quiet', 'deploy'))" in text
     assert "_launcherenv.confined((), lambda: _rc(" in text
 
 
