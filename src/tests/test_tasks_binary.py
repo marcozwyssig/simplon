@@ -1,5 +1,6 @@
 """si#447: `build:compile` compiles the source into one `binary` for this host's platform, and is red for every
-way the binary is not there and right.
+way the binary is not there and right. These run it with the host's toolchain; with `toolchains:` pinned it is
+test_hostnative's (si#1233 merged the two).
 
 The toolchain here is a `gradlew` the test writes into the product, a real process the body starts and waits
 for: it writes the bytes it is told to, or fails, or hangs. That is the build's own wrapper path; a real
@@ -23,7 +24,7 @@ from simplon.manifest import artifactsection, catalogue, context
 from simplon.manifest import load as manifest_mod
 from simplon.manifest.context import ProductContext
 from simplon.model import artifactschema
-from simplon.tasks import binary, githubrelease, testrun
+from simplon.tasks import binary, githubrelease, hostnative, testrun
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
 
@@ -92,7 +93,7 @@ def test_a_green_compile_that_writes_the_hosts_executable_is_green_and_says_its_
     root = product(script=WRITES, payload=HEADERS[HOST])
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile",
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile",
                                args=["-PnativeStatic=true", "--no-daemon"])
 
     # assert: the wrapper got the target and the args in that order, and the file is held to the platform
@@ -110,7 +111,7 @@ def test_a_binary_left_by_an_earlier_run_is_not_this_runs_and_a_compile_that_wri
     (root / OUT).write_bytes(HEADERS.get(HOST, b"x"))
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile")
 
     # assert
     assert rc == 1
@@ -124,7 +125,7 @@ def test_a_failed_compile_is_red_and_names_the_toolchains_rc(product, capsys):
     root = product(script=WRITES + "exit 3\n", payload=HEADERS.get(HOST, b"x"))
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile")
 
     # assert
     assert rc == 1
@@ -138,7 +139,7 @@ def test_a_compile_past_its_limit_is_stopped_and_red(product, capsys):
     product(script="sleep 30\n")
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile", timeout=1)
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile", timeout=1)
 
     # assert
     assert rc == 1
@@ -152,7 +153,7 @@ def test_a_file_for_another_platform_is_red_and_says_what_it_is(product, capsys)
     product(script=WRITES, payload=HEADERS[other])
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile")
 
     # assert
     assert rc == 1
@@ -166,7 +167,7 @@ def test_a_binary_declared_for_another_platform_is_refused_before_anything_compi
     root = product(platform=other, script=WRITES, payload=HEADERS[other])
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile")
 
     # assert
     assert rc == 1
@@ -181,7 +182,7 @@ def test_a_host_no_binary_can_be_declared_for_is_refused_before_anything_compile
     monkeypatch.setattr(binary.host, "system", lambda: "FreeBSD")
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile")
 
     # assert
     assert rc == 1
@@ -195,7 +196,7 @@ def test_a_tool_this_kernel_does_not_run_is_refused_by_name(product, capsys):
     root = product(script=WRITES)
 
     # act
-    rc = binary.compile_binary(name="tool", tool="cmake", target="all")
+    rc = hostnative.build(name="tool", tool="cmake", target="all")
 
     # assert
     assert rc == 1
@@ -211,7 +212,7 @@ def test_no_wrapper_and_no_gradle_on_the_path_is_red_and_says_so(product, monkey
     monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None)
 
     # act
-    rc = binary.compile_binary(name="tool", tool="gradle", target=":cli:nativeCompile")
+    rc = hostnative.build(name="tool", tool="gradle", target=":cli:nativeCompile")
 
     # assert
     assert rc == 1

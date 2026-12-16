@@ -355,7 +355,7 @@ out, and `rc=1`.
 
 The `github-macos-arm64` and `github-windows-x64` runner kinds are thrown away after the job, so none of the
 commands above applies to them; what a native build needs, it fetches pinned in the job
-([`build:native`](../manifest/#a-native-binary-built-on-its-own-operating-system)). They run on the labels of
+([`build:compile` with `toolchains:`](../manifest/#a-binary-compiled-from-your-source-for-the-hosts-platform)). They run on the labels of
 the `macos-arm64` and `windows-x64` platform cells, **`macos-latest` and `windows-latest`** (Marco, 2026-12-15).
 What those labels pointed at when the kinds were added (actions/runner-images README and image release notes,
 2026-12-07 images):
@@ -378,7 +378,7 @@ yet.
 - **`macos-14` is retired.** runner-images removed it from its documentation on 2026-11-27 (#15417); its
   last image update was 2026-08-31.
 - **Visual Studio 2026 moved `vcvarsall.bat`.** `setup-graalvm` failed to find it on `windows-latest` until
-  it added the `18\*` paths (its issue #218); `build:native` asks `vswhere` for the installation instead of
+  it added the `18\*` paths (its issue #218); `build:compile` asks `vswhere` for the installation instead of
   guessing a path, and runs without when there is none, saying so.
 - **No Linux docker on either**, so jobs on these kinds run the launcher on the venv route
   (`DELIVERY_ROUTE=venv`), and a task that needs a container cannot run there.

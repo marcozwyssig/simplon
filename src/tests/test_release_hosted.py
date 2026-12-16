@@ -37,13 +37,13 @@ ci:
   build:
     commands:
       native-macos-bin:
-        task: "build:native"
+        task: "build:compile"
         produces: { binary: app-darwin-arm64 }
-        with: { toolchains: [graalvm-macos], argv: "gradle :cli:nativeCompile", built: build/native/app, timeout: 1800 }
+        with: { tool: gradle, target: ":cli:nativeCompile", toolchains: [graalvm-macos], timeout: 1800 }
       native-windows-bin:
-        task: "build:native"
+        task: "build:compile"
         produces: { binary: app-windows-amd64 }
-        with: { toolchains: [graalvm-windows], argv: "gradle :cli:nativeCompile", built: build/native/app.exe, timeout: 1800 }
+        with: { tool: gradle, target: ":cli:nativeCompile", toolchains: [graalvm-windows], timeout: 1800 }
   test:
     commands:
       unit: { task: ship }

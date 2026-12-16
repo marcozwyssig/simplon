@@ -1,10 +1,11 @@
-"""si#686: `build:native` and `test:host-file` build and run a native binary ON THE HOST, with toolchains pinned by
-url and sha256.
+"""si#686, si#1233: `build:compile` with `toolchains:` pinned by url and sha256, and `test:host-file`, build and run a
+native binary ON THE HOST.
 
 The build and the smoke run for real here, on this Linux host: the toolchain is an archive made in the test, holding
-a `bin/` with a build script that writes a small program, and the smoke runs that program. Only the download is
-replaced (nothing touches the network), by a writer of the archive's bytes. What cannot run here - a macOS or
-Windows runner, MSVC's vcvarsall - is said where it is stubbed.
+a `bin/` with a `gradle` script that copies a payload to the binary's path, and the smoke runs a program. The payload
+is the head of the interpreter this suite runs on, so the header check reads a real executable of this host. Only
+the download is replaced (nothing touches the network), by a writer of the archive's bytes. What cannot run here -
+a macOS or Windows runner, MSVC's vcvarsall - is said where it is stubbed.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import io
 import json
 import os
 import stat
+import struct
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -26,14 +29,19 @@ from simplon.manifest.context import ProductContext
 from simplon.tasks import binary, fetchfile, hostnative
 
 HERE = hostnative.host_platform()
+OUT = "build/native/demo-bin"
 
-#: The build script the fake toolchain carries: it writes the "binary" to the path its one argument names, a shell
-#: script that prints a version naming the tag the checkout derives - and what JAVA_HOME it was built under.
-BUILD_SCRIPT = """#!/bin/sh
-mkdir -p "$(dirname "$1")"
-printf '#!/bin/sh\\necho "demo %s built with %s"\\n' "${DEMO_VERSION:-v1.2.3}" "$JAVA_HOME" > "$1"
-chmod +x "$1"
+#: The `gradle` the fake toolchain carries: it says what it was called with and under which JAVA_HOME, and copies
+#: the product's `payload` to the binary's path - or fails with the rc in `rc`, when the product has that file.
+GRADLE = f"""#!/bin/sh
+echo "pinned $* JAVA_HOME=$JAVA_HOME" > called
+[ -f rc ] && exit "$(cat rc)"
+mkdir -p "$(dirname {OUT})"
+cp payload {OUT}
 """
+
+#: The build's own wrapper, which must NOT run when a Gradle is pinned (si#1233, S1).
+WRAPPER = "#!/bin/sh\necho \"wrapper $*\" > called\n"
 
 
 def _tarball(members: dict[str, tuple[bytes, int]]) -> bytes:
@@ -47,8 +55,14 @@ def _tarball(members: dict[str, tuple[bytes, int]]) -> bytes:
 
 
 TOOLCHAIN = _tarball({"jdk-1/Contents/Home/bin/java": (b"#!/bin/sh\n", 0o755),
-                      "jdk-1/Contents/Home/bin/fakebuild": (BUILD_SCRIPT.encode(), 0o755)})
+                      "jdk-1/Contents/Home/bin/gradle": (GRADLE.encode(), 0o755)})
 SHA = hashlib.sha256(TOOLCHAIN).hexdigest()
+
+#: A real executable of this host: the head of the interpreter running this suite.
+with open(os.path.realpath(sys.executable), "rb") as _interpreter:
+    PAYLOAD = _interpreter.read(4096)
+#: A Windows arm64 executable's header, for a build that writes another platform's binary.
+OTHER = b"MZ" + bytes(0x3A) + struct.pack("<I", 0x40) + b"PE\0\0" + struct.pack("<H", 0xAA64) + bytes(64)
 
 
 def _manifest(platform: str = HERE, sha: str = SHA) -> str:
@@ -61,6 +75,10 @@ artifacts:
     url: https://example.org/jdk.tar.gz
     sha256: "{sha}"
   demo-bin:
+    kind: binary
+    path: {OUT}
+    platform: {platform}
+  smoked-bin:
     kind: binary
     path: build/release/files/demo-bin
     platform: {platform}
@@ -88,17 +106,26 @@ def served(monkeypatch):
     return calls
 
 
-def _product(root: Path, monkeypatch, text: str | None = None) -> Path:
+def _product(root: Path, monkeypatch, text: str | None = None, payload: bytes = PAYLOAD) -> Path:
     root.mkdir(exist_ok=True)
     (root / "demo.yaml").write_text(text or _manifest(), encoding="utf-8")
+    (root / "payload").write_bytes(payload)
+    wrapper = root / "gradlew"
+    wrapper.write_text(WRAPPER, encoding="utf-8")
+    wrapper.chmod(0o755)
     monkeypatch.setattr(context, "_current", ProductContext("demo", root, root / "demo.yaml"))
     return root
 
 
 def _build(**kwargs) -> int:
-    args = {"file": "demo-bin", "toolchains": ["jdk"], "argv": "fakebuild build/native/demo",
-            "built": "build/native/demo", "timeout": 60, **kwargs}
+    args = {"name": "demo-bin", "tool": "gradle", "target": ":cli:nativeCompile", "toolchains": ["jdk"],
+            "timeout": 60, **kwargs}
     return hostnative.build(**args)
+
+
+def _said(capsys) -> str:
+    said = capsys.readouterr()
+    return said.out + said.err
 
 
 # --- the platform --------------------------------------------------------------------------------------------
@@ -113,90 +140,81 @@ def test_the_host_is_the_one_mapping_binary_keeps(monkeypatch, said, spelt, wind
     assert hostnative.windows() is windows
 
 
-def test_a_file_for_another_platform_is_refused_before_anything_is_fetched(tmp_path, monkeypatch, served, capsys):
-    _product(tmp_path, monkeypatch, _manifest(platform="windows/amd64" if HERE != "windows/amd64" else "darwin/arm64"))
+def test_a_binary_for_another_platform_is_refused_before_anything_is_fetched(tmp_path, monkeypatch, served, capsys):
+    other = "windows/amd64" if HERE != "windows/amd64" else "darwin/arm64"
+    _product(tmp_path, monkeypatch, _manifest(platform=other))
 
     assert _build() == 1
 
     assert served == []
-    assert "would be uploaded under another platform's name" in capsys.readouterr().err
+    assert f"declared for {other} and this host is {HERE}" in _said(capsys)
 
 
-def test_a_file_without_a_platform_is_refused_naming_the_key(tmp_path, monkeypatch, served, capsys):
-    _product(tmp_path, monkeypatch, _manifest().replace(f"    platform: {HERE}\n", ""))
+def test_a_binary_without_a_platform_is_refused_naming_the_key(tmp_path, monkeypatch, served):
+    _product(tmp_path, monkeypatch, _manifest().replace(f"    path: {OUT}\n    platform: {HERE}\n",
+                                                        f"    path: {OUT}\n"))
 
-    with pytest.raises(ValueError, match="declares no `platform:`, which build:native needs"):
+    with pytest.raises(ValueError, match="declares no `platform:`, which build:compile needs"):
         _build()
 
     assert served == []
 
 
-# --- the build -----------------------------------------------------------------------------------------------
+# --- the build with pinned toolchains (si#1233) --------------------------------------------------------------
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
-def test_the_toolchain_is_fetched_unpacked_put_on_path_and_the_binary_copied_to_the_file(tmp_path, monkeypatch,
-                                                                                         served):
+def test_the_toolchain_is_fetched_unpacked_and_its_gradle_runs_rather_than_the_wrapper(tmp_path, monkeypatch, served,
+                                                                                       capsys):
     root = _product(tmp_path / "p", monkeypatch)
 
-    assert _build() == 0
+    assert _build(args=["--no-daemon"]) == 0
 
     assert served == ["https://example.org/jdk.tar.gz"]
-    binary = root / "build/release/files/demo-bin"
-    assert binary.stat().st_mode & stat.S_IXUSR
     home = root / "build" / hostnative.TOOLCHAINS / "jdk" / "jdk-1" / "Contents" / "Home"
-    assert f"built with {home}" in binary.read_text(encoding="utf-8")
+    assert (root / "called").read_text().split() == ["pinned", ":cli:nativeCompile", "--no-daemon",
+                                                     f"JAVA_HOME={home}"]
+    assert (root / OUT).read_bytes() == PAYLOAD
     assert (root / "build" / hostnative.TOOLCHAINS / "jdk" / hostnative.MARKER).read_text().strip() == SHA
+    assert f"compiled {OUT} for {HERE}" in _said(capsys)
 
 
-@pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
-@pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
-def test_without_built_the_binary_is_where_its_entry_says_and_nothing_is_copied(tmp_path, monkeypatch, served):
-    """The `binary` kind's `path:` is where the toolchain writes it (#1226), so `built:` is needed only elsewhere."""
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
+def test_without_toolchains_the_hosts_wrapper_runs_and_nothing_is_fetched(tmp_path, monkeypatch, served):
     root = _product(tmp_path / "p", monkeypatch)
 
-    assert _build(argv="fakebuild build/release/files/demo-bin", built="") == 0
+    assert _build(toolchains=None) == 1  # the wrapper writes no binary
 
-    assert (root / "build/release/files/demo-bin").stat().st_mode & stat.S_IXUSR
-    assert not list((root / "build/release/files").glob("*.partial"))
-
-
-def test_a_file_entry_that_is_not_a_binary_is_refused_by_the_port(tmp_path, monkeypatch, served):
-    _product(tmp_path / "p", monkeypatch, _manifest().replace("    kind: binary\n", "    kind: file\n"))
-
-    with pytest.raises(ValueError, match="this task reads a 'binary'"):
-        _build()
     assert served == []
-
-
-def test_a_build_that_exits_0_and_leaves_no_binary_is_red_naming_the_path(tmp_path, monkeypatch, served, capsys):
-    root = _product(tmp_path / "p", monkeypatch)
-    (root / "build/release/files").mkdir(parents=True)
-    (root / "build/release/files/demo-bin").write_text("an earlier run's binary")
-
-    assert _build(built="build/native/elsewhere") == 1
-
-    assert "exited 0 and left nothing at build/native/elsewhere" in capsys.readouterr().err
-    assert (root / "build/release/files/demo-bin").read_text() == "an earlier run's binary"
+    assert (root / "called").read_text().split() == ["wrapper", ":cli:nativeCompile"]
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
-def test_a_binary_an_earlier_run_left_at_built_is_not_this_runs_answer(tmp_path, monkeypatch, served, capsys):
-    root = _product(tmp_path / "p", monkeypatch)
-    (root / "build/native").mkdir(parents=True)
-    (root / "build/native/demo").write_text("stale")
+def test_a_pinned_build_that_writes_another_platforms_binary_is_red(tmp_path, monkeypatch, served, capsys):
+    """si#1233: the header check holds the pinned build too (the pinned half had none before the merge)."""
+    _product(tmp_path / "p", monkeypatch, payload=OTHER)
 
-    assert _build(argv="true") == 1
+    assert _build() == 1
 
-    assert "left nothing at build/native/demo" in capsys.readouterr().err
+    assert f"{OUT} is windows/arm64, and the entry declares {HERE}" in _said(capsys)
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
-def test_a_build_that_fails_is_red_with_its_exit_code(tmp_path, monkeypatch, served, capsys):
+def test_a_pinned_build_that_fails_is_red_with_its_rc(tmp_path, monkeypatch, served, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    (root / "rc").write_text("3")
+
+    assert _build() == 1
+
+    assert "failed with rc 3" in _said(capsys)
+
+
+def test_toolchains_without_a_gradle_are_red_and_say_so(tmp_path, monkeypatch, served, capsys):
     _product(tmp_path / "p", monkeypatch)
+    monkeypatch.setattr(hostnative.shutil, "which", lambda name, *a, **k: None)
 
-    assert _build(argv="false") == 1
+    assert _build() == 1
 
-    assert "`false` exited 1" in capsys.readouterr().err
+    assert "no gradle on the PATH the toolchains put first" in _said(capsys)
 
 
 def test_a_toolchain_whose_checksum_does_not_match_builds_nothing(tmp_path, monkeypatch, served, capsys):
@@ -204,22 +222,38 @@ def test_a_toolchain_whose_checksum_does_not_match_builds_nothing(tmp_path, monk
 
     assert _build() == 1
 
-    assert "could not be fetched" in capsys.readouterr().err
+    assert "could not be fetched" in _said(capsys)
     assert not (root / "build" / hostnative.TOOLCHAINS).exists()
+    assert not (root / "called").exists()
 
 
 @pytest.mark.parametrize(("change", "said"), [
-    ({"timeout": 0}, "has no `timeout`"),
-    ({"toolchains": []}, "names none"),
-    ({"toolchains": "jdk"}, "names 'jdk'"),
-    ({"argv": " "}, "`argv:` is the build command")])
+    ({"timeout": 0}, "`timeout: 0` is no limit"),
+    ({"toolchains": "jdk"}, "it is the string 'jdk'"),
+    ({"tool": "argv"}, "`tool: argv` is no toolchain this kernel runs"),
+    ({"target": " "}, "no `target:`")])
 def test_a_build_without_what_it_needs_is_refused_by_name(tmp_path, monkeypatch, served, capsys, change, said):
-    _product(tmp_path / "p", monkeypatch)
+    root = _product(tmp_path / "p", monkeypatch)
 
     assert _build(**change) == 1
 
-    assert said in capsys.readouterr().err
+    assert said in _said(capsys)
     assert served == []
+    assert not (root / "called").exists()
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
+def test_on_windows_the_msvc_environment_reaches_a_build_with_the_hosts_toolchain(tmp_path, monkeypatch, served):
+    """si#1233 (S4): MSVC is set up on every Windows build, pinned or not. Windows is stubbed (`windows()`, and
+    vcvarsall's answer); what is measured is that its environment reaches the toolchain."""
+    root = _product(tmp_path / "p", monkeypatch)
+    (root / "gradlew").write_text('#!/bin/sh\necho "$SIMPLON_MSVC_PROBE" > called\n', encoding="utf-8")
+    monkeypatch.setattr(hostnative, "windows", lambda: True)
+    monkeypatch.setattr(hostnative, "msvc_environment", lambda: {"SIMPLON_MSVC_PROBE": "cl.exe here"})
+
+    _build(toolchains=None)
+
+    assert (root / "called").read_text().strip() == "cl.exe here"
 
 
 # --- the toolchain archive -----------------------------------------------------------------------------------
@@ -400,7 +434,7 @@ def test_the_smoke_runs_the_file_on_the_host_and_writes_test_files_record(tmp_pa
     root = _product(tmp_path / "p", monkeypatch)
     binary = _smoke(root, '#!/bin/sh\necho "demo $1"\n')
 
-    rc = hostnative.check(file="demo-bin", argv="v9.9.9", expect="demo {tag}", tag="v9.9.9", timeout=30,
+    rc = hostnative.check(file="smoked-bin", argv="v9.9.9", expect="demo {tag}", tag="v9.9.9", timeout=30,
                           results="demo-version")
 
     assert rc == 0
@@ -416,7 +450,7 @@ def test_a_smoke_that_does_not_say_what_was_expected_is_red_and_recorded_red(tmp
     root = _product(tmp_path / "p", monkeypatch)
     _smoke(root, '#!/bin/sh\necho "something else"\n')
 
-    rc = hostnative.check(file="demo-bin", expect="demo", timeout=30, results="demo-version")
+    rc = hostnative.check(file="smoked-bin", expect="demo", timeout=30, results="demo-version")
 
     assert rc == 1
     assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
@@ -427,7 +461,7 @@ def test_a_smoke_past_its_timeout_is_red(tmp_path, monkeypatch, capsys):
     root = _product(tmp_path / "p", monkeypatch)
     _smoke(root, "#!/bin/sh\nsleep 30\n")
 
-    assert hostnative.check(file="demo-bin", timeout=1, results="demo-version") == 1
+    assert hostnative.check(file="smoked-bin", timeout=1, results="demo-version") == 1
     assert "gave no answer within 1 s" in capsys.readouterr().err
 
 
@@ -438,7 +472,7 @@ def test_a_smoke_that_cannot_run_writes_no_record(tmp_path, monkeypatch, capsys)
     record.parent.mkdir(parents=True)
     record.write_text("an earlier run's record")
 
-    assert hostnative.check(file="demo-bin", timeout=30, results="demo-version") == 1
+    assert hostnative.check(file="smoked-bin", timeout=30, results="demo-version") == 1
 
     assert not record.exists()
     assert "a smoke of a binary nobody ran on its own machine" in capsys.readouterr().err

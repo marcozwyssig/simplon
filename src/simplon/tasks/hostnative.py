@@ -1,4 +1,13 @@
-"""`build:native` and `test:host-file` - a native binary built and run ON THE HOST (si#686).
+"""`build:compile` and `test:host-file` - a binary built and run ON THE HOST (si#447, si#686, merged by si#1233).
+
+ONE TASK, THE TOOLCHAIN PINNED OR NOT (Marco, si#1233, 2026-12-16). `build:compile` runs the toolchain `tool:` names,
+`target:` and `args:` after it, and holds the file at the `binary` entry's `path:` to its `platform:`. Without
+`toolchains:` the host's toolchain runs: the build's own `gradlew` when there is one, else `gradle` on the PATH. With
+`toolchains:` each one named is fetched, checked and put first, and the `gradle` found there runs even where a wrapper
+exists, because pinning it is what was asked. `tool:` names the toolchain and this module holds one line per
+toolchain (si#447: "the catalogue decides the ports and the toolchain decides how"); `gradle` is the one so far, and
+cmake or dotnet join here when a product compiles with them. A free `argv` is not offered (si#1233): reopened when a
+reachable product needs a toolchain the kernel does not run.
 
 WHY ON THE HOST. GraalVM's native-image does not cross-compile, so a macOS binary is built on macOS and a Windows
 binary on Windows, and the GitHub-hosted machines that offer those (`runners.firn`: `github-macos-arm64`,
@@ -15,23 +24,27 @@ goes on PATH; the one that holds `java` becomes JAVA_HOME and GRAALVM_HOME.
 WINDOWS NEEDS MSVC, and native-image needs its environment (cl.exe, the SDK's include and lib paths). The
 runner image carries Visual Studio 2026 with the x64 C++ tools (actions/runner-images, Windows2025-VS2026 README,
 image 20261207.335.1); `msvc_environment` finds it with vswhere and takes the environment `vcvarsall.bat x64`
-sets, the way graalvm/setup-graalvm does (src/msvc.ts, read 2026-12-15). Where no Visual Studio answers, the run
-says so and goes on: setup-graalvm's own fallback is that "Native Image on JDK 17+ can detect the Windows
-environment automatically", and if it cannot, native-image's own error says why. NOT MEASURED on a Windows runner:
-nothing here can run one; the first real release run is the measurement (the PR for si#686 lists what it checks).
+sets, the way graalvm/setup-graalvm does (src/msvc.ts, read 2026-12-15), on every Windows build, pinned or not.
+Where no Visual Studio answers, the run says so and goes on: setup-graalvm's own fallback is that "Native Image on
+JDK 17+ can detect the Windows environment automatically", and if it cannot, native-image's own error says why. NOT
+MEASURED on a Windows runner: nothing here can run one; the first real release run is the measurement.
 
-THE PLATFORM IS A DIAGNOSIS, BOTH WAYS. A file entry names its `platform:` (`darwin/arm64`, `windows/amd64`), and
-both tasks refuse a file whose platform is not this host's: built elsewhere it would be uploaded under another
+THE PLATFORM IS A DIAGNOSIS, BOTH WAYS. An entry names its `platform:` (`darwin/arm64`, `windows/amd64`), and
+both tasks refuse one whose platform is not this host's: built elsewhere it would be uploaded under another
 platform's name, and run elsewhere it would be a green smoke of a binary nobody checked on its own machine.
 
-"NOTHING RAN" IS NEVER GREEN. A build that exits 0 and leaves nothing at `built` is red, naming the path; a smoke
-that does not run writes no record, and `release:github-attach` refuses a file no record names (si#553). A run past
-`timeout` is red and says so: a run that hangs is no verdict.
+"NOTHING TO DO" AND "FAILED" ARE TWO ANSWERS, and a compile has a third way to look green. The entry's `path:` is
+where the toolchain writes the binary, and the file there is REMOVED before the build: a file found there
+afterwards is this run's, never the last one's left behind by a build that now writes elsewhere. A toolchain that
+fails, does not answer within `timeout`, or cannot be started is red; a green toolchain that left no file at `path`
+is red; and a file that is not an executable for the declared platform (`binary.file_platform`, read off its ELF,
+Mach-O or PE header, not off its name) is red. Only a file that is all of that is green, with its size and sha256
+said. A smoke that does not run writes no record, and `release:github-attach` refuses a file no record names
+(si#553).
 
-The output is si#447's `binary` kind (#1226), the port `build:compile` writes; `test:host-file` and
-`release:github-attach` read it as the `file` it refines, the attach with its `.sha256` (si#552, si#553). The host's
-platform is `binary.host_platform`, the one mapping. NOT YET HERE: `binary.file_platform`'s header check after the
-build (`build:compile` has it); the smoke on the host is what proves the binary runs there.
+The output is si#447's `binary` kind (#1226); `test:host-file` and `release:github-attach` read it as the `file` it
+refines, the attach with its `.sha256` (si#552, si#553). The entry and the host's platform are `binary`'s, the one
+reader and the one mapping.
 """
 from __future__ import annotations
 
@@ -48,22 +61,30 @@ from pathlib import Path, PurePosixPath
 
 from simplon.adapters import checksum
 from simplon.kernel import log
-from simplon.kernel.run import Result, run
+from simplon.kernel.run import Result, run, shown
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
 from simplon.tasks import binary, fetchfile, image
 
-#: The manifest section both tasks read.
+#: The manifest section both tasks read, and the kind `build:compile` writes (`binary`'s reader).
 SECTION = "artifacts"
-BUILD = "build:native"
+ENTRY = binary.ENTRY
+BUILD = "build:compile"
 CHECK = "test:host-file"
 
 #: Where the toolchains are unpacked, under the output root (beside `tools/bin`, not among the kinds), and the
 #: marker beside each tree naming the archive's sha256.
 TOOLCHAINS = "toolchains"
 MARKER = ".simplon-archive-sha256"
+
+#: The toolchains `tool:` names. One so far; each is one branch of `build`.
+TOOLS = ("gradle",)
+
+#: The seconds a compile may run when the command names no `timeout`. A native-image build of firn takes
+#: minutes; a compile that hangs is neither green nor red, so there is always a limit.
+DEFAULT_TIMEOUT = 3600
 
 #: si#686, setup-graalvm's own lookup (src/msvc.ts): vswhere, asked for an installation with the x64 C++ tools.
 VSWHERE = r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -85,8 +106,8 @@ def windows() -> bool:
     """Whether this host is Windows, by the same mapping."""
     return host_platform().startswith("windows/")
 
-def _file_entry(document: Mapping[str, object], name: str, coordinate: str, port: str,
-                schema: type[artifactschema.FileEntry] = artifactschema.FileEntry) -> artifactschema.FileEntry:
+
+def _file_entry(document: Mapping[str, object], name: str, coordinate: str, port: str) -> artifactschema.FileEntry:
     """The `kind: file` entry `name` with its `path` validated. Handed the DOCUMENT, so the refusal census walks it
     (si#928). `imagefile.file_entry`'s reading, not imported: that module imports `pwd`, which Windows has not."""
     if not name:
@@ -98,22 +119,20 @@ def _file_entry(document: Mapping[str, object], name: str, coordinate: str, port
     if name not in section:
         raise ValueError(f"{source}: no artifact '{name}' in the `{SECTION}:` section; declared are: "
                          f"{', '.join(sorted(str(k) for k in section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, schema, source, coordinate, param="file")
+    entry = artifactsection.entry(section, name, artifactschema.FileEntry, source, coordinate, param="file")
     path = validate_relative_dir(entry.path or "", f"{source}: '{SECTION}.{name}': 'path'",
                                  "give the file's path under the product root, e.g. 'build/release/files/x'",
                                  inside="the product root")
     return entry.model_copy(update={"path": path})
 
 
-def _other_platform(entry: artifactschema.FileEntry, name: str, coordinate: str, here: str) -> str:
-    """Why `coordinate` may not treat `name` as this host's file, or "" when it may. A missing `platform:` is refused
+def _other_platform(entry: artifactschema.FileEntry, name: str, here: str) -> str:
+    """Why `test:host-file` may not run `name` on this host, or "" when it may. A missing `platform:` is refused
     before this, by the port's `needs` (`artifactsection.entry`)."""
     if entry.platform != here:
         return (f"file '{name}' is for {entry.platform}, and this host is {here or 'a platform simplon cannot name'}"
-                f" ({host.system()} {host.machine()}): "
-                + ("a binary built here would be uploaded under another platform's name" if coordinate == BUILD
-                   else "a run here would be a smoke of a binary nobody ran on its own machine")
-                + " - run it on its own machine (`runner: github-macos-arm64` or `github-windows-x64`)")
+                f" ({host.system()} {host.machine()}): a run here would be a smoke of a binary nobody ran on its own "
+                f"machine - run it on its own machine (`runner: github-macos-arm64` or `github-windows-x64`)")
     return ""
 
 
@@ -291,70 +310,106 @@ def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path)
     return env
 
 
-def build(file: str = "", toolchains: Sequence[str] = (), argv: str = "", built: str = "", cwd: str = "",
-          timeout: int = 0) -> int:
-    """Fetch and unpack `toolchains`, run `argv` with them, and check the binary it left at the entry's `path:` -
-    or, given `built`, at that path, copied to the entry's."""
-    if timeout <= 0:
-        log.error(f"{BUILD} has no `timeout`, and a build without a limit has no verdict; give `timeout:` in "
-                  f"seconds, greater than 0")
-        return 1
-    if isinstance(toolchains, str) or not toolchains:
-        log.error(f"{BUILD}: `toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, Gradle), "
-                  f"and it names {'none' if not toolchains else repr(toolchains)}")
-        return 1
-    if not argv.strip():
-        log.error(f"{BUILD}: `argv:` is the build command, and it is needed")
-        return 1
+def _gradle(workdir: Path, path: str | None) -> str | None:
+    """The gradle that builds: with toolchains pinned (`path` is their PATH, each `bin/` in front), the one found
+    there, so the pinned Gradle runs even where the build has a wrapper - pinning it is what was asked. Without, the
+    build's own wrapper in `workdir` when it has one, else gradle on the host's PATH. None when there is none."""
+    if path is None:
+        wrapper = workdir / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        if wrapper.is_file():
+            return str(wrapper)
+    return shutil.which("gradle", path=path)
+
+
+def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] | None = None,
+          toolchains: Sequence[str] | None = None, cwd: str = "", timeout: int = DEFAULT_TIMEOUT) -> int:
+    """Compile `target` with `tool` in `cwd` - with the host's toolchain, or with `toolchains` fetched, checked and put
+    first - and hold the file at the binary entry `name`'s `path` to its `platform:`. rc 1, said, for every way the
+    binary is not there and right."""
     ctx = context.current()
     document = ctx.manifest_data()
-    entry = _file_entry(document, file, BUILD, "produces", artifactschema.BinaryEntry)
+    entry, path = binary.declared(document, name)
+    platform = entry.platform or ""
+    where = f"{BUILD} '{name}'"
+    if tool not in TOOLS:
+        log.error(f"{where}: `tool: {tool}` is {'empty' if not tool else 'no toolchain this kernel runs'}; "
+                  f"the toolchains are {', '.join(TOOLS)}")
+        return 1
+    if not target.strip():
+        log.error(f"{where}: no `target:`, so there is nothing to build; give the {tool} task that writes "
+                  f"{path}, e.g. `:cli:nativeCompile`")
+        return 1
+    if timeout <= 0:
+        log.error(f"{where}: `timeout: {timeout}` is no limit, and a compile without one has no verdict; give "
+                  f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
+        return 1
+    if isinstance(toolchains, str):
+        log.error(f"{where}: `toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, "
+                  f"Gradle), and it is the string {toolchains!r}; write `toolchains: [{toolchains}]`")
+        return 1
     here = host_platform()
-    other = _other_platform(entry, file, BUILD, here)
-    if other:
-        log.error(other)
+    if not here:
+        log.error(f"{where}: this host is {host.system()}/{host.machine()}, which is no `<os>/<arch>` a binary "
+                  f"declares, so nothing can be compiled for {platform} here")
+        return 1
+    if here != platform:
+        log.error(f"{where}: the binary is declared for {platform} and this host is {here}; a native compiler "
+                  f"builds for the host it runs on, so run this command on a {platform} host (`runner: "
+                  f"github-macos-arm64` or `github-windows-x64`), or bind the binary built for this one")
         return 1
     root = ctx.root
-    workdir = root / validate_relative_dir(cwd, "`cwd`", "give a directory under the product root",
+    workdir = root / validate_relative_dir(cwd, f"{where}: 'cwd'", "give a directory under the product root",
                                            inside="the product root") if cwd else root
-    dest = root / str(entry.path)
-    left = root / validate_relative_dir(built, "`built`", "give the binary's path under the product root",
-                                        inside="the product root") if built else dest
-    pinned = [(name, fetchfile._from_document(document, name, ctx.manifest_path.name)) for name in toolchains]
-    env = _toolchain_env(pinned, outputs.root() / TOOLCHAINS)
-    if env is None:
+    if not workdir.is_dir():
+        log.error(f"{where}: `cwd: {cwd}` is no directory under the product root")
         return 1
+    out = root / path
+    if out.is_dir():
+        log.error(f"{where}: {path} is a directory, and a binary is one file; give the file's path in `path:`")
+        return 1
+    pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
+    env: dict[str, str] = {}
+    if pinned:
+        fetched = _toolchain_env(pinned, outputs.root() / TOOLCHAINS)
+        if fetched is None:
+            return 1
+        env = fetched
     if windows():
-        env = with_msvc(env, msvc_environment() or {}, len(pinned))
-    words = words_of(argv, windows())
-    program = shutil.which(words[0], path=env["PATH"])
-    if program is None:
-        log.error(f"{BUILD}: '{words[0]}' is on no PATH entry the toolchains put first nor on the runner's: "
-                  f"{env['PATH']}")
+        env = with_msvc({"PATH": os.environ.get("PATH", ""), **env}, msvc_environment() or {}, len(pinned))
+    gradle = _gradle(workdir, env["PATH"] if pinned else None)
+    if gradle is None:
+        log.error(f"{where}: " + (f"no gradle on the PATH the toolchains put first ({env['PATH']}); is one of "
+                                  f"{', '.join(n for n, _ in pinned)} a Gradle distribution?" if pinned else
+                                  f"there is no gradlew in {cwd or 'the product root'} and no gradle on the PATH, "
+                                  f"so nothing can compile; install Gradle on this host, check in the build's "
+                                  f"wrapper, or pin one in `toolchains:`"))
         return 1
-    # A binary left by an earlier run is not this run's answer.
-    left.unlink(missing_ok=True)
-    log.info(f"building {file} for {here}: {argv} (in {workdir}, at most {timeout} s)")
-    result = run([program, *words[1:]], capture=False, timeout=timeout, cwd=str(workdir), env=env)
+    # Removed first, so a file there afterwards is this run's (the module docstring).
+    out.unlink(missing_ok=True)
+    argv = [gradle, target, *(args or [])]
+    log.info(f"{where}: {shown(argv)} in {cwd or '.'} for {platform}, with "
+             + (f"the pinned {', '.join(n for n, _ in pinned)}" if pinned else "the host's toolchain"))
+    result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
     if result.timed_out:
-        log.error(f"{BUILD}: `{argv}` gave no verdict within {timeout} s; it was stopped")
+        log.error(f"{where}: {tool} did not finish within {timeout} s and was stopped; the compile has no "
+                  f"verdict. Find what hangs, or raise `timeout:`")
+        return 1
+    if result.not_started:
+        log.error(f"{where}: {gradle} could not be started: {result.not_started}")
         return 1
     if result.rc != 0:
-        log.error(f"{BUILD}: `{argv}` exited {result.rc}")
-        return result.rc
-    if not left.is_file():
-        where = "`built:`" if built else "the entry's `path:`"
-        log.error(f"{BUILD}: `{argv}` exited 0 and left nothing at {built or entry.path}, so there is no binary to "
-                  f"hand on - is {where} where the build writes it?")
+        log.error(f"{where}: {tool} {target} failed with rc {result.rc}; nothing was compiled")
         return 1
-    if left != dest:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        staged = dest.with_name(dest.name + ".partial")
-        shutil.copyfile(left, staged)
-        os.replace(staged, dest)
-    if not windows():
-        os.chmod(dest, 0o755)
-    log.ok(f"{entry.path} for {here}, sha256 {checksum.sha256_of(dest)}")
+    if not out.is_file():
+        log.error(f"{where}: {tool} {target} was green and left nothing at {path}, so no binary was compiled "
+                  f"(simplon's verdict, rc 1); point `path:` at the file {target} writes")
+        return 1
+    found = binary.file_platform(out)
+    if found != platform:
+        log.error(f"{where}: {path} is {found}, and the entry declares {platform} (simplon's verdict, rc 1)")
+        return 1
+    log.ok(f"{where}: compiled {path} for {platform}, {out.stat().st_size} bytes, sha256 "
+           f"{checksum.sha256_of(out)}")
     return 0
 
 
@@ -372,7 +427,7 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
     ctx = context.current()
     entry = _file_entry(ctx.manifest_data(), file, CHECK, "consumes")
     here = host_platform()
-    other = _other_platform(entry, file, CHECK, here)
+    other = _other_platform(entry, file, here)
     if other:
         log.error(other)
         return 1
@@ -388,7 +443,7 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
             stdin_text = stream.read()
     if not (root / path).is_file():
         log.error(f"file '{file}' has nothing at {path}, so there is nothing to run; build it first "
-                  f"(`{BUILD}` with `produces: {{ file: {file} }}`)")
+                  f"(`{BUILD}` with `produces: {{ binary: {file} }}`)")
         return 1
     expected = expect
     if "{tag}" in expect:
