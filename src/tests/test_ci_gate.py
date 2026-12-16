@@ -683,13 +683,14 @@ _NO_MATCH = ["README.md", "docs/a.md"]
 
 
 def _decide(tmp_path, *, event: str, action: str = "", added: str = "", labels=(), files=(), gh_rc: int = 0,
-            pattern: str | None = None, total: object = None, label: str | None = None, gate: str = _LAB_GATE):
+            pattern: str | None = None, total: object = None, label: str | None = None, gate: str = _LAB_GATE,
+            text: str | None = None):
     """`total` is the pull request's `changed_files` as GitHub counts it, the number of `files` unless given;
-    `gate` is the lab's `ci: gate:` body, whose rendered decide step is run."""
+    `gate` is the lab's `ci: gate:` body, whose rendered decide step is run; `text` a whole manifest instead."""
     import json
     import os
     import subprocess
-    doc = _lab_doc(_lab_text(gate=gate))
+    doc = _lab_doc(text or _lab_text(gate=gate))
     step = next(step for step in doc["jobs"]["decide"]["steps"] if step.get("id") == "decide")
     script = tmp_path / "decide.sh"
     script.write_text(step["run"], encoding="utf-8")
@@ -824,6 +825,78 @@ def test_synchronize_on_a_product_owned_gate_file_is_refused(value):
                                          r"ci-test-lab.yml"):
         _lab_workflows(_lab_text(gate=_LAB_GATE + f", synchronize: {value}",
                                  tail="workflows:\n  ci-test-lab:\n    exception: the lab, by hand\n"))
+
+
+# si#1058 (netctl#2042): the estate files `cd: estates: paths:` declares are what a lab deploys, so the gate opens on
+# them whatever its own `paths:` say. A pull request that changes only an estate must not read as "nothing to do".
+
+_ESTATES = "  estates:\n    paths: { lab: deploy/estates/lab.yml, unifi: './deploy/estates/uni?fi.yml' }\n"
+
+
+def _with_estates(text: str, estates: str = _ESTATES) -> str:
+    assert text.count("\ncd:\n") == 1
+    return text.replace("\ncd:\n", "\ncd:\n" + estates, 1)
+
+
+@pytest.mark.parametrize(("gate", "action"), [(_LAB_GATE, "opened"), (_LAB_GATE, "reopened"),
+                                              ("label: needs-lab", "opened"), ("label: needs-lab", "synchronize")],
+                         ids=["paths-opened", "paths-reopened", "label-only-opened", "label-only-synchronize"])
+def test_decide_script_opens_on_a_changed_estate_file(tmp_path, gate, action):
+    done, said, _ = _decide(tmp_path, event="pull_request", action=action,
+                            files=["README.md", "deploy/estates/lab.yml"], text=_with_estates(_lab_text(gate=gate)))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert said["run"] == "true", said
+    assert "deploy/estates/lab.yml" in said["why"], said
+
+
+def test_decide_script_reads_an_estate_path_literally(tmp_path):
+    """The `?` of a file name is no ERE quantifier: `./deploy/estates/uni?fi.yml` is that one file, from the root."""
+    text = _with_estates(_lab_text(gate="label: needs-lab"))
+    for files, runs in ((["deploy/estates/uni?fi.yml"], "true"), (["deploy/estates/unifi.yml"], "false"),
+                        (["deploy/estates/unfi.yml"], "false"), (["x/deploy/estates/lab.yml"], "false")):
+        done, said, _ = _decide(tmp_path, event="pull_request", action="opened", files=files, text=text)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert said["run"] == runs, (files, said)
+
+
+def test_the_gate_carries_the_estate_files_beside_its_own_paths_and_says_so():
+    from simplon.tasks import cipipeline
+    doc = _lab_doc(_with_estates(_lab_text()))
+    decide = next(step for step in doc["jobs"]["decide"]["steps"] if step.get("id") == "decide")
+    assert decide["env"]["PATTERN"] == (cipipeline.glob_pattern(_LAB_GLOBS)
+                                        + "|^deploy/estates/lab\\.yml$|^deploy/estates/uni\\?fi\\.yml$")
+    rendered = _lab_rendered(_with_estates(_lab_text()))
+    assert "deploy/estates/lab.yml, deploy/estates/uni?fi.yml" in rendered
+
+
+def test_an_estate_outside_the_repository_is_left_out_and_the_note_says_why():
+    """An absolute path, or one above the root, is no file a pull request of this repository can change."""
+    from simplon.tasks import cipipeline
+    estates = "  estates:\n    paths: { lab: deploy/estates/lab.yml, op: /srv/estates/op.yml, up: ../op/e.yml }\n"
+    doc = _lab_doc(_with_estates(_lab_text(), estates))
+    decide = next(step for step in doc["jobs"]["decide"]["steps"] if step.get("id") == "decide")
+    assert decide["env"]["PATTERN"] == cipipeline.glob_pattern(_LAB_GLOBS) + "|^deploy/estates/lab\\.yml$"
+    rendered = _lab_rendered(_with_estates(_lab_text(), estates))
+    assert "/srv/estates/op.yml" not in rendered and "../op/e.yml" not in rendered
+    assert "an absolute one, or one above the" in rendered
+
+
+def test_a_manifest_without_estates_keeps_the_gates_own_paths():
+    from simplon.tasks import cipipeline
+    doc = _lab_doc()
+    decide = next(step for step in doc["jobs"]["decide"]["steps"] if step.get("id") == "decide")
+    assert decide["env"]["PATTERN"] == cipipeline.glob_pattern(_LAB_GLOBS)
+    assert "estates" not in _lab_rendered()
+
+
+def test_a_broken_estates_section_refuses_the_gate_file_rather_than_opening_on_nothing():
+    """The recurring defect at this seam: a section that cannot be read must not become "no estate files"."""
+    from simplon.tasks import cipipeline
+    with pytest.raises(ValueError, match="cd: estates: paths"):
+        cipipeline.estate_paths({"cd": {"estates": {"paths": {}}}})
+    with pytest.raises(ValueError, match="cd: estates: paths"):
+        _lab_rendered(_with_estates(_lab_text(), "  estates:\n    paths: {}\n"))
+    assert cipipeline.estate_paths({"cd": {"default": "dev"}}) == ()
 
 
 @pytest.mark.parametrize(("action", "labels", "runs", "why"), [

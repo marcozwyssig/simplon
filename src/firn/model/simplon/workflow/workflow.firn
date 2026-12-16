@@ -314,6 +314,12 @@ Gate typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1058: the product's estate files (`cd: estates: paths:`, si#883) that open the gate besides its `paths`, each a
+  // literal path from the product's root; `pattern` holds them too. Derived, never written in the gate.
+  property estate_paths typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
 }
 
 // What the kernel step `auto-merge` is given (si#874): the workflows whose runs for a commit decide the merge, by

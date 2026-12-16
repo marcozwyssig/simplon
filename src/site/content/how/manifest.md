@@ -2499,6 +2499,13 @@ ci:
   it derives the file; the decide step matches the changed files against it. **`label:`** is the label's
   name as spelt on GitHub, a `${{` expression is refused. A gate names `paths:`, `label:` or both: with neither it never starts on a
   pull request, and the load refuses it.
+- **The estate files open every gate too** (si#1058): on a manifest with `cd: estates:`, each entry of its
+  `paths:` joins the gate's paths without being written there, read literally from the product's root, so a
+  pull request that changes only an estate runs the lab that deploys it. All of them, not only the one the
+  gated deploy's environment names: a run can name another through `DELIVERY_ESTATE` or `ci: env:`. An
+  absolute entry, or one above the root, is no file of the repository and is left out; the decide job's
+  note lists the files it opens on. Anything else the gate must open on (the code that reads an estate, a
+  suite) stays in `paths:`: the manifest does not name it as a file.
 - **`env:`** beside the gate is literals for the gated job, read as a leaf's `env:` is. A `${{ ... }}` value
   is refused: a secret reaches a job through the secrets module (si#833), not through the manifest.
   `ci: gate: env:`, the form si#861 gave it, is retired (si#1018) and refused naming `ci: env:`.
