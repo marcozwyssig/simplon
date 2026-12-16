@@ -943,6 +943,26 @@ and if the cache was pruned in between it is a second build, which this check tu
 publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
 
+**A base image on ghcr.io** (si#1235). When the Dockerfile of the build, or of a context baked alongside,
+names the host `ghcr.io` (bare, with a path or with a port) on a line that is not a comment, or in its
+`# syntax=` directive, or a build argument does, `build:image` logs in to ghcr.io with the GitHub token for the
+build alone. That covers a `FROM`, an `ARG` default a `FROM` expands, `COPY --from=` and `RUN --mount=from=`. The
+login goes into a docker config of its own, which is deleted when the build ends, green or red. A builder
+resolves a `FROM` against the registry, and a release job keeps no login of its own (si#1135), so a private base
+image needs this. The derived workflows hand the `build image` step the run's `GITHUB_TOKEN` (`token: github`)
+and its job `packages: read`; the package also has to grant the repository Actions access (Manage Actions
+access, role Read).
+
+- For the whole build that config holds **only the ghcr.io login**: every other stored login is left out
+  (`auths`, `credsStore`, `credHelpers`), a Docker Hub login included, so pulls from Docker Hub are anonymous
+  for that build and count against the anonymous rate limit.
+- On a developer machine the token is `GITHUB_TOKEN`, else `gh auth token`, and it replaces your own
+  `docker login ghcr.io` for the build. A gh login without `read:packages` therefore cannot read a private base
+  image even when your stored docker login could: run `gh auth refresh -h github.com -s read:packages`.
+- With no token the build runs as before, on this host's own docker config, and says so. A login that ghcr.io
+  refuses, or that does not finish, is red before anything is built. A build that names no GitHub host asks for
+  no token and says that no login was attempted.
+
 **`contexts:`** names other `kind: image` entries of `artifacts:` that the Dockerfile starts `FROM`. The name the
 `FROM` line uses is not typed again: it is the named image's own `registry/repository:tag` (its `tag:`,
 or the derived `VERSION` when it declares none), so the two cannot drift apart. With `platforms:`, the

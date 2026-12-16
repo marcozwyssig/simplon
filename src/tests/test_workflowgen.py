@@ -3089,8 +3089,9 @@ def test_only_token_leaves_see_the_token():
     steps = _leaf_steps(_release_text())
     tokened = {name for name, step in steps.items() if "GITHUB_TOKEN" in (step.get("env") or {})}
     # si#507: `check` and `tag` talk to origin with git, and the release checkout persists no credential.
+    # si#1235: `build:image` logs in to ghcr.io for the build alone when its Dockerfile names it.
     assert tokened == {"release check", "release unpublished", "release draft", "release tag", "release publish",
-                       "release gh-publish"}
+                       "release gh-publish", "build build-image"}
     assert "GITHUB_TOKEN" not in yaml.safe_load(_release_text())["jobs"]["release"]["env"]
 
 

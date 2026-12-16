@@ -410,7 +410,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./app.sh release draft --tag "$RELEASE_VERSION"
-      - run: exec ./app.sh build build-image
+      - env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./app.sh build build-image
       - run: exec ./app.sh test test-image
       - if: ${{ !inputs.dry_run }}
         env:

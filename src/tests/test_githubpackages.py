@@ -430,3 +430,53 @@ def test_the_scope_ends_on_a_failure_too(tmp_path, monkeypatch):
     # assert
     assert "DOCKER_CONFIG" not in os.environ
     assert not scoped.exists()
+
+
+def test_the_scope_finds_the_callers_buildx_builders_and_keeps_a_buildx_config_the_caller_set(tmp_path,
+                                                                                              monkeypatch):
+    # arrange: si#1235 - buildx keeps its builders under $DOCKER_CONFIG/buildx, so a bare scope hid `simplon`
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("DOCKER_CONFIG", str(home))
+    monkeypatch.delenv("BUILDX_CONFIG", raising=False)
+
+    # act
+    with githubpackages.scoped_credentials():
+        derived = os.environ.get("BUILDX_CONFIG")
+    after = os.environ.get("BUILDX_CONFIG")
+    monkeypatch.setenv("BUILDX_CONFIG", str(tmp_path / "own-buildx"))
+    with githubpackages.scoped_credentials():
+        kept = os.environ.get("BUILDX_CONFIG")
+
+    # assert
+    assert derived == str(home / "buildx") and after is None
+    assert kept == str(tmp_path / "own-buildx") and os.environ["BUILDX_CONFIG"] == kept
+
+
+def test_an_empty_buildx_config_counts_as_unset_and_comes_back_empty(tmp_path, monkeypatch):
+    # arrange: buildx reads an empty BUILDX_CONFIG as unset, so the scope must too
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("DOCKER_CONFIG", str(home))
+    monkeypatch.setenv("BUILDX_CONFIG", "")
+
+    # act
+    with githubpackages.scoped_credentials():
+        inside = os.environ.get("BUILDX_CONFIG")
+
+    # assert
+    assert inside == str(home / "buildx")
+    assert os.environ["BUILDX_CONFIG"] == ""
+
+
+def test_a_read_is_advised_packages_read_and_the_role_read_in_a_workflow(monkeypatch):
+    # arrange
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    # act
+    read = githubpackages.scope_advice(("read:packages",))
+    write = githubpackages.scope_advice()
+
+    # assert
+    assert "packages: read" in read and "role Read" in read
+    assert "packages: write" in write and "role Write" in write

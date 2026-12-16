@@ -907,6 +907,16 @@ def test_the_artifacts_job_builds_without_ci_params():
     assert not any("--platform" in run for run in runs)
 
 
+def test_the_artifacts_job_may_read_packages_because_it_builds_an_image():
+    """si#1235: `build:image` resolves a base image on GitHub Packages with the run's token, so a job running it gets
+    the scope the catalogue gives the task (`packages: read`), read-only, and nothing it does not run."""
+    # act
+    permissions = _simplon_jobs()[releasepipeline.ARTIFACTS_JOB]["permissions"]
+
+    # assert
+    assert permissions == {"contents": "read", "packages": "read"}
+
+
 def test_the_artifacts_job_runs_where_the_release_runs():
     """The release aggregate's `ci: { runner: github-ubuntu, emulates: [linux/arm64] }`, not the CI default:
     ghr-8 is LXC and cannot register emulation (#722). The claim Task 3's deleted release-job test made."""

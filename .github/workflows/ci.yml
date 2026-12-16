@@ -56,6 +56,9 @@ jobs:
   #   one job would prove nothing
   ci:
     runs-on: ghr-8
+    permissions:
+      contents: read
+      packages: read
     env:
       DELIVERY_DOCKER_BOOTSTRAP: '1'
     steps:
@@ -387,6 +390,8 @@ jobs:
       - id: leaf_build_image
         if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./simplon.sh build image --platform linux/amd64
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
