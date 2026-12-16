@@ -68,14 +68,23 @@ NEWEST_ENV = "RELEASE_NEWEST"
 LINE_PREFIX = "release/"
 
 
-#: si#1225: the three ways out of a patch dispatch whose commit its line's branch does not carry, each decided by a
-#: real ancestry check: the commit descends from the line's tip and the default branch carries it (a fix merged to
-#: main after the line's last release) - fast-forward; it descends but the default branch does not carry it (an
-#: unmerged commit) - merge it first, then fast-forward; it does not descend (the line moved on by a pick of its
-#: own) - cherry-pick. Said by `check` and by the release job's commit step (`releasepipeline._commit_script`, with
-#: shell variables for `{line}`, `{sha}` and `{main}`), quoted by how/releasing.md.
+#: si#1225: the four ways out of a patch dispatch whose commit its line's branch does not carry, each decided by a
+#: real question to git:
+#: - it descends from the line's tip and the default branch carries it (a fix merged to main after the line's last
+#:   release): fast-forward;
+#: - it descends, the default branch does not carry it, and every commit between the line's tip and it is a pick of
+#:   a commit the default branch carries (`git cherry`: the head of a cherry-pick pull request against the line): land
+#:   it on the line;
+#: - it descends and some commit there has no patch-equivalent on the default branch (an unmerged feature commit):
+#:   merge it first. A LIMIT, by `git cherry`'s own rule: a squash of several commits of main into one pick is not
+#:   patch-equivalent to any of them and falls here too;
+#: - it does not descend (the line moved on by a pick of its own): cherry-pick.
+#: Said by `check` and by the release job's commit step (`releasepipeline._commit_script`, with shell variables for
+#: `{line}`, `{sha}` and `{main}`), quoted by how/releasing.md.
 FAST_FORWARD = ("fast-forward {line} to {sha}: git push origin {sha}:refs/heads/{line}; ci.yml runs on the push; "
                 "dispatch again")
+LAND_PICKS = ("land {sha} on {line}: merge its pull request against {line}, or git push origin {sha}:refs/heads/{line} "
+              "(a fast-forward of the line); ci.yml runs on the push; dispatch again")
 MERGE_FIRST = ("merge {sha} to {main} first, through a pull request against {main}; then fast-forward {line} to the "
                "commit {main} carries it as: git push origin <that commit>:refs/heads/{line}; ci.yml runs on the "
                "push; dispatch again")
@@ -83,11 +92,13 @@ CHERRY_PICK = ("cherry-pick {sha} onto {line} (a pull request against {line} or 
                "there, and dispatch again with the picked commit")
 
 
-def _unanswered(question: str, head: str, tag: str) -> int:
-    """si#1225: an ancestry question git answered neither yes nor no - red, and read as neither."""
-    log.error(f"could not ask git whether {question} ({gitops.describe(head)}; `git merge-base --is-ancestor` "
-              f"exited neither 0 nor 1), so where {tag} is cut from has no answer and none is assumed (si#1225). "
-              f"Check the checkout and start the release again")
+def _unanswered(question: str, head: str, tag: str, *, way: bool,
+                asked: str = "git merge-base --is-ancestor") -> int:
+    """si#1225: a question git answered neither yes nor no - red, and read as neither. `way` when the question was
+    only which way out to name, as the commit step says it."""
+    log.error(f"could not ask git whether {question} ({gitops.describe(head)}; `{asked}` failed), so "
+              f"{'the way out' if way else f'where {tag} is cut from'} has no answer and none is assumed (si#1225). "
+              f"Nothing was cut; start the release again")
     return 1
 
 
@@ -144,6 +155,34 @@ _RANK = {"green": 0, "running": 1, "red": 2, "none": 3}
 
 #: The seam to GitHub's API for main's CI (si#789); tests replace it.
 _ci_verdict = github.main_ci_verdict
+
+
+def _way_out(tag: str, head: str, line: str, branch: str) -> int:
+    """si#1225: refuse a patch commit `line` does not carry, naming the way out its ancestry decides (`FAST_FORWARD`
+    and the phrases beside it). A question git did not answer is red on its own and names no way out."""
+    ahead = gitops.is_ancestor(f"origin/{line}", head)
+    if ahead is None:
+        return _unanswered(f"this commit descends from origin/{line}", head, tag, way=True)
+    if not ahead:
+        why, way = f"does not descend from {line}'s tip", CHERRY_PICK
+    else:
+        merged = gitops.is_ancestor(head, f"origin/{branch}")
+        if merged is None:
+            return _unanswered(f"origin/{branch} carries this commit", head, tag, way=True)
+        if merged:
+            why, way = f"descends from {line}'s tip and {branch} carries it", FAST_FORWARD
+        else:
+            unpicked = gitops.unpicked(f"origin/{branch}", head, f"origin/{line}")
+            if unpicked is None:
+                return _unanswered(f"the commits between {line}'s tip and this one are picks from {branch}", head,
+                                   tag, way=True, asked=f"git cherry origin/{branch} HEAD origin/{line}")
+            why, way = ((f"descends from {line}'s tip, and every commit since is a pick of one {branch} carries",
+                         LAND_PICKS) if unpicked == 0 else
+                        (f"descends from {line}'s tip, and {unpicked} commit(s) since are on {branch} neither as "
+                         f"they are nor as a pick", MERGE_FIRST))
+    log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is cut from "
+              f"its line's branch (si#1170). It {why}, so: {way.format(line=line, sha=head, main=branch)}")
+    return 1
 
 
 def check(tag: str) -> int:
@@ -210,27 +249,17 @@ def check(tag: str) -> int:
             return 1
         carried = gitops.is_ancestor(head, f"origin/{line}")
         if carried is None:
-            return _unanswered(f"origin/{line} carries this commit", head, tag)
+            return _unanswered(f"origin/{line} carries this commit", head, tag, way=False)
         if not carried:
-            # si#1225: the way out is decided by real ancestry questions; a git that answers neither is red on its own
-            ahead = gitops.is_ancestor(f"origin/{line}", head)
-            if ahead is None:
-                return _unanswered(f"this commit descends from origin/{line}", head, tag)
-            merged = gitops.is_ancestor(head, f"origin/{branch}") if ahead else None
-            if ahead and merged is None:
-                return _unanswered(f"origin/{branch} carries this commit", head, tag)
-            way = (CHERRY_PICK if not ahead else FAST_FORWARD if merged else MERGE_FIRST).format(
-                line=line, sha=head, main=branch)
-            log.error(f"origin/{line} does not carry this commit ({gitops.describe(head)}), and a patch release is "
-                      f"cut from its line's branch (si#1170). It "
-                      f"{'descends' if ahead else 'does not descend'} from {line}'s tip"
-                      f"{'' if not ahead else ' and ' + branch + (' carries it' if merged else ' does not')}, so: {way}")
-            return 1
+            return _way_out(tag, head, line, branch)
     else:
         # si#1225: git's three answers kept apart here too - a git that answers neither is not "does not carry"
-        carried = gitops.is_ancestor(head, f"origin/{branch}") if gitops.ref_exists(f"origin/{branch}") else False
+        present = gitops.ref_present(f"origin/{branch}")
+        if present is None:
+            return _unanswered(f"origin has {branch}", head, tag, way=False, asked="git rev-parse --verify")
+        carried = gitops.is_ancestor(head, f"origin/{branch}") if present else False
         if carried is None:
-            return _unanswered(f"origin/{branch} carries this commit", head, tag)
+            return _unanswered(f"origin/{branch} carries this commit", head, tag, way=False)
         if not carried:
             log.error(f"origin/{branch} does not carry this commit ({gitops.describe(head)}), so it would be "
                       f"released from outside {branch} - merge it first and release what {branch} then carries")

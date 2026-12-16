@@ -452,19 +452,31 @@ check says so when it is missing.
 
 **A patch dispatch that names a commit the line does not carry - typically the fix as it merged to `main` -
 is refused, and the refusal names the way out** ([si#1225](https://github.com/marcozwyssig/simplon/issues/1225)).
-Which one is decided by `git merge-base --is-ancestor`, never guessed. When the commit descends from the
-line's tip (nothing was picked onto the line since its last release) and `main` carries it, it is a
-fast-forward away:
+Which one is decided by asking git (`git merge-base --is-ancestor`, `git cherry`), never guessed. When the
+commit descends from the line's tip and `main` carries it, it is a fast-forward away:
 
 ```text
 fast-forward release/vX.Y to <sha>: git push origin <sha>:refs/heads/release/vX.Y; ci.yml runs on the push; dispatch again
 ```
 
-When it descends but `main` does not carry it (a commit no pull request has merged yet), it merges first:
+When it descends, `main` does not carry it, and every commit between the line's tip and it is a pick of a commit
+`main` carries (`git cherry` finds a patch-equivalent for each - the head of a cherry-pick pull request against
+the line), it lands on the line:
+
+```text
+land <sha> on release/vX.Y: merge its pull request against release/vX.Y, or git push origin <sha>:refs/heads/release/vX.Y (a fast-forward of the line); ci.yml runs on the push; dispatch again
+```
+
+When it descends and some commit there is on `main` neither as it is nor as a pick (a commit no pull request
+has merged yet), it merges first:
 
 ```text
 merge <sha> to main first, through a pull request against main; then fast-forward release/vX.Y to the commit main carries it as: git push origin <that commit>:refs/heads/release/vX.Y; ci.yml runs on the push; dispatch again
 ```
+
+**A limit, by `git cherry`'s own rule:** a pick that squashes several commits of `main` into one is
+patch-equivalent to none of them, so its pull request's head gets "merge it first" too. Land it on the line
+anyway, as above, if the squash is what you meant.
 
 When it does not descend (the line moved on by a pick of its own), the fix is picked instead:
 

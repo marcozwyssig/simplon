@@ -714,6 +714,26 @@ def is_ancestor(commit: str, ref: str) -> bool | None:
     return None
 
 
+def ref_present(ref: str) -> bool | None:
+    """Whether `ref` resolves here, with git's three answers kept apart (si#1225): rc 0 yes, rc 1 no (`--quiet`
+    says nothing for a ref that is not there), None for anything else - a git that could not look is no "absent"."""
+    result = git(ROOT, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if result.rc in (0, 1) and not result.timed_out and not result.not_started:
+        return result.rc == 0
+    return None
+
+
+def unpicked(upstream: str, head: str, limit: str) -> int | None:
+    """si#1225: how many commits of `limit..head` have no patch-equivalent on `upstream` - `git cherry`'s `+` lines.
+    0 means every one of them is a pick of a commit `upstream` carries. None when git did not answer, and when it
+    listed nothing: `limit..head` is never empty where this is asked, so an empty listing is no "all picked"."""
+    result = git(ROOT, "cherry", upstream, head, limit)
+    marks = [line[:1] for line in (result.out or "").splitlines() if line.strip()] if result.ok else []
+    if not marks or any(mark not in "+-" for mark in marks):
+        return None
+    return marks.count("+")
+
+
 def fetch_branches() -> bool:
     """Refresh the remote-tracking branches - and NOT the tags.
 

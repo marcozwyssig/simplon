@@ -502,9 +502,9 @@ def _commit_script() -> str:
         "fi\n"
         # security review: the commit's own code runs next (the launcher, `release check` with the job's token), so
         # a commit - named, or the one a tag names - that the branch it is cut from does not carry stops here.
-        # si#1225: git's three answers kept apart, and for a patch the way out decided by the reverse question - a
-        # commit ahead of the line's tip is a fast-forward away, one beside it is picked onto it. `if` keeps errexit
-        # off the question; an answer that is neither yes nor no is red and read as neither.
+        # si#1225: git's three answers kept apart, and for a patch the way out decided by real questions to git
+        # (`release.FAST_FORWARD` names the four and their limit). `if` keeps errexit off each question; an answer
+        # that is neither yes nor no is red and read as neither.
         'if git merge-base --is-ancestor "$sha" "refs/remotes/origin/$source"; then carried=0; else carried=$?; fi\n'
         'if [ "$carried" != 0 ] && [ "$carried" != 1 ]; then\n'
         '  echo "::error::could not ask git whether origin/$source carries $sha ($how): git merge-base '
@@ -518,27 +518,43 @@ def _commit_script() -> str:
         "  exit 1\n"
         "fi\n"
         'if [ "$carried" = 1 ]; then\n'
+        f'  base="refs/remotes/origin/${DEFAULT_BRANCH_ENV}"\n'
+        '  unanswered="::error::origin/$source does not carry $sha ($how), and could not ask git whether"\n'
+        '  answer="so the way out has no answer and none is assumed (si#1225). Nothing of it was run; start the '
+        'release again"\n'
         '  if git merge-base --is-ancestor "refs/remotes/origin/$source" "$sha"; then ahead=0; else ahead=$?; fi\n'
-        '  case "$ahead" in\n'
-        '    0) if git merge-base --is-ancestor "$sha" "refs/remotes/origin/$'
-        f'{DEFAULT_BRANCH_ENV}"; then merged=0; else merged=$?; fi\n'
-        '       case "$merged" in\n'
-        f'         0) way="descends from $source\'s tip and ${DEFAULT_BRANCH_ENV} carries it, so: '
-        f'{release_task.FAST_FORWARD.format(line="$source", sha="$sha")}" ;;\n'
-        f'         1) way="descends from $source\'s tip and ${DEFAULT_BRANCH_ENV} does not carry it, so: '
+        '  if [ "$ahead" = 1 ]; then\n'
+        f'    way="does not descend from $source\'s tip, so: '
+        f'{release_task.CHERRY_PICK.format(line="$source", sha="$sha")}"\n'
+        '  elif [ "$ahead" != 0 ]; then\n'
+        '    echo "$unanswered $sha descends from origin/$source: git merge-base --is-ancestor exited $ahead, $answer"\n'
+        "    exit 1\n"
+        '  else\n'
+        '    if git merge-base --is-ancestor "$sha" "$base"; then merged=0; else merged=$?; fi\n'
+        '    if [ "$merged" = 0 ]; then\n'
+        f'      way="descends from $source\'s tip and ${DEFAULT_BRANCH_ENV} carries it, so: '
+        f'{release_task.FAST_FORWARD.format(line="$source", sha="$sha")}"\n'
+        '    elif [ "$merged" != 1 ]; then\n'
+        f'      echo "$unanswered origin/${DEFAULT_BRANCH_ENV} carries $sha: git merge-base --is-ancestor exited '
+        '$merged, $answer"\n'
+        "      exit 1\n"
+        '    else\n'
+        '      if picks="$(git cherry "$base" "$sha" "refs/remotes/origin/$source")"; then cherry=0; else cherry=$?; '
+        'fi\n'
+        '      if [ "$cherry" != 0 ] || [ -z "$picks" ]; then\n'
+        f'        echo "$unanswered the commits between origin/$source and $sha are picks from ${DEFAULT_BRANCH_ENV}: '
+        'git cherry exited $cherry and listed ${picks:-nothing}, $answer"\n'
+        "        exit 1\n"
+        "      fi\n"
+        '      case "$picks" in\n'
+        f'        *"+ "*) way="descends from $source\'s tip, and a commit since is on ${DEFAULT_BRANCH_ENV} neither as '
+        f'it is nor as a pick, so: '
         f'{release_task.MERGE_FIRST.format(line="$source", sha="$sha", main="$" + DEFAULT_BRANCH_ENV)}" ;;\n'
-        f'         *) echo "::error::origin/$source does not carry $sha ($how), and could not ask git whether '
-        f'origin/${DEFAULT_BRANCH_ENV} carries $sha: git merge-base --is-ancestor exited $merged, so the way out has '
-        'no answer and none is assumed (si#1225). Nothing of it was run; start the release again"\n'
-        "            exit 1 ;;\n"
-        "       esac ;;\n"
-        f'    1) way="does not descend from $source\'s tip, so: '
-        f'{release_task.CHERRY_PICK.format(line="$source", sha="$sha")}" ;;\n'
-        '    *) echo "::error::origin/$source does not carry $sha ($how), and could not ask git whether $sha '
-        'descends from origin/$source: git merge-base --is-ancestor exited $ahead, so the way out has no answer and '
-        'none is assumed (si#1225). Nothing of it was run; start the release again"\n'
-        "       exit 1 ;;\n"
-        "  esac\n"
+        f'        *) way="descends from $source\'s tip, and every commit since is a pick of one '
+        f'${DEFAULT_BRANCH_ENV} carries, so: {release_task.LAND_PICKS.format(line="$source", sha="$sha")}" ;;\n'
+        "      esac\n"
+        "    fi\n"
+        "  fi\n"
         '  echo "::error::origin/$source does not carry $sha ($how), and $RELEASE_VERSION is cut from $source '
         '(si#1170). Nothing of it was run. It $way"\n'
         "  exit 1\n"
