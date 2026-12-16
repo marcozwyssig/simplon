@@ -85,8 +85,11 @@ it is the one section held only to existing.
 **Still open:** si#1239 (`test:maven`, so firn can place `release:maven`); si#686, si#447, si#1211 and si#1220 as
 listed under 0.66.0.
 
-**Also in this release:** the kernel pins its own 0.66.0 image (#1238). The changes land through the batch #1240.
-These notes came through #1241.
+**Also in this release:** the kernel pins its own 0.66.0 image (#1238). **The kernel's own firn pin moves to
+v0.27.1** (#1241): firn deleted every older `firn` and `firn-builder` tag on ghcr.io, so `firn:v0.23.0` answered 404
+and main's CI was red. firn 0.27.1 renders the kernel's model byte-identically; the e2e tests that pulled deleted
+tags now use the pinned image. A product that pins a firn tag older than v0.27.1 is red on the same 404 and moves
+its pin too. The changes land through the batch #1240. These notes came through #1243.
 
 ## 0.66.0
 
