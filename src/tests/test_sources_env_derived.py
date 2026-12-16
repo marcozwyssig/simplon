@@ -192,7 +192,7 @@ def test_an_aggregate_whose_plan_reaches_support_sources_keeps_the_names():
     """.replace("\n    ", "\n"), groups=frozenset({"support", "build"}))
 
     assert ("_launcherenv.confined(() + _sources.variables_kept('support:sources'), "
-            "lambda: _plan('prepare', 'build'))") in text
+            "lambda: (_plan_with('prepare', 'build', ") in text
 
 
 def test_a_secret_the_launcher_already_forwards_stays_off_the_pass_list():
