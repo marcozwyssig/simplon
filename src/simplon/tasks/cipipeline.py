@@ -1716,6 +1716,10 @@ REGISTRY_LOGIN_NAME = "Log in to ghcr.io with the run's token for the images the
 #: THE TOKEN IS HANDED TO DOCKER BY A CREDENTIAL HELPER (review round 3): `docker-credential-simplon-ghcr`, a script
 #: of mode 0700 in its own directory under RUNNER_TEMP, put on PATH through GITHUB_PATH, that answers `get` with the
 #: run's actor and token and refuses `store` and `erase`. The job's config names it in `credHelpers["ghcr.io"]`.
+#: si#1135 (round-3 review, item 1): it answers `get` only for ghcr.io - `ghcr.io` or `https://ghcr.io[/...]`, case
+#: blind - and for any other server says what docker's own helpers say for a server they hold nothing for,
+#: `credentials not found in native keychain` on stdout with rc 1, so the token is handed to no other host even by
+#: a caller that asks this helper for one.
 #: The token lives in that script and nowhere else: config.json carries no ghcr.io auth.
 #:
 #: THE JOB'S CONFIG STARTS FROM THE RUNNER'S (review F3): its `config.json` is copied, its `contexts` and `buildx`
@@ -1730,6 +1734,13 @@ REGISTRY_LOGIN_NAME = "Log in to ghcr.io with the run's token for the images the
 #: parsing config file`, and then reads as empty: so this step does the same, with a `::warning::` naming the file,
 #: and starts from an empty config. Without python3 the config names the helper alone, and a warning says so.
 #:
+#: THE KERNEL'S CONTAINER GETS A CONFIG OF ITS OWN (si#1135, Marco's option A): `docker-config-container` under
+#: RUNNER_TEMP, a 0700 directory with one 0600 `config.json` that holds the run's token for ghcr.io as an inline
+#: `auths` entry and nothing else - no credsStore beside it, so docker reads the entry, and no helper, so nothing
+#: depends on the image's PATH. DELIVERY_REGISTRY_CONFIG names it, and the launcher's container route mounts that
+#: directory, and only it, at the container's ~/.docker; the job's own config above is a copy of the runner user's
+#: and never crosses. The token reaches base64 over a pipe from bash's builtin printf, never an argv.
+#:
 #: The image's host is taken off by position, whatever its case (`registry_pins` matches it case-blind), and a
 #: `<tag>@<digest>` pin (`firnrelease`'s form) is asked by its digest under the repository without the tag.
 REGISTRY_LOGIN_SCRIPT = r"""set -euo pipefail
@@ -1740,7 +1751,11 @@ mkdir -p "$config" "$helper"
 (umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
 #!/bin/sh
 case "\$1" in
-  get) cat >/dev/null; printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+  get)
+    server="\$(cat)"
+    host="\$(printf '%s' "\$server" | tr 'A-Z' 'a-z' | sed -e 's#^[a-z]*://##' -e 's#/.*##')"
+    if [ "\$host" != ghcr.io ]; then echo "credentials not found in native keychain"; exit 1; fi
+    printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
   list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
   *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
 esac
@@ -1800,6 +1815,11 @@ else
   (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
 fi
 echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+container="$RUNNER_TEMP/docker-config-container"
+(umask 077 && mkdir -p "$container" && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' \
+  "$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')" > "$container/config.json")
+chmod 700 "$container"
+echo "DELIVERY_REGISTRY_CONFIG=$container" >> "$GITHUB_ENV"
 echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
 if ! command -v curl >/dev/null 2>&1; then
   echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
@@ -1836,9 +1856,74 @@ Read is red here, named, with the way out. The token is handed to docker by a cr
 of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
 DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
 and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
-That script WIDENS THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
-otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this workflow's,
-with contents: read and packages: read and nothing more."""
+A second config under RUNNER_TEMP, holding that token for ghcr.io alone, is named in DELIVERY_REGISTRY_CONFIG
+for the launcher's container route, which mounts it as the kernel container's ~/.docker (si#1135).
+That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
+the scopes its permissions grant and nothing more."""
+#: si#1135 (Marco, option D): release.yml's and pages.yml's form of the login. Those jobs hold write scopes
+#: (`contents: write` for a release, more in a pin PR's), and si#622 keeps every job's token off the disk: no
+#: generated checkout persists it. So in those jobs the step does not leave a login behind. It writes the run's
+#: token into a docker config of its own under RUNNER_TEMP (a 0700 directory from `mktemp -d`, one 0600
+#: `config.json` with an inline ghcr.io `auths` entry, beside the runner config's `currentContext` and `proxies`
+#: and its linked `contexts`, so the pull reaches the daemon the job's steps reach), pulls exactly the pins the
+#: job's leaves name, and deletes that directory on every way out of the step (`trap ... EXIT`). Nothing goes to
+#: GITHUB_PATH, GITHUB_ENV or DOCKER_CONFIG: no later step, product build code included, can read the token, and
+#: a later step finds each image already on the daemon (a pinned tag or digest is not pulled again). The render
+#: puts the job's docker preflight ahead of every model step, so docker is on PATH by then. A pull that fails is
+#: red, naming the image and the way out; the token reaches base64 over a pipe from bash's builtin printf.
+REGISTRY_PULL = "registry-pull"
+REGISTRY_PULL_NAME = "Pull the images this job runs from ghcr.io with the run's token, and keep no login"
+REGISTRY_PULL_SCRIPT = r"""set -euo pipefail
+own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+trap 'rm -rf "$config"' EXIT
+chmod 700 "$config"
+if [ -d "$own/contexts" ]; then
+  ln -s "$own/contexts" "$config/contexts"
+fi
+auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+')"
+if command -v python3 >/dev/null 2>&1; then
+  (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+import json, os, sys
+try:
+    with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+        runner = json.load(kept)
+except (OSError, ValueError):
+    runner = {}
+config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+json.dump(config, sys.stdout)
+PY
+  )
+else
+  (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+' "$auth" > "$config/config.json")
+fi
+unset auth
+if ! command -v docker >/dev/null 2>&1; then
+  echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Place the docker preflight for this machine (runner:docker-preflight) or run the job where docker is installed"
+  exit 1
+fi
+refused=0
+for image in $IMAGES; do
+  if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+    echo "$image: pulled with this run's token"
+    continue
+  fi
+  echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+  refused=1
+done
+echo "the login is gone with $config: no later step of this job holds the run's token"
+exit "$refused"
+"""
+REGISTRY_PULL_NOTE = """si#1135 (Marco, option D): this job's leaves run images the manifest pins on ghcr.io, and a private
+one pulls only with a login. This job's token has write scopes, and no step here holds it otherwise (si#622:
+no generated checkout persists it), so the step logs in, pulls exactly those images and deletes the login
+before it ends: a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and
+nothing exported to a later step. The later steps find the images on the daemon. A pull that fails is red
+here, named, with the way out. The token is this job's, with the scopes its permissions grant."""
 #: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
 PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
                  "(si#1130)")
@@ -1877,7 +1962,8 @@ def _image_reference(document: Mapping[str, object], name: str, tag: str = "") -
     return githubpackages.reference(registry, repository, tag)
 
 
-def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
+def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
+             prepared: Collection[str] = (), *, named: bool = False) -> tuple[str, ...]:
     """`registry_pins` less the images a leaf of `job` builds itself (si#1153): what the job pulls and does not
     make, so ghcr.io is asked only for what some earlier job or release published.
 
@@ -1885,9 +1971,18 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
     `build toolchain`) build. Such a leaf builds an image when it binds an `image` output port (`build:image`) to
     an artifact whose reference the manifest spells out: `with: tag:` else the entry's `tag:`. A build whose tag is
     derived at run time (VERSION) names no reference here, so a pin of that repository is still asked for, as is a
-    pin in a job that pulls the image without building it: 404 there is a real missing image."""
+    pin in a job that pulls the image without building it: 404 there is a real missing image.
+
+    si#1135: `prepared` are further command words whose plan leaves the job runs - a release job's `ci: prepare:`
+    steps, which are not install steps - and a step whose command is an aggregate (pages.yml's `website: by:`)
+    counts by its plan's leaves as well. `named` keeps only the pins one of those leaves names in `with: image:`:
+    release.yml's and pages.yml's jobs run a release's or a site's leaves and not the test suite, so they ask for
+    what they run (measured: biz-cockpit's release jobs would otherwise ask for its gate image, which only ci.yml
+    builds and nobody publishes - 404, the release red; si#1135)."""
     installs = dict(zip(_installs(len(manifest.prepare)), manifest.prepare))
-    prepared = {installs[step.kernel_step] for step in job.step if step.kernel_step in installs}
+    prepared = {*prepared, *(installs[step.kernel_step] for step in job.step if step.kernel_step in installs),
+                *(step.command_words for step in job.step
+                  if step.command is not None and not isinstance(step.command, TaskCommand) and step.command_words)}
     specs = [*(step.command for step in job.step),
              *(node.spec for group, members in manifest.commands.items() for name in members
                if _words(group, name) in prepared for node in manifest.plan_tree_for(name, group=group).leaves())]
@@ -1896,7 +1991,18 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
              for artifact in spec.produces.get(port.name, ())
              if (reference := _image_reference(
                  data, artifact, tag if isinstance(tag := spec.with_.get("tag"), str) else ""))}
-    return tuple(pin for pin in registry_pins(manifest) if _host_folded(pin) not in built)
+    wanted = {_host_folded(image) for spec in specs if isinstance(spec, TaskCommand)
+              and isinstance(image := spec.with_.get("image"), str)}
+    return tuple(pin for pin in registry_pins(manifest)
+                 if _host_folded(pin) not in built and (not named or _host_folded(pin) in wanted))
+
+
+def _registry_pull_step(pins: Sequence[str]) -> workflowgen.Step:
+    """The pull step (`REGISTRY_PULL_SCRIPT`) for `pins`, release.yml's and pages.yml's form of the login (si#1135)."""
+    return workflowgen.Step(note=REGISTRY_PULL_NOTE, verbatim={
+        "name": REGISTRY_PULL_NAME, "id": PREPARE["registry"], "timeout-minutes": 30, "shell": "bash",
+        "env": {_GITHUB_TOKEN: _SECRET.format(name=_GITHUB_TOKEN), "IMAGES": " ".join(pins)},
+        "run": REGISTRY_PULL_SCRIPT})
 
 
 def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
@@ -1919,15 +2025,19 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
                  dataclasses.replace(job, step=(login, *job.step)) for job in derivation.model.job)
     if all(new is old for new, old in zip(jobs, derivation.model.job)):
         return derivation
-    scopes = derivation.model.permission or tuple(
+    model = dataclasses.replace(derivation.model, job=jobs, permission=reading_packages(derivation.model.permission))
+    return derivation._replace(model=model)
+
+
+def reading_packages(scopes: Sequence[workflowschema.Permission]) -> tuple[workflowschema.Permission, ...]:
+    """`scopes` (the kernel's default `contents: read` where empty) with `packages: read` beside them, for a token a
+    registry login step hands to docker (si#1130); a `packages:` scope that reads already is kept as it is."""
+    scopes = tuple(scopes) or tuple(
         workflowschema.Permission(scope=scope, access=access)
         for scope, access in workflowgen._WORKFLOW_DEFAULT_PERMISSIONS.items())
     if any(scope.scope == "packages" and scope.access in ("read", "write") for scope in scopes):
-        permission = scopes                     # review F6: a `packages: write` already there is kept, not downgraded
-    else:
-        permission = (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
-    model = dataclasses.replace(derivation.model, job=jobs, permission=permission)
-    return derivation._replace(model=model)
+        return scopes                           # review F6: a `packages: write` already there is kept, not downgraded
+    return (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
 
 
 def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, condition: str) -> workflowschema.Job:
@@ -2021,7 +2131,8 @@ def _chain_note(run: ChainRun) -> str:
 
 #: si#1018: the step a route job runs first on its `container` cell, and only there. On that route the host's docker
 #: CLI does one thing, `docker run` of the kernel image the product pins, and the launcher does not forward
-#: DOCKER_CONFIG into the kernel's container, whose own docker client pulls anonymously already (HOME is /tmp). A
+#: DOCKER_CONFIG into the kernel's container (HOME is /tmp there); the job's ghcr.io login reaches that container
+#: through DELIVERY_REGISTRY_CONFIG instead (si#1135), which this step leaves alone. A
 #: login the runner user holds is therefore never needed there, and a stale one breaks the pull of a public image:
 #: ghcr.io answers "denied" rather than falling back to an anonymous pull (measured by firn, run 38704282319,
 #: firn#1039). So the cell points DOCKER_CONFIG at a directory under RUNNER_TEMP, which the runner empties for
