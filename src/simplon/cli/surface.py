@@ -235,7 +235,7 @@ PACKAGES = frozenset({"tasks"})
 #: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
 #: `vsixregistry` (si#1122) reads a vsix entry's `open_vsx:` for the load and that task; a product writes the key.
 INTERNAL = frozenset({
-    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.uvtool", "cli.bootstrap",
+    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.treearchive", "adapters.uvtool", "cli.bootstrap",
     "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.vsixregistry", "model.automerge", "model.workflowschema",
     "manifest.signatures", "manifest.taskkeys", "manifest.yamlkeys", "manifest.yamllines", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",

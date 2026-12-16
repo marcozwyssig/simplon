@@ -2409,7 +2409,7 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
 release_github_attach typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-attach"
   body = "simplon.tasks.githubrelease:attach"
-  help = "Attach the tested files and directories to the draft GitHub Release"
+  help = "Attach tested files and directories to the draft release"
   details = "A directory as a reproducible tar.gz; each with its .sha256 sidecar; every other asset on the draft is deleted."
   unattended = true
   publishes = true

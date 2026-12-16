@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from simplon.adapters import treearchive
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.context import TaskRefused
@@ -53,9 +53,10 @@ def check(directory: str = "", results: str = "") -> int:
     verdict = 1 if why else 0
     if record is not None:
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps({
+        # Redacted: `problem` can carry an OS error's text, which no rule keeps free of a secret.
+        record.write_text(secrets.redact(json.dumps({
             "directory": relative, "verdict": verdict,
-            "runs": [{"reference": relative, "id": digest, "verdict": verdict, "problem": why}]}, indent=2) + "\n",
+            "runs": [{"reference": relative, "id": digest, "verdict": verdict, "problem": why}]}, indent=2) + "\n"),
             encoding="utf-8")
     if verdict == 0:
         log.ok(f"{relative} holds what it should and packs to {digest}")
