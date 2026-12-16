@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import ROOT, docker_is_usable
+from firnrun import FIRN_IMAGE
 import realmanifests
 from simplon.manifest import context
 from simplon.tasks import manifestcheck, profiles
@@ -19,7 +20,9 @@ from test_manifestmodel_e2e import NAMES
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
-IMAGE = profiles.profile("firn", version="0.2.0").image
+#: The profile's image at the pinned firn's version: v0.2.0 ran here until firn deleted every ghcr.io tag but v0.27.1
+#: (2026-12-16).
+IMAGE = profiles.profile("firn", version=FIRN_IMAGE.rpartition(":v")[2]).image
 
 
 def _as_product(monkeypatch, root: Path, name: str, text: str) -> None:

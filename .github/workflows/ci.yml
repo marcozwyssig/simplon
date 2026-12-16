@@ -245,7 +245,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.23.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
@@ -627,7 +627,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.23.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
@@ -944,7 +944,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.23.0
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
