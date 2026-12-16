@@ -1447,25 +1447,29 @@ def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
         ready = compiled.for_this_host(binary, GATE_COORDINATE, "binary")
         if ready is None:
             return 1
-        with _exported({BINARY_ENV: str(ready[0]), BINARY_PLATFORM_ENV: ready[1]}):
+        with _exported(str(ready[0]), ready[1]):
             return _run_level(ctx, name)
     return _run_level(ctx, name)
 
 
 @contextlib.contextmanager
-def _exported(values: dict[str, str]) -> Iterator[None]:
-    """`values` in `os.environ` for the child pytest, and what was there before put back afterwards - the
-    `_setup_marker` shape, for the same reason (`run` takes no environment of its own)."""
-    previous = {key: os.environ.get(key) for key in values}
-    os.environ.update(values)
+def _exported(path: str, platform: str) -> Iterator[None]:
+    """The bound binary's path and platform in `os.environ` for the child pytest, and what was there before put
+    back afterwards - the `_setup_marker` shape, for the same reason (`run` takes no environment of its own)."""
+    previous = os.environ.get(BINARY_ENV), os.environ.get(BINARY_PLATFORM_ENV)
+    os.environ[BINARY_ENV] = path
+    os.environ[BINARY_PLATFORM_ENV] = platform
     try:
         yield
     finally:
-        for key, was in previous.items():
-            if was is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = was
+        if previous[0] is None:
+            os.environ.pop(BINARY_ENV, None)
+        else:
+            os.environ[BINARY_ENV] = previous[0]
+        if previous[1] is None:
+            os.environ.pop(BINARY_PLATFORM_ENV, None)
+        else:
+            os.environ[BINARY_PLATFORM_ENV] = previous[1]
 
 
 def _run_level(ctx: typer.Context, name: str) -> int:

@@ -385,6 +385,8 @@ PLAIN: dict[str, str] = {
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,
+    "SIMPLON_BINARY": _PATH + ": the binary a `test:gate` hands its suite (si#447), read only to put it back",
+    "SIMPLON_BINARY_PLATFORM": "that binary's `<os>/<arch>` (si#447), read only to put it back",
     "SUDO": "the command that escalates, `sudo` by default",
     "XDG_CACHE_HOME": _PATH,
     "XDG_CONFIG_HOME": _PATH,

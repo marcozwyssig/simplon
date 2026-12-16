@@ -1354,7 +1354,7 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
 build_compile typeOf simplon.pipeline.CatalogueTask {
   key = "build:compile"
   body = "simplon.tasks.binary:compile_binary"
-  help = "Compile the source into one binary for this host's platform"
+  help = "Build one binary from the source for this host's platform"
   details = "With the toolchain `tool:` names; the binary is checked against its entry's `platform:`."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
