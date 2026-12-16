@@ -3095,7 +3095,9 @@ def _generation_callers() -> tuple[tuple[str, str], ...]:
 #     without the walk seeing the value - a store through `items[0] =`, a mutating method, a helper parameter
 #     nobody handed in, a `global`, a `match` capture - is a binding it cannot vouch for, so the local stays out.
 #     KNOWN LIMIT: a handed-in parameter is tainted wholesale, so an attribute read off it passes; it reopens
-#     when a body is handed a parameter that is no `with:` value and a printed site reads through it;
+#     when a body is handed a parameter that is no `with:` value and a printed site reads through it. Nor is
+#     a mutation through an alias, a callee or a loop variable followed (`alias = items; alias.append(...)`);
+#     it reopens when a printed site's local is mutated that way;
 #   - a refusal (any of `_own_raises`' three shapes) is class B when the test of an `if` around it names a
 #     handed-in value, and the walk from the two seams does not reach it. A refusal inside a reader the walk
 #     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`);
@@ -3302,7 +3304,11 @@ def _handed_on(function: ast.AST, handed: set[str], module: _Module) -> set[str]
     whatever is read off them, as before si#1221 - so an attribute read off a handed parameter
     (`ctx.obj.manifest.get(...)`) passes as decided on the `with:` value. No task body hands such an object
     today. Reopens when a body or helper is handed a parameter that is not a `with:`/`params:` value (a
-    context, a client) and a printed class-B site reads through it."""
+    context, a client) and a printed class-B site reads through it. Nor is aliasing followed: a local
+    mutated through another name (`alias = items; alias.append(os.environ[...])`), inside a callee
+    (`_fill(items)`), or through a loop variable over it (`for row in rows: row.append(...)`) keeps its
+    binding. Reopens when a printed class-B site's local is mutated through an alias, a callee or a loop
+    variable."""
     bindings = _bindings(function)
     grown = set(handed)
     while True:
