@@ -1709,7 +1709,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     `release`, `artifacts`, the website's, `rollout` beside a rollout), where GitHub would keep one of the two; and
     an upload whose `wheel` port binds no artifact with a path. The way out is said for each: the declared job is
     the product's to rename; a derived one's name is not. A leaf that has not ruled on `unattended:` is refused by
-    `workflowgen.require_unattended`."""
+    `workflowgen.require_unattended`; a leaf with an input port it leaves unbound by `_refuse_unbound_input`."""
     found = release_commands(manifest)
     leaves = cipipeline.order(_promotions(manifest, found[0], entry))
     if not leaves:
@@ -1750,6 +1750,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                 f"derives a job '{key}' for it (si#916), and release.yml already has a job of that name - rename "
                 f"the declared job, or run '{leaf.words}' in it")
         workflowgen.require_unattended(leaf.spec, leaf.words, where)
+        _refuse_unbound_input(leaf, where)
         taken.add(key)
         steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
@@ -1789,6 +1790,30 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         for artifact in mine:
             made.setdefault(artifact, []).append(job)
     return tuple(jobs)
+
+
+def _refuse_unbound_input(leaf: cipipeline.Leaf, where: str) -> None:
+    """si#1164 (Marco, 2026-12-16, option D): a promotion job starts from a fresh checkout and downloads only what
+    its leaves bind with `consumes:`, so an input port its task declares and the command leaves unbound reads
+    what never reaches the job - green here, red at run time. A DIAGNOSIS: the task said it reads the artifact,
+    and the way out is the binding. The ports: every input port of a product task, and a catalogue task's input
+    port with a `param:` (its body is handed the artifact's name) where the leaf binds no such port at all; a
+    catalogue port without one (`evidence`, `published`) is optional by use and stays allowed. A second `param:`
+    port beside a bound one is `release:image`'s `archive` alone: without it the push reads the image from a
+    daemon, and the hand-off already refuses that crossing naming the pin or the missing binding
+    (`workflowgen`, si#1094), more exactly than this could. NOT DECIDED HERE: a product task that declares no input
+    port says nothing the kernel can read, so it still derives green (the known limit; it reopens with the first
+    product-task promotion leaf in a reachable manifest)."""
+    catalogue = ":" in leaf.spec.task
+    handed = any(port.param and port.name in leaf.spec.consumes for port in leaf.spec.ports)
+    for port in leaf.spec.ports:
+        if port.direction != "input" or port.name in leaf.spec.consumes or (catalogue and (not port.param or handed)):
+            continue
+        raise ValueError(
+            f"{where}: '{leaf.words}' publishes in a job of its own (si#916), which starts from a fresh checkout and "
+            f"receives only what its `consumes:` binds, and it leaves its task's input port '{port.name}' (a "
+            f"`{port.accepts}`) unbound - what the task reads there would never reach the job. Bind it with "
+            f"`consumes: {{ {port.name}: <artifact> }}`, or plan '{leaf.words}' in the release aggregate")
 
 
 def _wheel_path(leaf: cipipeline.Leaf, artifacts: Mapping[str, artifactsection.Declared]) -> str:

@@ -71,15 +71,20 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 600 | nothing - the declaration had no working meaning |
+| diagnosis | 601 | nothing - the declaration had no working meaning |
 | expression rule | 79 | something it could otherwise have said |
-| **all load-time refusals** | **679** | |
+| **all load-time refusals** | **680** | |
 
 si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
 `{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
 or that two files share. A fourth is an absolute `source:`, which has no meaning under the product root, and a fifth an `assets:` entry
 whose `draft:` is neither true nor false; the refusal
 `draft: true` exists for (no draft for the tag, or a published one) is decided on GitHub's answer, at run time.
+
+si#1164 added one diagnosis: a release promotion leaf, which runs in a job of its own from a fresh checkout, whose
+task declares an input port the command leaves unbound - what the task reads there would never reach the job. A
+product task that declares no input port says nothing the kernel can read, and still derives green: that limit is
+stated, not refused.
 
 si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
 `vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.
