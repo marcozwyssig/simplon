@@ -1808,3 +1808,41 @@ def test_a_handwritten_release_needs_no_ci_yml_from_the_kernel():
 
     # assert
     assert not workflows["release"].derived and "ci" not in workflows
+
+
+def test_a_release_beside_a_handwritten_ci_yml_nobody_declares_derives(tmp_path):
+    # arrange: no ci leaf and no `workflows: ci:`, but the product's own ci.yml is on disk; GitHub runs it, and its
+    # runs are the ones the release asks
+    from simplon.tasks import workflows as workflows_task
+    own = tmp_path / ".github" / "workflows" / "ci.yml"
+    own.parent.mkdir(parents=True)
+    own.write_text("on: push\njobs: {}\n", encoding="utf-8")
+    loaded = manifest_mod.load(PRODUCT, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act
+    derived = workflows_task.assemble(loaded, yaml.safe_load(PRODUCT), product="app", root=tmp_path)
+
+    # assert
+    assert [w.key for w in derived] == ["release"]
+
+
+def test_a_release_beside_no_ci_yml_on_disk_is_still_refused(tmp_path):
+    # arrange: the same checkout without the file
+    from simplon.tasks import workflows as workflows_task
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    loaded = manifest_mod.load(PRODUCT, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"no workflow is written there and none is on disk"):
+        workflows_task.assemble(loaded, yaml.safe_load(PRODUCT), product="app", root=tmp_path)
+
+
+def test_a_ci_entry_spelt_with_a_leading_dot_slash_speaks_for_the_release():
+    # arrange: `_check_path` accepts `./`, and GitHub reads the same file
+    extra = 'workflows:\n  ci: { path: ./.github/workflows/ci.yml, exception: "ours" }\n'
+
+    # act
+    workflows = _workflows(PRODUCT, extra)
+
+    # assert
+    assert workflows["release"].derived

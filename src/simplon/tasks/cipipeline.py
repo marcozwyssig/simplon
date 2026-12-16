@@ -35,6 +35,8 @@ from simplon.tasks import generated as generated_section
 from simplon.tasks import handoff, workflowgen
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from simplon.tasks import automerge
     from simplon.manifest.artifactsection import Declared
     from simplon.kernel.plan import PlanNode
@@ -2770,7 +2772,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
 
 
 def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
-              read: "automerge.Reader | None" = None) -> tuple[workflowgen.Workflow, ...]:
+              read: "automerge.Reader | None" = None, root: "Path | None" = None) -> tuple[workflowgen.Workflow, ...]:
     """Every workflow `support github workflows` writes or checks: the declared ones, the derived ci.yml, and
     since si#860 a derived ci-nightly.yml, ci-manual.yml and ci-scheduled.yml where a leaf carries that cadence.
 
@@ -2791,8 +2793,8 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     to generate, and a refusal would withhold it over a file nobody asked for, so the run says why in one line.
     The cadence workflows are still derived then. With nothing declared, `derive`'s refusal stands, cadence
     leaves or not: the push path would verify nothing (Review Focus 2 of si#860). Where the other workflow is a
-    derived release.yml, which asks ci.yml for its verdict, the missing file is refused after all
-    (`releasepipeline.refuse_a_release_no_ci_speaks_for`, si#1234).
+    derived release.yml, which asks ci.yml for its verdict, the missing file is refused after all unless the
+    product's own ci.yml is on disk under `root` (`releasepipeline.refuse_a_release_no_ci_speaks_for`, si#1234).
     Only that case is told apart, and before deriving, so every other refusal of the derivation still reaches
     the caller.
 
@@ -2849,8 +2851,9 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
                                    {_key_of(run.path): keyed[_key_of(run.path)] for run in runs}, read)
         out = (*out, to_workflow(merging, manifest, data, product=product))
     workflowgen._reject_duplicate_paths(out)
-    # si#1234: the derived release asks ci.yml's runs by file name, so a workflow must be written there.
-    releasepipeline.refuse_a_release_no_ci_speaks_for(out)
+    # si#1234: the derived release asks ci.yml's runs by file name, so a workflow must be there, written or on disk
+    # under `root`.
+    releasepipeline.refuse_a_release_no_ci_speaks_for(out, root)
     return out
 
 
