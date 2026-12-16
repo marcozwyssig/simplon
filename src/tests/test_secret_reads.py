@@ -347,6 +347,10 @@ PLAIN: dict[str, str] = {
     "DELIVERY_DOCKER_BOOTSTRAP": _SWITCH,
     "DELIVERY_ENV_PASS": "the launcher's list of forwarded NAMES, never their values",
     "DELIVERY_ENVIRONMENT": "the selected environment's name",
+    "DELIVERY_ESTATE": "the estate a run named with `--estate` or its environment's `estate:` (si#883, si#1224): "
+                       "a name from `cd: estates: paths:`",
+    "DELIVERY_ESTATE_FILE": "si#1224: the estate's resolved file, a path; dropped at kernel entry when "
+                            "inherited, read only to drop it",
     "DELIVERY_ESTATES_HOST": _PATH,
     "DELIVERY_ESTATES_MOUNT": _PATH,
     "DELIVERY_PLANNED": "si#1126: the command words a plan marks a planning leaf's step with; never a secret",
@@ -381,7 +385,6 @@ PLAIN: dict[str, str] = {
     "RUNNER_TOOL_CACHE": _PATH,
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",
-    "SIMPLON_ESTATE": "the estate a run named with `--estate` (si#883): a name from `cd: estates: paths:`",
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,
@@ -395,6 +398,9 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.adapters.estates", "named"):
+        "si#1224: the keys of `estates.RETIRED`, the retired SIMPLON_ESTATE and SIMPLON_ESTATE_FILE: each is only "
+        "tested for being set, to refuse it, and its value is never kept",
     ("simplon.adapters.credentials", "ask_for_name"):
         "a credential's USER half, which `credentials.variable_roles` declares plain",
     ("simplon.adapters.credentials", "ask_for_secret"):
@@ -606,7 +612,11 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.cliref", "reference"): _GENERATED,
     ("simplon.tasks.completiongen", "write"): _GENERATED,
     ("simplon.tasks.fetchfile", "_record"): _RECORD,
+    # si#686: the smoke's test:file-shaped record, and the marker naming the sha256 a toolchain tree was unpacked from
+    ("simplon.tasks.hostnative", "check"): _RECORD,
+    ("simplon.tasks.hostnative", "unpack"): _RECORD,
     ("simplon.tasks.githubrelease", "_attached"): f"{_FETCHED}, and {_RECORD}",
+    ("simplon.tasks.asset", "_attached"): f"{_RECORD}: the `.sha256` sidecar, a file's digest and its asset name",
     ("simplon.tasks.homebrewformula", "build"): _GENERATED,
     ("simplon.tasks.homebrewtap", "check"): _RECORD,
     ("simplon.tasks.image", "_resolver_passed_through"): _HOST,

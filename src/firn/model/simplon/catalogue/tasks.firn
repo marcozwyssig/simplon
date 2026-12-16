@@ -1114,6 +1114,114 @@ test_file typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#686 (firn#1133, #1134, #1136): a native binary built ON THE HOST, where there is no docker - GitHub-hosted macOS
+// and Windows (`runners.firn`), because GraalVM's native-image does not cross-compile. Each `toolchains:` entry is a
+// `kind: file` with `url:` and `sha256:` (si#668: no pinned download without its checksum), fetched through
+// `build:fetch`'s own body and cache and unpacked under the product's build directory; its `bin/` goes on PATH, and
+// the one holding `java` becomes JAVA_HOME and GRAALVM_HOME. On Windows the MSVC environment comes from Visual
+// Studio's vcvarsall.bat. Then `argv` runs (firn: `gradle :firn-cli:nativeCompile`), and what it left at `built` is
+// copied to the file artifact's `path`. The file's `platform:` must be this host's: a binary written under another
+// platform's name is refused before anything is fetched. si#447 (`build:compile`, the `binary` kind) will own the
+// port; until it lands the output is a plain `file`, which `release:github-attach` already uploads with its sha256.
+build_native typeOf simplon.pipeline.CatalogueTask {
+  key = "build:native"
+  body = "simplon.tasks.hostnative:build"
+  help = "Build a native binary on this host with pinned toolchains"
+  details = "Fetches each toolchain by url and sha256, runs the build, and checks the binary artifact it leaves."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the file artifact to write, whose `platform:` must be this host's (normally bound with `produces:`)"
+  }
+  params p_toolchains typeOf simplon.pipeline.TaskParam {
+    key = "toolchains"
+    required = true
+    help = "the `kind: file` archives (url and sha256 each) to fetch and unpack, e.g. GraalVM and Gradle for this host"
+  }
+  params p_argv typeOf simplon.pipeline.TaskParam {
+    key = "argv"
+    required = true
+    help = "the build command, as one string, e.g. `gradle :firn-cli:nativeCompile --no-daemon`"
+  }
+  params p_built typeOf simplon.pipeline.TaskParam {
+    key = "built"
+    help = "where the build leaves the binary, when not at the binary entry's `path:`; it is copied there"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the product root the build runs in; absent means the root"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    required = true
+    help = "seconds the build may take; a build past it is red"
+  }
+  // si#447: the `binary` kind (#1226), as `build:compile`'s port; `test:host-file` reads it as the file it refines.
+  output binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+}
+// si#686: `test:file` on the host. A binary built for macOS or Windows cannot run in `test:file`'s libc-free Linux
+// container, so this runs it directly, on the machine it was built on, with the same parameters and the same record:
+// the file's path and sha256, which `release:github-attach` compares before it uploads (si#553). The file's
+// `platform:` must be this host's; a smoke that did not run writes no record, so the attach refuses the file.
+test_host_file typeOf simplon.pipeline.CatalogueTask {
+  key = "test:host-file"
+  body = "simplon.tasks.hostnative:check"
+  help = "Run a bare file on this host"
+  details = "For a file whose platform is this host's, built here; writes the result record."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the file artifact to run, whose `platform:` must be this host's (normally bound with `consumes:`)"
+  }
+  params p_argv typeOf simplon.pipeline.TaskParam {
+    key = "argv"
+    help = "the arguments to run it with, as one string"
+  }
+  params p_expect typeOf simplon.pipeline.TaskParam {
+    key = "expect"
+    help = "text the output must contain for the run to count as green; `{tag}` is replaced with the tag"
+  }
+  params p_rc typeOf simplon.pipeline.TaskParam {
+    key = "rc"
+    help = "the exit code to expect (default 0); `rc: 2` means exactly 2, and 0 is then red"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `{tag}` stands for, when it is not the version the checkout derives"
+  }
+  params p_stdin typeOf simplon.pipeline.TaskParam {
+    key = "stdin"
+    help = "a file under the product fed to the run's standard input"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    required = true
+    help = "seconds the run may take; a run past it is red"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input file typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 // si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
 // checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
 // runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
@@ -1138,6 +1246,36 @@ build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.vsix.f_image
     needs = simplon.vocabulary.vsix.f_extension
+  }
+}
+// si#1195 (Marco, 2026-12-14): the evidence a directory gets before `release:github-attach` attaches it, since
+// `test:file` runs a bare executable and a site is none. Green when the directory holds a file, and for a `site`
+// an `index.html` at its root. The record names the directory by its path and the sha256 of the reproducible
+// tar.gz it packs to (`simplon.adapters.treearchive`), which the attach packs again and compares.
+test_directory typeOf simplon.pipeline.CatalogueTask {
+  key = "test:directory"
+  body = "simplon.tasks.directorytest:check"
+  help = "Check a directory or built site before it is attached"
+  details = "Non-empty, and an index.html at a site's root; records its archive's sha256."
+  unattended = true
+  params p_directory typeOf simplon.pipeline.TaskParam {
+    key = "directory"
+    required = true
+    help = "the directory or site artifact to check (normally bound with `consumes:`)"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input directory typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
+    param = "directory"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 // si#549: a VS Code extension is checked the way VS Code reads it on install, in the kernel (firn#197 moved
@@ -1724,15 +1862,14 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
 // may want both, one, or neither, and a public repository has a third answer - what its licence lets it
 // hand out is not the kernel's to assume, which is the whole reason this is offered and not placed.
 //
-// `gh` rather than the kernel's GitHub client (`adapters.github`, si#486): create-if-absent and
-// replace-if-present are one flag each in `gh`, and twenty lines of PyGithub plus a content-type table
-// in the product this was ported from. The dependency argument this once also made is withdrawn - see
-// src/simplon/tasks/asset.py.
+// On the kernel's GitHub client (`adapters.github`) since si#685, like the release:github-* coordinates: one
+// token reader, one timeout. It used to run `gh release create` / `gh release upload --clobber`; the
+// mechanics (create if absent, replace if present) are kept - see src/simplon/tasks/asset.py.
 release_asset typeOf simplon.pipeline.CatalogueTask {
   key = "release:asset"
   body = "simplon.tasks.asset:publish"
   help = "Attach declared files to a GitHub release"
-  details = "Creates the release if it is not there yet."
+  details = "Each file with a .sha256 beside it, read back by name, size and digest; creates the release if it is not there yet."
   unattended = true
   publishes = true
   token = "github"
@@ -2482,8 +2619,8 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
 release_github_attach typeOf simplon.pipeline.CatalogueTask {
   key = "release:github-attach"
   body = "simplon.tasks.githubrelease:attach"
-  help = "Attach the tested files to the draft GitHub Release"
-  details = "Each with its .sha256 sidecar; every other asset on the draft is deleted."
+  help = "Attach tested files and directories to the draft release"
+  details = "A directory as a reproducible tar.gz; each with its .sha256 sidecar; every other asset on the draft is deleted."
   unattended = true
   publishes = true
   token = "github"
@@ -2499,6 +2636,13 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
   }
   input files typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  // si#1195 (Marco, 2026-12-14): a built `site`, or any `directory`, attached as a reproducible tar.gz
+  // (`simplon.adapters.treearchive`), so the same tree gives the same sha256 in the test and here. Its evidence is
+  // `test:directory`'s record, which names the archive's digest.
+  input directories typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.directory
     needs = simplon.vocabulary.artifact.f_path
   }
   input evidence typeOf simplon.pipeline.Port {

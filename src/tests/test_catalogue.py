@@ -206,10 +206,11 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # refusing what firn only warns about. `homebrew-formula` (si#536) renders a Homebrew formula from a wheel.
     # `image-file` (si#552) copies one platform's file out of an image. `vsix-pack` (si#549) packages a VS
     # Code extension in the pinned node image.
-    # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project.
+    # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project. `native` (si#686)
+    # builds a native binary on the host, with toolchains pinned by url and sha256.
     assert sorted(cat.namespace("build")) == ["cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
-                                              "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate", "nuget-config",
-                                              "nuget-pack", "nuget-restore", "vsix-pack"]
+                                              "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate", "native",
+                                              "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
     # publish what a build produced and both read a manifest section, while `tag` publishes NOTHING - it
     # cuts the name the release is made under and pushes it, which is what makes the workflows run at

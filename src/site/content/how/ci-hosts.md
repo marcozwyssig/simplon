@@ -350,3 +350,41 @@ setpriv --reuid 65534 --regid 65534 --clear-groups /usr/local/sbin/runner-docker
 
 It prints `ALERT ... could not run a container`, docker's `permission denied`, the socket line and the way
 out, and `rc=1`.
+
+## GitHub-hosted macOS and Windows: nothing to prepare, and what was measured instead (si#686)
+
+The `github-macos-arm64` and `github-windows-x64` runner kinds are thrown away after the job, so none of the
+commands above applies to them; what a native build needs, it fetches pinned in the job
+([`build:native`](../manifest/#a-native-binary-built-on-its-own-operating-system)). They run on the labels of
+the `macos-arm64` and `windows-x64` platform cells, **`macos-latest` and `windows-latest`** (Marco, 2026-12-15).
+What those labels pointed at when the kinds were added (actions/runner-images README and image release notes,
+2026-12-07 images):
+
+| label | image | Python | bash | docker | MSVC |
+|---|---|---|---|---|---|
+| `macos-latest` (= `macos-26`, arm64) | macos-26-arm64 20261207.0551.1 | 3.15.2 | 3.2 | none | - |
+| `windows-latest` (= `windows-2025`) | windows-2025-vs2026 20261207.335.1 | 3.12.10 | 5.3 (Git) | 29.7.2, Windows containers only | Visual Studio Enterprise 2026 18.12, `VC.Tools.x86.x64` |
+
+These are the images' own release notes, read, not a run: no job of this kernel has run on either machine
+yet.
+
+- **The labels move with GitHub's images.** When GitHub points `macos-latest` or `windows-latest` at a new OS,
+  the next release builds on it, and nothing announces that to the release: a new compiler, Python or bash
+  can change a binary, or break the build, between two releases with no change in the product. The release
+  notes do not say which image built a binary; the job log does. **What catches an image that is not the
+  cell's architecture** - a `macos-latest` that is not arm64 - is the check at the head of every job on a
+  cell, which compares `uname -m` with the cell's `arch` and fails the job before anything is built. Nothing
+  catches a new OS of the same architecture: the smoke run (`test:host-file`) is what has to fail then.
+- **`macos-14` is retired.** runner-images removed it from its documentation on 2026-11-27 (#15417); its
+  last image update was 2026-08-31.
+- **Visual Studio 2026 moved `vcvarsall.bat`.** `setup-graalvm` failed to find it on `windows-latest` until
+  it added the `18\*` paths (its issue #218); `build:native` asks `vswhere` for the installation instead of
+  guessing a path, and runs without when there is none, saying so.
+- **No Linux docker on either**, so jobs on these kinds run the launcher on the venv route
+  (`DELIVERY_ROUTE=venv`), and a task that needs a container cannot run there.
+- **The minutes are billed**, at a multiple of Linux minutes: run them at a release and on one CI cadence, not
+  per push.
+
+The release job needs the host jobs, so a release whose macOS or Windows job does not succeed - failed,
+cancelled, or never started because GitHub serves no machine for its label - does not publish. What GitHub
+shows for a label it no longer serves (a queued job or a failed one) was not measured.

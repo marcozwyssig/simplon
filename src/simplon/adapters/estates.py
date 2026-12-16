@@ -36,9 +36,16 @@ with the 0.60.0 kernel image before this, an estate file that was there on the h
 
 THE NAME IS CHOSEN PER RUN with `--estate <name>` after an env-first group (`<product> dev deploy --estate
 lab up`), which `simplon.cli.main` takes off the line and exports as `ESTATE_ENV` and `ESTATE_FILE_ENV`, so
-the plan leaves a command runs as subprocesses get it too. There is NO DEFAULT: a deploy task that reads the
-estate on a manifest declaring `cd: estates:` and finds none named refuses (si#883 c). A manifest without
-the section has no estates, and nothing here asks it for one.
+the plan leaves a command runs as subprocesses get it too. A run that names none takes the `estate:` of the
+environment it selected (si#1224): the declared mapping a derived run line writes as `--estate`, so a
+hand-written workflow line and a derived one get the same estate (`named`). There is still NO DEFAULT: a
+deploy task that reads the estate on a manifest declaring `cd: estates:`, where neither names one, refuses
+(si#883 c). A manifest without the section has no estates, and nothing here asks it for one.
+
+ON THE CONTAINER ROUTE the environment's `estate:` needs nothing to cross: the kernel resolves it inside,
+from the env token or `DELIVERY_ENVIRONMENT`, and the estate's directory is mounted whatever the name. What
+must cross is an explicit `ESTATE_ENV` the host set - dropped, it would be replaced by the environment's
+estate, unseen - and it does, because it is in the `DELIVERY_*` namespace every launcher forwards (si#1224).
 """
 from __future__ import annotations
 
@@ -49,6 +56,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from simplon.adapters import hostpath
+from simplon.kernel import log
 from simplon.manifest import context, environments, launcherenv
 
 #: Where the section stands: under `cd:`, a data key beside `environments:` and `default:` (si#883 F9).
@@ -65,10 +73,35 @@ FLAG = "--estate"
 
 #: The estate this run names, in the kernel's own namespace (`context.ENVIRONMENT_ENV`'s reason): a step is
 #: frequently a subprocess that is itself a product command, and the name has to survive that boundary.
-ESTATE_ENV = "SIMPLON_ESTATE"
+#: `DELIVERY_*` since si#1224 (Marco on #1231): the launcher's container route forwards that namespace, so the
+#: name crosses with no re-render, where `SIMPLON_ESTATE` stopped at the launcher of every other product.
+ESTATE_ENV = "DELIVERY_ESTATE"
+
+#: The name si#883 shipped `ESTATE_ENV` under, read only to refuse it by name (si#1224). Retired loudly
+#: rather than kept as an alias: two names for one input would be two sources to contradict each other.
+RETIRED_ESTATE_ENV = "SIMPLON_ESTATE"
 
 #: The file that name resolved to, absolute, for a product body that is not Python and cannot ask `current`.
-ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
+#: Never an input (si#1224): `cli.main` drops an inherited value and resolves it again for the run's own
+#: estate (`cli.hand_off_estate`), so it is set exactly when an estate applies and always matches it.
+ESTATE_FILE_ENV = "DELIVERY_ESTATE_FILE"
+
+#: The name si#883 shipped `ESTATE_FILE_ENV` under, retired with `RETIRED_ESTATE_ENV` (si#1224, Marco on #1231)
+#: and for the same reason: read only to refuse it by name.
+RETIRED_ESTATE_FILE_ENV = "SIMPLON_ESTATE_FILE"
+
+#: Each retired name and what to do instead, the one wording both the kernel (`named`) and the launchers
+#: (`launchers.retired_check`) say. The launchers refuse them before they pick a route (si#1224 review): on
+#: the container route neither name is forwarded, so the kernel alone would never hear them and the run
+#: would go on as if nothing was said. Written so both shells can print it unquoted-safe: no quotes,
+#: parentheses or shell metacharacters (`launchers.retired_check` holds that).
+RETIRED = {
+    RETIRED_ESTATE_ENV: (f"the estate a run names is {ESTATE_ENV} now, which every launcher forwards with the "
+                         f"rest of DELIVERY_*. Set {ESTATE_ENV}, or give {FLAG} after the group, and unset "
+                         f"{RETIRED_ESTATE_ENV}"),
+    RETIRED_ESTATE_FILE_ENV: (f"the file an estate resolves to is {ESTATE_FILE_ENV} now, and the kernel sets it "
+                              f"itself for the estate of the run. Unset {RETIRED_ESTATE_FILE_ENV}"),
+}
 
 #: Where the launcher's container route mounts the operator's directory (`launch.sh.j2` writes the same path).
 ESTATES_MOUNT = "/estates"
@@ -133,6 +166,7 @@ def ci_estate(document: Mapping[str, object], spec: EstateSpec, environment: str
 
     "" WRITES NO `--estate`, AND THAT IS NOT A DEFAULT. A deploy task that reads the estate then refuses on
     the runner with `required`'s sentence, and a command that reads none (a status) runs as it would have.
+    A name it returns is the one `named` takes at run time too, when the line names none (si#1224).
     Refusing here instead was measured as an expression rule: it would forbid the second, which works. A
     name `cd: estates:` does not declare is refused, because every run naming it would be."""
     section = environments.matrix_section(document)
@@ -182,22 +216,83 @@ def resolve(name: str, spec: EstateSpec, root: Path, environ: Mapping[str, str])
 
 
 def current() -> Path:
-    """The estate file this run deploys, for a product's deploy task to read.
+    """The estate file this run deploys, for a product's deploy task to read (`selected`'s file)."""
+    return selected()[1]
+
+
+def selected() -> tuple[str, Path]:
+    """The estate this run deploys, and its file.
 
     Refuses on a manifest that declares no `cd: estates:`, because a task asking for one there is wired to
-    a capability the product does not have, and on a manifest that declares them when no name was given:
-    there is no default estate, in CI or anywhere else (si#883 c)."""
+    a capability the product does not have, and on a manifest that declares them when no name was given
+    and the run's environment declares no `estate:` either: there is no default estate, in CI or anywhere
+    else (si#883 c). The name is `named`'s, and the file is exported, so what the task hands it to - a
+    backend, a `./<product>.sh` subprocess - reads the same file.
+
+    THE NAME IS EXPORTED ONLY WHEN IT WAS NAMED (si#1224 review). One taken from the environment's `estate:`
+    stays in this process: exported, a nested or later `./<product>.sh <other env> ...` would read it as an
+    explicit `ESTATE_ENV`, be refused for a flag nobody gave where that environment declares another estate,
+    and deploy this one where it declares none."""
     ctx = context.current()
-    spec = declared(ctx.manifest_data())
+    document = ctx.manifest_data()
+    spec = declared(document)
     if spec is None:
         raise context.TaskRefused(f"this task reads an estate, and {ctx.manifest_path} declares no '{SAID}:'")
-    name = os.environ.get(ESTATE_ENV, "").strip()
+    environment = os.environ.get(context.ENVIRONMENT_ENV, "").strip()
+    name, from_environment = named(document, spec, environment, os.environ)
     if not name:
-        raise context.TaskRefused(required(spec, context.launcher(ctx.name)))
-    return resolve(name, spec, ctx.root, os.environ)
+        raise context.TaskRefused(required(spec, context.launcher(ctx.name), _selected(document, environment)))
+    path = resolve(name, spec, ctx.root, os.environ)
+    if from_environment:
+        log.info(f"estate {name}, from environment {from_environment}'s `{CI_KEY}:`")
+    else:
+        os.environ[ESTATE_ENV] = name
+    os.environ[ESTATE_FILE_ENV] = str(path)
+    return name, path
 
 
-def required(spec: EstateSpec, launcher: str) -> str:
-    """The sentence for a deployment that named no estate."""
+def named(document: Mapping[str, object], spec: EstateSpec, environment: str,
+          environ: Mapping[str, str]) -> tuple[str, str]:
+    """The estate this run names, and the environment it came from ("" when it was named outright), or
+    ("", "") when nothing names one (si#1224, Marco 2026-12-15).
+
+        `--estate` / `DELIVERY_ESTATE`  >  the `estate:` of the run's environment  >  none
+
+    `environment` is the one the run selected (`context.ENVIRONMENT_ENV`, which `cli.main` writes from the
+    env token or `cd: default:`); "" reads `cd: default:` as `ci_estate` does. The environment's `estate:` is
+    the declared mapping a derived run line already writes as `--estate` (`ci_estate`), so a hand-written
+    workflow line and a derived one get the same estate - it is not a default.
+
+    AN EXPLICIT NAME THAT CONTRADICTS THE ENVIRONMENT'S IS REFUSED: two sources disagreeing about where a
+    deployment goes is the defect, and either answer would deploy somewhere one of them did not name. One
+    that agrees, or an environment that declares none, lets the explicit name stand. The retired
+    `RETIRED_ESTATE_ENV` and `RETIRED_ESTATE_FILE_ENV` are refused whenever they are set, so a value left
+    under either is never read as nothing."""
+    for retired, instead in RETIRED.items():
+        if environ.get(retired, "").strip():
+            raise context.TaskRefused(f"{retired} is retired (si#1224): {instead}; nothing was deployed")
+    explicit = environ.get(ESTATE_ENV, "").strip()
+    environment = _selected(document, environment)
+    declared_there = ci_estate(document, spec, environment or None)
+    if explicit and declared_there and explicit != declared_there:
+        raise context.TaskRefused(
+            f"this run names estate {explicit} ({FLAG} or {ESTATE_ENV}), and environment {environment} "
+            f"declares `{CI_KEY}: {declared_there}`; two sources name two estates and nothing was deployed. "
+            f"Drop {FLAG}/unset {ESTATE_ENV} to take {declared_there}, or name the environment that "
+            f"declares {explicit}")
+    if explicit:
+        return explicit, ""
+    return declared_there, (environment if declared_there else "")
+
+
+def _selected(document: Mapping[str, object], environment: str) -> str:
+    """The environment a run selected: `environment`, or `cd: default:` when the run left it unsaid."""
+    return environment or str(environments.matrix_section(document)["default"] or "").strip()
+
+
+def required(spec: EstateSpec, launcher: str, environment: str = "") -> str:
+    """The sentence for a deployment that named no estate, in an environment that declares none."""
     return (f"this manifest declares estates, and this run named none: give {FLAG} after the group, as in "
-            f"`{launcher} <env> <group> {FLAG} <name> <command>`; declared: {', '.join(sorted(spec.paths))}")
+            f"`{launcher} <env> <group> {FLAG} <name> <command>`"
+            + (f", or declare `{CI_KEY}: <name>` on environment {environment}" if environment else "")
+            + f"; declared: {', '.join(sorted(spec.paths))}")

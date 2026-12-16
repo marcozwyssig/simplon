@@ -71,9 +71,15 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 589 | nothing - the declaration had no working meaning |
+| diagnosis | 600 | nothing - the declaration had no working meaning |
 | expression rule | 79 | something it could otherwise have said |
-| **all load-time refusals** | **668** | |
+| **all load-time refusals** | **679** | |
+
+si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
+`{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
+or that two files share. A fourth is an absolute `source:`, which has no meaning under the product root, and a fifth an `assets:` entry
+whose `draft:` is neither true nor false; the refusal
+`draft: true` exists for (no draft for the tag, or a published one) is decided on GitHub's answer, at run time.
 
 si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
 `vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.
@@ -84,6 +90,9 @@ one; measured over the ten reachable manifests first, with no violation.
 
 si#447 added three diagnoses: `build:compile` bound to no binary or to one the manifest does not declare, and a
 binary whose `platform:` is no `<os>/<arch>` the body can hold the compiled file's header to.
+
+si#686 added two diagnoses: `build:native` and `test:host-file` bound to no file, or to one the manifest does not
+declare, read as `build:image-file` reads its file entry.
 
 si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
@@ -233,6 +242,15 @@ image's entry.
 si#883 added four diagnoses with `cd: estates:`: a section that is not a mapping, `paths:` missing or empty,
 a path that is not a file path, and an environment's `estate:` naming an estate `paths:` does not declare.
 Each names a manifest from which no run could resolve the estate it asks for.
+
+si#1224 added two diagnoses when a run started taking the estate its environment declares (`estate:`)
+whenever it names none. An explicit `--estate` or `DELIVERY_ESTATE` that contradicts that `estate:` is
+refused: the run is handed two estates for one deployment, and either answer deploys somewhere one source did
+not name (Marco's decision on #1231). And `SIMPLON_ESTATE`, the name si#883 shipped, is retired for
+`DELIVERY_ESTATE`, which the launcher's container route forwards by its namespace, and `SIMPLON_ESTATE_FILE` for
+`DELIVERY_ESTATE_FILE` with it: nothing reads the old names any more, so a value left under one would be
+ignored and the environment's estate deployed in its place; one refusal names either, and the launchers print the same sentence before they pick a route, because the container route forwards neither name. Each sentence names the way out. Measured 2026-12-15 over the ten reachable manifests: none declares
+`cd: estates:` or an `estate:`.
 
 si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a commit that is not a release:
 a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
@@ -612,7 +630,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **99** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **102** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

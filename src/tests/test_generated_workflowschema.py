@@ -40,7 +40,8 @@ def test_runner_kinds_are_exactly_the_measured_kinds():
     kinds = tuple(workflowschema.RUNNER_KINDS)
 
     # assert: in model order, and not empty - an empty table is what a selector answering nothing writes
-    assert kinds == ("github-ubuntu", "self-hosted-debian", "self-hosted-container")
+    assert kinds == ("github-ubuntu", "self-hosted-debian", "self-hosted-container", "github-macos-arm64",
+                     "github-windows-x64")
 
 
 def test_each_runner_kind_carries_todays_values():

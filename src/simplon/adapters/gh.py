@@ -1,8 +1,8 @@
 """The `gh` toolchain's gate (si#526): the GitHub CLI is there by the time `support install` finishes, or the
 person hears why not.
 
-WHY. `release:asset`, the GitHub release coordinates, `vcs:auth-scopes`, the tracker and
-`vcs:prune-branches` shell out to `gh`, and the `github` Claude plugin uses it. Before si#526 a fresh host
+WHY. The GitHub release coordinates, `vcs:auth-scopes`, the tracker and `vcs:prune-branches` shell out
+to `gh` (`release:asset` did until si#685), and the `github` Claude plugin uses it. Before si#526 a fresh host
 reported a green setup and failed on the first of them, or pruned less without a word.
 
 SYSTEM-WIDE, THROUGH THE PLATFORM'S PACKAGE MANAGER (Marco, 2026-10-24). gh lands where every later process

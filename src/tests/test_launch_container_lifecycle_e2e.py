@@ -76,7 +76,10 @@ def product(tmp_path):
     bootstrap.write(name, tmp_path)
     (tmp_path / "deploy" / "image").mkdir(parents=True, exist_ok=True)
     (tmp_path / "deploy" / "image" / "image.pin").write_text(f"{KERNEL}\n", encoding="utf-8")
-    module = next(tmp_path.rglob("src/python/orchestrator"))
+    # the module the launcher runs, wherever the scaffold put it: `src/python/orchestrator` before the templated
+    # layout (si#936), `deploy/provision/orchestrator/orchestrator` since - the old glob found nothing and every
+    # test here errored in setup with StopIteration once the images were present
+    module = next(path.parent for path in tmp_path.rglob("orchestrator/__main__.py"))
     (module / "__init__.py").write_text("", encoding="utf-8")
     (module / "__main__.py").write_text(STAND_IN, encoding="utf-8")
     shutil.copytree(Path(simplon.__file__).parent, tmp_path / "kernel-under-test" / "simplon",

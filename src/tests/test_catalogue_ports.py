@@ -35,6 +35,10 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#552: the file port binds `file`, and nothing binds `name`
         "test:file": (P("file", "input", "file", "file", ("path",)),
                       P("test-result", "output", "test-result", "results", ("path",))),
+        # si#686: the host's binary and its smoke, each with the file's platform, which must be the host's
+        "build:native": (P("binary", "output", "binary", "file", ("path", "platform")),),
+        "test:host-file": (P("file", "input", "file", "file", ("path", "platform")),
+                           P("test-result", "output", "test-result", "results", ("path",))),
         "build:vsix-pack": (P("vsix", "output", "vsix", "name", ("path", "image", "extension")),),
         # si#549: the vsix port binds `file`, and nothing binds `name`
         "test:vsix": (P("vsix", "input", "vsix", "file", ("path", "extension")),
@@ -48,6 +52,9 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                          P("published", "output", "published", "published", ("path",))),
         "test:wheel": (P("wheel", "input", "directory", "wheel", ("path",)),
                        P("test-result", "output", "test-result", "results", ("path",))),
+        # si#1195: the evidence a directory gets before the attach packs it
+        "test:directory": (P("directory", "input", "directory", "directory", ("path",)),
+                           P("test-result", "output", "test-result", "results", ("path",))),
         "release:pin-pr": (P("record", "input", "pushed", "record", ("path",)),),
         "release:artifact": (P("directory", "input", "directory", "name", OCI_NEEDS), EVIDENCE),
         "build:conan-cache": (P("conan", "input", "conan", "name", OCI_NEEDS),),
@@ -58,7 +65,9 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:notes": (P("release-notes", "output", "release-notes", "name", ("path",)),),
         "release:tag": (P("release-notes", "input", "release-notes", "", ()), P("tag", "output", "tag", "", ())),
         "release:github-draft": (P("release-notes", "input", "release-notes", "name", ("path",)),),
-        "release:github-attach": (P("files", "input", "file", "", ("path",)), EVIDENCE,
+        # si#1195: a directory or built site beside the files, packed as a reproducible tar.gz
+        "release:github-attach": (P("files", "input", "file", "", ("path",)),
+                                  P("directories", "input", "directory", "", ("path",)), EVIDENCE,
                                   P("release-assets", "output", "release-assets", "assets", ("path",))),
         "release:github-publish": (P("github-release", "output", "github-release", "", ()),),
         "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "image", "path")), EVIDENCE),

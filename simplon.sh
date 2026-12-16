@@ -90,6 +90,18 @@ case "$DELIVERY_ROUTE" in
         exit 1 ;;
 esac
 
+# A RETIRED VARIABLE IS REFUSED HERE, BEFORE ANY ROUTE (si#1224). The container route forwards neither name
+# (they are not `DELIVERY_*`), so the kernel's own refusal would never hear them and the run would go on as
+# if nothing was said; refusing here makes every route answer alike. Rendered from `estates.RETIRED`.
+if [ -n "${SIMPLON_ESTATE:-}" ]; then
+    printf '%s: %s\n' "$LAUNCH_PRODUCT" 'SIMPLON_ESTATE is retired (si#1224): the estate a run names is DELIVERY_ESTATE now, which every launcher forwards with the rest of DELIVERY_*. Set DELIVERY_ESTATE, or give --estate after the group, and unset SIMPLON_ESTATE' >&2
+    exit 1
+fi
+if [ -n "${SIMPLON_ESTATE_FILE:-}" ]; then
+    printf '%s: %s\n' "$LAUNCH_PRODUCT" 'SIMPLON_ESTATE_FILE is retired (si#1224): the file an estate resolves to is DELIVERY_ESTATE_FILE now, and the kernel sets it itself for the estate of the run. Unset SIMPLON_ESTATE_FILE' >&2
+    exit 1
+fi
+
 # ALREADY INSIDE THE KERNEL CONTAINER, and this is the value a user never types: the container route
 # below sets it on the way in. It exists because an AGGREGATE command re-invokes this launcher once per
 # step - that is how `simplon test all` streams its children - and without it the nested call would

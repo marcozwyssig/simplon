@@ -1526,13 +1526,14 @@ def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path,
 
 
 def test_platform_cells_are_the_measured_five() -> None:
-    # act: the cells cleon ci.yml and asbundle build-matrix.yml carry (si#860, measured 2026-11-23)
+    # act: the cells cleon ci.yml and asbundle build-matrix.yml carry (si#860, measured 2026-11-23); macos-arm64 and
+    # windows-x64 on the moving labels since si#686 (Marco 2026-12-15)
     cells = workflowschema.PLATFORMS
 
     # assert
     assert tuple(cells) == ("linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64")
     assert [c.label for c in cells.values()] == [
-        "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15", "windows-2025"]
+        "ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-latest", "windows-latest"]
     assert [c.arch for c in cells.values()] == ["x86_64", "aarch64", "x86_64", "arm64", "x86_64"]
     assert [c.shell for c in cells.values()] == ["bash", "bash", "bash", "bash", "cmd"]
     assert [name for name, c in cells.items() if c.windows] == ["windows-x64"]

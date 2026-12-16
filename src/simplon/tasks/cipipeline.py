@@ -1697,13 +1697,7 @@ EMULATION_NOTE = ("si#860: the leaves' `ci: emulates:`, registered once for the 
 #: included (Git Bash on windows-2025 prints `x86_64`), so one script and one expected value serve every cell.
 ARCH_CHECK = "arch-check"
 ARCH_CHECK_NAME = "Check the cell runs on the architecture it names"
-ARCH_CHECK_SCRIPT = """arch="$(uname -m)"
-if [ "$arch" != "$EXPECTED_ARCH" ]; then
-  echo "::error::cell $CELL runs on $arch and names $EXPECTED_ARCH"
-  exit 1
-fi
-echo "cell $CELL runs on $arch"
-"""
+ARCH_CHECK_SCRIPT = workflowgen.ARCH_CHECK_SCRIPT
 ARCH_CHECK_NOTE = """si#860: a cell that silently runs on another architecture than it names (a runner label
 GitHub re-pointed, an emulated interpreter) is green and has verified the wrong machine, so the job
 checks what `uname -m` prints against the cell's expected value before anything else runs."""
@@ -2586,9 +2580,12 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     if stops:
         said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95)
     note = "\n\n".join(part for part in (machine, *unplaced, gap, said) if part)
-    return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
-                           note=note, runner=runner, prepared=True, python=python,
-                           extras=workflowgen._with_runner_env(runner, gated, where), checkout_ref=job.checkout_ref)
+    # si#686: a gate's or a scheduled aggregate's job on a runner kind that is a platform cell (`ci: runner:
+    # github-macos-arm64`): the cell's arch check, shell and launcher.
+    return workflowgen.on_host(workflowgen.Job(
+        name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps), note=note, runner=runner,
+        prepared=True, python=python, extras=workflowgen._with_runner_env(runner, gated, where),
+        checkout_ref=job.checkout_ref), product)
 
 
 # --- the switch (si#858 task 7) ----------------------------------------------------------------------------

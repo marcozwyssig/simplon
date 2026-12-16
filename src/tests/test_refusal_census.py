@@ -1939,6 +1939,20 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifact", "_to_publish", "has no tag"): DIAGNOSIS,
     ("asset", "_declared", "no asset '{name}'"): DIAGNOSIS,
     ("asset", "_to_publish", "has no tag"): DIAGNOSIS,
+    # si#685: what `release:asset` would attach, decided before GitHub is asked. A host no `{os}`/`{arch}` word
+    # names, a source that matches no file, an asset name GitHub would store as another or two files under one
+    # name: each manifest would have attached nothing, or the wrong thing under a wrong URL. All diagnosis; the
+    # name rule is `release:github-attach`'s `_KEPT_NAME`, measured in si#553, not a second one.
+    ("asset", "_planned", "names its file by the host"): DIAGNOSIS,
+    ("asset", "_planned", "nothing to publish for asset"): DIAGNOSIS,
+    ("asset", "_planned", "so nothing was uploaded"): DIAGNOSIS,
+    # An absolute `source:` has no meaning as a glob under the product root (pathlib refuses it with a bare
+    # NotImplementedError); said by name instead. Diagnosis (review of #1227).
+    ("asset", "_planned", "is absolute, and a source is a glob relative"): DIAGNOSIS,
+    # `draft: true` (Marco on #1227): a value that is neither true nor false has no meaning to attach by, so
+    # diagnosis. The refusal the key exists for - no draft, or only a published release - is decided on GitHub's
+    # answer (`asset._the_draft`), at RUN time, and so is outside this population by its definition.
+    ("asset", "_to_publish", "`draft:` is true or false"): DIAGNOSIS,
     ("conan", "_declared", "which artifact?"): DIAGNOSIS,
     ("conan", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("conan", "_reference", "has no tag"): DIAGNOSIS,
@@ -1977,6 +1991,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("pinpr", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("wheeltest", "_entry", "which artifact?"): DIAGNOSIS,
     ("wheeltest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    # si#1195: `test:directory`'s reader, `test:wheel`'s two sentences for a directory it is not handed
+    ("directorytest", "_entry", "which artifact?"): DIAGNOSIS,
+    ("directorytest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "not a `test-result`"): DIAGNOSIS,
     ("results", "_test_result", "declares no `path:`"): DIAGNOSIS,
@@ -1999,6 +2016,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platforms:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "is not built for it"): DIAGNOSIS,
+    # si#686: `build:native` and `test:host-file` read their file entry as `imagefile.file_entry` does, for the same
+    # reasons; a missing `platform:` is refused by the port's `needs` in `artifactsection.entry`.
+    ("hostnative", "_file_entry", "which file?"): DIAGNOSIS,
+    ("hostnative", "_file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "not 64 hexadecimal characters"): DIAGNOSIS,
     ("fetchfile", "declared", "the url writes {VERSION} and the entry declares no"): DIAGNOSIS,
@@ -2094,6 +2115,19 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("estates", "_spec", "which is not an environment variable name"): DIAGNOSIS,
     # si#883 review: the mount would replace a variable the launcher sets on the kernel's container
     ("estates", "_spec", "which the launcher sets on the kernel's"): DIAGNOSIS,
+    # si#1224: an explicit estate (`--estate`, DELIVERY_ESTATE) that contradicts the `estate:` of the run's
+    # environment. A DIAGNOSIS (Marco on #1231): with the environment's `estate:` read at run time, the run is
+    # handed two estates for one deployment, and either answer deploys somewhere one source did not name - a
+    # stale variable in a shell would otherwise go past the mapping the manifest declares, unseen. The sentence
+    # names both sources and both ways out. Measured 2026-12-15 over the ten reachable manifests: none declares
+    # `cd: estates:` or an `estate:`.
+    ("estates", "named", "two sources name two estates"): DIAGNOSIS,
+    # si#1224: SIMPLON_ESTATE and SIMPLON_ESTATE_FILE, the names si#883 shipped, are retired for DELIVERY_ESTATE and
+    # DELIVERY_ESTATE_FILE (Marco on #1231). One raise over `estates.RETIRED`, which the launchers render too, so
+    # every route refuses alike. Nothing reads either name any more, so without this a value left under one would
+    # be ignored and the environment's estate deployed in its place - si#862's `_refuse_retired_keys` reasoning,
+    # a diagnosis that names the new variable.
+    ("estates", "named", "is retired (si#1224): {instead}"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's

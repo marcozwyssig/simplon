@@ -615,10 +615,10 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | key | read by | what it carries |
 | --- | --- | --- |
 | `artifacts:` | `release:artifact`, `build:nuget-pack`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
-| `assets:` | `release:asset` | one entry per file attached to a GitHub release |
+| `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, and a self-hosted actions `runner:` |
-| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. A relative value of that variable is itself read against the product's root, not the caller's directory, and `env_var:` may not name a variable the launcher sets itself (`HOME`, `PYTHONPATH`, `DELIVERY_ROUTE`, `LAUNCH_*`, ...). `<product> <env> deploy --estate <name> up` resolves the name and exports it as `SIMPLON_ESTATE` and the file as `SIMPLON_ESTATE_FILE`; `deploy:up`, and any deploy task that reads the estate, refuses when none was named, because there is no default. An environment's `estate:`, next to its `deploys:`, is the estate a derived run line in that environment names as a literal (`deploy --estate lab up`). On the launcher's container route the directory `env_var:` names is mounted read-only (the launchers carry the variable's name, so re-render them with `support launchers` after adding or renaming it); a directory the launcher could not mount is refused by name. Without `estates:` nothing changes |
+| `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. A relative value of that variable is itself read against the product's root, not the caller's directory, and `env_var:` may not name a variable the launcher sets itself (`HOME`, `PYTHONPATH`, `DELIVERY_ROUTE`, `LAUNCH_*`, ...). A task that reads the estate (`deploy:up`, or a product's own through `estates.current()`) takes it in this order (si#1224): **explicit** - `<product> <env> deploy --estate <name> up`, or `DELIVERY_ESTATE` - **then the environment's `estate:`**, the one next to its `deploys:` in the environment the run selected (the env token, else `default:`), and says so in the log (``estate lab, from environment dev's `estate:` ``), **else refused**: there is no default estate, and an environment without `estate:` gives none. An explicit name that contradicts the environment's `estate:` is refused, naming both. An explicit name is exported as `DELIVERY_ESTATE` (which crosses the container route with the rest of `DELIVERY_*`; si#883's `SIMPLON_ESTATE` is retired and refused when set, by the launcher on every route); one taken from the environment is not, so a nested run in another environment never reads it as explicit. The file is exported as `DELIVERY_ESTATE_FILE` (si#883's `SIMPLON_ESTATE_FILE` is retired the same way) at the start of every run for which an estate applies, explicit or the environment's, and is unset when none does, so a shell body can read it without asking the kernel. It is never an input: an inherited value is dropped and resolved again for this run, on both routes, because on the container route it would be a host path. When the estate does not resolve, it stays unset with a warning that says why; a command that reads no estate is never refused for it. A derived run line still names the environment's `estate:` as a literal (`deploy --estate lab up`), and a hand-written line that names no estate gets the same one. On the launcher's container route the directory `env_var:` names is mounted read-only (the launchers carry the variable's name, so re-render them with `support launchers` after adding or renaming it); a directory the launcher could not mount is refused by name. Without `estates:` nothing changes |
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the task fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
@@ -1105,6 +1105,77 @@ ci:
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
 
+#### A native binary built on its own operating system
+
+A binary for macOS or Windows is built on a GitHub-hosted machine of that system, because neither can be
+cross-compiled from Linux by GraalVM `native-image` (si#686). Two catalogue tasks do it on the host, with no
+container: **`build:native`** fetches each toolchain named in `toolchains:` (`kind: file` entries with
+`url:` and `sha256:`, through `build:fetch`'s cache and checksum), unpacks it under `build/toolchains/`, puts
+its `bin/` first on `PATH` with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`, runs `argv` and
+checks the [`kind: binary`](#a-binary-compiled-from-your-source-for-the-hosts-platform) entry it produces at
+its `path:` (or copies it there from `built:`, where the build writes elsewhere); **`test:host-file`** runs that
+binary on the same machine and records a `test:file` result, so `release:github-attach` takes it as evidence
+unchanged. Unlike `build:compile`, which runs the Gradle the host has, it brings its toolchains pinned.
+
+```yaml
+artifacts:
+  graalvm-macos:   { kind: file, path: build/dist/graalvm-macos.tar.gz, url: "https://...", sha256: "..." }
+  firn-darwin-arm64: { kind: binary, path: src/java/firn-cli/build/native/nativeCompile/firn,
+                       platform: darwin/arm64, asset_name: "firn-{tag}-darwin-arm64" }
+  firn-darwin-arm64-runs: { kind: test-result, path: build/test/firn-darwin-arm64.json }
+
+ci:
+  build:
+    commands:
+      native-macos:
+        task: "build:native"
+        with: { toolchains: [graalvm-macos], argv: "gradle :firn-cli:nativeCompile -PnativeStatic=false",
+                cwd: src/java, timeout: 3600 }
+        produces: { binary: firn-darwin-arm64 }
+  test:
+    commands:
+      native-macos-version:
+        task: "test:host-file"
+        with: { argv: "--version", expect: "firn {tag}", timeout: 60 }
+        consumes: { file: firn-darwin-arm64 }
+        produces: { test-result: firn-darwin-arm64-runs }
+      native-macos:
+        depends_on: [native-macos, native-macos-version]
+        ci: { cadence: "23 3 * * 1", runner: github-macos-arm64, timeout_minutes: 90 }
+  release:
+    commands:
+      all:
+        depends_on: [draft, test native-macos, attach, publish]
+```
+
+- **The runner kinds are platform cells.** `github-macos-arm64` runs on the `macos-arm64` cell's label and
+  `github-windows-x64` on the `windows-x64` cell's, the same labels `ci: platforms:` uses; both set
+  `DELIVERY_ROUTE=venv`, because neither machine has a Linux docker. A job on one first checks that the
+  machine's architecture is the cell's, and on Windows runs the launcher as `<product>.cmd` under `cmd`.
+- **The aggregate is the one declaration.** On its `cadence:` it runs in a CI file of its own, which is the
+  smoke between releases. As a member of the release aggregate it runs in a job of its own on its machine,
+  after a `commit` job has fixed the commit and before the `release` job, with the tag cut and the version
+  stamped as the release job does them; its file and test result reach the release job through the
+  hand-off, and `attach` uploads them there. A release with no such member has no `commit` job.
+- **The file's `platform:` must be the host's.** `build:native` and `test:host-file` refuse a file entry
+  for another platform, so a binary is never uploaded under another system's name; neither has a container
+  route.
+- **A build that exits 0 and leaves nothing at the binary's `path:` (or `built:`) is red**, and a file an earlier run left there is
+  deleted first, so it cannot stand in for this run's. A smoke that could not run writes no record, so
+  `attach` finds no evidence rather than an old one.
+- **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before the
+  build; its `PATH` is merged into one, with the toolchains' `bin/` in front. Without Visual Studio, or when
+  `vswhere` fails (said with its exit code or its timeout), the build says so and runs anyway, because
+  `native-image` on JDK 17 and later looks for MSVC itself.
+- **`argv` is split into words like a shell line**: quotes group a word. On Windows a backslash stays a
+  backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
+- **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
+  only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
+  host job. `cadence: nightly` would bill the machine every night and twice in every release.
+- **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
+  what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
+  says what that costs and what catches it.
+
 #### A binary compiled from your source, for the host's platform
 
 A **`kind: binary`** entry is a file the source compiles into, for one platform (si#447). It refines
@@ -1155,6 +1226,45 @@ ci:
   file whose header names another platform. Unbound, the gate sets neither variable.
 - **It checks the format and the architecture, not that the binary runs.** A musl binary is `linux/amd64`
   and still cannot start on a glibc host; running it is `test:file`'s job, or the smoke run of the release.
+
+#### A built site or a directory attached as an archive
+
+A `kind: directory` entry, and so a `kind: site`, takes the same **`asset_name:`** (si#1195). Bound to
+`release:github-attach`'s `directories` port, the directory is packed as a **reproducible tar.gz** and attached
+under that name with its `.sha256` sidecar, recorded in the `release-assets` record like a file. Reproducible
+means the same tree gives the same bytes: members in path order with no top directory, every mtime 1980-01-01,
+owner 0 with no names, modes 0755 or 0644 by the owner's execute bit, symlinks kept as links, gzip with no name
+and no time. A socket, a fifo or a device in the tree is refused, not left out.
+
+Its evidence is **`test:directory`**: green when the directory holds a file and, for a `site`, an `index.html` at
+its root. Its record names the directory's path and the archive's sha256, and the attach packs the tree again and
+compares, so a file changed, added or removed after the test uploads nothing.
+
+```yaml
+artifacts:
+  firn-site: { kind: site, path: build/website/site, asset_name: "firn-{tag}-site.tar.gz" }
+  firn-site-checked: { kind: test-result, path: build/firn-site-checked.json }
+
+ci:
+  build:
+    commands:
+      site: { task: "docs:site", produces: { site: firn-site } }
+  test:
+    commands:
+      site: { task: "test:directory", consumes: { directory: firn-site },
+              produces: { test-result: firn-site-checked } }
+  release:
+    commands:
+      attach:
+        task: "release:github-attach"
+        consumes:
+          directories: [firn-site]
+          evidence: [firn-site-checked]
+        produces: { release-assets: firn-assets }
+```
+
+The archive's gzip stream is zlib's: the test and the attach run in the kernel's image, one zlib, so their
+digests agree; a digest computed with another zlib is not promised to.
 
 ### `releases:` - where the notes live, and from when they are complete
 
@@ -1726,6 +1836,12 @@ comment in another product's manifest.
 | `github-ubuntu` (the default) | `ubuntu-latest` | yes | — |
 | `self-hosted-debian` | yours to name | **no** | `DELIVERY_DOCKER_BOOTSTRAP: "1"` |
 | `self-hosted-container` | yours to name | **no** | `DELIVERY_DOCKER_BOOTSTRAP: "1"` |
+| `github-macos-arm64` | the `macos-arm64` cell's (`macos-latest`) | yes | `DELIVERY_ROUTE: venv` |
+| `github-windows-x64` | the `windows-x64` cell's (`windows-latest`) | yes | `DELIVERY_ROUTE: venv` |
+
+The two GitHub-hosted macOS and Windows kinds (si#686) take their label from the platform cell they
+name, so `ci: platforms:` and a runner kind cannot name two different machines for one system; see
+[a native binary built on its own operating system](#a-native-binary-built-on-its-own-operating-system).
 
 **`self-hosted-container` is a self-hosted runner that is itself an LXC container** (#722, si#863), such as
 firn's `ghr-7` and this repository's `ghr-8`. It reaches Python and docker as `self-hosted-debian` does, and it

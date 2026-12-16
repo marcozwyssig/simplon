@@ -65,6 +65,47 @@ self_hosted_container typeOf simplon.workflow.RunnerKind {
   }
 }
 
+// `github-macos-arm64` and `github-windows-x64` (si#686, Marco 2026-12-15: firn#1133, #1134, #1136) are GitHub-hosted
+// machines with NO DOCKER, so the launcher runs the kernel in a venv on the host (DELIVERY_ROUTE=venv, the route
+// `auto` picks there anyway: said, not left to the probe) with the runner's own python3, as the platform cells of
+// si#860 do. Each IS one of the platform cells below, and takes its label, shell and `uname -m` from it, so a label
+// is written once. Marco 2026-12-15 (si#686 #1228): the moving labels `macos-latest` and `windows-latest`, as firn's
+// request named them. On 2026-12-15 `macos-latest` is macOS 26 arm64 (image 20261207.0551.1) and `windows-latest` is
+// Windows Server 2025 with VS2026 (actions/runner-images README). A moving label changes with GitHub's images,
+// unannounced to the release that runs on it; the architecture check at the head of every job on a cell
+// (`workflowgen.ARCH_CHECK_SCRIPT`) is what refuses an image that is not the cell's architecture. `macos-14`, which
+// Marco named first, is retired (actions/runner-images#15417, merged 2026-11-27). Both are billed minutes on a
+// private repository: a
+// product uses them in its release and one CI cadence, never per push.
+//
+//   * NO DISK PERSISTS and NOTHING IS EMULATED: a hosted machine is destroyed after the job, and no docker means no
+//     binfmt registration either.
+//   * WINDOWS (measured from actions/runner-images' Windows2025-VS2026 README, image 20261207.335.1): Visual Studio
+//     Enterprise 2026 18.12 with Microsoft.VisualStudio.Component.VC.Tools.x86.x64, Python 3.12.10, Git Bash 5.3.
+//     `build:native` sets the MSVC environment up from vcvarsall.bat itself (simplon/tasks/hostnative.py).
+github_macos_arm64 typeOf simplon.workflow.RunnerKind {
+  setup_python = true
+  disk_persists = false
+  can_emulate = false
+  platform = "macos-arm64"
+  why = "GitHub-hosted macOS on arm64, with no docker: the launcher runs the kernel in a venv on the host, with the runner's own python3."
+  env e_route typeOf simplon.workflow.RunnerEnv {
+    env_name = "DELIVERY_ROUTE"
+    env_value = "venv"
+  }
+}
+github_windows_x64 typeOf simplon.workflow.RunnerKind {
+  setup_python = true
+  disk_persists = false
+  can_emulate = false
+  platform = "windows-x64"
+  why = "GitHub-hosted Windows on x64, with no Linux docker: the launcher `<product>.cmd` runs the kernel in a venv on the host, with the runner's own python; MSVC is Visual Studio's."
+  env e_route typeOf simplon.workflow.RunnerEnv {
+    env_name = "DELIVERY_ROUTE"
+    env_value = "venv"
+  }
+}
+
 // The platform cells a leaf's `platforms:` names (si#860), measured on cleon `ci.yml` and asbundle
 // `build-matrix.yml` (2026-11-23): the runner label, what `uname -m` prints in bash there, and the shell. A firn name
 // has no `-`: `linux_x64` is the kernel's `linux-x64`. `arch` is what `uname -m` prints in bash on the cell.
@@ -86,14 +127,15 @@ macos_x64 typeOf simplon.workflow.Platform {
   shell = "bash"
   windows = false
 }
+// si#686: `macos-arm64` and `windows-x64` moved to the moving labels (Marco 2026-12-15), see the hosted kinds above.
 macos_arm64 typeOf simplon.workflow.Platform {
-  label = "macos-15"
+  label = "macos-latest"
   arch = "arm64"
   shell = "bash"
   windows = false
 }
 windows_x64 typeOf simplon.workflow.Platform {
-  label = "windows-2025"
+  label = "windows-latest"
   arch = "x86_64"
   shell = "cmd"
   windows = true
