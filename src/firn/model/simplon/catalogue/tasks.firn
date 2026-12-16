@@ -969,6 +969,11 @@ build_image typeOf simplon.pipeline.CatalogueTask {
   details = "Passes VERSION, REVISION and the SYSTEM_PACKAGES_<MANAGER> lists that system_packages: declares, for every declared platform. A build whose Dockerfile names ghcr.io runs logged in with the GitHub token, and the login ends with the build."
   unattended = true
   token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it resolves a base image on GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true

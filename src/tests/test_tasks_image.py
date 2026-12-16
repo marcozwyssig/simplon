@@ -4491,22 +4491,19 @@ def _github_login(monkeypatch):
     return logins
 
 
-def _seen_at(fake, prefix):
-    """What the build command saw of the docker config while it ran: the directory, whether it held the scoped
-    login, and the buildx directory."""
+def _seen_at(monkeypatch, fake, prefix):
+    """What the build command saw of the docker config while it ran, red or green: the directory, whether it held
+    the scoped login, and the buildx directory."""
     seen: list = []
+    stream = fake.stream
 
-    def effect(argv):
-        config = Path(os.environ["DOCKER_CONFIG"])
-        seen.append((str(config), "c2NvcGVk" in (config / "config.json").read_text(encoding="utf-8"),
-                     os.environ.get("BUILDX_CONFIG")))
-    first = fake.effects.get(prefix)
-
-    def both(argv):
-        if first:
-            first(argv)
-        effect(argv)
-    fake.effects = {**fake.effects, prefix: both}
+    def watched(argv, **kwargs):
+        if tuple(argv[:len(prefix)]) == tuple(prefix):
+            config = Path(os.environ["DOCKER_CONFIG"])
+            seen.append((str(config), "c2NvcGVk" in (config / "config.json").read_text(encoding="utf-8"),
+                         os.environ.get("BUILDX_CONFIG")))
+        return stream(argv, **kwargs)
+    monkeypatch.setattr(image, "stream", watched)
     return seen
 
 
@@ -4520,7 +4517,7 @@ def test_a_bake_of_a_private_ghcr_from_runs_logged_in_and_leaves_no_credential(
     # arrange: `multi` bakes FROM a private ghcr.io image
     (_multi / "Dockerfile").write_text(_PRIVATE_FROM, encoding="utf-8")
     fake = _fake(monkeypatch)
-    seen = _seen_at(fake, ("docker", "buildx", "bake"))
+    seen = _seen_at(monkeypatch, fake, ("docker", "buildx", "bake"))
     fake.verdict = {("docker", "buildx", "bake"): bake_rc}
 
     # act
@@ -4530,13 +4527,16 @@ def test_a_bake_of_a_private_ghcr_from_runs_logged_in_and_leaves_no_credential(
     assert rc == bake_rc
     assert [registry for registry, _ in _github_login] == ["ghcr.io"]
     scope = _github_login[0][1]
-    if not bake_rc:
-        assert seen == [(scope, True, str(_caller_config / "buildx"))]
+    assert seen == [(scope, True, str(_caller_config / "buildx"))]
     assert scope != str(_caller_config)
     assert not Path(scope).exists() and _scratch_left(_multi) == []
     assert os.environ["DOCKER_CONFIG"] == str(_caller_config) and "BUILDX_CONFIG" not in os.environ
     assert "Y2FsbGVy" in (_caller_config / "config.json").read_text(encoding="utf-8")
-    assert f"is gone with {scope}" in "".join(capsys.readouterr())
+    said = "".join(capsys.readouterr())
+    assert f"is gone with {scope}" in said
+    # a registry that still refuses after the login is answered with the way out, never a bare 401
+    assert ("the build ran logged in to ghcr.io with the GitHub token" in said
+            and "read:packages" in said) is bool(bake_rc)
 
 
 @pytest.mark.parametrize("build_rc", [0, 1])
@@ -4544,7 +4544,7 @@ def test_a_single_platform_build_of_a_private_ghcr_from_runs_logged_in_and_leave
         monkeypatch, _no_provenance, cli, _product, _caller_config, _github_login, build_rc):
     # arrange
     (_product / "Dockerfile").write_text(_PRIVATE_FROM, encoding="utf-8")
-    seen = _seen_at(cli, ("docker", "build"))
+    seen = _seen_at(monkeypatch, cli, ("docker", "build"))
     cli.verdict = {("docker", "build"): build_rc}
 
     # act
@@ -4553,8 +4553,7 @@ def test_a_single_platform_build_of_a_private_ghcr_from_runs_logged_in_and_leave
     # assert
     assert rc == build_rc
     scope = _github_login[0][1]
-    if not build_rc:
-        assert seen == [(scope, True, str(_caller_config / "buildx"))]
+    assert seen == [(scope, True, str(_caller_config / "buildx"))]
     assert not Path(scope).exists() and _scratch_left(_product) == []
     assert os.environ["DOCKER_CONFIG"] == str(_caller_config)
 
@@ -4591,28 +4590,56 @@ def test_without_a_token_the_build_runs_in_the_callers_config_and_a_failure_name
 
 
 @pytest.mark.parametrize("name, command", [("app", ("docker", "build")), ("multi", ("docker", "buildx", "bake"))])
-def test_a_refused_login_is_red_before_anything_is_built(monkeypatch, _no_provenance, _multi, _caller_config,
-                                                         name, command, capsys):
-    # arrange: a token exists, and ghcr.io refuses it
+@pytest.mark.parametrize("answer, said_how", [
+    (Result(rc=1, out="", err="Error response from daemon: denied"), "ghcr.io refused the GitHub token's login"),
+    (Result(rc=-9, out="", err="killed after 60s", timed_out=True), "the login to ghcr.io did not finish"),
+])
+def test_a_refused_or_unfinished_login_is_red_before_anything_is_built(monkeypatch, _no_provenance, _multi,
+                                                                      _caller_config, name, command, answer,
+                                                                      said_how, capsys):
+    # arrange: a token exists, and the REAL `docker login` is answered with a refusal or a timeout
     (_multi / "Dockerfile").write_text(_PRIVATE_FROM, encoding="utf-8")
     fake = _fake(monkeypatch)
     monkeypatch.setattr(githubpackages, "token", lambda: "the-token")
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-
-    def refused(registry, **kwargs):
-        raise githubpackages.PackageError("docker login to ghcr.io failed: denied")
-    monkeypatch.setattr(githubpackages, "docker_login", refused)
+    monkeypatch.setattr(githubpackages.run, "run", lambda argv, **kwargs: answer)
 
     # act
     rc = image.build(name=name, tag="1.0")
 
-    # assert: red, nothing built on the caller's own login, no scope left, and the way out named
+    # assert: red, nothing built on the caller's own login, no scope left, and what happened is said as itself
     assert rc == 1
     assert fake.argv_starting(*command) == []
     assert _scratch_left(_multi) == [] and os.environ["DOCKER_CONFIG"] == str(_caller_config)
     said = "".join(capsys.readouterr())
-    assert "ghcr.io refused the GitHub token's login, so nothing was built" in said
-    assert "docker login to ghcr.io failed: denied" in said and "Manage Actions access" in said
+    assert f"{said_how}, so nothing was built" in said
+    assert answer.err in said
+    if not answer.timed_out:
+        assert "Manage Actions access" in said and "packages: read" in said and "role Read" in said
+        assert "refused" in said
+    else:
+        assert "refused" not in said
+
+
+def test_the_token_is_asked_once_and_handed_to_the_login(monkeypatch, _no_provenance, cli, _product,
+                                                         _caller_config):
+    # arrange: a token source that counts, and the real `docker login` reading its stdin
+    asked: list = []
+    fed: list = []
+    monkeypatch.setattr(githubpackages, "token", lambda: asked.append(1) or "the-token")
+
+    def login(argv, **kwargs):
+        fed.append(kwargs.get("input_text"))
+        return Result(rc=0, out="Login Succeeded", err="")
+    monkeypatch.setattr(githubpackages.run, "run", login)
+    (_product / "Dockerfile").write_text(_PRIVATE_FROM, encoding="utf-8")
+
+    # act
+    rc = image.build(name="app", tag="1.0")
+
+    # assert
+    assert rc == 0
+    assert asked == [1] and fed == ["the-token"]
 
 
 def test_a_public_from_builds_with_no_token_and_never_asks_for_one(monkeypatch, _no_provenance, cli, _product,
@@ -4640,6 +4667,12 @@ def test_a_public_from_builds_with_no_token_and_never_asks_for_one(monkeypatch, 
     ("FROM myghcr.io/o/base:1\n", False),
     ("FROM busybox\nRUN curl https://ghcr.io/v2/\n", False),
     ("FROM docker.io/library/busybox\n", False),
+    ("ARG REGISTRY=ghcr.io\nFROM ${REGISTRY}/o/base:1\n", True),
+    ("FROM ghcr.io:443/o/base:1\n", True),
+    ("# syntax=ghcr.io/o/dockerfile:1\nFROM busybox\n", True),
+    ("#Syntax = ghcr.io/o/dockerfile:1\nFROM busybox\n", True),
+    ("# escape=` ghcr.io/o/x\nFROM busybox\n", False),
+    ("FROM ghcr.io.example/o/base:1\n", False),
 ])
 def test_what_counts_as_a_build_naming_ghcr(tmp_path, dockerfile, named):
     # arrange
@@ -4665,3 +4698,36 @@ def test_a_build_argument_or_an_unreadable_dockerfile_counts_as_naming_ghcr(tmp_
     # assert: "could not look" is not "nothing there"
     assert found[0].startswith("Dockerfile (could not be read:")
     assert found[1:] == ["build argument BASE"]
+
+
+@pytest.mark.parametrize("where", ["context", "argument"])
+def test_a_bake_logs_in_when_only_a_baked_context_or_a_build_argument_names_ghcr(
+        monkeypatch, _no_provenance, _multi, _caller_config, _github_login, where):
+    # arrange: `multi` itself names no GitHub host; its baked context `base` does, or a build argument does
+    if where == "context":
+        (_multi / "docker" / "base.Dockerfile").write_text(_PRIVATE_FROM, encoding="utf-8")
+    else:
+        (_multi / "demo.yaml").write_text((_multi / "demo.yaml").read_text(encoding="utf-8").replace(
+            "    contexts: [base]\n  single-on-base:",
+            "    contexts: [base]\n    build_args:\n      BASE: ghcr.io/owner/private-base:1\n  single-on-base:"),
+            encoding="utf-8")
+    fake = _fake(monkeypatch)
+    seen = _seen_at(monkeypatch, fake, ("docker", "buildx", "bake"))
+
+    # act
+    rc = image.build(name="multi", tag="1.0")
+
+    # assert
+    assert rc == 0
+    assert [registry for registry, _ in _github_login] == ["ghcr.io"]
+    assert seen == [(_github_login[0][1], True, str(_caller_config / "buildx"))]
+
+
+def test_a_build_that_names_no_github_host_says_no_login_was_attempted(monkeypatch, _no_provenance, cli, _product,
+                                                                       capsys):
+    # act: the fixture's `FROM busybox:1.36`
+    rc = image.build(name="app", tag="1.0")
+
+    # assert: a form the search missed fails beside this line, not with a bare 401
+    assert rc == 0
+    assert "names ghcr.io, so no GitHub login was attempted" in "".join(capsys.readouterr())

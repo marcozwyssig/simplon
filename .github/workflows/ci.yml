@@ -56,6 +56,9 @@ jobs:
   #   one job would prove nothing
   ci:
     runs-on: ghr-8
+    permissions:
+      contents: read
+      packages: read
     env:
       DELIVERY_DOCKER_BOOTSTRAP: '1'
     steps:

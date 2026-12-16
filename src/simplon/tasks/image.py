@@ -779,21 +779,29 @@ def stage(images: Iterable[tuple[str, Image]], root: Path) -> Path | None:
 #: `githubpackages.GITHUB_PACKAGE_HOSTS` (the other two serve NuGet and Maven, which docker never asks).
 GITHUB_CONTAINER_HOST = "ghcr.io"
 
-#: `ghcr.io/` as a reference starts it: after a space, `=` (`--from=`, an `ARG` default) or a line start, never
-#: inside another host name (`myghcr.io`) or a URL path.
-_GITHUB_REFERENCE = re.compile(r"(?<![\w.:/-])" + re.escape(GITHUB_CONTAINER_HOST) + r"/", re.IGNORECASE)
+#: The host as a reference names it: `ghcr.io/o/x`, `ghcr.io:443/o/x`, or bare (`ARG REGISTRY=ghcr.io`, which a
+#: `FROM ${REGISTRY}/o/x` expands). Never inside another host name (`myghcr.io`, `ghcr.io.example`) or after a
+#: `/` (a URL's host or a path).
+_GITHUB_REFERENCE = re.compile(r"(?<![\w.:/-])" + re.escape(GITHUB_CONTAINER_HOST) + r"(?![\w.-])", re.IGNORECASE)
+
+#: A BuildKit parser directive, `# syntax=<image>`: a comment to the Dockerfile and an image reference to the
+#: builder, which resolves the frontend with the client's credentials.
+_SYNTAX_DIRECTIVE = re.compile(r"\s*#\s*syntax\s*=", re.IGNORECASE)
+
+#: The package scopes a build's login reads with: it pulls, never pushes.
+_READ_SCOPES = ("read:packages",)
 
 
 def github_references(images: Iterable[Image], root: Path, args: Mapping[str, str]) -> list[str]:
     """Why this build may resolve an image from ghcr.io: one line per Dockerfile or build argument that names
     it, or the Dockerfile that could not be read; [] when nothing does (si#1235).
 
-    A TEXT SEARCH, NOT A `FROM` PARSER. `FROM`, an `ARG` default a `FROM $BASE` expands, `COPY --from=` and
-    `RUN --mount=from=` all resolve an image, and a build argument can carry the reference in; a parser
-    that knew only `FROM` would miss the rest and leave the build anonymous. Full-line comments are
-    skipped, the only comments a Dockerfile has. Matching too much costs a login the build did not need;
-    matching too little costs a 401. A Dockerfile that cannot be read counts as naming the host, because
-    "could not look" is not "nothing there"."""
+    A TEXT SEARCH, NOT A `FROM` PARSER. `FROM`, an `ARG` default a `FROM $BASE` expands, `COPY --from=`,
+    `RUN --mount=from=` and the `# syntax=` directive all resolve an image, and a build argument can carry the
+    reference in; a parser that knew only `FROM` would miss the rest and leave the build anonymous. Other
+    full-line comments are skipped, the only comments a Dockerfile has. Matching too much costs a login the
+    build did not need; matching too little costs a 401. A Dockerfile that cannot be read counts as naming
+    the host, because "could not look" is not "nothing there"."""
     found: list[str] = []
     for one in images:
         try:
@@ -802,14 +810,15 @@ def github_references(images: Iterable[Image], root: Path, args: Mapping[str, st
             found.append(f"{one.dockerfile} (could not be read: {unreadable})")
             continue
         if any(_GITHUB_REFERENCE.search(line) for line in text.splitlines()
-               if not line.lstrip().startswith("#")):
+               if _SYNTAX_DIRECTIVE.match(line) or not line.lstrip().startswith("#")):
             found.append(one.dockerfile)
     found += [f"build argument {key}" for key in sorted(args) if _GITHUB_REFERENCE.search(args[key])]
     return list(dict.fromkeys(found))
 
 
 class RegistryLoginRefused(Exception):
-    """The GitHub token exists and ghcr.io refused its login: the build does not run (si#1235)."""
+    """The GitHub token exists and its ghcr.io login was refused or did not finish: the build does not run
+    (si#1235)."""
 
 
 @contextmanager
@@ -824,24 +833,27 @@ def registry_login(images: Iterable[Image], root: Path, args: Mapping[str, str])
     into `githubpackages.scoped_credentials` both build, and the next anonymous build answers 401 again, so
     the builder keeps nothing.
 
-    ONLY WHEN THE BUILD NAMES GHCR.IO (`github_references`). The scope drops every login the caller stored,
-    so a build of a `FROM` on another private registry would lose its own, and a build that names no
-    GitHub host has nothing to gain.
+    ONLY WHEN THE BUILD NAMES GHCR.IO (`github_references`). The scope drops every login the caller stored
+    (`auths`, `credsStore`, `credHelpers`) for the whole build, a Docker Hub login and its rate limit
+    included, so a build of a `FROM` on another private registry would lose its own, and a build that names
+    no GitHub host has nothing to gain. That one says so, in case the search missed a form.
 
     A MISSING TOKEN IS ABSENT, NEVER FAKED. Without one the build runs in the caller's own docker config,
-    exactly as before, and says so: a public image still builds. The yielded text is "" after a login, and
-    otherwise the line a failed build appends, naming what was missing. A token ghcr.io REFUSES raises
-    `RegistryLoginRefused` before anything is built (Marco, si#1235): a build must not go green on whatever
-    credentials the caller happens to hold instead of the one it was handed.
+    exactly as before, and says so: a public image still builds. A token ghcr.io refuses, or whose login does
+    not finish, raises `RegistryLoginRefused` before anything is built (Marco, si#1235): a build must not go
+    green on whatever credentials the caller happens to hold instead of the one it was handed. The yielded
+    text is the line a failed build appends: what the build ran with, and the way out.
     """
     images = list(images)
     named = github_references(images, root, args)
     if not named:
+        log.info(f"nothing this build reads ({', '.join(one.dockerfile for one in images)} and its build "
+                 f"arguments) names {GITHUB_CONTAINER_HOST}, so no GitHub login was attempted")
         yield ""
         return
     why = f"{', '.join(named)} name{'s' if len(named) == 1 else ''} {GITHUB_CONTAINER_HOST}"
     try:
-        githubpackages.token()
+        secret = githubpackages.token()
     except githubpackages.PackageError as absent:
         log.info(f"{why}, and this build runs with no GitHub login, in this host's own docker config: {absent}")
         yield (f"\n  {why} and the build ran with no GitHub login; if the registry refused a private image, "
@@ -849,15 +861,21 @@ def registry_login(images: Iterable[Image], root: Path, args: Mapping[str, str])
         return
     with githubpackages.scoped_credentials() as scope:
         try:
-            githubpackages.docker_login(GITHUB_CONTAINER_HOST)
+            githubpackages.docker_login(GITHUB_CONTAINER_HOST, secret=secret, scopes=_READ_SCOPES)
+        except githubpackages.LoginTimedOut as unfinished:
+            raise RegistryLoginRefused(
+                f"{why}, and the login to {GITHUB_CONTAINER_HOST} did not finish, so nothing was built: "
+                f"{unfinished}") from unfinished
         except githubpackages.PackageError as refused:
             raise RegistryLoginRefused(
                 f"{why}, and {GITHUB_CONTAINER_HOST} refused the GitHub token's login, so nothing was built: "
-                f"{refused}\n  {_github_login_advice()}") from refused
+                f"{refused}") from refused
         log.info(f"{why}, so this build runs logged in to {GITHUB_CONTAINER_HOST} with the GitHub token, "
                  f"in a docker config that ends with it ({scope})")
         try:
-            yield ""
+            yield (f"\n  {why} and the build ran logged in to {GITHUB_CONTAINER_HOST} with the GitHub token; if "
+                   f"the registry still refused a private image (denied, 401), the token may not read it: "
+                   f"{githubpackages.scope_advice(_READ_SCOPES)}")
         finally:
             log.info(f"the {GITHUB_CONTAINER_HOST} login of this build is gone with {scope}")
 
@@ -865,9 +883,9 @@ def registry_login(images: Iterable[Image], root: Path, args: Mapping[str, str])
 def _github_login_advice() -> str:
     """The way to a token `registry_login` can use: in a workflow the step's GITHUB_TOKEN, by hand gh's."""
     if os.getenv("GITHUB_ACTIONS", "").strip().lower() == "true":
-        return ("the step needs the run's GITHUB_TOKEN in its `env:`, and the package has to grant this "
-                "repository Actions access: the package's Package settings -> Manage Actions access -> add "
-                "the repository with role Read")
+        return ("the step needs the run's GITHUB_TOKEN in its `env:` and its job `permissions: packages: read`, "
+                "and the package has to grant this repository Actions access: the package's Package settings "
+                "-> Manage Actions access -> add the repository with role Read")
     return ("set GITHUB_TOKEN, or run `gh auth login` and `gh auth refresh -h github.com -s read:packages`")
 
 
