@@ -66,14 +66,21 @@ class Runner(NamedTuple):
     #: the pipeline as `E: You don't have enough free space in /var/cache/apt/archives/` inside a docker
     #: build, and on a second run as a step with no log at all and a runner that had gone offline.
     disk_persists: bool = False
+    #: si#686: the platform cell (`workflowschema.PLATFORMS`) a GitHub-hosted machine with no docker is, "" for a
+    #: kind whose jobs run the launcher in bash on Linux. Its label is the kind's, its shell the job's default, its
+    #: `uname -m` the job's arch check, and on Windows the launcher is `<product>.cmd` (`workflowgen.on_host`).
+    platform: str = ""
 
 
 #: Every kind the kernel knows, and no more than were measured. The kinds and the measurements behind them are
 #: the firn model's since si#857 (src/firn/model/simplon/workflow/runners.firn); this is the shape the rest of
 #: the kernel reads them in, built from the generated module rather than typed a second time.
+#: si#686: a kind that IS a platform cell takes that cell's label, so the label is written once, on the cell.
 TABLE: Mapping[str, Runner] = {
-    kind: Runner(kind=kind, labels=data.labels, setup_python=data.setup_python,
-                 env={e.env_name: e.env_value for e in data.env}, why=data.why, disk_persists=data.disk_persists)
+    kind: Runner(kind=kind,
+                 labels=data.labels or ((workflowschema.PLATFORMS[data.platform].label,) if data.platform else ()),
+                 setup_python=data.setup_python, env={e.env_name: e.env_value for e in data.env}, why=data.why,
+                 disk_persists=data.disk_persists, platform=data.platform)
     for kind, data in workflowschema.RUNNER_KINDS.items()
 }
 

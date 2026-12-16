@@ -99,6 +99,9 @@ template WorkflowSchema {
         |        can_emulate=False,
       }
       |        why="${k.why}",
+      if k.platform {
+        |        platform="${k.platform}",
+      }
       |        env=(<<for e : k.env>>RunnerEnv(env_name="${e.env_name}", env_value="${e.env_value}"), <<end>>),
       |    ),
     }

@@ -296,7 +296,7 @@ def generated_pages() -> frozenset[Path]:
 
 # --- numbers, spelled the way this site spells them ------------------------------------------------------
 
-#: The number words 0-999, built rather than listed. The site spells its counts out in words, so a count
+#: The number words 0-999, built rather than listed (99 until si#686 took the catalogue past a hundred). The site spells its counts out in words, so a count
 #: read off a source has to be spelled out too - and building them means the range cannot quietly run out
 #: the way a hand-written list does at whatever number somebody stopped typing.
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
@@ -305,8 +305,8 @@ _TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eigh
 
 
 def number_word(number: int) -> str:
-    """`24` -> `twenty-four`, `104` -> `one hundred and four`. Raises above 999, because a silent wrong
-    answer is what this is about. The catalogue reached a hundred coordinates in si#1195."""
+    """`24` -> `twenty-four`, `101` -> `one hundred and one`. Raises above 999, because a silent wrong answer is
+    what this is about."""
     assert 0 <= number < 1000, f"no word for {number}"
     if number >= 100:
         hundreds, rest = divmod(number, 100)
