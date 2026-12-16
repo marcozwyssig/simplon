@@ -71,9 +71,15 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 593 | nothing - the declaration had no working meaning |
+| diagnosis | 598 | nothing - the declaration had no working meaning |
 | expression rule | 79 | something it could otherwise have said |
-| **all load-time refusals** | **672** | |
+| **all load-time refusals** | **677** | |
+
+si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
+`{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
+or that two files share. A fourth is an absolute `source:`, which has no meaning under the product root, and a fifth an `assets:` entry
+whose `draft:` is neither true nor false; the refusal
+`draft: true` exists for (no draft for the tag, or a published one) is decided on GitHub's answer, at run time.
 
 si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
 `vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.

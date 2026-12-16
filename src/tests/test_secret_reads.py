@@ -613,6 +613,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.completiongen", "write"): _GENERATED,
     ("simplon.tasks.fetchfile", "_record"): _RECORD,
     ("simplon.tasks.githubrelease", "_attached"): f"{_FETCHED}, and {_RECORD}",
+    ("simplon.tasks.asset", "_attached"): f"{_RECORD}: the `.sha256` sidecar, a file's digest and its asset name",
     ("simplon.tasks.homebrewformula", "build"): _GENERATED,
     ("simplon.tasks.homebrewtap", "check"): _RECORD,
     ("simplon.tasks.image", "_resolver_passed_through"): _HOST,

@@ -1754,15 +1754,14 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
 // may want both, one, or neither, and a public repository has a third answer - what its licence lets it
 // hand out is not the kernel's to assume, which is the whole reason this is offered and not placed.
 //
-// `gh` rather than the kernel's GitHub client (`adapters.github`, si#486): create-if-absent and
-// replace-if-present are one flag each in `gh`, and twenty lines of PyGithub plus a content-type table
-// in the product this was ported from. The dependency argument this once also made is withdrawn - see
-// src/simplon/tasks/asset.py.
+// On the kernel's GitHub client (`adapters.github`) since si#685, like the release:github-* coordinates: one
+// token reader, one timeout. It used to run `gh release create` / `gh release upload --clobber`; the
+// mechanics (create if absent, replace if present) are kept - see src/simplon/tasks/asset.py.
 release_asset typeOf simplon.pipeline.CatalogueTask {
   key = "release:asset"
   body = "simplon.tasks.asset:publish"
   help = "Attach declared files to a GitHub release"
-  details = "Creates the release if it is not there yet."
+  details = "Each file with a .sha256 beside it, read back by name, size and digest; creates the release if it is not there yet."
   unattended = true
   publishes = true
   token = "github"

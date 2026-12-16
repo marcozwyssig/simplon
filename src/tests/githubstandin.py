@@ -15,6 +15,8 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
                                              carries `digest: "sha256:<hex>"` as real GitHub does (measured
                                              2026-10-28), and a taken name is 422 with `errors: [{resource:
                                              ReleaseAsset, code: already_exists, field: name}]`
+    GET   /repos/o/n/releases/assets/<id>    one asset (si#685): PyGithub asks it to complete a listed asset
+                                             whose answer lacked an attribute, `digest` among them
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
@@ -47,6 +49,11 @@ different bytes than were stored, and `state["fail_readback"]` (a status) makes 
 an asset id to the bytes uploaded; `state["asset_digest"]` is what an upload's answer says about the content:
 `"real"` (default) the sha256 GitHub computes, `"none"` no `digest` key at all (an API that does not send one),
 `"wrong"` a digest of other bytes.
+A create of a PUBLISHED release for a tag a published release already carries is 422 `already_exists`
+(si#685; the stand-in's assumption, NOT measured: measuring it publishes a release and creates a tag).
+`state["rival"]`, when True, makes "another matrix cell" create the published release for the tag just
+before the next create is handled, so that create loses the race.
+`state["upload_delay"]` is how many seconds an upload waits, after its body arrived, before it answers (si#685).
 `state["fail"]` forces a status for a `(method, path prefix)`; `state["keep_draft"]` makes a PATCH answer
 200 while leaving `draft` as it was (a proxy, a race); `state["force_public"]` makes a PATCH answer with the release public whatever was asked;
 `state["requests"]` records every call as (method, path, body) and `state["auth"]` the Authorization header of
@@ -59,6 +66,7 @@ import hashlib
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -73,7 +81,7 @@ def state(**overrides: Any) -> dict:
                              "auth": [], "keep_draft": False,
                              "files": {}, "branches": {"main"}, "commits": {}, "race": None,
                              "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real",
-                             "check_runs": [], "packages": {}}
+                             "check_runs": [], "packages": {}, "rival": False, "upload_delay": 0.0}
     fresh.update(overrides)
     return fresh
 
@@ -162,6 +170,15 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self._send(200, [self._dressed(r) for r in chunk])
             elif method == "POST" and rest == "/releases":
                 assert isinstance(body, dict)
+                if shared["rival"]:
+                    shared["rival"] = False
+                    releases.append(release(max([r["id"] for r in releases], default=0) + 1, body["tag_name"],
+                                            draft=False))
+                if not body.get("draft") and any(r["tag_name"] == body["tag_name"] and not r["draft"]
+                                                 for r in releases):
+                    self._send(422, {"message": "Validation Failed", "errors": [
+                        {"resource": "Release", "code": "already_exists", "field": "tag_name"}]})
+                    return
                 made = release(max([r["id"] for r in releases], default=0) + 1, body["tag_name"],
                                draft=bool(body.get("draft")), body=body.get("body", ""),
                                name=body.get("name", ""))
@@ -175,6 +192,10 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 page = int(query.get("page", ["1"])[0])
                 mine = [a for a in shared["assets"] if a["release_id"] == rid]
                 self._send(200, [self._asset(a) for a in mine[(page - 1) * per_page:page * per_page]])
+            elif method == "GET" and rest.startswith("/releases/assets/"):
+                aid = int(rest[len("/releases/assets/"):])
+                stored = next((a for a in shared["assets"] if a["id"] == aid), None)
+                self._send(200 if stored else 404, self._asset(stored) if stored else {"message": "Not Found"})
             elif method == "DELETE" and rest.startswith("/releases/assets/"):
                 aid = int(rest[len("/releases/assets/"):])
                 if not any(a["id"] == aid for a in shared["assets"]):
@@ -252,6 +273,8 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             return made
 
         def _upload(self, path: str, query: dict, content: bytes) -> None:
+            if shared["upload_delay"]:
+                time.sleep(shared["upload_delay"])   # GitHub taking its time to answer after the body arrived
             rid = int(path[len(f"/uploads/repos/{REPO}/releases/"):-len("/assets")])
             name = query.get("name", [""])[0]
             if not any(r["id"] == rid for r in shared["releases"]):
