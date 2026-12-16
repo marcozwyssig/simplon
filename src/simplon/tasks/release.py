@@ -240,7 +240,10 @@ def check(tag: str) -> int:
     head = gitops.head_commit()
     line, patch = line_of(tag), is_patch(tag)
     if patch:
-        if not gitops.ref_exists(f"origin/{line}"):
+        present = gitops.ref_present(f"origin/{line}")
+        if present is None:
+            return _unanswered(f"origin has {line}", head, tag, way=False, asked="git rev-parse --verify")
+        if not present:
             minor = line[len(LINE_PREFIX):]
             log.error(f"{tag} is a patch release, cut from {line} (si#1170), and origin has no {line}. The release "
                       f"of {minor}.0 creates it; for a line released before that, create it at the line's newest "

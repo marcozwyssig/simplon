@@ -1301,3 +1301,21 @@ def test_a_failed_ancestry_check_for_a_minor_in_the_commit_step_is_red_and_not_r
     assert "could not ask git whether origin/main carries" in done.stdout and "exited 128" in done.stdout
     assert "does not carry" not in done.stdout
     assert runner.chosen() == ""
+
+
+def test_a_git_that_cannot_say_whether_origin_has_the_line_is_red_for_a_patch(lab, asked, capsys, tmp_path,
+                                                                             monkeypatch):
+    # arrange: origin really has release/v1.0; the look at it fails
+    _open_line(lab, "v1.0.0", "release/v1.0")
+    stub = _failing_git(tmp_path, "rev-parse --verify --quiet origin/release/v1.0^{commit}")
+    monkeypatch.setenv("PATH", f"{stub}{os.pathsep}{os.environ['PATH']}")
+
+    # act
+    rc = release.check("v1.0.1")
+
+    # assert
+    out = _out(capsys)
+    assert rc == 1
+    assert "could not ask git whether origin has release/v1.0" in out
+    assert "origin has no release/v1.0" not in out
+    assert asked == []
