@@ -434,6 +434,8 @@ ci:
       pinned-wet: { help: "Pinned false.", depends_on: [make, push-wet] }
       ship: { task: "push", depends_on: [make, scrub] }
       ship-cut: { task: "push", depends_on: [make, cut] }
+      ship-push: { task: "push", depends_on: [make, push] }
+      cut-chain: { task: "cut", depends_on: [make, push] }
 """
 
 
@@ -610,7 +612,7 @@ def test_a_rehearsal_through_a_dispatcher_without_leaf_args_is_refused_where_it_
     # `push` its flag, and running `push` without it would publish under a dry run
     monkeypatch.setitem(sys.modules, "si1124_impls", _si1124_impls())
     text = "\n".join(line for line in _REHEARSING.splitlines()
-                     if "passes:" not in line and "ship" not in line)
+                     if "passes:" not in line and "ship" not in line and "cut-chain" not in line)
     dispatched: list[str] = []
     app = typer.Typer(add_completion=False, no_args_is_help=True)
     _module(_load(text), tmp_path, product="demo").register(
@@ -650,6 +652,38 @@ def test_a_plan_that_publishes_nothing_keeps_its_generated_bytes():
     assert "def checks() -> None:" in text
     assert "raise typer.Exit(_plan('checks', 'release'))" in text
     assert "if dry_run else _plan('plain', 'release'))" in text
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_leaf_that_plans_a_publisher_runs_its_plan_unchanged_without_dry_run(rehearsing, key):
+    # arrange: `ship-push`'s plan publishes, so it rehearses - but only when asked
+    apps, built = rehearsing
+
+    # act
+    real = TyperRunner().invoke(apps[key], ["release", "ship-push", "--tag", "v1.4.0"])
+    real_steps, built[key][:] = list(built[key]), []
+    rehearsed = TyperRunner().invoke(apps[key], ["release", "ship-push", "--tag", "v1.4.0", "--dry-run"])
+
+    # assert: no flag anywhere on a real run; on a rehearsal `push` gets one and its own line carries its own
+    assert real.exit_code == 0, real.output
+    assert real_steps == [("make", ()), ("push", ()), ("ship-push", ("--tag=v1.4.0",))]
+    assert rehearsed.exit_code == 0, rehearsed.output
+    assert built[key] == [("make", ()), ("push", ("--dry-run",)), ("ship-push", ("--tag=v1.4.0", "--dry-run"))]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_leaf_that_plans_a_publisher_but_takes_no_dry_run_is_offered_none(rehearsing, key):
+    # arrange: `cut-chain`'s plan publishes, but its own task (`cut`) takes no `dry_run` - its command line is its
+    # task's, so there is no switch to rehearse with
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "cut-chain", "--dry-run", "v1.4.0"])
+
+    # assert: refused by the command line, nothing ran, and no such parameter
+    assert result.exit_code == 2, result.output
+    assert built[key] == []
+    assert all(opts != ("--dry-run",) for _, opts, *_ in _shape(apps[key], "release", "cut-chain")[1])
 
 
 @pytest.mark.parametrize("path", [("release", "chain"), ("release", "plain"), ("release", "ship")])

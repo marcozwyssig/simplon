@@ -565,15 +565,18 @@ A publishing task that forgot the field would run on a rehearsal, which is why t
 release tasks are held to it by a test.
 
 **On the command line, an aggregate whose plan publishes takes `--dry-run`** (si#1124), and a leaf that
-plans whose own task takes `dry_run` rehearses its plan with it. A plan that publishes nothing (`test all`,
-`deploy all`) is offered no `--dry-run`: there it would run everything for real. `release tag --tag v1.4.0 --dry-run` runs every leaf that publishes nothing as
-it is, hands `--dry-run` to every publishing leaf whose task takes it (`release:image` checks
-everything a push needs and pushes nothing), and treats a leaf pinned `with: { dry_run: true }` as
-rehearsed already. A publishing leaf that takes no `dry_run`, or pins it false, is neither run for real
-nor skipped: the rehearsal is refused before anything runs, with exit 1, naming each such leaf and its
-task. Running it would publish under a dry run, and skipping it would leave a rehearsal that reads green
-over a leaf nobody rehearsed. Whether a publisher takes a `dry_run` is its task's own parameter list, in
-the task reference; the refusal names the ones that do not.
+plans rehearses its plan with its own `--dry-run` where its task takes one. A plan that publishes nothing
+(`test all`, `deploy all`) is offered no `--dry-run`: there it would run everything for real. A rehearsal
+runs every leaf that publishes nothing as it is, hands `--dry-run` to every publishing leaf whose task
+takes it (`release:image` checks everything a push needs and pushes nothing), and treats a leaf pinned
+`with: { dry_run: true }` as rehearsed already. A publishing leaf that takes no `dry_run`, or pins it
+false, is neither run for real nor skipped: the rehearsal is refused before anything runs, with exit 1,
+naming each such leaf and its task. Running it would publish under a dry run, and skipping it would
+leave a rehearsal that reads green over a leaf nobody rehearsed. `release:tag` takes no `dry_run`, so a
+plan that holds it is refused - this kernel's own `release all --tag vX.Y.Z --dry-run` stops with
+"`release.tag` (release:tag) publishes and takes no `dry_run`" and runs nothing. A plan over
+`release:image` and its builds and tests is rehearsable. Whether a publisher takes a `dry_run` is its
+task's own parameter list, in the task reference.
 
 **The run starts with `release:check`** (si#487), before the tag is cut in the checkout and before
 anything is built. The load holds it there: every release aggregate must plan it first (si#862). It
