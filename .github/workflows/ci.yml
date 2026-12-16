@@ -234,9 +234,11 @@ jobs:
       # of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
       # DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
       # and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
-      # That script WIDENS THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
-      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this workflow's,
-      # with contents: read and packages: read and nothing more.
+      # A second config under RUNNER_TEMP, holding that token for ghcr.io alone, is named in DELIVERY_REGISTRY_CONFIG
+      # for the launcher's container route, which mounts it as the kernel container's ~/.docker (si#1135).
+      # That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
+      # the scopes its permissions grant and nothing more.
       - name: Log in to ghcr.io with the run's token for the images the manifest pins there
         id: prepare_registry
         timeout-minutes: 5
@@ -253,7 +255,11 @@ jobs:
           (umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
           #!/bin/sh
           case "\$1" in
-            get) cat >/dev/null; printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+            get)
+              server="\$(cat)"
+              host="\$(printf '%s' "\$server" | tr 'A-Z' 'a-z' | sed -e 's#^[a-z]*://##' -e 's#/.*##')"
+              if [ "\$host" != ghcr.io ]; then echo "credentials not found in native keychain"; exit 1; fi
+              printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
             list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
             *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
           esac
@@ -313,6 +319,11 @@ jobs:
             (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
           fi
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          container="$RUNNER_TEMP/docker-config-container"
+          (umask 077 && mkdir -p "$container" && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' \
+            "$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')" > "$container/config.json")
+          chmod 700 "$container"
+          echo "DELIVERY_REGISTRY_CONFIG=$container" >> "$GITHUB_ENV"
           echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
           if ! command -v curl >/dev/null 2>&1; then
             echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
@@ -605,9 +616,11 @@ jobs:
       # of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
       # DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
       # and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
-      # That script WIDENS THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
-      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this workflow's,
-      # with contents: read and packages: read and nothing more.
+      # A second config under RUNNER_TEMP, holding that token for ghcr.io alone, is named in DELIVERY_REGISTRY_CONFIG
+      # for the launcher's container route, which mounts it as the kernel container's ~/.docker (si#1135).
+      # That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
+      # the scopes its permissions grant and nothing more.
       - name: Log in to ghcr.io with the run's token for the images the manifest pins there
         id: prepare_registry
         timeout-minutes: 5
@@ -624,7 +637,11 @@ jobs:
           (umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
           #!/bin/sh
           case "\$1" in
-            get) cat >/dev/null; printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+            get)
+              server="\$(cat)"
+              host="\$(printf '%s' "\$server" | tr 'A-Z' 'a-z' | sed -e 's#^[a-z]*://##' -e 's#/.*##')"
+              if [ "\$host" != ghcr.io ]; then echo "credentials not found in native keychain"; exit 1; fi
+              printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
             list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
             *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
           esac
@@ -684,6 +701,11 @@ jobs:
             (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
           fi
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          container="$RUNNER_TEMP/docker-config-container"
+          (umask 077 && mkdir -p "$container" && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' \
+            "$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')" > "$container/config.json")
+          chmod 700 "$container"
+          echo "DELIVERY_REGISTRY_CONFIG=$container" >> "$GITHUB_ENV"
           echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
           if ! command -v curl >/dev/null 2>&1; then
             echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
@@ -911,9 +933,11 @@ jobs:
       # of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
       # DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
       # and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
-      # That script WIDENS THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
-      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this workflow's,
-      # with contents: read and packages: read and nothing more.
+      # A second config under RUNNER_TEMP, holding that token for ghcr.io alone, is named in DELIVERY_REGISTRY_CONFIG
+      # for the launcher's container route, which mounts it as the kernel container's ~/.docker (si#1135).
+      # That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
+      # the scopes its permissions grant and nothing more.
       - name: Log in to ghcr.io with the run's token for the images the manifest pins there
         id: prepare_registry
         timeout-minutes: 5
@@ -930,7 +954,11 @@ jobs:
           (umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
           #!/bin/sh
           case "\$1" in
-            get) cat >/dev/null; printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+            get)
+              server="\$(cat)"
+              host="\$(printf '%s' "\$server" | tr 'A-Z' 'a-z' | sed -e 's#^[a-z]*://##' -e 's#/.*##')"
+              if [ "\$host" != ghcr.io ]; then echo "credentials not found in native keychain"; exit 1; fi
+              printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
             list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
             *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
           esac
@@ -990,6 +1018,11 @@ jobs:
             (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
           fi
           echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          container="$RUNNER_TEMP/docker-config-container"
+          (umask 077 && mkdir -p "$container" && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' \
+            "$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')" > "$container/config.json")
+          chmod 700 "$container"
+          echo "DELIVERY_REGISTRY_CONFIG=$container" >> "$GITHUB_ENV"
           echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
           if ! command -v curl >/dev/null 2>&1; then
             echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"

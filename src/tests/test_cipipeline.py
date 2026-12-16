@@ -3261,7 +3261,8 @@ def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
     done, config, base64, os = _run_login(tmp_path, "200")
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (tmp_path / "env").read_text() == f"DOCKER_CONFIG={config.parent}\n"
+    assert (tmp_path / "env").read_text() == (f"DOCKER_CONFIG={config.parent}\n"
+                                              f"DELIVERY_REGISTRY_CONFIG={tmp_path / 'temp' / 'docker-config-container'}\n")
     assert (tmp_path / "path").read_text() == f"{_helper(tmp_path).parent}\n"
     import json
     written = json.loads(config.read_text())
@@ -3275,6 +3276,25 @@ def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
     assert "tok-secret" not in argv and "bearer-xyz" not in argv
     assert "repository:o/firn:pull" in argv and "/v2/o/firn/manifests/v1" in argv
     assert "someone:tok-secret" in (tmp_path / "stdin").read_text()
+
+
+def test_the_kernel_containers_config_holds_the_runs_ghcr_login_and_nothing_else(tmp_path):
+    """si#1135 F4 (Marco, option A): the launcher's container route mounts this directory as the kernel container's
+    ~/.docker, so it holds the run's token for ghcr.io alone - no copy of the runner's config, no credsStore, no
+    helper - in a 0700 directory and a 0600 file, and the token reaches base64 over a pipe, never an argv."""
+    import json
+    done, _, base64, os = _run_login(tmp_path, "200", own={"auths": {"quay.io": {"auth": "cXVheTpw"}},
+                                                           "credsStore": "desktop"})
+    container = tmp_path / "temp" / "docker-config-container"
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sorted(path.name for path in container.iterdir()) == ["config.json"]
+    written = json.loads((container / "config.json").read_text())
+    assert written == {"auths": {"ghcr.io": {"auth": base64.b64encode(b"someone:tok-secret").decode()}}}
+    assert oct(os.stat(container).st_mode & 0o777) == "0o700"
+    assert oct(os.stat(container / "config.json").st_mode & 0o777) == "0o600"
+    assert f"DELIVERY_REGISTRY_CONFIG={container}\n" in (tmp_path / "env").read_text()
+    assert "tok-secret" not in (tmp_path / "argv").read_text()
 
 
 def test_the_credential_helper_hands_docker_the_runs_token_and_nothing_else(tmp_path):
@@ -3295,6 +3315,27 @@ def test_the_credential_helper_hands_docker_the_runs_token_and_nothing_else(tmp_
     for verb in ("store", "erase"):
         refused = subprocess.run([str(helper), verb], input="{}", capture_output=True, text=True, timeout=10)
         assert refused.returncode == 1 and "cannot be changed" in refused.stderr
+
+
+@pytest.mark.parametrize("server, handed", [
+    ("ghcr.io", True), ("GHCR.IO", True), ("https://ghcr.io", True), ("https://GHCR.io/v2/o/firn", True),
+    ("https://index.docker.io/v1/", False), ("ghcr.io.evil.example", False), ("https://quay.io/ghcr.io", False),
+    ("", False)])
+def test_the_credential_helper_answers_get_for_ghcr_io_alone(tmp_path, server, handed):
+    """si#1135 (round-3 review, item 1): fed `https://index.docker.io/v1/`, the helper handed over the ghcr.io token.
+    It answers for ghcr.io alone, case-blind, and otherwise as docker's own helpers do for a server they hold
+    nothing for."""
+    import json
+    import subprocess
+    done, _, _, _ = _run_login(tmp_path, "200")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    got = subprocess.run([str(_helper(tmp_path)), "get"], input=server, capture_output=True, text=True, timeout=10)
+    if handed:
+        assert got.returncode == 0 and json.loads(got.stdout)["Secret"] == "tok-secret"
+    else:
+        assert got.returncode == 1 and "tok-secret" not in got.stdout + got.stderr
+        assert got.stdout.strip() == "credentials not found in native keychain"
 
 
 def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):

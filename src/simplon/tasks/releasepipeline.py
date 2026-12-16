@@ -1034,9 +1034,54 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
     # si#1193: decided once in `release`, handed to what moves a latest pointer.
     job, later = _newest_handed(job, later)
-    return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early),
-                                   permission=_permissions(workflow_scopes))
+    return logged_in(workflowschema.Workflow(
+        path=path, title=title, trigger=(TRIGGER,),
+        job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early),
+        permission=_permissions(workflow_scopes)), manifest, data)
+
+
+def _prepared(job: workflowschema.Job) -> tuple[str, ...]:
+    """The commands a job's `ci: prepare:` steps (`PREPARE`) run, in order."""
+    return tuple(param.param_value for step in job.step if step.kernel_step == PREPARE
+                 for param in step.params if param.param_name == PREPARE_PARAM)
+
+
+def _runs_the_product(step: workflowschema.Step) -> bool:
+    return step.command is not None or step.kernel_step == PREPARE
+
+
+def logged_in(model: workflowschema.Workflow, manifest: Manifest,
+              data: Mapping[str, object]) -> workflowschema.Workflow:
+    """si#1135: `model` (release.yml or pages.yml) with the registry login (`cipipeline.REGISTRY_LOGIN`, si#1130) in
+    every job whose leaves name an image the manifest pins on ghcr.io that the job does not build itself
+    (`cipipeline.job_pins`, `named`). Narrower than the ci.yml, gate and cadence derivations, which log in wherever
+    the manifest pins one, since a test suite pulls images no leaf names (si#1130): a release or site job runs no
+    suite, and asking for every pin was measured red (biz-cockpit's never-published gate image). The first release
+    job that pulls a private ghcr.io image none of its leaves names reopens this. The step goes right before
+    the job's first product command or `ci: prepare:` step, so the launcher's provisioning (`PROVISION`, a pip
+    install of third-party packages) runs before the token is on the job's PATH. Such a job's token is given
+    `packages: read` in its own `permissions:`, which replaces the workflow's, and the workflow's too where a job
+    without its own logs in. Left out: a job that only calls a nightly file (that file logs in itself), one with no
+    checkout, and a job on a GitHub-hosted platform cell (`workflowgen.host_cell`), which has no docker to pull with
+    (si#686). Unchanged where no job logs in."""
+    login = workflowschema.Step(kernel_step=cipipeline.REGISTRY_LOGIN)
+    jobs: list[workflowschema.Job] = []
+    raised = False
+    for job in model.job:
+        kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
+        first = next((at for at, step in enumerate(job.step) if _runs_the_product(step)), None)
+        if (job.call is not None or job.no_checkout or first is None
+                or workflowgen.host_cell(runners.TABLE[kind]) is not None
+                or not cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)):
+            jobs.append(job)
+            continue
+        raised = raised or not job.permission
+        jobs.append(replace(job, step=(*job.step[:first], login, *job.step[first:]),
+                            permission=cipipeline.reading_packages(job.permission) if job.permission else ()))
+    if all(new is old for new, old in zip(jobs, model.job)):
+        return model
+    return replace(model, job=tuple(jobs),
+                   permission=cipipeline.reading_packages(model.permission) if raised else model.permission)
 
 
 def _nightly_jobs(nightlies: Sequence[tuple[str, Mapping[str, str]]],
@@ -1956,11 +2001,11 @@ def derive_pages(manifest: Manifest, data: Mapping[str, object], ci: workflowgen
     docs = replace(_docs_job(manifest, data, pages, runner=runner,
                              timeout_minutes=workflowgen.RELEASE_TIMEOUT_MINUTES, needs=(), env=(), opening=()),
                    condition=AFTER_GREEN_CI)
-    return workflowschema.Workflow(
+    return logged_in(workflowschema.Workflow(
         path=f"{workflowgen.DIRECTORY}/{PAGES_KEY}.yml", title=PAGES_KEY,
         trigger=(workflowschema.Trigger(event="workflow_run_main", workflows=(name,), types=("completed",)),
                  workflowschema.Trigger(event="dispatch")),
-        job=(docs, _pages_job(docs)), permission=_permissions({"contents": "read"}))
+        job=(docs, _pages_job(docs)), permission=_permissions({"contents": "read"})), manifest, data)
 
 
 def pages_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mapping[str, object], *,
@@ -2202,6 +2247,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
                                                        if p.param_name == PREPARE_PARAM),
                                           note=PREPARE_NOTE if first else ""))
+        elif step.kernel_step == cipipeline.REGISTRY_LOGIN:
+            steps.append(cipipeline._registry_login_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         elif step.kernel_step == RELEASE_APP:

@@ -678,6 +678,74 @@ def _pages_doc(product: str = PUSH, extra: str = "") -> dict:
                                              source="app.yaml", artifacts={}))
 
 
+#: si#1135: a command that runs a pinned ghcr.io image, and the release and site that run it or do not.
+_PINNED = """  test:
+    commands:
+      model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+"""
+_RELEASING_IT = PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
+    "depends_on: [check, notes, tag]", "depends_on: [release check, test model, release notes, release tag]")
+_SITE_RUNS_IT = PUSH.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
+    '      site: { task: "docs:site" }\n',
+    '      site: { task: "docs:site" }\n      all-site: { depends_on: [test model, build site], help: "Site." }\n').replace(
+    'by: "build site"', 'by: "build all-site"')
+
+
+def _login(job: dict) -> tuple[int, list[dict]]:
+    steps = job["steps"]
+    logins = [at for at, step in enumerate(steps) if step.get("name") == cipipeline.REGISTRY_LOGIN_NAME]
+    return (logins[0] if len(logins) == 1 else -1), steps
+
+
+def test_the_release_job_logs_in_to_ghcr_io_before_its_first_command_and_after_the_provisioning():
+    """si#1135 F5: release.yml's own jobs got no login and no `packages: read`, so a release member that runs a
+    private ghcr.io toolchain image (cleon-firn's `build editor-binary` in firn-builder) was refused. The login is
+    the one ci.yml has, right before the first command, after the launcher's pip install; the scope goes on the
+    job's own `permissions:`, which replace the workflow's."""
+    # act
+    doc = _rendered(_RELEASING_IT)
+
+    # assert
+    job = doc["jobs"]["release"]
+    at, steps = _login(job)
+    assert at >= 0, [step.get("name") or step.get("run") for step in steps]
+    assert steps[at]["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "IMAGES": "ghcr.io/o/firn:v1"}
+    runs = [n for n, step in enumerate(steps) if "./app.sh" in step.get("run", "")]
+    provision = [n for n, step in enumerate(steps) if step.get("name", "").startswith("Provision the launcher")]
+    commands = [n for n in runs if n not in provision]
+    assert provision and provision[0] < at < min(commands)
+    assert job["permissions"]["packages"] == "read"
+    assert doc["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize("product", [PRODUCT, PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1)],
+                         ids=["no-pin", "pinned-where-the-release-does-not-run-it"])
+def test_a_release_that_runs_no_pinned_image_logs_in_nowhere(product):
+    """The second is biz-cockpit (measured with its manifest): its gate image is pinned and built only in ci.yml,
+    never published, so a release job that asked ghcr.io for it would be red with 404."""
+    # act
+    doc = _rendered(product)
+
+    # assert
+    assert cipipeline.REGISTRY_LOGIN_NAME not in yaml.safe_dump(doc)
+    assert "packages" not in doc["jobs"]["release"]["permissions"]
+
+
+def test_pages_yml_logs_in_to_ghcr_io_where_its_site_runs_a_pinned_image():
+    """si#1135 F5: pages.yml's `docs` job runs the product and got no login; its `website: by:` here is an
+    aggregate, counted by its leaves. The `pages` job, with no checkout and no container, needs none."""
+    # act
+    doc = _pages_doc(_SITE_RUNS_IT)
+
+    # assert
+    at, steps = _login(doc["jobs"]["docs"])
+    assert at >= 0
+    assert at < min(n for n, step in enumerate(steps) if "./app.sh build all-site" in step.get("run", ""))
+    assert doc["jobs"]["docs"]["permissions"] == {"contents": "read", "packages": "read"}
+    assert _login(doc["jobs"]["pages"])[0] == -1
+    assert _login(_pages_doc(PUSH.replace("ci:\n", "ci:\n" + _PINNED, 1))["jobs"]["docs"])[0] == -1
+
+
 def test_pages_push_derives_a_pages_workflow_after_green_ci_and_on_dispatch():
     """Decision A and F3: pages.yml of its own, after a green CI on the default branch (`workflow_run`, never a raw
     push) and on dispatch, no `paths:` filter; a

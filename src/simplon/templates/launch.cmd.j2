@@ -228,6 +228,9 @@ if /i "%~1"=="DELIVERY_DIR_CACHE" goto :eof
 if /i "%~1"=="DELIVERY_DIR_CACHE_HOST" goto :eof
 if /i "%~1"=="DELIVERY_ESTATES_MOUNT" goto :eof
 if /i "%~1"=="DELIVERY_ESTATES_HOST" goto :eof
+rem si#1135: the `.sh` launcher mounts this one at the container's ~/.docker; this file mounts nothing for it, so a
+rem Windows container route pulls anonymously inside, as before - its host path means nothing in the container.
+if /i "%~1"=="DELIVERY_REGISTRY_CONFIG" goto :eof
 if /i "%~1"=="PYTHONPATH" goto :eof
 if /i "%~1"=="PYTHONUSERBASE" goto :eof
 if /i "%~1"=="HOME" goto :eof
