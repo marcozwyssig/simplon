@@ -22,9 +22,10 @@ from simplon.tasks import firngen
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
-#: The first firn whose decorate reaches a fixpoint and refuses a run that never settles (firn#1441, v0.20.0).
-#: The release cleon-firn measured (si#940).
-SETTLING_FIRN = "ghcr.io/marcozwyssig/firn:v0.21.0"
+#: A firn whose decorate reaches a fixpoint and refuses a run that never settles (firn#1441, v0.20.0 on). si#940
+#: ran v0.21.0, the release cleon-firn measured; firn deleted that tag with every other but v0.27.1 (2026-12-16),
+#: so this is the pinned firn.
+SETTLING_FIRN = FIRN_IMAGE
 
 METAMODEL = """package demo.deco
 
