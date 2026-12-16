@@ -1977,6 +1977,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("pinpr", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("wheeltest", "_entry", "which artifact?"): DIAGNOSIS,
     ("wheeltest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    # si#1195: `test:directory`'s reader, `test:wheel`'s two sentences for a directory it is not handed
+    ("directorytest", "_entry", "which artifact?"): DIAGNOSIS,
+    ("directorytest", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "no artifact '{name}'"): DIAGNOSIS,
     ("results", "_test_result", "not a `test-result`"): DIAGNOSIS,
     ("results", "_test_result", "declares no `path:`"): DIAGNOSIS,

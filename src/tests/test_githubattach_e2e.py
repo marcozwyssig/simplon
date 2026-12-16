@@ -37,7 +37,7 @@ from github.Repository import Repository
 
 from simplon.adapters import github
 from simplon.manifest import bound, context, results
-from simplon.tasks import gitops, githubrelease
+from simplon.tasks import directorytest, gitops, githubrelease
 
 REPO = "marcozwyssig/simplon"
 
@@ -66,6 +66,8 @@ artifacts:
   b: { kind: file, path: build/tool-b, asset_name: "si553-{tag}-b" }
   proof: { kind: test-result, path: build/proof.json }
   shipped: { kind: release-assets, path: build/release/assets.json }
+  site: { kind: site, path: build/website/site, asset_name: "si553-{tag}-site.tar.gz" }
+  site-proof: { kind: test-result, path: build/site-proof.json }
 """
 A, B = b"si553 e2e a\n", b"si553 e2e b\n"
 
@@ -230,3 +232,23 @@ def test_a_file_changed_after_its_record_uploads_nothing(real, capsys):
     out = capsys.readouterr()
     assert "build/tool-a changed after it was tested" in out.out + out.err
     assert _draft_assets(repo, tag) == {}
+
+
+def test_a_site_is_attached_as_the_archive_its_test_named(real):
+    """si#1195: `test:directory` names the archive's digest, the attach packs the tree again, and GitHub's own
+    digest of the uploaded asset is that one."""
+    root, tag, repo = real
+    tree = root / "build" / "website" / "site"
+    (tree / "docs").mkdir(parents=True)
+    (tree / "index.html").write_text("<html>si1195 e2e</html>\n", encoding="utf-8")
+    (tree / "docs" / "index.html").write_text("<html>docs</html>\n", encoding="utf-8")
+    assert directorytest.check("site", "site-proof") == 0
+    tested = json.loads((root / "build" / "site-proof.json").read_text(encoding="utf-8"))["runs"][0]["id"]
+    assert bound.within({"files": ("a",), "directories": ("site",)}, lambda: results.guarded(
+        ("proof", "site-proof"), lambda: githubrelease.attach(tag, "shipped"))) == 0
+    held = _draft_assets(repo, tag)
+    name = f"si553-{tag}-site.tar.gz"
+    assert sorted(held) == sorted([f"si553-{tag}-a", f"si553-{tag}-a.sha256", name, name + ".sha256"])
+    assert held[name].digest == tested
+    record = json.loads((root / "build" / "release" / "assets.json").read_text(encoding="utf-8"))
+    assert [a["name"] for a in record["assets"]] == [f"si553-{tag}-a", name]
