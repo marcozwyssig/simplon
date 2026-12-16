@@ -82,7 +82,7 @@ self_hosted_container typeOf simplon.workflow.RunnerKind {
 //     binfmt registration either.
 //   * WINDOWS (measured from actions/runner-images' Windows2025-VS2026 README, image 20261207.335.1): Visual Studio
 //     Enterprise 2026 18.12 with Microsoft.VisualStudio.Component.VC.Tools.x86.x64, Python 3.12.10, Git Bash 5.3.
-//     `build:native` sets the MSVC environment up from vcvarsall.bat itself (simplon/tasks/hostnative.py).
+//     `build:compile` sets the MSVC environment up from vcvarsall.bat itself (simplon/tasks/hostnative.py).
 github_macos_arm64 typeOf simplon.workflow.RunnerKind {
   setup_python = true
   disk_persists = false

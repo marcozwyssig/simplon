@@ -2016,8 +2016,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platforms:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "is not built for it"): DIAGNOSIS,
-    # si#686: `build:native` and `test:host-file` read their file entry as `imagefile.file_entry` does, for the same
-    # reasons; a missing `platform:` is refused by the port's `needs` in `artifactsection.entry`.
+    # si#686: `test:host-file` reads its file entry as `imagefile.file_entry` does, for the same reasons; a missing
+    # `platform:` is refused by the port's `needs` in `artifactsection.entry`. (`build:compile`, merged with
+    # `build:native` by si#1233, reads its binary entry through `binary.declared`, below.)
     ("hostnative", "_file_entry", "which file?"): DIAGNOSIS,
     ("hostnative", "_file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,

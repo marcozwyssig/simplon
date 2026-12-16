@@ -91,8 +91,9 @@ one; measured over the ten reachable manifests first, with no violation.
 si#447 added three diagnoses: `build:compile` bound to no binary or to one the manifest does not declare, and a
 binary whose `platform:` is no `<os>/<arch>` the body can hold the compiled file's header to.
 
-si#686 added two diagnoses: `build:native` and `test:host-file` bound to no file, or to one the manifest does not
-declare, read as `build:image-file` reads its file entry.
+si#686 added two diagnoses: `test:host-file` bound to no file, or to one the manifest does not declare, read as
+`build:image-file` reads its file entry. (`build:native` read the same way until si#1233 merged it into
+`build:compile`, which reads its binary through si#447's three; the count did not change.)
 
 si#1181 and si#1182 added two diagnoses and widened one. A leaf that plans (si#1126) cannot name the release
 bundle, and the load now says so with the two-word form as the way out, before the port refusal that named none.
@@ -630,7 +631,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **102** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **101** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

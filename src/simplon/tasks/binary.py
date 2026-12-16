@@ -1,37 +1,24 @@
-"""`build:compile` - the first filter: the source in, one `binary` out, for the platform of this host (si#447).
+"""The `binary` kind's reader (si#447): an entry's `path:` and `platform:`, the host's platform, and the platform a
+file's header names. `build:compile` (`hostnative.build`, si#1233) writes the entry; `test:gate` reads it.
 
 WHY ONE TASK AND NOT ONE PER LANGUAGE. The catalogue decides the ports and the toolchain decides how (Marco,
 si#447, 2026-10-15): the port is the same shape for Java, C++ and .NET - source in, a `binary` out - and what
-differs is the command line. So `tool:` names the toolchain and this module holds one line per toolchain.
-`gradle` is the one it runs so far (firn and netctl are the two Gradle builds among the reachable products);
-cmake and dotnet join here when a product compiles with them.
+differs is the command line, which `hostnative` holds one line per toolchain for.
 
 ON THE HOST, FOR THE HOST. A native compiler builds for the platform it runs on - GraalVM's native-image does
-not cross-compile - and on macOS and Windows there is no docker to run it in. So the command runs the build
-on the machine the kernel runs on, and the entry's `platform:` must be that machine's: a binary declared
-`darwin/arm64` and compiled on linux/amd64 would be a Linux binary under a macOS name. The pinned host
-toolchain and the runner per platform are si#686's.
-
-"NOTHING TO DO" AND "FAILED" ARE TWO ANSWERS, and a compile has a third way to look green. The entry's `path:`
-is where the toolchain writes the binary, and the file there is REMOVED before the build: a file found there
-afterwards is this run's, never the last one's left behind by a build that now writes elsewhere. Gradle then
-reruns the task whose output went missing, so an up-to-date build costs the one task. A toolchain that fails,
-does not answer within `timeout`, or cannot be started is red; a green toolchain that left no file at `path`
-is red; and a file that is not an executable for the declared platform (read off its ELF, Mach-O or PE
-header, not off its name) is red. Only a file that is all of that is green, with its size and sha256 said.
+not cross-compile - and on macOS and Windows there is no docker to run it in. So the entry's `platform:` must be
+the platform of the machine the command runs on: a binary declared `darwin/arm64` and compiled on linux/amd64
+would be a Linux binary under a macOS name. The header is the judge, not the name: `file_platform` reads the ELF,
+Mach-O or PE header.
 """
 from __future__ import annotations
 
-import os
 import platform as host
-import shutil
 import struct
 from collections.abc import Mapping
 from pathlib import Path
 
-from simplon.adapters import checksum
 from simplon.kernel import log
-from simplon.kernel.run import run, shown
 from simplon.manifest import artifactsection, context
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
@@ -42,13 +29,6 @@ COORDINATE = "build:compile"
 
 #: The kind this task writes; its keys and what `build:compile` needs are the generated schema's.
 ENTRY = artifactschema.BinaryEntry
-
-#: The toolchains `tool:` names. One so far; each is one branch of `_argv`.
-TOOLS = ("gradle",)
-
-#: The seconds a compile may run when the command names no `timeout`. A native-image build of firn takes
-#: minutes; a compile that hangs is neither green nor red, so there is always a limit.
-DEFAULT_TIMEOUT = 3600
 
 #: The operating systems a binary's `platform:` names, as `<os>/<arch>` (the form `kind: file` entries
 #: already use, `linux/amd64`), and the executable format each one's binaries have.
@@ -161,83 +141,3 @@ def file_platform(path: Path) -> str:
             return f"windows/{arch}" if arch else f"a PE file for machine {machine:#x}"
         return "an MZ file with no PE header within its first 4096 bytes"
     return "no executable this task reads (neither ELF, 64-bit Mach-O nor PE)"
-
-
-def _gradle(workdir: Path) -> str | None:
-    """The build's own wrapper in `workdir` when it has one, else gradle on the PATH, else None."""
-    wrapper = workdir / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    if wrapper.is_file():
-        return str(wrapper)
-    return shutil.which("gradle")
-
-
-def compile_binary(name: str = "", tool: str = "", target: str = "", args: list[str] | None = None,
-                   cwd: str = "", timeout: int = DEFAULT_TIMEOUT) -> int:
-    """Compile `target` with `tool` in `cwd`, and hold the file at the binary entry `name`'s `path` to its
-    `platform:`. rc 1, said, for every way the binary is not there and right."""
-    ctx = context.current()
-    entry, path = declared(ctx.manifest_data(), name)
-    platform = entry.platform or ""
-    where = f"{COORDINATE} '{name}'"
-    if tool not in TOOLS:
-        log.error(f"{where}: `tool: {tool}` is {'empty' if not tool else 'no toolchain this kernel runs'}; "
-                  f"the toolchains are {', '.join(TOOLS)}")
-        return 1
-    if not target.strip():
-        log.error(f"{where}: no `target:`, so there is nothing to build; give the {tool} task that writes "
-                  f"{path}, e.g. `:cli:nativeCompile`")
-        return 1
-    if timeout <= 0:
-        log.error(f"{where}: `timeout: {timeout}` is no limit, and a compile without one has no verdict; give "
-                  f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
-        return 1
-    here = host_platform()
-    if here is None:
-        log.error(f"{where}: this host is {host.system()}/{host.machine()}, which is no `<os>/<arch>` a binary "
-                  f"declares, so nothing can be compiled for {platform} here")
-        return 1
-    if here != platform:
-        log.error(f"{where}: the binary is declared for {platform} and this host is {here}; a native compiler "
-                  f"builds for the host it runs on, so run this command on a {platform} host")
-        return 1
-    root = ctx.root
-    workdir = root / validate_relative_dir(cwd, f"{where}: 'cwd'", "give a directory under the product root",
-                                           inside="the product root") if cwd else root
-    if not workdir.is_dir():
-        log.error(f"{where}: `cwd: {cwd}` is no directory under the product root")
-        return 1
-    gradle = _gradle(workdir)
-    if gradle is None:
-        log.error(f"{where}: there is no gradlew in {cwd or 'the product root'} and no gradle on the PATH, so "
-                  f"nothing can compile; install Gradle on this host or check in the build's wrapper")
-        return 1
-    out = root / path
-    if out.is_dir():
-        log.error(f"{where}: {path} is a directory, and a binary is one file; give the file's path in `path:`")
-        return 1
-    # Removed first, so a file there afterwards is this run's (the module docstring).
-    out.unlink(missing_ok=True)
-    argv = [gradle, target, *(args or [])]
-    log.info(f"{where}: {shown(argv)} in {cwd or '.'} for {platform}")
-    result = run(argv, capture=False, cwd=str(workdir), timeout=timeout)
-    if result.timed_out:
-        log.error(f"{where}: {tool} did not finish within {timeout} s and was stopped; the compile has no "
-                  f"verdict. Find what hangs, or raise `timeout:`")
-        return 1
-    if result.not_started:
-        log.error(f"{where}: {gradle} could not be started: {result.not_started}")
-        return 1
-    if result.rc != 0:
-        log.error(f"{where}: {tool} {target} failed with rc {result.rc}; nothing was compiled")
-        return 1
-    if not out.is_file():
-        log.error(f"{where}: {tool} {target} was green and left nothing at {path}, so no binary was compiled "
-                  f"(simplon's verdict, rc 1); point `path:` at the file {target} writes")
-        return 1
-    found = file_platform(out)
-    if found != platform:
-        log.error(f"{where}: {path} is {found}, and the entry declares {platform} (simplon's verdict, rc 1)")
-        return 1
-    log.ok(f"{where}: compiled {path} for {platform}, {out.stat().st_size} bytes, sha256 "
-           f"{checksum.sha256_of(out)}")
-    return 0
