@@ -1861,6 +1861,69 @@ for the launcher's container route, which mounts it as the kernel container's ~/
 That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
 otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
 the scopes its permissions grant and nothing more."""
+#: si#1135 (Marco, option D): release.yml's and pages.yml's form of the login. Those jobs hold write scopes
+#: (`contents: write` for a release, more in a pin PR's), and si#622 keeps every job's token off the disk: no
+#: generated checkout persists it. So in those jobs the step does not leave a login behind. It writes the run's
+#: token into a docker config of its own under RUNNER_TEMP (a 0700 directory from `mktemp -d`, one 0600
+#: `config.json` with an inline ghcr.io `auths` entry, beside the runner config's `currentContext` and `proxies`
+#: and its linked `contexts`, so the pull reaches the daemon the job's steps reach), pulls exactly the pins the
+#: job's leaves name, and deletes that directory on every way out of the step (`trap ... EXIT`). Nothing goes to
+#: GITHUB_PATH, GITHUB_ENV or DOCKER_CONFIG: no later step, product build code included, can read the token, and
+#: a later step finds each image already on the daemon (a pinned tag or digest is not pulled again). The render
+#: puts the job's docker preflight ahead of every model step, so docker is on PATH by then. A pull that fails is
+#: red, naming the image and the way out; the token reaches base64 over a pipe from bash's builtin printf.
+REGISTRY_PULL = "registry-pull"
+REGISTRY_PULL_NAME = "Pull the images this job runs from ghcr.io with the run's token, and keep no login"
+REGISTRY_PULL_SCRIPT = r"""set -euo pipefail
+own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+trap 'rm -rf "$config"' EXIT
+chmod 700 "$config"
+if [ -d "$own/contexts" ]; then
+  ln -s "$own/contexts" "$config/contexts"
+fi
+auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+')"
+if command -v python3 >/dev/null 2>&1; then
+  (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+import json, os, sys
+try:
+    with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+        runner = json.load(kept)
+except (OSError, ValueError):
+    runner = {}
+config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+json.dump(config, sys.stdout)
+PY
+  )
+else
+  (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+' "$auth" > "$config/config.json")
+fi
+unset auth
+if ! command -v docker >/dev/null 2>&1; then
+  echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Place the docker preflight for this machine (runner:docker-preflight) or run the job where docker is installed"
+  exit 1
+fi
+refused=0
+for image in $IMAGES; do
+  if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+    echo "$image: pulled with this run's token"
+    continue
+  fi
+  echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+  refused=1
+done
+echo "the login is gone with $config: no later step of this job holds the run's token"
+exit "$refused"
+"""
+REGISTRY_PULL_NOTE = """si#1135 (Marco, option D): this job's leaves run images the manifest pins on ghcr.io, and a private
+one pulls only with a login. This job's token has write scopes, and no step here holds it otherwise (si#622:
+no generated checkout persists it), so the step logs in, pulls exactly those images and deletes the login
+before it ends: a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and
+nothing exported to a later step. The later steps find the images on the daemon. A pull that fails is red
+here, named, with the way out. The token is this job's, with the scopes its permissions grant."""
 #: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
 PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
                  "(si#1130)")
@@ -1932,6 +1995,14 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
               and isinstance(image := spec.with_.get("image"), str)}
     return tuple(pin for pin in registry_pins(manifest)
                  if _host_folded(pin) not in built and (not named or _host_folded(pin) in wanted))
+
+
+def _registry_pull_step(pins: Sequence[str]) -> workflowgen.Step:
+    """The pull step (`REGISTRY_PULL_SCRIPT`) for `pins`, release.yml's and pages.yml's form of the login (si#1135)."""
+    return workflowgen.Step(note=REGISTRY_PULL_NOTE, verbatim={
+        "name": REGISTRY_PULL_NAME, "id": PREPARE["registry"], "timeout-minutes": 30, "shell": "bash",
+        "env": {_GITHUB_TOKEN: _SECRET.format(name=_GITHUB_TOKEN), "IMAGES": " ".join(pins)},
+        "run": REGISTRY_PULL_SCRIPT})
 
 
 def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:

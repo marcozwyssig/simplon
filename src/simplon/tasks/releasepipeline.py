@@ -1052,19 +1052,20 @@ def _runs_the_product(step: workflowschema.Step) -> bool:
 
 def logged_in(model: workflowschema.Workflow, manifest: Manifest,
               data: Mapping[str, object]) -> workflowschema.Workflow:
-    """si#1135: `model` (release.yml or pages.yml) with the registry login (`cipipeline.REGISTRY_LOGIN`, si#1130) in
+    """si#1135: `model` (release.yml or pages.yml) with the registry pull (`cipipeline.REGISTRY_PULL`, option D: the
+    si#1130 login, pulling the job's pins and keeping nothing on disk past its own step) in
     every job whose leaves name an image the manifest pins on ghcr.io that the job does not build itself
     (`cipipeline.job_pins`, `named`). Narrower than the ci.yml, gate and cadence derivations, which log in wherever
     the manifest pins one, since a test suite pulls images no leaf names (si#1130): a release or site job runs no
     suite, and asking for every pin was measured red (biz-cockpit's never-published gate image). The first release
     job that pulls a private ghcr.io image none of its leaves names reopens this. The step goes right before
-    the job's first product command or `ci: prepare:` step, so the launcher's provisioning (`PROVISION`, a pip
-    install of third-party packages) runs before the token is on the job's PATH. Such a job's token is given
+    the job's first product command or `ci: prepare:` step, after the render's docker preflight and the launcher's
+    provisioning (`PROVISION`). Such a job's token is given
     `packages: read` in its own `permissions:`, which replaces the workflow's, and the workflow's too where a job
     without its own logs in. Left out: a job that only calls a nightly file (that file logs in itself), one with no
     checkout, and a job on a GitHub-hosted platform cell (`workflowgen.host_cell`), which has no docker to pull with
     (si#686). Unchanged where no job logs in."""
-    login = workflowschema.Step(kernel_step=cipipeline.REGISTRY_LOGIN)
+    login = workflowschema.Step(kernel_step=cipipeline.REGISTRY_PULL)
     jobs: list[workflowschema.Job] = []
     raised = False
     for job in model.job:
@@ -2247,8 +2248,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
                                                        if p.param_name == PREPARE_PARAM),
                                           note=PREPARE_NOTE if first else ""))
-        elif step.kernel_step == cipipeline.REGISTRY_LOGIN:
-            steps.append(cipipeline._registry_login_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))
+        elif step.kernel_step == cipipeline.REGISTRY_PULL:
+            steps.append(cipipeline._registry_pull_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         elif step.kernel_step == RELEASE_APP:

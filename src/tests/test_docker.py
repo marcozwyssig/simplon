@@ -1081,4 +1081,4 @@ def test_a_credential_helper_on_path_leaves_the_registrys_answer_standing(monkey
 def test_the_refused_pull_hint_says_where_the_login_exists():
     """si#1135: the hint said the login was in ci.yml, gate and cadence files on the venv route only."""
     said = docker.refused_pull(_ANONYMOUS)
-    assert "release.yml and pages.yml" in said and "container route" in said and "venv route" not in said
+    assert "release.yml and pages.yml pull" in said and "container route" in said and "venv route" not in said

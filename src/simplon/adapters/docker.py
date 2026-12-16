@@ -868,11 +868,13 @@ def refused_pull(err: str, image: str = "") -> str:
     return (f"{said}. A stored ghcr.io login whose token expired is refused the same way: `docker logout ghcr.io`. "
             f"In GitHub Actions: the package must let this repository read it (the package's Package settings, "
             f"Manage Actions access, the repository with role Read), and the job needs `packages: read` and a login "
-            f"to ghcr.io with the run's token before the pull. Every workflow simplon derives - ci.yml, the gate and "
-            f"cadence files, release.yml and pages.yml - does both in each job that runs the product's commands where "
-            f"the manifest pins an image on ghcr.io (si#1130, si#1135), and the launcher's container route hands "
-            f"that login to the kernel's container; a workflow or job the manifest declares itself under "
-            f"`workflows:` has to log in itself. On this "
+            f"to ghcr.io with the run's token before the pull. The workflows simplon derives do both where the "
+            f"manifest pins an image on ghcr.io: ci.yml and the gate and cadence files log every job that runs the "
+            f"product's commands in, and the launcher's container route hands that login to the kernel's container "
+            f"(si#1130, si#1135); release.yml and pages.yml pull, before a job's commands run, exactly the pinned "
+            f"images those commands name, and keep no login, so an image such a job pulls without naming it is "
+            f"refused there. A workflow or job the manifest declares itself under `workflows:` has to log in "
+            f"itself. On this "
             f"machine: `gh auth refresh -h github.com -s read:packages`, then "
             f"`gh auth token | docker login ghcr.io -u <you> --password-stdin`")
 

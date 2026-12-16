@@ -682,6 +682,7 @@ def _pages_doc(product: str = PUSH, extra: str = "") -> dict:
 _PINNED = """  test:
     commands:
       model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+      other: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/other:v2" } }
 """
 _RELEASING_IT = PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
     "depends_on: [check, notes, tag]", "depends_on: [release check, test model, release notes, release tag]")
@@ -693,7 +694,9 @@ _SITE_RUNS_IT = PUSH.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
 
 def _login(job: dict) -> tuple[int, list[dict]]:
     steps = job["steps"]
-    logins = [at for at, step in enumerate(steps) if step.get("name") == cipipeline.REGISTRY_LOGIN_NAME]
+    logins = [at for at, step in enumerate(steps) if step.get("name") == cipipeline.REGISTRY_PULL_NAME]
+    # si#1135 option D: the persistent login of ci.yml never stands in these jobs
+    assert not any(step.get("name") == cipipeline.REGISTRY_LOGIN_NAME for step in steps)
     return (logins[0] if len(logins) == 1 else -1), steps
 
 
@@ -709,7 +712,9 @@ def test_the_release_job_logs_in_to_ghcr_io_before_its_first_command_and_after_t
     job = doc["jobs"]["release"]
     at, steps = _login(job)
     assert at >= 0, [step.get("name") or step.get("run") for step in steps]
+    # the pull list is the pins the job's leaves name: `test other`'s image is pinned and runs nowhere here
     assert steps[at]["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "IMAGES": "ghcr.io/o/firn:v1"}
+    assert steps[at]["run"] == cipipeline.REGISTRY_PULL_SCRIPT
     runs = [n for n, step in enumerate(steps) if "./app.sh" in step.get("run", "")]
     provision = [n for n, step in enumerate(steps) if step.get("name", "").startswith("Provision the launcher")]
     commands = [n for n in runs if n not in provision]
@@ -728,6 +733,7 @@ def test_a_release_that_runs_no_pinned_image_logs_in_nowhere(product):
 
     # assert
     assert cipipeline.REGISTRY_LOGIN_NAME not in yaml.safe_dump(doc)
+    assert cipipeline.REGISTRY_PULL_NAME not in yaml.safe_dump(doc)
     assert "packages" not in doc["jobs"]["release"]["permissions"]
 
 
