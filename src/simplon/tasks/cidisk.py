@@ -34,7 +34,7 @@ changed, which makes a second run on a configured host a no-op rather than an ou
 WHAT IT DOES NOT DO. It does not touch volumes, anywhere, in either the timer or the advice it prints: a
 runner with a persistent volume would lose it, and the loss would look like a bug somewhere else
 entirely. And it does not decide the ALERT - a threshold that pages somebody is the operator's, not the
-kernel's; `support ci-disk-preflight` is the in-job half and says its own number.
+kernel's; `support runner disk-preflight` is the in-job half and says its own number.
 """
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def _service_unit() -> str:
     """The prune service. `Type=oneshot` because a timer's job is to finish, not to stay running."""
     return (
         "[Unit]\n"
-        "Description=Reclaim docker disk on a CI runner (simplon support ci-disk-hygiene)\n"
+        "Description=Reclaim docker disk on a CI runner (simplon support runner disk-hygiene)\n"
         "Documentation=https://marcozwyssig.github.io/simplon/how/ci-hosts/\n"
         "After=docker.service\n"
         "Requires=docker.service\n"
@@ -195,7 +195,7 @@ def hygiene(dry_run: bool = False) -> int:
     if os.getuid() != 0:
         log.die("configuring a CI host's docker disk needs root - it writes /etc/docker/daemon.json and "
                 "/etc/systemd/system and restarts the engine. Run it once on each runner: "
-                "sudo <product>.sh support ci-disk-hygiene")
+                "sudo <product>.sh support runner disk-hygiene")
         return 1
 
     _report("before")

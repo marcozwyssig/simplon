@@ -69,7 +69,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, runners, signatures, sources
+from simplon.manifest import artifactsection, context, launcherenv, runners, signatures, sources, treeform
 from simplon.model import task, workflowschema
 from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
@@ -124,7 +124,7 @@ APP_TOKEN_VERSION = "v3.2.0"
 
 #: si#570: the action a release's `ci: emulates:` registers its platforms with, pinned by SHA like the app
 #: token's. It is the one simplon's own CI used for si#552 (#557); the image it runs is the kernel's own
-#: binfmt pin, `labhost.BINFMT_IMAGE`, so `support ci-arm64` and the workflow cannot drift apart.
+#: binfmt pin, `labhost.BINFMT_IMAGE`, so `support runner arm64` and the workflow cannot drift apart.
 QEMU_ACTION = "docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1"
 EMULATES_KEY = "emulates"
 #: The name the minted token reaches its leaf in, written once where the launcher derives it (si#1184).
@@ -473,7 +473,7 @@ class Step(NamedTuple):
 
 def emulation_step(platforms: Sequence[str], *, step_id: str | None = None) -> Step:
     """The step that registers emulation for `platforms` on the job's machine: the QEMU action with the kernel's
-    binfmt pin, `labhost.BINFMT_IMAGE`, so `support ci-arm64` and every workflow register the same thing (si#570).
+    binfmt pin, `labhost.BINFMT_IMAGE`, so `support runner arm64` and every workflow register the same thing (si#570).
 
     One shape for the release's `ci: emulates:` and the derived CI's `ci: emulates:` (si#860 final review), so the
     action, the pin and the key order cannot drift apart between them. `step_id` is the id a later step's
@@ -661,8 +661,10 @@ def _workflow(key: str, body: object) -> Workflow:
     path = str(body.get("path") or f"{DIRECTORY}/{key}.yml")
     _check_path(path, where)
 
+    # si#1166: the two retired si#864 forms are TaskRefused, so the launcher prints the diagnosis alone and not
+    # inside a traceback that reads as a crash.
     if RETIRED_DECLINE in body:
-        raise ValueError(
+        raise context.TaskRefused(
             f"{where}: `{RETIRED_DECLINE}:` is retired (si#864): a workflow the kernel does not derive is an "
             f"Exception, and every Exception says so with one word - write `{EXCEPTION_KEY}: \"<why no datum "
             f"expresses this yet, with the ticket that will>\"` in its place")
@@ -685,7 +687,7 @@ def _workflow(key: str, body: object) -> Workflow:
         if _declared_trigger(body, where) is not None:
             written.append("on")
         if written:
-            raise ValueError(
+            raise context.TaskRefused(
                 f"{where}: writes {' and '.join(f'`{k}:`' for k in written)} and is no Exception (si#864): the "
                 f"kernel derives the workflows, and an entry may write its own only as a counted Exception. "
                 f"Say why no datum expresses it yet, with the ticket that will, in `{EXCEPTION_KEY}: \"<why>\"`, "
@@ -846,7 +848,7 @@ def _refuse_emulates_where_it_cannot_register(runner: "runners.Runner", emulates
         f"{where}: `ci: {EMULATES_KEY}:` ({', '.join(emulates)}) asks the release job to register emulation, and "
         f"its runner kind `{runner.kind}` cannot register emulation (#722). On an LXC runner, for example, the "
         f"registration is refused with `permission denied` on `/proc/sys/fs/binfmt_misc/register`. Either "
-        f"register it once on the machine itself, by hand and as root, as si#358 describes (`support:ci-arm64`; "
+        f"register it once on the machine itself, by hand and as root, as si#358 describes (`runner:arm64`; "
         f"on an LXC runner a boot-time registration in the container's own binfmt_misc), and drop "
         f"`{EMULATES_KEY}:`, or run the release on a runner kind that can ({able}), named with `ci: {{ runner: }}` "
         f"on the release aggregate")
@@ -2017,9 +2019,9 @@ pinned container first, and a refusal names the uid and groups, the socket's uid
 #: What the file says INSTEAD when the product has not placed the probe - `DISK_UNPLACED`'s reason.
 DOCKER_UNPLACED = """si#623: a {kind} runner is updated by this account, and an update can take docker
 access away; this job would start with a probe that runs a container - except that this product has not
-placed the command. To get it, place the coordinate and regenerate:
+placed the command. To get it, place the coordinate (under `support runner`, say) and regenerate:
 
-    ci-docker-preflight: {{ task: "{coordinate}" }}"""
+    docker-preflight: {{ task: "{coordinate}" }}"""
 
 
 def _docker_step(job: Job, manifest: Manifest) -> "tuple[Step | None, str]":
@@ -2061,7 +2063,7 @@ def _sources_step(manifest: Manifest, declared: "Sequence[sources.Source]") -> "
 
 
 def _placed(manifest: Manifest, impl: str) -> str:
-    """The command path a product placed `impl` at (`support ci-disk-preflight`), or "" if nowhere.
+    """The command path a product placed `impl` at (`support runner disk-preflight`), or "" if nowhere.
 
     BY IMPL AND NOT BY NAME. A product may place a catalogue coordinate under whatever command name suits
     its own taxonomy, so the name is the product's and the impl is the identity. Looking the name up would
@@ -2626,7 +2628,9 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     Decided by the body the manifest places at the command's path, not by the path's words: a product may put its
     own body under `support install` (`override: true`), and that command is the product's, which a match on the
     coordinate's words would hide. Only a command the manifest places nowhere (a step an older kernel wrote, under a
-    name the tree no longer carries) falls back to the coordinate's own words.
+    name the tree no longer carries) falls back to the coordinate's own words - and to the words of the coordinate
+    it moved from (si#1194): `support ci-disk-preflight` is what a file written before `runner:disk-preflight` runs,
+    and the coordinate's new words no longer say that.
     """
     def under(path: str) -> bool:
         return command == path or command.startswith(path + " ")
@@ -2638,7 +2642,8 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     if matches:
         _, spec = max(matches, key=lambda match: len(match[0]))
         return isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in kernel
-    return any(under(coordinate.replace(":", " ")) for coordinate in KERNEL_SUPPORT)
+    moved = tuple(old for old, new in treeform.MOVED_COORDINATES.items() if new in KERNEL_SUPPORT)
+    return any(under(coordinate.replace(":", " ")) for coordinate in KERNEL_SUPPORT + moved)
 
 
 def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str) -> "Lost | None":
@@ -2709,7 +2714,8 @@ def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path, *, manifest
             new = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
                          reports=reports)
             lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
-            raise ValueError(
+            # si#1166: a TaskRefused, so the launcher prints the diagnosis alone and not inside a traceback.
+            raise context.TaskRefused(
                 f"{workflow.path} exists and was not generated (it does not start with '{GENERATED_PREFIX}'), and "
                 f"the manifest does not declare `{SECTION}: {workflow.key}:` as an `{EXCEPTION_KEY}:`, so the kernel "
                 f"would derive this file over it. Keep it by declaring it under `{SECTION}: {workflow.key}:` as "

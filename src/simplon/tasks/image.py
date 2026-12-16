@@ -1641,7 +1641,7 @@ def _push(cfg: Image, name: str, root: Path, ref: str, derived: Mapping[str, str
 # EMULATION IS WARNED ABOUT AND NEVER REGISTERED - AND REFUSED ONLY WHERE THE PRODUCT RUNS THE IMAGE.
 # Registering binfmt handlers is a privileged `docker run` that changes the host KERNEL for every process on
 # it until reboot - on a shared self-hosted runner that is a decision for whoever owns the machine, of the
-# same kind as `support:ci-disk-hygiene`, which this catalogue also leaves to a person. A blanket refusal
+# same kind as `runner:disk-hygiene`, which this catalogue also leaves to a person. A blanket refusal
 # would be an expression rule with no measured cause: a Dockerfile that cross-compiles with
 # `FROM --platform=$BUILDPLATFORM` needs no emulator at all and would be refused for nothing. So the
 # builder's own platform list is read, a platform it cannot run is named with the one command that
@@ -1649,7 +1649,7 @@ def _push(cfg: Image, name: str, root: Path, ref: str, derived: Mapping[str, str
 # si#546 measured the cause the blanket refusal lacked: firn's arm64 bake PASSED without a registration and
 # the first run of the image failed 46 minutes later. So an image a `test:image` command runs on a platform
 # (`run_platforms`) is probed with a real run before the build, and refused when the host cannot run it.
-# For arm64 that command is `support:ci-arm64` (si#358): the same person, the same root, but a recipe that
+# For arm64 that command is `runner:arm64` (si#358): the same person, the same root, but a recipe that
 # survives a reboot on a VM and an LXC alike instead of a paragraph each runner owner re-derives.
 
 #: The buildx builder the kernel creates and uses BY NAME, so it never changes which builder is a
@@ -1796,7 +1796,7 @@ def _emulation_command(platforms: Iterable[str]) -> str:
     (si#358), which survives a reboot on a VM and an LXC alike; otherwise the one-boot `docker run`."""
     arches = ",".join(dict.fromkeys(platform.split("/")[1] for platform in platforms))
     if arches == "arm64":
-        return (f"sudo <product>.sh support ci-arm64   (for this boot only: "
+        return (f"sudo <product>.sh support runner arm64   (for this boot only: "
                 f"docker run --privileged --rm {BINFMT_IMAGE} --install arm64)")
     return f"docker run --privileged --rm {BINFMT_IMAGE} --install {arches}"
 
@@ -1818,7 +1818,7 @@ def ensure_builder() -> bool:
     CLI looks; the static CLI `simplon.adapters.docker` bootstraps carries none, so the refusal names the two
     places one comes from.
 
-    Shared with `support:ci-arm64` (si#358), which has to ask the SAME builder a build uses - a check
+    Shared with `runner:arm64` (si#358), which has to ask the SAME builder a build uses - a check
     against any other builder would answer a question nobody's build asks.
     """
     if not run(["docker", "buildx", "version"]).ok:

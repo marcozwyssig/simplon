@@ -136,6 +136,43 @@ prune-branches:
     remote:  { help: "also delete merged branches on origin" }
 ```
 
+### A value the manifest must not spell: `test:denylist`
+
+A `with:` value may be a list or a mapping as well as a scalar, and `test:denylist` takes three of
+them. It fails when a tracked file, or a tracked path, names a word the product has ruled out:
+
+```yaml
+ci:
+  test:
+    commands:
+      denylist:
+        task: "test:denylist"
+        with:
+          needles: [["ac", "me"]]     # looks for "acme", case-insensitive
+          ceiling: 120                # occurrences still tolerated; the default is 0
+          exclude:
+            - { path: src/generated/, reason: "written by the upstream generator; goes with its next bump" }
+```
+
+- `needles` - each one a string, or a list of pieces joined with nothing. The manifest is a tracked file
+  too, so a word spelt out here would trip the check it configures; the pieces do not. The run never
+  prints a needle: it counts them, and every path it prints has each match masked with `*`. Matches of
+  one needle are counted without overlap; the counts of several needles are summed.
+- `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
+  an equality: above it is red and names the files with the most, below it is red and says "lower the
+  ceiling to N", so the ground a phase won is not given back quietly.
+- `exclude` - paths left out, each a file or a directory, each with a `reason`. An entry under which git
+  tracks nothing is red: it exempts nothing. Exclusions that leave nothing to scan are red too.
+
+What is scanned is what `git ls-files` lists, path names and contents as they are in the work tree; a
+submodule by its path name only, which the run says; a symlink by the target it points at, never followed.
+A tracked file it cannot read, or a `git ls-files` that fails, is red, never a count of 0.
+
+What a text match cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
+Latin-1 with a non-ASCII letter) or another Unicode normal form (NFD, a letter followed by a combining
+accent) is not found in a file that was read. A path name that is not UTF-8 is scanned and opened under its
+own bytes.
+
 ## Binding artifacts: `produces:` and `consumes:`
 
 A task that takes or gives an artifact has **ports**, listed with the kind each accepts on
@@ -730,6 +767,31 @@ than comparing `kind` to a string, so a kind that refines `image` is one too. Be
 name, and `simplon manifest migrate` rewrites all three (it derives a missing kind from the catalogue task
 that reads the entry, and refuses by name when nothing does).
 
+### `kind: maven` - the jar
+
+`build:maven-pack` stages the declared Gradle modules into the entry's `path:` as a Maven file repository, and
+`release:maven` uploads exactly those files to GitHub's registry and reads each module back
+([handing a package over](../../what/handing-a-package-over/)).
+
+```yaml
+artifacts:
+  jar:
+    kind: maven
+    registry: maven.pkg.github.com/example/myctl
+    image: gradle:9.7.1-jdk21
+    group: com.example.myctl
+    modules: [core]
+    path: build/maven
+    tag: 0.1.0-SNAPSHOT         # optional; a constant version, used as written
+```
+
+**A `--tag` is the release tag, and the version is its number.** `--tag v1.2.3` stages and uploads `1.2.3`, the
+mapping the vsix tasks use: both coordinates map the same tag to the same version, so what the pack staged is
+what the release finds. Any other `--tag` - `1.2.3`, `sha-1a2b3c4`, `v1.2.3-rc1` - is refused, naming the
+`vX.Y.Z` form, because a Maven release version is immutable on the registry and a near miss published cannot be
+taken back (si#1216). Without `--tag` the entry's `tag:` is the version, verbatim: a snapshot or a number you
+keep yourself is not a release tag and is not mapped.
+
 ### `kind: image` - the container image
 
 `build:image`, `test:image` and `release:image` read one `artifacts:` entry of
@@ -1112,6 +1174,57 @@ ci:
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.
 
+#### A binary compiled from your source, for the host's platform
+
+A **`kind: binary`** entry is a file the source compiles into, for one platform (si#447). It refines
+`kind: file` and adds no key: `path:` is where the toolchain writes the binary, `platform:` is the
+`<os>/<arch>` it is built for, and `asset_name:` is the name a release attaches it under. Because it is a
+file, everything that reads a file reads it too: `release:github-attach` attaches it with its `.sha256`, and
+`test:file` runs it. Declare one entry per platform, as for a file copied out of an image.
+
+`build:compile` produces it. It runs the toolchain `tool:` names, on the host the command runs on, and only
+for that host's platform: a native compiler such as GraalVM's native-image does not cross-compile.
+
+```yaml
+artifacts:
+  firn-darwin-arm64:
+    kind: binary
+    path: src/java/firn-cli/build/native/nativeCompile/firn
+    platform: darwin/arm64
+    asset_name: "firn-{tag}-darwin-arm64"
+
+ci:
+  build:
+    commands:
+      native-darwin-arm64:
+        task: "build:compile"
+        produces: { binary: firn-darwin-arm64 }
+        with:
+          tool: gradle
+          target: ":firn-cli:nativeCompile"
+          args: [--no-daemon, --console=plain]
+```
+
+- **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far: the build's own `gradlew`
+  (`gradlew.bat` on Windows) in `cwd:` when there is one, otherwise `gradle` on the PATH. **`target:`** is
+  what it builds (for Gradle, the task) and **`args:`** follow it, verbatim. **`cwd:`** is the directory
+  under the root the build runs in, and **`timeout:`** the seconds it may take (3600 when left out).
+- **`platform:` is `<os>/<arch>`**: the os one of `linux`, `darwin` and `windows`, the arch `amd64` or
+  `arm64`. Another value is refused when the command runs, because the body could not check the file
+  against it. A binary declared for another platform than the host's is refused before anything compiles.
+- **The file under `path:` is this run's.** It is removed before the build, so Gradle reruns the task that
+  writes it and nothing left by an earlier run can pass for the new binary.
+- **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
+  toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
+  each fails the command. A green run names the file's size and sha256.
+- **A test level runs against it.** `test:gate` takes an optional `binary` input port: a gate command with
+  `consumes: { binary: <entry> }` hands its suite the binary's absolute path in `SIMPLON_BINARY` and its
+  platform in `SIMPLON_BINARY_PLATFORM`, and the suite starts it from there. Before any test runs, the gate
+  refuses a binary declared for another platform than the host's, one that is not at its `path:` yet, and a
+  file whose header names another platform. Unbound, the gate sets neither variable.
+- **It checks the format and the architecture, not that the binary runs.** A musl binary is `linux/amd64`
+  and still cannot start on a glibc host; running it is `test:file`'s job, or the smoke run of the release.
+
 ### `releases:` - where the notes live, and from when they are complete
 
 `test:release-notes` reads this one. It is the smallest product-data section in the kernel, and that is
@@ -1488,7 +1601,7 @@ What the kernel writes:
   its own step. **On an LXC runner** (`runner: { kind: self-hosted-container }`, the release job's or the
   product's) it is refused at generation (#722): the registration is refused there with `permission denied`,
   so the job would fail in its first step. Register the emulator once on the LXC runner itself with the
-  `support:ci-arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
+  `runner:arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
   `ci: { runner: }` on the release aggregate, as simplon does with `github-ubuntu`.
 - **A time limit** (si#720). The job carries `timeout-minutes`, by default the kernel's
   `RELEASE_TIMEOUT_MINUTES` (the source of its value is named where it is set, in `workflowgen.py`), so a
@@ -1695,7 +1808,7 @@ firn's `ghr-7` and this repository's `ghr-8`. It reaches Python and docker as `s
 there with `permission denied` on `/proc/sys/fs/binfmt_misc/register` (si#358). So a derived CI job on it
 registers nothing for a leaf's `ci: emulates:` and names the gap in its note, and a release whose `emulates:`
 would run on it is refused at generation. Register the emulator once on the machine instead, by hand and as
-root, with the `support:ci-arm64` task (si#358's boot-time registration in the container's own
+root, with the `runner:arm64` task (si#358's boot-time registration in the container's own
 `binfmt_misc`), and drop `emulates:`.
 
 The **label stays yours**: `ghr-8` names one machine and no kernel can guess it, and
@@ -1888,6 +2001,25 @@ places them, and the commands it names in `ci: prepare:` (below). They run first
 `prepare_docker`, `prepare_disk` and `prepare_install`, and every later leaf also asks that each one
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
+
+**The probe, the disk preflight and the cleanup are the `runner:*` tasks** (si#1194), and a product places
+them under `support runner`, a group the catalogue declares with help and no command. The job runs them in
+the words you place them under, and finds them by task, not by name:
+
+```yaml
+support:
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
+```
+
+They are placed there and nowhere else: a `runner:` task under another group is refused at load.
+Until si#1194 these were `support:ci-docker-preflight`, `support:ci-disk-preflight` and
+`support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown, and the refusal
+names the new one. [Preparing a CI host](../ci-hosts/) has the other three.
 
 **`ci: prepare:` names the preparation yourself** (si#992). A derived job installs nothing on its own:
 beside the phase groups under `ci:`, `prepare:` lists the commands every derived job runs before its
@@ -2165,7 +2297,7 @@ outside the cell would not.
   before its leaves, with the action and binfmt pin the derived release uses; every later leaf waits for
   that step's success. On a runner kind that cannot emulate (`self-hosted-container`, an LXC runner, #722),
   nothing is registered and the job's note names the gap; a leaf that runs a foreign binary there needs
-  the emulator registered once on the machine with the `support:ci-arm64` task (si#358).
+  the emulator registered once on the machine with the `runner:arm64` task (si#358).
 - **`params:`** hands the leaf parameters in every derived workflow it runs in, and nowhere else: a
   person typing the command and the release's step get none of them, where a `with:` would pin them for
   both. Each value takes a declared workflow step's `params:` form and is rendered exactly as one is

@@ -165,7 +165,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # five products each said which version they were rolling out by not saying it. What the two tasks
     # add is that half - resolve a version, prove it exists, hand it on - while the rollout itself stays
     # the product's, through the backend it registers.
-    assert cat.namespaces() == ["build", "deploy", "docs", "release", "support", "tasks", "test",
+    assert cat.namespaces() == ["build", "deploy", "docs", "release", "runner", "support", "tasks", "test",
                                 "toolchain", "vcs"]
     assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "prune-branches", "push",
                                             "submodules"]
@@ -208,7 +208,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # Code extension in the pinned node image.
     # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project. `native` (si#686)
     # builds a native binary on the host, with toolchains pinned by url and sha256.
-    assert sorted(cat.namespace("build")) == ["cmake-files", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
+    assert sorted(cat.namespace("build")) == ["cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
                                               "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate", "native",
                                               "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
@@ -803,8 +803,10 @@ ci:
     # assert: both resolve, each keeps its own pin, and `name` renders as a stray option for neither
     system = mf.spec_for("test", "system")
     dataplane = mf.spec_for("test", "acceptance-dataplane")
-    assert system.with_ == {"name": "system"} and system.params == {}
-    assert dataplane.with_ == {"name": "acceptance-dataplane"} and dataplane.params == {}
+    # (si#447: the template's `binary` port parameter is documented too and pinned by neither, so it is the one
+    # parameter the template still presents; `name` is not among them)
+    assert system.with_ == {"name": "system"} and set(system.params) == {"binary"}
+    assert dataplane.with_ == {"name": "acceptance-dataplane"} and set(dataplane.params) == {"binary"}
 
 
 def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():
@@ -817,7 +819,7 @@ def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():
     # assert: the shape every *ctl product inherits, and the two env-first groups - env-first because
     # they stand under `cd`, which says it once for both
     assert set(visible) == {"build", "test", "release", "deploy", "monitor", "support"}
-    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "claude", "github", "firn"}
+    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "claude", "github", "firn", "runner"}
     assert visible["deploy"]["env_first"] is True
     assert visible["monitor"]["env_first"] is True
 

@@ -70,7 +70,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from simplon.adapters import cachedir, hostinstall, pyvenv
-from simplon.kernel import log
+from simplon.kernel import log, verdict
 from simplon.kernel.run import run as _run
 from simplon.manifest import context
 
@@ -92,8 +92,8 @@ CHECKOUT_DIGITS = 8
 #: The file inside a venv recording what it was built from (see the module docstring).
 STAMP = "simplon-unit-requirements.sha256"
 
-#: pytest's own exit code for "no tests were collected".
-NO_TESTS_COLLECTED = 5
+#: pytest's own exit code for "no tests were collected" (si#1165: one table of pytest's codes, in the kernel).
+NO_TESTS_COLLECTED = verdict.PYTEST_NO_TESTS
 
 #: The pip requirements-file options that pull another file in, each relative to the including file.
 _INCLUDES = ("-r", "--requirement", "-c", "--constraint")
@@ -363,6 +363,11 @@ def _suite(product: str, root: Path, requirements: Path, roots: list[str], confi
         log.error(f"test:unit: pytest collected no tests in {', '.join(roots)} (exit {result.rc}); an empty "
                   f"suite is red, not green. Point `paths` at the directories that hold the tests")
         return result.rc
+    if result.rc not in (0, verdict.PYTEST_FAILED):
+        # si#1165: every red code but a failing test's (5 is named above) says what it means; a bare rc would
+        # read as a red suite.
+        stage, said = verdict.pytest_meaning(result.rc)
+        log.error(f"test:unit: {stage} (exit {result.rc}) in {', '.join(roots)}: {said}")
     if result.rc == 0:
         log.ok(f"test:unit passed ({', '.join(roots)})")
     return result.rc

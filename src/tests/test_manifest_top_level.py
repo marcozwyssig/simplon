@@ -191,6 +191,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.completion": (),          # hands the document to `completiongen.environments_of`
     "tasks.conan": ("artifacts",),   # the same `artifacts:` section as tasks.artifact (si#127)
     "tasks.fetchfile": ("artifacts",),   # a `kind: file` entry (si#343)
+    "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:gate (si#447)
     "tasks.hostnative": ("artifacts",),  # si#686: the binary's file entry and its toolchains' `kind: file` entries
     "tasks.docs": ("doctoolchain_version",),
     "tasks.env": ("cd", "env_var"),

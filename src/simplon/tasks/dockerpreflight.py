@@ -87,7 +87,7 @@ PROBE_TIMEOUT_S = 120.0
 
 
 def ci_preflight() -> int:
-    """`support:ci-docker-preflight` (si#623): run a container from where the kernel uses docker - inside the
+    """`runner:docker-preflight` (si#623): run a container from where the kernel uses docker - inside the
     kernel container through the mounted socket, or on the host - and on a refusal name the facts.
 
     PRESENCE IS NOT CAPABILITY. `docker version` answers on a socket the caller may still not be allowed to

@@ -112,6 +112,14 @@ file typeOf simplon.pipeline.ArtifactKind {
 homebrew_formula typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
 }
+// si#447 (2026-12-15): what `build:compile` produces from the source, one entry per platform. It refines
+// `file` because every native binary the reachable manifests declared before it was a `kind: file` with
+// `platform: <os>/<arch>` and `asset_name:` (firn's two Linux binaries, cleon-firn's editor), so `test:file` and
+// `release:github-attach` read a binary unchanged. No key of its own: `platform:` is file's, and no reader
+// asks the language, which is the command's `tool:`.
+binary typeOf simplon.pipeline.ArtifactKind {
+  refines = simplon.vocabulary.file
+}
 vsix typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
   field f_image typeOf simplon.pipeline.ArtifactField {

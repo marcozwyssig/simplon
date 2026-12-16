@@ -28,6 +28,7 @@ import pytest
 import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest.context import TaskRefused
 from simplon.model import workflowschema
 from simplon.tasks import workflowgen
 from simplon.manifest import load as manifest_mod
@@ -877,8 +878,8 @@ def test_a_decline_may_not_also_declare_the_workflow():
 def test_an_entry_that_writes_its_own_workflow_without_an_exception_is_refused(body, written):
     """si#864, spec 6.3: the kernel derives the workflows, and an entry that writes jobs or a trigger is a counted
     Exception or nothing. The message names both ways out, so the fix never needs this source."""
-    # act / assert
-    with pytest.raises(ValueError) as refused:
+    # act / assert: a TaskRefused (si#1166), so the launcher prints it as the diagnosis alone
+    with pytest.raises(TaskRefused) as refused:
         workflowgen.parse(_section(f"workflows:\n ci:\n  {body}\n"))
     said = str(refused.value)
     assert f"workflow 'ci': writes {written} and is no Exception (si#864)" in said
@@ -914,7 +915,8 @@ def test_the_retired_handwritten_is_refused_by_name_with_or_without_a_reason(val
     """si#864: `handwritten:` folds into `exception:`, and the old word fails loudly - never read as an alias,
     even beside a perfectly good reason."""
     # act / assert
-    with pytest.raises(ValueError, match=r"`handwritten:` is retired \(si#864\).*write `exception: "):
+    # si#1166: a TaskRefused, so the launcher prints it as the diagnosis alone and not inside a traceback
+    with pytest.raises(TaskRefused, match=r"`handwritten:` is retired \(si#864\).*write `exception: "):
         workflowgen.parse(_section(f"workflows:\n release:\n  handwritten: {value}\n"))
 
 
@@ -2161,9 +2163,11 @@ ci:
     commands:
       all: { task: suite }
 support:
-  commands:
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+  groups:
+    runner:
+      commands:
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 _SELF_HOSTED = """
@@ -2192,7 +2196,7 @@ def test_a_self_hosted_job_is_given_a_disk_preflight_before_its_own_first_step(d
 
     # assert: FIRST of the runs, so a machine that cannot finish the job says so in one second rather
     # than eight minutes into a docker build
-    assert runs[0] == "exec ./sample.sh support ci-disk-preflight"
+    assert runs[0] == "exec ./sample.sh support runner disk-preflight"
     assert runs[1] == "exec ./sample.sh test all"
 
 
@@ -2203,7 +2207,7 @@ def test_the_cleanup_step_runs_whatever_the_job_decided_and_cannot_turn_it_red(d
     # assert: last, `always()`, and explicitly not fatal - giving the disk back is not a verdict about
     # the product's code, so it must not be able to fail a run that passed
     last = steps[-1]
-    assert last["run"] == "exec ./sample.sh support ci-disk-cleanup"
+    assert last["run"] == "exec ./sample.sh support runner disk-cleanup"
     assert last["if"] == "always()"
     assert last["continue-on-error"] is True
 
@@ -2301,8 +2305,8 @@ def test_a_product_that_placed_neither_coordinate_is_told_so_in_the_generated_fi
 
     # assert
     assert runs == ["exec ./sample.sh test all"]
-    assert "support:ci-disk-preflight" in text
-    assert "support:ci-disk-cleanup" in text
+    assert "runner:disk-preflight" in text
+    assert "runner:disk-cleanup" in text
 
 
 def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manifest):
@@ -2321,7 +2325,7 @@ def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manif
 @pytest.fixture(scope="module")
 def docker_manifest():
     """A product that placed the disk coordinates and the docker probe."""
-    return manifest_mod.load(_WITH_DISK_COMMANDS + '    ci-docker-preflight: { task: "support:ci-docker-preflight" }\n',
+    return manifest_mod.load(_WITH_DISK_COMMANDS + '        docker-preflight: { task: "runner:docker-preflight" }\n',
                              catalogue=catalogue_mod.load())
 
 
@@ -2331,7 +2335,7 @@ def test_a_self_hosted_job_probes_docker_before_anything_else(docker_manifest):
     runs = [s.get("run") for s in doc["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert: FIRST, ahead of the disk preflight - on ghr-8 that one was green while docker was refused
-    assert runs[:3] == ["exec ./sample.sh support ci-docker-preflight", "exec ./sample.sh support ci-disk-preflight",
+    assert runs[:3] == ["exec ./sample.sh support runner docker-preflight", "exec ./sample.sh support runner disk-preflight",
                         "exec ./sample.sh test all"]
 
 
@@ -2363,8 +2367,8 @@ def test_a_product_without_the_probe_keeps_its_disk_steps_and_is_told(disk_manif
     runs = [s.get("run") for s in yaml.safe_load(text)["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert
-    assert runs[0] == "exec ./sample.sh support ci-disk-preflight"
-    assert 'ci-docker-preflight: { task: "support:ci-docker-preflight" }' in text
+    assert runs[0] == "exec ./sample.sh support runner disk-preflight"
+    assert 'docker-preflight: { task: "runner:docker-preflight" }' in text
 
 
 # --- a manifest step's params: (si#368) ------------------------------------------------------------------
@@ -3296,10 +3300,12 @@ def test_a_release_job_on_a_self_hosted_runner_keeps_the_runners_disk_steps():
 # --- si#718: the launcher is provisioned in a step that holds no token -------------------------------------
 
 _SUPPORT_PROBES = """support:
-  commands:
-    ci-docker-preflight: { task: "support:ci-docker-preflight" }
-    ci-disk-preflight: { task: "support:ci-disk-preflight" }
-    ci-disk-cleanup: { task: "support:ci-disk-cleanup" }
+  groups:
+    runner:
+      commands:
+        docker-preflight: { task: "runner:docker-preflight" }
+        disk-preflight: { task: "runner:disk-preflight" }
+        disk-cleanup: { task: "runner:disk-cleanup" }
 """
 
 
@@ -3358,7 +3364,7 @@ def test_emulates_on_a_kind_that_cannot_register_is_refused_naming_the_way_out()
     assert "release aggregate 'release all'" in said and "self-hosted-container" in said and "#722" in said, said
     assert "runner kind `self-hosted-container` cannot register emulation" in said, said
     assert "register it once on the machine itself" in said and "si#358" in said, said
-    assert "`support:ci-arm64`" in said and "drop `emulates:`" in said, said
+    assert "`runner:arm64`" in said and "drop `emulates:`" in said, said
     assert "a runner kind that can" in said, said
 
 
