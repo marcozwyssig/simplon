@@ -1399,7 +1399,8 @@ def test_a_foreign_ci_refusal_lists_the_support_commands_it_runs(tmp_path, monke
     target.parent.mkdir(parents=True)
     target.write_text(_ASBUNDLE_LIKE, encoding="utf-8")
 
-    with pytest.raises(ValueError) as refused:
+    # a TaskRefused (si#1166), so the launcher prints it as the diagnosis alone and not inside a traceback
+    with pytest.raises(context.TaskRefused) as refused:
         workflows_task.generate(check=check)
 
     said = str(refused.value)
@@ -1416,10 +1417,49 @@ def test_a_foreign_ci_with_no_support_command_is_refused_without_a_list(tmp_path
     target.parent.mkdir(parents=True)
     target.write_text("name: mine\non: [push]\njobs: {}\n", encoding="utf-8")
 
-    with pytest.raises(ValueError) as refused:
+    with pytest.raises(context.TaskRefused) as refused:
         workflows_task.generate()
 
     assert "test:generated" not in str(refused.value)
+
+
+def _launched(monkeypatch, capsys, check: bool) -> tuple[object, str]:
+    """`support github workflows` as the launcher runs it: through `simplon.cli.run_app`, which prints a task's
+    refusal as its message alone and leaves every other exception its traceback (si#544)."""
+    import typer
+
+    from simplon import cli
+    monkeypatch.setattr("sys.argv", ["demo"])
+    app = typer.Typer()
+
+    @app.command()
+    def body() -> None:
+        raise SystemExit(workflows_task.generate(check=check))
+
+    with pytest.raises(SystemExit) as exited:
+        cli.run_app(app, prog_name="demo")
+    return exited.value.code, _said(capsys)
+
+
+@pytest.mark.parametrize("shape", ["foreign-ci", "retired-jobs", "retired-handwritten"])
+@pytest.mark.parametrize("check", [False, True])
+def test_a_load_refusal_reaches_the_launcher_as_its_diagnosis_alone(tmp_path, monkeypatch, capsys, check, shape):
+    """si#1166: the two shapes measured on swi and agile-cockpit (and `handwritten:`, the other retired si#864
+    word) printed a traceback before the diagnosis, which reads as a crash. Rc 1 and the message alone."""
+    declared = _DECLARED_CI.replace('            exception: "a test fixture"\n', "")
+    body = {"foreign-ci": _THREE, "retired-jobs": _THREE + declared,
+            "retired-handwritten": _THREE + declared.replace("          ci:\n", "          ci:\n            handwritten: yes\n")}[shape]
+    _product(tmp_path, monkeypatch, body)
+    if shape == "foreign-ci":
+        (tmp_path / _CI_PATH).parent.mkdir(parents=True)
+        (tmp_path / _CI_PATH).write_text("name: mine\non: [push]\njobs: {}\n", encoding="utf-8")
+
+    rc, said = _launched(monkeypatch, capsys, check)
+
+    assert rc == 1
+    assert "Traceback" not in said and "ValueError" not in said
+    assert {"foreign-ci": "exists and was not generated", "retired-jobs": "is no Exception (si#864)",
+            "retired-handwritten": "`handwritten:` is retired (si#864)"}[shape] in said
 
 
 @pytest.mark.parametrize("check", [False, True])

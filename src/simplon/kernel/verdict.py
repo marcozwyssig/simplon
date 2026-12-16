@@ -369,6 +369,82 @@ def of_subprocess(rc: int) -> Verdict:
     return Verdict.PASSED if rc == 0 else Verdict.FAILED
 
 
+#: pytest's own exit codes (si#1165), as `pytest.ExitCode` names them and as each was MEASURED by running a real
+#: pytest 9.1.1: a failing test 1; an import error at collection, and a SIGINT, 2; a conftest hook that raised
+#: 3; an option nothing registered 4; a directory with no test 5; one warning over `--max-warnings 0` 6. A
+#: pytest release that adds a code is named "a code pytest does not define" here until the table follows.
+PYTEST_FAILED = 1
+PYTEST_NO_TESTS = 5
+
+#: The codes at which pytest did NOT run the suite to a result, each with the stage a `setup-failed` record
+#: names and the sentence it carries. `setup-failed` because it is the outcome that already means "the suite
+#: never ran, so this says nothing about the product" and that writes into the archive; a sixth outcome would
+#: change the stamp's vocabulary for every reader to say what a stage and a sentence already say.
+PYTEST_NOT_RUN: dict[int, tuple[str, str]] = {
+    2: ("pytest interrupted",
+        "pytest stopped the session before the suite finished: an error while collecting the tests (an import "
+        "that failed, say) or an interrupt. Its output above says which; no test result here is a verdict "
+        "about the product"),
+    3: ("pytest internal error",
+        "pytest itself, a plugin or a conftest hook raised, so the suite never ran to a result; the traceback "
+        "above names the hook"),
+    4: ("pytest usage error",
+        "pytest refused its command line (an option nothing registered, such as `--alluredir` without "
+        "allure-pytest in the suite's venv), so the suite never ran; pytest's message above names the argument"),
+    PYTEST_NO_TESTS: (
+        "no tests collected",
+        "pytest collected no test, or deselected every one, so nothing was tested: an empty suite is red, not "
+        "green, and not a test failure either. Point the gate's `suite:` at the directory that holds the tests, "
+        "or widen the `-k`/arguments handed to it"),
+}
+
+#: The codes at which the suite DID run and the session is red for a reason other than a failing test, each
+#: with the name `test:unit` gives it and the sentence a `failed` record carries.
+PYTEST_RAN_RED: dict[int, tuple[str, str]] = {
+    6: ("pytest warnings over the limit",
+        "every test passed, but the session raised more warnings than `--max-warnings` allows; pytest's summary "
+        "above names them"),
+}
+
+#: A code pytest does not define (measured: a conftest `pytest_sessionfinish` that sets 7 makes pytest exit 7).
+#: `setup-failed` like the codes above it, because the sentence says the kernel cannot tell whether the suite
+#: ran, and a `failed` record would say it did.
+PYTEST_UNKNOWN = ("pytest exit code unknown",
+                  "pytest exited {rc}, a code it does not define (a plugin's own, or the interpreter dying), so the "
+                  "kernel cannot say whether the suite ran; pytest's output above is all there is")
+
+
+def pytest_meaning(rc: int) -> tuple[str, str]:
+    """The name and the sentence of a red pytest code other than 1 (a failing test): from the tables above, or
+    `PYTEST_UNKNOWN` for a code pytest does not define."""
+    if rc in PYTEST_NOT_RUN:
+        return PYTEST_NOT_RUN[rc]
+    if rc in PYTEST_RAN_RED:
+        return PYTEST_RAN_RED[rc]
+    return PYTEST_UNKNOWN[0], PYTEST_UNKNOWN[1].format(rc=rc)
+
+
+def of_pytest(gate: str, rc: int) -> GateVerdict:
+    """What a gate learned from the exit status of the PYTEST CHILD it ran (si#1165) - one outcome per code.
+
+    `of_subprocess` reads zero, non-zero and a signal, which is all a child's status says in general; a pytest
+    child says more, and reading its 4 as "the suite ran and reported failures" is the recurring defect - an
+    outcome that cannot tell "never ran" from "failed". A signal is still read first, exactly as there.
+    """
+    if rc < 0:
+        return GateVerdict(gate, Verdict.KILLED, rc)
+    if rc == 0:
+        return GateVerdict(gate, Verdict.PASSED, rc)
+    if rc == PYTEST_FAILED:
+        return GateVerdict(gate, Verdict.FAILED, rc)
+    stage, detail = pytest_meaning(rc)
+    if rc in PYTEST_RAN_RED:
+        return GateVerdict(gate, Verdict.FAILED, rc, detail=detail)
+    if rc not in PYTEST_NOT_RUN:
+        stage = f"{stage} (rc {rc})"
+    return GateVerdict(gate, Verdict.SETUP_FAILED, rc, stage, detail=detail)
+
+
 def exit_code(rc: int) -> int:
     """The number a gate hands the PROCESS, given the rc it observed from its CHILD.
 
@@ -421,3 +497,52 @@ def read_stamp(reports_dir: str, *, filtered: bool = False) -> dict[str, object]
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     return data if isinstance(data, dict) else None
+
+
+#: ONE GATE'S OWN RECORD, beside its JUnit report in the reports dir (si#1165, Marco 2026-12-15). The run's stamp
+#: holds the last invocation, which in a job that runs its gates one leaf at a time is the last gate only; this file
+#: holds each gate's, so `simplon.tasks.junitsummary` has a second witness beside the XML. Needed because the XML
+#: alone says PASSED for a pytest that ran every test green and still exited red (6, over `--max-warnings`), and
+#: a check run published from it said `success` beside a red gate step.
+GATE_RECORD = "gate-verdict-{gate}.json"
+GATE_RECORD_FILTERED = "gate-verdict-{gate}-filtered.json"
+
+
+def gate_record_path(reports_dir: str, gate: str, *, filtered: bool = False) -> str:
+    """Where gate `gate`'s own record lives: an exploratory run's apart, as its JUnit and its stamp are."""
+    return os.path.join(reports_dir, (GATE_RECORD_FILTERED if filtered else GATE_RECORD).format(gate=gate))
+
+
+def clear_gate_record(reports_dir: str, gate: str, *, filtered: bool = False) -> None:
+    """Remove the gate's record before it runs, so a gate that does not get as far as writing one leaves NONE,
+    and not the previous run's standing beside a JUnit file this run wrote."""
+    try:
+        os.remove(gate_record_path(reports_dir, gate, filtered=filtered))
+    except FileNotFoundError:
+        pass
+
+
+def write_gate_record(reports_dir: str, gate: GateVerdict, *, filtered: bool = False) -> str:
+    """Write `gate`'s record (`GateVerdict.as_dict`: gate, verdict, rc, stage, line) and return its path."""
+    os.makedirs(reports_dir, exist_ok=True)
+    path = gate_record_path(reports_dir, gate.gate, filtered=filtered)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(gate.as_dict(), fh, indent=2)
+        fh.write("\n")
+    return path
+
+
+def read_gate_record(reports_dir: str, gate: str, *, filtered: bool = False) -> dict[str, object] | None:
+    """The gate's record, or None where it wrote none. A record that is there and cannot be read raises
+    ValueError with the reason: an unreadable witness is not an absent one, and neither is a green one."""
+    path = gate_record_path(reports_dir, gate, filtered=filtered)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{path} cannot be read ({exc})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("verdict"), str):
+        raise ValueError(f"{path} holds no gate verdict")
+    return data

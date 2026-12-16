@@ -28,6 +28,7 @@ import pytest
 import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest.context import TaskRefused
 from simplon.model import workflowschema
 from simplon.tasks import workflowgen
 from simplon.manifest import load as manifest_mod
@@ -877,8 +878,8 @@ def test_a_decline_may_not_also_declare_the_workflow():
 def test_an_entry_that_writes_its_own_workflow_without_an_exception_is_refused(body, written):
     """si#864, spec 6.3: the kernel derives the workflows, and an entry that writes jobs or a trigger is a counted
     Exception or nothing. The message names both ways out, so the fix never needs this source."""
-    # act / assert
-    with pytest.raises(ValueError) as refused:
+    # act / assert: a TaskRefused (si#1166), so the launcher prints it as the diagnosis alone
+    with pytest.raises(TaskRefused) as refused:
         workflowgen.parse(_section(f"workflows:\n ci:\n  {body}\n"))
     said = str(refused.value)
     assert f"workflow 'ci': writes {written} and is no Exception (si#864)" in said
@@ -914,7 +915,8 @@ def test_the_retired_handwritten_is_refused_by_name_with_or_without_a_reason(val
     """si#864: `handwritten:` folds into `exception:`, and the old word fails loudly - never read as an alias,
     even beside a perfectly good reason."""
     # act / assert
-    with pytest.raises(ValueError, match=r"`handwritten:` is retired \(si#864\).*write `exception: "):
+    # si#1166: a TaskRefused, so the launcher prints it as the diagnosis alone and not inside a traceback
+    with pytest.raises(TaskRefused, match=r"`handwritten:` is retired \(si#864\).*write `exception: "):
         workflowgen.parse(_section(f"workflows:\n release:\n  handwritten: {value}\n"))
 
 

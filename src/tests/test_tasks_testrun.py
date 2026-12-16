@@ -1832,3 +1832,193 @@ def test_run_gate_stillTranslatesTheWaitStatusOfASuiteASignalKilled(monkeypatch,
 
     # assert
     assert rc == 143
+
+
+# --- what each of pytest's own exit codes says (si#1165) -----------------------------------------------------
+#
+# A REAL PYTEST CHILD IN EVERY CASE, for the reason the section above gives: a typed rc proves only that a
+# branch exists. Each case below makes the real pytest exit with the code under test, through the kernel's own
+# `run`, and the case behind the ticket is the usage error - smcctl's unit gate passed `--alluredir` to a pytest
+# without allure-pytest, and the record said "the suite ran and reported failures" beside an OK line for results
+# nobody wrote. `--alluredir` is dropped from the argv here so the case does not depend on whether this venv
+# carries allure-pytest; `--no-such-option` is the same refusal from the same parser.
+
+_PYTEST_CASES = {
+    # rc: (the suite's files, the passthrough args)
+    1: ({"test_red.py": "def test_red():\n    assert False\n"}, []),
+    2: ({"test_broken.py": "import a_module_nobody_installed_si1165\n"}, []),
+    3: ({"conftest.py": "def pytest_collection_modifyitems(items):\n    raise RuntimeError('si1165')\n",
+         "test_green.py": "def test_green():\n    pass\n"}, []),
+    4: ({"test_green.py": "def test_green():\n    pass\n"}, ["--no-such-option"]),
+    5: ({"helpers.py": "VALUE = 1\n"}, []),
+    6: ({"test_warns.py": "import warnings\ndef test_warns():\n    warnings.warn('si1165')\n"},
+        ["--max-warnings", "0"]),
+    # A code pytest does not define, set the way a plugin sets one: a conftest hook rewriting the session's status.
+    7: ({"conftest.py": "def pytest_sessionfinish(session, exitstatus):\n    session.exitstatus = 7\n",
+         "test_green.py": "def test_green():\n    pass\n"}, []),
+}
+
+
+def _real_pytest_gate(monkeypatch, tmp_path, files):
+    """A one-gate taxonomy whose suite is a real pytest session over `files`, run by the kernel's own `run`."""
+    data = _data()
+    data["suites"]["gates"] = [{"name": "unit", "suite": "test/unit/python", "results": "clear",
+                                "junit": "junit.xml", "args": True}]
+    _register(monkeypatch, tmp_path, data)
+    suite = tmp_path / "test/unit/python"
+    suite.mkdir(parents=True)
+    for name, text in files.items():
+        (suite / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(testrun, "keep_awake", contextlib.nullcontext)
+    monkeypatch.setattr(testrun.pyvenv, "venv_python_pip", lambda d: (sys.executable, "pip"))
+    monkeypatch.setattr(testrun.allure, "integration_pytest_argv",
+                        lambda py, results, junit, extra: [py, "-m", "pytest", "-p", "no:cacheprovider",
+                                                           f"--junit-xml={junit}", *extra])
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    return testrun.config()
+
+
+@pytest.mark.parametrize("rc", sorted(_PYTEST_CASES))
+def test_aRealPytestExitsWithTheCodeUnderTest_soEveryCaseBelowIsMeasuredNotTyped(monkeypatch, tmp_path, rc):
+    # arrange
+    files, extra = _PYTEST_CASES[rc]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert: the rc the real pytest produced is the one the case is named for, and it is carried as it was
+    assert gv.rc == rc
+
+
+@pytest.mark.parametrize("rc, stage, said", [
+    (2, "pytest interrupted", "error while collecting"),
+    (3, "pytest internal error", "a plugin or a conftest hook raised"),
+    (4, "pytest usage error", "refused its command line"),
+    (5, "no tests collected", "nothing was tested"),
+])
+def test_aPytestThatNeverRanTheSuiteDoesNotSayItRanAndReportedFailures(monkeypatch, tmp_path, capsys, rc, stage,
+                                                                       said):
+    # arrange
+    files, extra = _PYTEST_CASES[rc]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    out = capsys.readouterr()
+
+    # assert: red, not evidence about the product, and the line names what pytest said happened
+    assert not gv.ok and gv.exit_code == rc
+    assert not gv.verdict.ran
+    assert gv.stage == stage
+    assert said in gv.line
+    assert "reported failures" not in gv.line
+    # and no OK line for results the session never wrote
+    assert "results written to" not in out.out + out.err
+
+
+def test_anEmptySuiteIsNeitherGreenNorAFailureReport(monkeypatch, tmp_path):
+    # arrange: the outcome the ticket singles out - pytest's 5 must never pass as green or as "failures"
+    files, extra = _PYTEST_CASES[5]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert
+    assert gv.verdict is not Verdict.PASSED and gv.verdict is not Verdict.FAILED
+    assert testrun.run_gate(cfg.gates[0], cfg, extra, filtered=False) == 5
+    assert gv.line.startswith("setup failed (no tests collected, rc 5)")
+
+
+@pytest.mark.parametrize("rc, said", [
+    (1, "the suite ran and reported failures"),
+    (6, "every test passed, but"),
+])
+def test_aPytestThatRanTheSuiteIsAVerdictAboutTheProduct_withTheResultsLine(monkeypatch, tmp_path, capsys, rc,
+                                                                            said):
+    # arrange
+    files, extra = _PYTEST_CASES[rc]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert: the suite ran, so the outcome is FAILED, its results line is there, and it says which red it is
+    assert gv.verdict is Verdict.FAILED
+    assert gv.line == f"failed (rc {rc}) - " + (said if rc == 1 else gv.detail)
+    assert said in gv.line
+    assert "unit results written to" in capsys.readouterr().out
+
+
+def test_aPytestCodeNobodyDefinesIsNotReadAsARanSuite_soItsLabelMatchesItsSentence(monkeypatch, tmp_path, capsys):
+    # arrange: a real pytest that exits 7, a code `pytest.ExitCode` does not name
+    files, extra = _PYTEST_CASES[7]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    out = capsys.readouterr()
+
+    # assert: the kernel cannot say the suite ran, so the outcome does not claim it did - not evidence, no
+    # results line, and the code carried to the process as it was
+    assert gv.verdict is Verdict.SETUP_FAILED and not gv.verdict.ran
+    assert gv.stage == "pytest exit code unknown (rc 7)"
+    assert "cannot say whether the suite ran" in gv.line
+    assert gv.exit_code == 7
+    assert "results written to" not in out.out + out.err
+
+
+# --- the gate's own record beside its JUnit report (si#1165) ---------------------------------------------
+
+
+def test_aGateLeavesItsOwnRecordBesideItsJunit_soAnAllGreenReportCannotOutvoteARedGate(monkeypatch, tmp_path):
+    # arrange: a real pytest that runs every test green and exits 6
+    files, extra = _PYTEST_CASES[6]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+
+    # act
+    testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert: beside the junit, the gate's verdict, its rc and its line
+    reports = str(tmp_path / "test/reports")
+    assert os.path.isfile(os.path.join(reports, "junit.xml"))
+    record = verdict_module.read_gate_record(reports, "unit")
+    assert record is not None
+    assert (record["verdict"], record["rc"]) == ("failed", 6)
+    assert str(record["line"]).startswith("failed (rc 6) - every test passed, but")
+
+
+def test_aGateThatRaisesLeavesNoRecord_notThePreviousRunsStanding(monkeypatch, tmp_path):
+    # arrange: last run's green record, then a gate that raises before it ends
+    files, extra = _PYTEST_CASES[1]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+    reports = str(tmp_path / "test/reports")
+    verdict_module.write_gate_record(reports, GateVerdict("unit", Verdict.PASSED))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("si1165")
+
+    monkeypatch.setattr(testrun, "_assessed", broken)
+
+    # act
+    with pytest.raises(RuntimeError):
+        testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+
+    # assert
+    assert verdict_module.read_gate_record(reports, "unit") is None
+
+
+def test_anExploratoryRunWritesItsOwnRecord_andLeavesTheCanonicalOneAlone(monkeypatch, tmp_path):
+    # arrange
+    files, extra = _PYTEST_CASES[1]
+    cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
+    reports = str(tmp_path / "test/reports")
+    verdict_module.write_gate_record(reports, GateVerdict("unit", Verdict.PASSED))
+
+    # act
+    testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=True)
+
+    # assert
+    assert verdict_module.read_gate_record(reports, "unit")["verdict"] == "passed"
+    assert verdict_module.read_gate_record(reports, "unit", filtered=True)["verdict"] == "failed"

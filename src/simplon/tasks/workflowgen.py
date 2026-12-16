@@ -661,8 +661,10 @@ def _workflow(key: str, body: object) -> Workflow:
     path = str(body.get("path") or f"{DIRECTORY}/{key}.yml")
     _check_path(path, where)
 
+    # si#1166: the two retired si#864 forms are TaskRefused, so the launcher prints the diagnosis alone and not
+    # inside a traceback that reads as a crash.
     if RETIRED_DECLINE in body:
-        raise ValueError(
+        raise context.TaskRefused(
             f"{where}: `{RETIRED_DECLINE}:` is retired (si#864): a workflow the kernel does not derive is an "
             f"Exception, and every Exception says so with one word - write `{EXCEPTION_KEY}: \"<why no datum "
             f"expresses this yet, with the ticket that will>\"` in its place")
@@ -685,7 +687,7 @@ def _workflow(key: str, body: object) -> Workflow:
         if _declared_trigger(body, where) is not None:
             written.append("on")
         if written:
-            raise ValueError(
+            raise context.TaskRefused(
                 f"{where}: writes {' and '.join(f'`{k}:`' for k in written)} and is no Exception (si#864): the "
                 f"kernel derives the workflows, and an entry may write its own only as a counted Exception. "
                 f"Say why no datum expresses it yet, with the ticket that will, in `{EXCEPTION_KEY}: \"<why>\"`, "
@@ -2651,7 +2653,8 @@ def _refuse_foreign_files(workflows: Sequence[Workflow], root: Path, *, manifest
             new = render(workflow, manifest=manifest, product=product, source=source, artifacts=artifacts,
                          reports=reports)
             lost = _lost(workflow.path, current, new, manifest=manifest, product=product)
-            raise ValueError(
+            # si#1166: a TaskRefused, so the launcher prints the diagnosis alone and not inside a traceback.
+            raise context.TaskRefused(
                 f"{workflow.path} exists and was not generated (it does not start with '{GENERATED_PREFIX}'), and "
                 f"the manifest does not declare `{SECTION}: {workflow.key}:` as an `{EXCEPTION_KEY}:`, so the kernel "
                 f"would derive this file over it. Keep it by declaring it under `{SECTION}: {workflow.key}:` as "
