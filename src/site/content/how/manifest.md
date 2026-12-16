@@ -2499,13 +2499,17 @@ ci:
   it derives the file; the decide step matches the changed files against it. **`label:`** is the label's
   name as spelt on GitHub, a `${{` expression is refused. A gate names `paths:`, `label:` or both: with neither it never starts on a
   pull request, and the load refuses it.
-- **The estate files open every gate too** (si#1058): on a manifest with `cd: estates:`, each entry of its
-  `paths:` joins the gate's paths without being written there, read literally from the product's root, so a
-  pull request that changes only an estate runs the lab that deploys it. All of them, not only the one the
-  gated deploy's environment names: a run can name another through `DELIVERY_ESTATE` or `ci: env:`. An
-  absolute entry, or one above the root, is no file of the repository and is left out; the decide job's
-  note lists the files it opens on. Anything else the gate must open on (the code that reads an estate, a
-  suite) stays in `paths:`: the manifest does not name it as a file.
+- **The estate files open a gate with `paths:` too** (si#1058): on a manifest with `cd: estates:`, each entry
+  of its `paths:` joins such a gate's paths without being written there, read literally, so a pull request
+  that changes only an estate runs the lab that deploys it. All of them, not only the one the gated deploy's
+  environment names: a run can name another through `DELIVERY_ESTATE` or `ci: env:`. An entry is resolved
+  from the product's root, through the directory `env_var:` names where the gate's own `ci: env:` sets that
+  variable; a value the runner's machine or a repository variable gives it is not read, so a gate whose
+  estates live there names them in `paths:` itself. An entry that resolves to an absolute path, or above the
+  root, is no file of the repository and is left out; the decide job's note names the files it opens on and
+  the entries it left out. A gate with `label:` and no `paths:` stays label-only: an estate does not open
+  it. Anything else the gate must open on (the code that reads an estate, a suite) stays in `paths:`: the
+  manifest does not name it as a file.
 - **`env:`** beside the gate is literals for the gated job, read as a leaf's `env:` is. A `${{ ... }}` value
   is refused: a secret reaches a job through the secrets module (si#833), not through the manifest.
   `ci: gate: env:`, the form si#861 gave it, is retired (si#1018) and refused naming `ci: env:`.
@@ -2538,7 +2542,7 @@ ci:
   the gate again, on purpose, when no changed path matches; on a pull request whose paths match, re-run the
   workflow run instead. A pull request opened with the label already set runs once, on its `labeled`
   event, when no path matches, and once, on `opened`, when one does. A gate with no `paths:` opens on its
-  label alone, and its `opened` verdict says so. The decide step lists the changed files with `gh api`
+  label alone, estates or not, and its `opened` verdict says so. The decide step lists the changed files with `gh api`
   (the `gh` CLI must be on the runner, as it is on GitHub-hosted ones) and a `gh` that fails fails the
   step: a failed probe is not a pull request that changed nothing. The list is logged with workflow
   commands stopped, so a file named like `::error::` is only text. GitHub's files endpoint lists at most

@@ -355,30 +355,41 @@ def glob_pattern(globs: Sequence[str]) -> str:
     return "|".join("^" + _glob_re(glob) + "$" for glob in globs)
 
 
-def estate_paths(data: Mapping[str, object]) -> tuple[str, ...]:
-    """The product's estate files a gate opens on besides its own `paths:` (si#1058, netctl#2042): every entry of
+class EstateFiles(NamedTuple):
+    """The estate files a gate with `paths:` opens on (`inside`), and the entries left out (`outside`)."""
+
+    inside: tuple[str, ...]
+    outside: tuple[str, ...]
+
+
+def estate_paths(data: Mapping[str, object], env: Mapping[str, str]) -> EstateFiles:
+    """The product's estate files a gate with `paths:` opens on besides them (si#1058, netctl#2042): every entry of
     `cd: estates: paths:` (si#883), as a path from the product's root the way GitHub lists a changed file.
 
-    EVERY estate, in EVERY gate, and not only the one a gated deploy's environment names: the estate a run deploys
-    can come from `DELIVERY_ESTATE` or a gate's `ci: env:` too, which nothing here reads, and a narrower set that
-    missed it would read a changed estate as "nothing to do". A RELATIVE entry is read from the product's root,
-    which is where it resolves with the section's `env_var` unset; with it set, the file in this repository is one
-    the run does not read, and opening on it costs a run and hides nothing. An ABSOLUTE entry, or one that climbs
-    above the root, is no file a pull request of this repository changes, and is left out. A manifest without the
-    section has none; a section that is declared and cannot be read refuses (`estates.declared`), because a
-    swallowed one would read as "no estate files" and the gate would stay shut on every estate change.
+    EVERY estate, and not only the one a gated deploy's environment names: a run can name another through
+    `DELIVERY_ESTATE` or the gate's `ci: env:`, and a narrower set that missed it would read a changed estate as
+    "nothing to do". An entry is resolved as `estates.resolve` resolves it on the gated job: relative to the
+    directory the section's `env_var` names where the gate's own `ci: env:` sets it (itself relative to the root
+    unless absolute), else relative to the root. The gate's `ci: env:` is the one setting of that variable the
+    manifest carries; a value the runner's machine or a repository variable gives it is not read here, and is a
+    stated limit. An entry that resolves to an absolute path, or above the root, is no file a pull request of
+    this repository changes: it is left out and returned in `outside`, which the decide note names. A manifest
+    without the section has none; a section that is declared and cannot be read refuses (`estates.declared`),
+    because a swallowed one would read as "no estate files" and the gate would stay shut on every estate change.
     """
     spec = estates.declared(data)
     if spec is None:
-        return ()
-    out: dict[str, None] = {}
+        return EstateFiles((), ())
+    base = env.get(spec.env_var, "").strip() if spec.env_var else ""
+    inside: dict[str, None] = {}
+    outside: dict[str, None] = {}
     for path in spec.paths.values():
-        if posixpath.isabs(path):
-            continue
-        path = posixpath.normpath(path)
-        if path != ".." and not path.startswith("../"):
-            out[path] = None
-    return tuple(out)
+        resolved = path if posixpath.isabs(path) else posixpath.normpath(posixpath.join(base, path))
+        if posixpath.isabs(resolved) or resolved == ".." or resolved.startswith("../"):
+            outside[resolved] = None
+        else:
+            inside[resolved] = None
+    return EstateFiles(tuple(inside), tuple(outside))
 
 
 def literal_pattern(paths: Sequence[str]) -> str:
@@ -1298,12 +1309,13 @@ DECIDE_NOTE = (
     "GitHub's files endpoint lists at most 3000 files: where the pull request changes more files than are "
     "listed, the gate takes that as a match rather than trust a truncated list. The changed files are logged "
     "with workflow commands stopped, since a file name is the pull request author's.")
-#: si#1058 (netctl#2042): what the decide note says of the estate files a gate opens on, followed by the files.
+#: si#1058 (netctl#2042): what the decide note says of the estate files a gate with `paths:` opens on and leaves out.
 DECIDE_NOTE_ESTATES = (
     "si#1058: the gate also opens on the product's estate files, as if its `paths:` named them: an estate is what a "
     "deployment acts on, so a pull request changing only one needs the gate as much as one changing its code. Every "
-    "entry of `cd: estates: paths:`, from the product's root, each read literally; an absolute one, or one above the "
-    "root, is no file of this repository and is left out. They are: ")
+    "entry of `cd: estates: paths:`, resolved from the product's root (through the directory `env_var` names where "
+    "this gate's `ci: env:` sets it), each read literally. It opens on: {inside}. Left out, as no file of this "
+    "repository (absolute, or above its root): {outside}.")
 #: si#1058: what the decide note says of a gate with `synchronize: false`, after DECIDE_NOTE.
 DECIDE_NOTE_WITHOUT_SYNCHRONIZE = (
     "si#1058: the gate of `{words}` declares `synchronize: false`, so this file listens to no `synchronize`: a push to "
@@ -1427,14 +1439,17 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun, *,
                     if called else ()))
         model = workflowschema.Workflow(path=run.path, title=_key_of(run.path), job=(job,), trigger=events)
         return Derivation(model, selection, run)
-    # si#1058: the estate files open the gate too; read before the decide job, so a broken section refuses here.
-    estate = estate_paths(data)
+    # si#1058: the estate files open a gate that has `paths:` too (Marco, 2026-12-16: a label-only gate stays
+    # label-only); read before the decide job, so a broken section refuses here whatever the gate.
+    estate = estate_paths(data, ci.env)
+    opening = estate.inside if gate.paths else ()
     decide = workflowschema.Job(
         key=DECIDE_JOB, step=(workflowschema.Step(kernel_step=GATE_DECIDE),), timeout_minutes=DECIDE_TIMEOUT_MINUTES,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels),
-        gate=workflowschema.Gate(paths=gate.paths, label=gate.label, estate_paths=estate,
+        gate=workflowschema.Gate(paths=gate.paths, label=gate.label, estate_paths=opening,
+                                 estate_paths_outside=estate.outside if gate.paths else (),
                                  pattern="|".join(part for part in (glob_pattern(gate.paths) if gate.paths else "",
-                                                                    literal_pattern(estate)) if part),
+                                                                    literal_pattern(opening)) if part),
                                  without_synchronize=gate.synchronize is False))
     gated = dataclasses.replace(
         _job(manifest, data, run.words.replace(" ", "-"), selection, gated_runner, gated_labels, kernel, run.path,
@@ -1471,8 +1486,10 @@ def _decide_job(job: workflowschema.Job, run: GateRun) -> workflowgen.Job:
                     "why": f"${{{{ steps.{DECIDE_STEP}.outputs.why }}}}"}}
     parts = [part.format(words=run.words)
              for part in (*DECIDE_NOTE, *((DECIDE_NOTE_WITHOUT_SYNCHRONIZE,) if job.gate.without_synchronize else ()))]
-    if job.gate.estate_paths:
-        parts.append(DECIDE_NOTE_ESTATES + ", ".join(job.gate.estate_paths) + ".")
+    if job.gate.estate_paths or job.gate.estate_paths_outside:
+        parts.append(DECIDE_NOTE_ESTATES.format(
+            inside=", ".join(job.gate.estate_paths) or "none",
+            outside=", ".join(job.gate.estate_paths_outside) or "none"))
     note = "\n\n".join(textwrap.fill(part, width=95) for part in parts)
     return workflowgen.Job(name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=(decide, verdict),
                            checkout=False, note=note, runner=runners.TABLE[kind], prepared=True, extras=extras)
