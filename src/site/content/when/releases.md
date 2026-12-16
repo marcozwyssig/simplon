@@ -23,6 +23,74 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.67.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (`support github workflows`). `build:image` now declares
+  `token: github` and `packages: read` in the catalogue (si#1235, below), so every derived step that runs it gets
+  `GITHUB_TOKEN` in its env, and the job running it gets `packages: read`: in ci.yml the `ci` job, in release.yml
+  the `artifacts` job, which now takes its leaves' catalogue scopes as the `release` job and ci.yml already did
+  (it was fixed at `contents: read`). `support github workflows --check` reports drift until you regenerate. No
+  manifest line changes.
+- **No launcher re-render is needed for this release.** The token reaches the kernel's container through
+  `GITHUB_TOKEN`, which the launcher already forwards; nothing new crosses the `DELIVERY_` namespace.
+- **cleon-firn: the release can now pass `build image`.** Its private `FROM ghcr.io/marcozwyssig/firn:v0.27.1`
+  resolves with the scoped login (si#1235), which completes the rest of si#1135. Its first release after the bump
+  is what confirms it.
+- **netctl: when it adopts a derived lab gate**, its `ci: gate: paths:` no longer has to repeat the estate files
+  (si#1058, below). It still writes `orchestrator/estate.py` and the other lab inputs there: no manifest key names
+  them.
+
+**What changed in every release:**
+
+- **`build:image` logs in to ghcr.io for the length of one build, when the build names it** (si#1235, Marco's
+  decisions). The login goes into the scoped docker config of si#443, deleted when the build ends, green or red,
+  so no credential outlives the command. The trigger is a GitHub Packages host (bare, with a path or with a port)
+  on a non-comment line of the Dockerfile or in its `# syntax=` directive, in the built image or in a context
+  baked beside it, or in a build-argument value: `FROM`, `ARG REGISTRY=ghcr.io`, `ghcr.io:443/...`, `COPY
+  --from=`, `RUN --mount=from=` and the BuildKit frontend. It is a text search, not a `FROM` parser; a Dockerfile
+  that cannot be read counts as a match. A build that names no GitHub host logs one line saying no login was
+  attempted and why.
+  - No token: the build runs as before on the caller's own docker config, with a line naming the absence; a failed
+    build appends the way out.
+  - A token ghcr.io refuses is red before anything is built, naming the registry and the way out (in a workflow:
+    the job's `packages: read` plus Manage Actions access with role Read). A login that times out is red too, and
+    reported as "did not finish", not as a refusal. A build the registry still denies after a good login appends
+    the same way out.
+  - **What the scope costs:** for that build every other stored login is left out (`auths`, `credsStore`,
+    `credHelpers`), Docker Hub included, so its pulls are anonymous and count against the anonymous rate limit.
+    On a developer machine the token (`GITHUB_TOKEN`, else `gh auth token`) replaces your own `docker login
+    ghcr.io` for the build; a gh login without `read:packages` cannot read a private base image even where your
+    stored docker login could, and the message names the way out. how/manifest.md says the same.
+- **The scoped docker config no longer hides the buildx builders** (si#1235). `scoped_credentials` points
+  `BUILDX_CONFIG` at the caller's buildx directory unless the caller set it (an empty value counts as unset). Inside
+  the bare scope `docker buildx bake --builder simplon` used to answer `no builder "simplon" found`. This also fixes
+  the builder lookup of `release:image`'s multi-platform push, which runs its bake in the same scope and until now
+  fell through to `buildx create` in the throwaway config.
+
+**What a product can now do:**
+
+- **A derived gate with `paths:` also opens on the estate files** (si#1058, Marco's option A; netctl#2042). Every
+  `cd: estates: paths:` entry joins the decide pattern of each `ci: gate:` that declares `paths:`, matched
+  literally. All estates join, not only the one the gated deploy's environment names. An entry is resolved as
+  `estates.resolve` resolves it on the gated job: from the directory `env_var` names where the gate's own
+  `ci: env:` sets that variable, else from the product root. An entry that resolves to an absolute path or above
+  the root is left out, and the decide note names both the files the gate opens on and the entries it left out.
+  A declared estates section that cannot be read refuses the derivation, never "no estate files". A gate with
+  `label:` and no `paths:` stays label-only. **Recorded limit:** a value of the `env_var` variable that comes from
+  the runner machine or a repository variable is not read; a gate whose estates live there names them in
+  `paths:` itself. No reachable manifest declares a `ci: gate:` today, so no derived workflow changes.
+
+**Still open:** si#1239 (`test:maven`, so firn can place `release:maven`); si#686, si#447, si#1211 and si#1220 as
+listed under 0.66.0.
+
+**Also in this release:** the kernel pins its own 0.66.0 image (#1238). **The kernel's own firn pin moves to
+v0.27.1** (#1241): firn deleted every older `firn` and `firn-builder` tag on ghcr.io, so `firn:v0.23.0` answered 404
+and main's CI was red. firn 0.27.1 renders the kernel's model byte-identically; the e2e tests that pulled deleted
+tags now use the pinned image. A product that pins a firn tag older than v0.27.1 is red on the same 404 and moves
+its pin too. The changes land through the batch #1240. These notes came through #1243.
+
 ## 0.66.0
 
 **What a product has to do:**
