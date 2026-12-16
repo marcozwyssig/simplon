@@ -3408,6 +3408,17 @@ def test_a_refused_pull_is_red_names_the_image_and_still_leaves_no_login(tmp_pat
     assert list((tmp_path / "temp").iterdir()) == []
 
 
+@pytest.mark.parametrize("images", ["", "   "])
+def test_a_pull_step_handed_no_image_is_red_and_names_itself(tmp_path, images):
+    """si#1135 review: the kernel renders the step only for a job whose leaves name a pin, so an empty list is a
+    defect of the generated file, and a green no-op would hide it."""
+    done = _run_pull(tmp_path, images=images)
+
+    assert done.returncode == 1
+    assert f'::error::the step "{cipipeline.REGISTRY_PULL_NAME}" was handed no image to pull' in done.stdout
+    assert not (tmp_path / "argv").exists() and list((tmp_path / "temp").iterdir()) == []
+
+
 def test_without_docker_the_pull_step_is_red_and_leaves_no_login(tmp_path):
     done = _run_pull(tmp_path, docker=False)
 

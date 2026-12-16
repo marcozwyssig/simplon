@@ -1875,6 +1875,10 @@ the scopes its permissions grant and nothing more."""
 REGISTRY_PULL = "registry-pull"
 REGISTRY_PULL_NAME = "Pull the images this job runs from ghcr.io with the run's token, and keep no login"
 REGISTRY_PULL_SCRIPT = r"""set -euo pipefail
+if [ -z "${IMAGES//[[:space:]]/}" ]; then
+  echo "::error::the step \"@NAME@\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+  exit 1
+fi
 own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
 config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
 trap 'rm -rf "$config"' EXIT
@@ -1918,6 +1922,8 @@ done
 echo "the login is gone with $config: no later step of this job holds the run's token"
 exit "$refused"
 """
+#: The step names itself in its own refusal, from the one constant.
+REGISTRY_PULL_SCRIPT = REGISTRY_PULL_SCRIPT.replace("@NAME@", REGISTRY_PULL_NAME)
 REGISTRY_PULL_NOTE = """si#1135 (Marco, option D): this job's leaves run images the manifest pins on ghcr.io, and a private
 one pulls only with a login. This job's token has write scopes, and no step here holds it otherwise (si#622:
 no generated checkout persists it), so the step logs in, pulls exactly those images and deletes the login
