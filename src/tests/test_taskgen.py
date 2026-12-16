@@ -404,6 +404,301 @@ def test_a_module_without_passing_commands_renders_as_before():
     assert "_plan_with" not in text and "_cli" not in text
 
 
+# --- si#1124: a plan rehearsed with `--dry-run`, by both CLI mechanisms ---------------------------------------
+# A release chain that pushes before it tags could not be rehearsed: `passes:` hands on values, and
+# `release:image`'s `dry_run` is a flag. The kernel's own `--dry-run` on the aggregate runs every leaf that
+# publishes nothing, hands `--dry-run` to every publishing leaf that takes it unpinned, and refuses, by name and
+# before anything runs, where a publishing leaf takes none or pins it false.
+
+_REHEARSING = """
+product: demo
+tasks:
+  make: { impl: "si1124_impls:make", help: "Build." }
+  scrub: { impl: "si1124_impls:scrub", help: "Takes a dry_run, publishes nothing." }
+  push: { impl: "si1124_impls:push", help: "Push.", publishes: true }
+  cut: { impl: "si1124_impls:cut", help: "Cut the tag.", publishes: true }
+ci:
+  release:
+    commands:
+      make: { task: "make" }
+      scrub: { task: "scrub" }
+      push: { task: "push" }
+      cut: { task: "cut" }
+      push-dry: { task: "push", with: { dry_run: true } }
+      push-wet: { task: "push", with: { dry_run: false } }
+      chain: { help: "Rehearsable.", depends_on: [make, scrub, push], passes: [tag], stop_on_failure: true }
+      plain: { help: "Passes nothing.", depends_on: [make, push] }
+      checks: { help: "Publishes nothing.", depends_on: [make, scrub] }
+      tagged: { help: "Cuts a tag.", depends_on: [make, push, cut], passes: [tag], stop_on_failure: true }
+      pinned-dry: { help: "Pinned true.", depends_on: [make, push-dry] }
+      pinned-wet: { help: "Pinned false.", depends_on: [make, push-wet] }
+      ship: { task: "push", depends_on: [make, scrub] }
+      ship-cut: { task: "push", depends_on: [make, cut] }
+      ship-push: { task: "push", depends_on: [make, push] }
+      cut-chain: { task: "cut", depends_on: [make, push] }
+"""
+
+
+def _si1124_impls():
+    import types
+
+    mod = types.ModuleType("si1124_impls")
+
+    def make() -> int:
+        return 0
+
+    def scrub(dry_run: bool = False) -> int:
+        return 0
+
+    def push(tag: str = "", dry_run: bool = False) -> int:
+        mod.PUSH.append((tag, dry_run))
+        return 0
+
+    def cut(tag: str) -> int:
+        return 0
+
+    mod.PUSH = []
+    for fn in (make, scrub, push, cut):
+        setattr(mod, fn.__name__, fn)
+    return mod
+
+
+@pytest.fixture
+def rehearsing(monkeypatch, tmp_path):
+    """`_REHEARSING` bound by both CLI mechanisms, each with a step factory that records what it was handed."""
+    from simplon import cli
+    from simplon.kernel import product
+    from simplon.kernel.steps import Outcome, Step, run_headless
+
+    monkeypatch.setattr(product, "dispatch", run_headless)
+    monkeypatch.delenv(product.PLANNED, raising=False)
+    monkeypatch.delenv(product.PLAN_DEPTH, raising=False)
+    monkeypatch.setitem(sys.modules, "si1124_impls", _si1124_impls())
+    m = _load(_REHEARSING)
+    built: dict[str, list[tuple[str, tuple[str, ...]]]] = {"assembled": [], "generated": []}
+
+    def context(key):
+        def step_factory(cmd: str, args: tuple[str, ...] = ()) -> Step:
+            built[key].append((cmd, tuple(args)))
+            return Step(label=cmd, action=lambda: Outcome(rc=0, output=""))
+        return product.StepFactoryContext("demo", step_factory)
+
+    assembled = typer.Typer(add_completion=False, no_args_is_help=True)
+    cli.assemble(assembled, m, product="demo", step_context=context("assembled"))
+    generated = typer.Typer(add_completion=False, no_args_is_help=True)
+    gen_context = context("generated")
+    _module(m, tmp_path, product="demo").register(
+        generated, aggregate=lambda name, group, leaf_args=None: product.run_command(
+            name, m, gen_context, group=group, leaf_args=leaf_args))
+    return {"assembled": assembled, "generated": generated}, built
+
+
+_MECHANISMS = ["assembled", "generated"]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_rehearsal_hands_dry_run_to_the_publishing_leaf_and_runs_the_rest(rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "chain", "--tag", "v1.4.0", "--dry-run"])
+
+    # assert: `make` and `scrub` publish nothing and run as they are (scrub's own dry_run is not touched), `push`
+    # publishes and gets the flag beside the passed tag
+    assert result.exit_code == 0, result.output
+    assert built[key] == [("make", ()), ("scrub", ()), ("push", ("--tag=v1.4.0", "--dry-run"))]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_without_dry_run_the_plan_runs_as_it_did(rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "chain", "--tag", "v1.4.0"])
+
+    # assert
+    assert result.exit_code == 0, result.output
+    assert built[key] == [("make", ()), ("scrub", ()), ("push", ("--tag=v1.4.0",))]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_an_aggregate_that_passes_nothing_rehearses_too(rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "plain", "--dry-run"])
+
+    # assert
+    assert result.exit_code == 0, result.output
+    assert built[key] == [("make", ()), ("push", ("--dry-run",))]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_rehearsal_over_a_publishing_leaf_without_dry_run_is_refused_by_name_before_anything_runs(
+        rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "tagged", "--tag", "v1.4.0", "--dry-run"])
+
+    # assert: not run for real, not skipped - refused, naming the leaf and its task, and nothing ran
+    assert result.exit_code == 1, result.output
+    assert built[key] == []
+    assert "release tagged --dry-run" in result.output
+    assert "`release.cut` (cut) publishes and takes no `dry_run`" in result.output
+    assert "`release.push`" not in result.output
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_publishing_leaf_pinned_dry_run_true_counts_as_rehearsed(rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "pinned-dry", "--dry-run"])
+
+    # assert: its `with:` already says dry run, so it is handed nothing more
+    assert result.exit_code == 0, result.output
+    assert built[key] == [("make", ()), ("push-dry", ())]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_publishing_leaf_pinned_dry_run_false_refuses_the_rehearsal(rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "pinned-wet", "--dry-run"])
+
+    # assert
+    assert result.exit_code == 1, result.output
+    assert built[key] == []
+    assert "`release.push-wet` (push) publishes and pins `dry_run` to False with `with:`" in result.output
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_leaf_that_plans_rehearses_its_plan_with_its_own_dry_run(rehearsing, key):
+    # arrange
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "ship", "--tag", "v1.4.0", "--dry-run"])
+
+    # assert: its own step is the line that was typed, its plan publishes nothing else
+    assert result.exit_code == 0, result.output
+    assert built[key] == [("make", ()), ("scrub", ()), ("ship", ("--tag=v1.4.0", "--dry-run"))]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_leaf_that_plans_refuses_a_rehearsal_its_plan_cannot_give(rehearsing, key):
+    # arrange: before si#1124 its own `--dry-run` reached its own step only, and `cut` ran for real
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "ship-cut", "--tag", "v1.4.0", "--dry-run"])
+
+    # assert
+    assert result.exit_code == 1, result.output
+    assert built[key] == []
+    assert "`release.cut` (cut) publishes and takes no `dry_run`" in result.output
+
+
+def test_a_rehearsal_through_a_dispatcher_without_leaf_args_is_refused_where_it_needs_them(tmp_path, monkeypatch):
+    # arrange: a module whose commands pass nothing registers a dispatcher written before si#1155; it cannot hand
+    # `push` its flag, and running `push` without it would publish under a dry run
+    monkeypatch.setitem(sys.modules, "si1124_impls", _si1124_impls())
+    text = "\n".join(line for line in _REHEARSING.splitlines()
+                     if "passes:" not in line and "ship" not in line and "cut-chain" not in line)
+    dispatched: list[str] = []
+    app = typer.Typer(add_completion=False, no_args_is_help=True)
+    _module(_load(text), tmp_path, product="demo").register(
+        app, aggregate=lambda name, group: dispatched.append(name) or 0)
+
+    # act
+    needs = TyperRunner().invoke(app, ["release", "plain", "--dry-run"])
+    needs_none = TyperRunner().invoke(app, ["release", "pinned-dry", "--dry-run"])
+
+    # assert: refused where a flag must be handed, dispatched where none is
+    assert needs.exit_code == 1, needs.output
+    assert "takes no `leaf_args`" in needs.output
+    assert needs_none.exit_code == 0, needs_none.output
+    assert dispatched == ["pinned-dry"]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_plan_that_publishes_nothing_offers_no_dry_run(rehearsing, key, tmp_path):
+    # arrange: Marco's choice (b) - offered there, `--dry-run` would run the plan for real (`deploy all` deploying)
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "checks", "--dry-run"])
+
+    # assert: the command line refuses the option, nothing ran, and the command has no such parameter
+    assert result.exit_code == 2, result.output
+    assert built[key] == []
+    assert all(opts != ("--dry-run",) for _, opts, *_ in _shape(apps[key], "release", "checks")[1])
+
+
+def test_a_plan_that_publishes_nothing_keeps_its_generated_bytes():
+    # arrange / act
+    sys.modules.setdefault("si1124_impls", _si1124_impls())
+    text = taskgen.render(_load(_REHEARSING), source="demo.yaml", product="demo")
+
+    # assert: as before si#1124, while the publishing `plain` beside it is rehearsable
+    assert "def checks() -> None:" in text
+    assert "raise typer.Exit(_plan('checks', 'release'))" in text
+    assert "if dry_run else _plan('plain', 'release'))" in text
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_leaf_that_plans_a_publisher_runs_its_plan_unchanged_without_dry_run(rehearsing, key):
+    # arrange: `ship-push`'s plan publishes, so it rehearses - but only when asked
+    apps, built = rehearsing
+
+    # act
+    real = TyperRunner().invoke(apps[key], ["release", "ship-push", "--tag", "v1.4.0"])
+    real_steps, built[key][:] = list(built[key]), []
+    rehearsed = TyperRunner().invoke(apps[key], ["release", "ship-push", "--tag", "v1.4.0", "--dry-run"])
+
+    # assert: no flag anywhere on a real run; on a rehearsal `push` gets one and its own line carries its own
+    assert real.exit_code == 0, real.output
+    assert real_steps == [("make", ()), ("push", ()), ("ship-push", ("--tag=v1.4.0",))]
+    assert rehearsed.exit_code == 0, rehearsed.output
+    assert built[key] == [("make", ()), ("push", ("--dry-run",)), ("ship-push", ("--tag=v1.4.0", "--dry-run"))]
+
+
+@pytest.mark.parametrize("key", _MECHANISMS)
+def test_a_leaf_that_plans_a_publisher_but_takes_no_dry_run_is_offered_none(rehearsing, key):
+    # arrange: `cut-chain`'s plan publishes, but its own task (`cut`) takes no `dry_run` - its command line is its
+    # task's, so there is no switch to rehearse with
+    apps, built = rehearsing
+
+    # act
+    result = TyperRunner().invoke(apps[key], ["release", "cut-chain", "--dry-run", "v1.4.0"])
+
+    # assert: refused by the command line, nothing ran, and no such parameter
+    assert result.exit_code == 2, result.output
+    assert built[key] == []
+    assert all(opts != ("--dry-run",) for _, opts, *_ in _shape(apps[key], "release", "cut-chain")[1])
+
+
+@pytest.mark.parametrize("path", [("release", "chain"), ("release", "plain"), ("release", "ship")])
+def test_both_mechanisms_give_a_rehearsable_command_the_same_parameters(rehearsing, path):
+    # arrange
+    apps, _ = rehearsing
+
+    # act
+    shapes = {key: _shape(app, *path) for key, app in apps.items()}
+
+    # assert: the same, and the same about something - `--dry-run` is there
+    assert shapes["generated"] == shapes["assembled"]
+    assert any(opts == ("--dry-run",) for _, opts, *_ in shapes["assembled"][1])
+
+
 # --- the drift gate ----------------------------------------------------------------------------------
 
 def test_check_returns_no_diff_when_the_file_matches_the_manifest(tmp_path):

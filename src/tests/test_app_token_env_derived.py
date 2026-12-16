@@ -288,7 +288,9 @@ def test_an_aggregate_over_the_tap_keeps_the_app_token_and_one_without_it_does_n
 def test_the_generated_module_confines_the_aggregates_plan_to_the_app_token(shipping):
     text = taskgen.render(shipping, source="demo.yaml", product="demo")
 
-    assert f"_launcherenv.confined(({APP!r},), lambda: _plan('ship', 'release'))" in text
+    # (si#1124: `ship` plans a publishing leaf, so its plan is dispatched rehearsed or real - inside the same confinement)
+    assert f"_launcherenv.confined(({APP!r},), lambda: (_plan_with('ship', 'release', " in text
+    assert "if dry_run else _plan('ship', 'release')))" in text
     assert "_launcherenv.confined((), lambda: _plan('quiet', 'release'))" in text
 
 
