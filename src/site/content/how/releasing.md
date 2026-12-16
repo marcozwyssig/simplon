@@ -564,8 +564,9 @@ declares `publishes: true` is skipped, and the last step prints the notes the re
 A publishing task that forgot the field would run on a rehearsal, which is why the catalogue's own
 release tasks are held to it by a test.
 
-**On the command line, every aggregate takes `--dry-run`** (si#1124), and so does a leaf that plans whose
-own task takes `dry_run`. `release tag --tag v1.4.0 --dry-run` runs every leaf that publishes nothing as
+**On the command line, an aggregate whose plan publishes takes `--dry-run`** (si#1124), and a leaf that
+plans whose own task takes `dry_run` rehearses its plan with it. A plan that publishes nothing (`test all`,
+`deploy all`) is offered no `--dry-run`: there it would run everything for real. `release tag --tag v1.4.0 --dry-run` runs every leaf that publishes nothing as
 it is, hands `--dry-run` to every publishing leaf whose task takes it (`release:image` checks
 everything a push needs and pushes nothing), and treats a leaf pinned `with: { dry_run: true }` as
 rehearsed already. A publishing leaf that takes no `dry_run`, or pins it false, is neither run for real
