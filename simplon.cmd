@@ -77,6 +77,16 @@ if not defined ROUTE_OK (
     >&2 echo simplon: DELIVERY_ROUTE is "%DELIVERY_ROUTE%"; it is one of venv, container, auto, inside
     exit /b 1
 )
+rem A RETIRED VARIABLE IS REFUSED HERE, BEFORE ANY ROUTE (si#1224): the container route forwards neither
+rem name, so the kernel would never hear it. Rendered from `estates.RETIRED`.
+if defined SIMPLON_ESTATE (
+    >&2 echo simplon: SIMPLON_ESTATE is retired ^(si#1224^): the estate a run names is DELIVERY_ESTATE now, which every launcher forwards with the rest of DELIVERY_*. Set DELIVERY_ESTATE, or give --estate after the group, and unset SIMPLON_ESTATE
+    exit /b 1
+)
+if defined SIMPLON_ESTATE_FILE (
+    >&2 echo simplon: SIMPLON_ESTATE_FILE is retired ^(si#1224^): the file an estate resolves to is DELIVERY_ESTATE_FILE now, and the kernel sets it itself for the estate of the run. Unset SIMPLON_ESTATE_FILE
+    exit /b 1
+)
 
 rem ALREADY INSIDE THE KERNEL CONTAINER - the value a user never types, set by the container route on the
 rem way in so that an AGGREGATE command's nested launcher call stays in this container instead of

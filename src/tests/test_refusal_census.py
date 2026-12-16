@@ -2097,6 +2097,19 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("estates", "_spec", "which is not an environment variable name"): DIAGNOSIS,
     # si#883 review: the mount would replace a variable the launcher sets on the kernel's container
     ("estates", "_spec", "which the launcher sets on the kernel's"): DIAGNOSIS,
+    # si#1224: an explicit estate (`--estate`, DELIVERY_ESTATE) that contradicts the `estate:` of the run's
+    # environment. A DIAGNOSIS (Marco on #1231): with the environment's `estate:` read at run time, the run is
+    # handed two estates for one deployment, and either answer deploys somewhere one source did not name - a
+    # stale variable in a shell would otherwise go past the mapping the manifest declares, unseen. The sentence
+    # names both sources and both ways out. Measured 2026-12-15 over the ten reachable manifests: none declares
+    # `cd: estates:` or an `estate:`.
+    ("estates", "named", "two sources name two estates"): DIAGNOSIS,
+    # si#1224: SIMPLON_ESTATE and SIMPLON_ESTATE_FILE, the names si#883 shipped, are retired for DELIVERY_ESTATE and
+    # DELIVERY_ESTATE_FILE (Marco on #1231). One raise over `estates.RETIRED`, which the launchers render too, so
+    # every route refuses alike. Nothing reads either name any more, so without this a value left under one would
+    # be ignored and the environment's estate deployed in its place - si#862's `_refuse_retired_keys` reasoning,
+    # a diagnosis that names the new variable.
+    ("estates", "named", "is retired (si#1224): {instead}"): DIAGNOSIS,
     ("labegress", "_spec", "is missing the '{MANIFEST_SECTION}' section"): DIAGNOSIS,
     ("labegress", "_spec", "is missing '{MANIFEST_SECTION}.{key}'"): DIAGNOSIS,
     # a `:` in the tag makes `<tag>:<instance>` ambiguous, so one instance's teardown can match another's

@@ -77,6 +77,9 @@ if not defined ROUTE_OK (
     >&2 echo {{ product }}: DELIVERY_ROUTE is "%DELIVERY_ROUTE%"; it is one of venv, container, auto, inside
     exit /b 1
 )
+rem A RETIRED VARIABLE IS REFUSED HERE, BEFORE ANY ROUTE (si#1224): the container route forwards neither
+rem name, so the kernel would never hear it. Rendered from `estates.RETIRED`.
+{{ retired_check_cmd }}
 
 rem ALREADY INSIDE THE KERNEL CONTAINER - the value a user never types, set by the container route on the
 rem way in so that an AGGREGATE command's nested launcher call stays in this container instead of

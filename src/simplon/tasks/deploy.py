@@ -94,12 +94,12 @@ def _environment() -> environments.Environment:
     return env
 
 
-def _estate() -> Path | None:
-    """The estate file this deployment names, or None when the manifest declares no `cd: estates:` - the one
-    case where a deployment has no estate, so None cannot also mean "none was named": that refuses."""
+def _estate() -> tuple[str, Path] | None:
+    """The estate this deployment names and its file, or None when the manifest declares no `cd: estates:` -
+    the one case where a deployment has no estate, so None cannot also mean "none was named": that refuses."""
     if estates.declared(context.current().manifest_data()) is None:
         return None
-    return estates.current()
+    return estates.selected()
 
 
 def _install_root(source: deployment.Source, version: deployment.Version) -> Path:
@@ -179,7 +179,7 @@ def up(version: str = "") -> int:
     # si#879: `local` resolves to no tag, so the line names the selector instead of printing nothing
     what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
     log.info(f"deploying {what} to {env.name} ({env.backend})"
-             + (f", estate {os.environ[estates.ESTATE_ENV]} ({estate})" if estate is not None else ""))
+             + (f", estate {estate[0]} ({estate[1]})" if estate is not None else ""))
     return backend.resolve(env, drivable_backends()).deploy(env, resolved)
 
 

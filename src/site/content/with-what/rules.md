@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 591 | nothing - the declaration had no working meaning |
+| diagnosis | 593 | nothing - the declaration had no working meaning |
 | expression rule | 79 | something it could otherwise have said |
-| **all load-time refusals** | **670** | |
+| **all load-time refusals** | **672** | |
 
 si#1216 added one expression rule: a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag
 `vX.Y.Z` and publishes `X.Y.Z`, or it is refused, because a published Maven version cannot be taken back.
@@ -233,6 +233,15 @@ image's entry.
 si#883 added four diagnoses with `cd: estates:`: a section that is not a mapping, `paths:` missing or empty,
 a path that is not a file path, and an environment's `estate:` naming an estate `paths:` does not declare.
 Each names a manifest from which no run could resolve the estate it asks for.
+
+si#1224 added two diagnoses when a run started taking the estate its environment declares (`estate:`)
+whenever it names none. An explicit `--estate` or `DELIVERY_ESTATE` that contradicts that `estate:` is
+refused: the run is handed two estates for one deployment, and either answer deploys somewhere one source did
+not name (Marco's decision on #1231). And `SIMPLON_ESTATE`, the name si#883 shipped, is retired for
+`DELIVERY_ESTATE`, which the launcher's container route forwards by its namespace, and `SIMPLON_ESTATE_FILE` for
+`DELIVERY_ESTATE_FILE` with it: nothing reads the old names any more, so a value left under one would be
+ignored and the environment's estate deployed in its place; one refusal names either, and the launchers print the same sentence before they pick a route, because the container route forwards neither name. Each sentence names the way out. Measured 2026-12-15 over the ten reachable manifests: none declares
+`cd: estates:` or an `estate:`.
 
 si#994 added eight diagnoses with `ci: { publish: }`, the publish workflow of a commit that is not a release:
 a trigger the derivation has no reading for, a `ci:` key beside `publish:` that would shape nothing, an
