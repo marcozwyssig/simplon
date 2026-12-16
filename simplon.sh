@@ -355,7 +355,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_PASS=()
     while read -r _name; do
         case "$_name" in
-            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_FORWARDED|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
+            DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_FORWARDED|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|DELIVERY_REGISTRY_CONFIG|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
             "$LAUNCH_ESTATES_VAR") ;;   # set above, mounted or as it was said
             DELIVERY_*|CI|NO_COLOR|TERM|TZ|GITHUB_TOKEN|GH_TOKEN|GITHUB_ACTIONS|GITHUB_ACTOR|GITHUB_API_URL|GITHUB_REF|GITHUB_REPOSITORY|GITHUB_RUN_ID|GITHUB_SERVER_URL) DOCKER_RUN+=(-e "$_name") ;;
             "$ENV_PREFIX"_*) DOCKER_RUN+=(-e "$_name") ;;
@@ -369,6 +369,31 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     for _name in $LAUNCH_ENV_PASS; do
         case "$_name" in *[!A-Za-z0-9_]*) printenv "$_name" >/dev/null && DOCKER_PASS+=(-e "$_name") ;; esac
     done
+    # THE JOB'S ghcr.io LOGIN, AND NOTHING ELSE OF A DOCKER CONFIG (si#1135). Inside, HOME is /tmp and no
+    # DOCKER_CONFIG crosses, so the kernel's own docker client pulled every toolchain image anonymously and a
+    # private pinned one was refused. The registry login step of a derived workflow (si#1130) writes a config
+    # for this container alone - one `config.json` holding the run's token for ghcr.io, no credsStore, no
+    # helper - and names its directory in DELIVERY_REGISTRY_CONFIG. That directory, and only it, is mounted
+    # at the container's ~/.docker, read-write because buildx keeps its state there; it lives under
+    # RUNNER_TEMP, which the runner empties for every job. The runner user's own ~/.docker never crosses: its
+    # copy in the job's DOCKER_CONFIG carries every other login the machine holds. Unset - a developer's
+    # machine - nothing is mounted and the inside pulls anonymously, as before; set on purpose, it is honoured.
+    # On the kernel's line alone (DOCKER_PASS, si#757): the dependency install needs no registry. Off the
+    # by-name loop above, since the host path means nothing inside. A value that is not a directory, or holds
+    # a colon `-v` would split on, is one warning and no mount.
+    if [ -n "${DELIVERY_REGISTRY_CONFIG:-}" ]; then
+        REGISTRY_CONFIG=""
+        case "$DELIVERY_REGISTRY_CONFIG" in /*) REGISTRY_SAID="$DELIVERY_REGISTRY_CONFIG" ;; *) REGISTRY_SAID="./$DELIVERY_REGISTRY_CONFIG" ;; esac
+        if [[ "$REGISTRY_SAID" != *:* ]]; then
+            REGISTRY_CONFIG="$(CDPATH= cd -- "$REGISTRY_SAID" 2>/dev/null && pwd)" || REGISTRY_CONFIG=""
+        fi
+        if [ -n "$REGISTRY_CONFIG" ]; then
+            DOCKER_PASS+=(-v "$REGISTRY_CONFIG:/tmp/.docker")
+        else
+            printf '%s: DELIVERY_REGISTRY_CONFIG=%s is not a directory this launcher can mount, so the kernel container gets no registry login and pulls anonymously.\n' \
+                "$LAUNCH_PRODUCT" "$DELIVERY_REGISTRY_CONFIG" >&2
+        fi
+    fi
     # WHAT THIS FILE WAS RENDERED TO PASS, as names (si#467). It crosses so the kernel can tell a launcher
     # that forwards what the manifest declares from one rendered before the list changed - without it, an
     # out-of-date launcher would look exactly like a variable the host never set.

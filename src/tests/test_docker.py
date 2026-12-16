@@ -967,6 +967,8 @@ def _streamed(monkeypatch, *, local: bool = False, manifest: Result | None = Non
 
     monkeypatch.setattr(docker, "run", answer)
     monkeypatch.setattr(docker, "_daemon_reachable", lambda: True)
+    # si#1135: the client config `missing_helper` reads is the test's, never this machine's
+    monkeypatch.setenv("DOCKER_CONFIG", str(Path(__file__).parent / "no-such-docker-config"))
     return asked
 
 
@@ -1038,3 +1040,46 @@ def test_the_image_is_read_from_the_line_toolchain_writes(tmp_path):
                                          (["docker", "run", "--rm"], "")])
 def test_the_image_of_a_run_line(line, image):
     assert docker._run_image(line) == image
+
+
+@pytest.mark.parametrize("config", [{"credHelpers": {"GHCR.io": "simplon-ghcr"}, "credsStore": "desktop"},
+                                    {"credsStore": "simplon-ghcr"}])
+def test_a_credential_helper_off_path_is_named_instead_of_the_packages_access(monkeypatch, capsys, tmp_path, config):
+    """si#1135 (round-3 review, item 2): with the helper dropped from PATH, `docker pull` says `executable file not
+    found` and `docker manifest inspect` falls back to anonymous, `unauthorized`: the hint named the package's
+    Actions access. The helper the config names for the host (`credHelpers`, else `credsStore`) is named instead,
+    and the registry is not asked."""
+    import json
+    asked = _streamed(monkeypatch)
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
+
+    said = capsys.readouterr().err
+    assert "`docker-credential-simplon-ghcr`, which is not on this step's PATH" in said
+    assert str(tmp_path / "config.json") in said and "Manage Actions access" not in said
+    assert [a[1:3] for a in asked] == [["run", "--rm"], ["image", "inspect"]]
+
+
+def test_a_credential_helper_on_path_leaves_the_registrys_answer_standing(monkeypatch, capsys, tmp_path):
+    import json
+    _streamed(monkeypatch)
+    (tmp_path / "config.json").write_text(json.dumps({"credHelpers": {"ghcr.io": "simplon-ghcr"}}), encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "docker-credential-simplon-ghcr").write_text("#!/bin/sh\n", encoding="utf-8")
+    (tmp_path / "bin" / "docker-credential-simplon-ghcr").chmod(0o755)
+    monkeypatch.setenv("DOCKER_CONFIG", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    docker.run_container(["docker", "run", "--rm", _FIRN], "c1")
+
+    assert f"ghcr.io refused the pull of {_FIRN} (unauthorized)" in capsys.readouterr().err
+
+
+def test_the_refused_pull_hint_says_where_the_login_exists():
+    """si#1135: the hint said the login was in ci.yml, gate and cadence files on the venv route only."""
+    said = docker.refused_pull(_ANONYMOUS)
+    assert "release.yml and pages.yml pull" in said and "container route" in said and "venv route" not in said
+    assert "the batch launcher's (Windows) mounts nothing" in said

@@ -25,7 +25,10 @@ from simplon.tasks import deploy as _deploy
 {% if uses_sources %}
 from simplon.tasks import sources as _sources
 {% endif %}
-{% if uses_plan_args %}
+{% if uses_rehearsal %}
+from typing import Annotated
+{% endif %}
+{% if uses_plan_args or uses_rehearsal %}
 from simplon import cli as _cli
 {% endif %}
 
@@ -60,7 +63,7 @@ def _plan(name: str, group: str) -> int:
         raise RuntimeError(f"`{group} {name}` is an aggregate and no dispatcher is bound - "
                            f"call register(app, aggregate=...) before invoking it")
     return _aggregate(name, group=group)
-{% if uses_plan_args %}
+{% if uses_plan_args or uses_rehearsal %}
 
 
 def _plan_with(name: str, group: str, leaf_args: dict) -> int:
@@ -69,7 +72,9 @@ def _plan_with(name: str, group: str, leaf_args: dict) -> int:
     if _aggregate is None:
         raise RuntimeError(f"`{group} {name}` runs a plan and no dispatcher is bound - "
                            f"call register(app, aggregate=...) before invoking it")
-    return _aggregate(name, group=group, leaf_args=leaf_args)
+    # si#1124: a plan handed nothing is dispatched as `_plan` does, so a rehearsal over leaves that need no flag
+    # reaches a dispatcher that takes no `leaf_args` too (`_cli.rehearsed` refuses one that would need them).
+    return _aggregate(name, group=group, leaf_args=leaf_args) if leaf_args else _aggregate(name, group=group)
 {% endif %}
 {% endif %}
 {% for t in tasks %}

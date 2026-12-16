@@ -1034,9 +1034,55 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
     # si#1193: decided once in `release`, handed to what moves a latest pointer.
     job, later = _newest_handed(job, later)
-    return workflowschema.Workflow(path=path, title=title, trigger=(TRIGGER,),
-                                   job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early),
-                                   permission=_permissions(workflow_scopes))
+    return logged_in(workflowschema.Workflow(
+        path=path, title=title, trigger=(TRIGGER,),
+        job=(job, *tested, *(_on_the_commit(later_job, job) for later_job in later), *early),
+        permission=_permissions(workflow_scopes)), manifest, data)
+
+
+def _prepared(job: workflowschema.Job) -> tuple[str, ...]:
+    """The commands a job's `ci: prepare:` steps (`PREPARE`) run, in order."""
+    return tuple(param.param_value for step in job.step if step.kernel_step == PREPARE
+                 for param in step.params if param.param_name == PREPARE_PARAM)
+
+
+def _runs_the_product(step: workflowschema.Step) -> bool:
+    return step.command is not None or step.kernel_step == PREPARE
+
+
+def logged_in(model: workflowschema.Workflow, manifest: Manifest,
+              data: Mapping[str, object]) -> workflowschema.Workflow:
+    """si#1135: `model` (release.yml or pages.yml) with the registry pull (`cipipeline.REGISTRY_PULL`, option D: the
+    si#1130 login, pulling the job's pins and keeping nothing on disk past its own step) in
+    every job whose leaves name an image the manifest pins on ghcr.io that the job does not build itself
+    (`cipipeline.job_pins`, `named`). Narrower than the ci.yml, gate and cadence derivations, which log in wherever
+    the manifest pins one, since a test suite pulls images no leaf names (si#1130): a release or site job runs no
+    suite, and asking for every pin was measured red (biz-cockpit's never-published gate image). The first release
+    job that pulls a private ghcr.io image none of its leaves names reopens this. The step goes right before
+    the job's first product command or `ci: prepare:` step, after the render's docker preflight and the launcher's
+    provisioning (`PROVISION`). Such a job's token is given
+    `packages: read` in its own `permissions:`, which replaces the workflow's, and the workflow's too where a job
+    without its own logs in. Left out: a job that only calls a nightly file (that file logs in itself), one with no
+    checkout, and a job on a GitHub-hosted platform cell (`workflowgen.host_cell`), which has no docker to pull with
+    (si#686). Unchanged where no job logs in."""
+    login = workflowschema.Step(kernel_step=cipipeline.REGISTRY_PULL)
+    jobs: list[workflowschema.Job] = []
+    raised = False
+    for job in model.job:
+        kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
+        first = next((at for at, step in enumerate(job.step) if _runs_the_product(step)), None)
+        if (job.call is not None or job.no_checkout or first is None
+                or workflowgen.host_cell(runners.TABLE[kind]) is not None
+                or not cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)):
+            jobs.append(job)
+            continue
+        raised = raised or not job.permission
+        jobs.append(replace(job, step=(*job.step[:first], login, *job.step[first:]),
+                            permission=cipipeline.reading_packages(job.permission) if job.permission else ()))
+    if all(new is old for new, old in zip(jobs, model.job)):
+        return model
+    return replace(model, job=tuple(jobs),
+                   permission=cipipeline.reading_packages(model.permission) if raised else model.permission)
 
 
 def _nightly_jobs(nightlies: Sequence[tuple[str, Mapping[str, str]]],
@@ -1709,7 +1755,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     `release`, `artifacts`, the website's, `rollout` beside a rollout), where GitHub would keep one of the two; and
     an upload whose `wheel` port binds no artifact with a path. The way out is said for each: the declared job is
     the product's to rename; a derived one's name is not. A leaf that has not ruled on `unattended:` is refused by
-    `workflowgen.require_unattended`."""
+    `workflowgen.require_unattended`; a leaf with an input port it leaves unbound by `_refuse_unbound_input`."""
     found = release_commands(manifest)
     leaves = cipipeline.order(_promotions(manifest, found[0], entry))
     if not leaves:
@@ -1750,6 +1796,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                 f"derives a job '{key}' for it (si#916), and release.yml already has a job of that name - rename "
                 f"the declared job, or run '{leaf.words}' in it")
         workflowgen.require_unattended(leaf.spec, leaf.words, where)
+        _refuse_unbound_input(leaf, where)
         taken.add(key)
         steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
@@ -1789,6 +1836,30 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         for artifact in mine:
             made.setdefault(artifact, []).append(job)
     return tuple(jobs)
+
+
+def _refuse_unbound_input(leaf: cipipeline.Leaf, where: str) -> None:
+    """si#1164 (Marco, 2026-12-16, option D): a promotion job starts from a fresh checkout and downloads only what
+    its leaves bind with `consumes:`, so an input port its task declares and the command leaves unbound reads
+    what never reaches the job - green here, red at run time. A DIAGNOSIS: the task said it reads the artifact,
+    and the way out is the binding. The ports: every input port of a product task, and a catalogue task's input
+    port with a `param:` (its body is handed the artifact's name) where the leaf binds no such port at all; a
+    catalogue port without one (`evidence`, `published`) is optional by use and stays allowed. A second `param:`
+    port beside a bound one is `release:image`'s `archive` alone: without it the push reads the image from a
+    daemon, and the hand-off already refuses that crossing naming the pin or the missing binding
+    (`workflowgen`, si#1094), more exactly than this could. NOT DECIDED HERE: a product task that declares no input
+    port says nothing the kernel can read, so it still derives green (the known limit; it reopens with the first
+    product-task promotion leaf in a reachable manifest)."""
+    catalogue = ":" in leaf.spec.task
+    handed = any(port.param and port.name in leaf.spec.consumes for port in leaf.spec.ports)
+    for port in leaf.spec.ports:
+        if port.direction != "input" or port.name in leaf.spec.consumes or (catalogue and (not port.param or handed)):
+            continue
+        raise ValueError(
+            f"{where}: '{leaf.words}' publishes in a job of its own (si#916), which starts from a fresh checkout and "
+            f"receives only what its `consumes:` binds, and it leaves its task's input port '{port.name}' (a "
+            f"`{port.accepts}`) unbound - what the task reads there would never reach the job. Bind it with "
+            f"`consumes: {{ {port.name}: <artifact> }}`, or plan '{leaf.words}' in the release aggregate")
 
 
 def _wheel_path(leaf: cipipeline.Leaf, artifacts: Mapping[str, artifactsection.Declared]) -> str:
@@ -1956,11 +2027,11 @@ def derive_pages(manifest: Manifest, data: Mapping[str, object], ci: workflowgen
     docs = replace(_docs_job(manifest, data, pages, runner=runner,
                              timeout_minutes=workflowgen.RELEASE_TIMEOUT_MINUTES, needs=(), env=(), opening=()),
                    condition=AFTER_GREEN_CI)
-    return workflowschema.Workflow(
+    return logged_in(workflowschema.Workflow(
         path=f"{workflowgen.DIRECTORY}/{PAGES_KEY}.yml", title=PAGES_KEY,
         trigger=(workflowschema.Trigger(event="workflow_run_main", workflows=(name,), types=("completed",)),
                  workflowschema.Trigger(event="dispatch")),
-        job=(docs, _pages_job(docs)), permission=_permissions({"contents": "read"}))
+        job=(docs, _pages_job(docs)), permission=_permissions({"contents": "read"})), manifest, data)
 
 
 def pages_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mapping[str, object], *,
@@ -2202,6 +2273,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
                                                        if p.param_name == PREPARE_PARAM),
                                           note=PREPARE_NOTE if first else ""))
+        elif step.kernel_step == cipipeline.REGISTRY_PULL:
+            steps.append(cipipeline._registry_pull_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
         elif step.kernel_step == RELEASE_APP:

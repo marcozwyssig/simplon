@@ -1721,6 +1721,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#916 slice 2 (decision 1): the upload step publishes the directory the `wheel` port consumes, and a binding
     # with no path names nothing to upload.
     ("releasepipeline", "_wheel_path", "is uploaded by the kernel's step after it"): DIAGNOSIS,
+    # si#1164 (Marco, 2026-12-16, option D): a promotion leaf whose task declares an input port the command leaves
+    # unbound - its fresh job would never receive what the task reads. Measured over the reachable manifests
+    # (2026-12-16): every promotion leaf binds its ports; no product task runs as a promotion.
+    ("releasepipeline", "_refuse_unbound_input", "what the task reads there would never reach the job"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two
@@ -2016,8 +2020,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platforms:`"): DIAGNOSIS,
     ("imagefile", "_platform_of", "is not built for it"): DIAGNOSIS,
-    # si#686: `build:native` and `test:host-file` read their file entry as `imagefile.file_entry` does, for the same
-    # reasons; a missing `platform:` is refused by the port's `needs` in `artifactsection.entry`.
+    # si#686: `test:host-file` reads its file entry as `imagefile.file_entry` does, for the same reasons; a missing
+    # `platform:` is refused by the port's `needs` in `artifactsection.entry`. (`build:compile`, merged with
+    # `build:native` by si#1233, reads its binary entry through `binary.declared`, below.)
     ("hostnative", "_file_entry", "which file?"): DIAGNOSIS,
     ("hostnative", "_file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,

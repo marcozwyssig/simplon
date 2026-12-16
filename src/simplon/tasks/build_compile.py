@@ -7,7 +7,7 @@ from simplon.model.artifactschema import Port
 from simplon.model.task import Task
 
 # Begin Protected Region [[build_compile.imports]]
-from simplon.tasks.binary import compile_binary as _body
+from simplon.tasks.hostnative import build as _body
 # End Protected Region   [[build_compile.imports]]
 
 

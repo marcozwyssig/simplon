@@ -28,8 +28,10 @@ sys.path.append(str(ROOT / "deploy" / "orchestrator" / "src" / "python"))
 from simplon.adapters import hostpath   # noqa: E402  (needs the sys.path line above)
 
 #: The environment variables that change what a PURE kernel function returns, cleared for every test.
+#: si#1135: DELIVERY_REGISTRY_CONFIG too, which a derived CI job's registry login exports and the launcher
+#: mounts: a launcher test run in that job would otherwise see the mount on every container line.
 AMBIENT = ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", "DELIVERY_DIR_CACHE", "DELIVERY_DIR_CACHE_HOST",
-           "DELIVERY_ESTATES_MOUNT", "DELIVERY_ESTATES_HOST")
+           "DELIVERY_ESTATES_MOUNT", "DELIVERY_ESTATES_HOST", "DELIVERY_REGISTRY_CONFIG")
 
 
 @pytest.fixture(autouse=True)

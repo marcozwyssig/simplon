@@ -803,8 +803,40 @@ def _streamed_refusal(argv: list[str], result: Result) -> str:
         return ""
     if run(["docker", "image", "inspect", image], capture=True, timeout=_LOCAL_LIMIT).ok:
         return ""
+    if missing := missing_helper(image):
+        return missing
     asked = run(["docker", "manifest", "inspect", image], capture=True, timeout=limits.REGISTRY_LOGIN, terminal=False)
     return "" if asked.ok else refused_pull(asked.err, image)
+
+
+def missing_helper(image: str) -> str:
+    """What to do when the credential helper the client's config names for `image`'s host is not on PATH, or "".
+
+    si#1135 (round-3 review, item 2): a step that drops the helper from PATH (`sudo` with secure_path) makes `docker
+    pull` fail with `executable file not found`, while `docker manifest inspect` falls back to an anonymous read and
+    says `unauthorized` - so `_streamed_refusal` named the package's Actions access instead of the helper. The helper
+    docker asks is `credHelpers[<host>]`, else the global `credsStore` (`has_stored_login` reads the same file); one
+    whose `docker-credential-<name>` PATH does not hold is named here, with the config that names it. A file that is
+    not there or does not parse names no helper, and is left to the registry's answer."""
+    root = os.environ.get("DOCKER_CONFIG") or (Path.home() / ".docker")
+    path = Path(root) / "config.json"
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(config, dict):
+        return ""
+    host = _hostname(image)
+    helpers = config.get("credHelpers")
+    named = next((str(name) for key, name in helpers.items() if _hostname(str(key)) == host), "") \
+        if isinstance(helpers, dict) else ""
+    name = named or str(config.get("credsStore") or "")
+    if not name or shutil.which(f"docker-credential-{name}"):
+        return ""
+    return (f"the docker config {path} hands the login for {host} to the credential helper "
+            f"`docker-credential-{name}`, which is not on this step's PATH, so the pull of {image} had no credential "
+            f"(docker itself says `executable file not found`). A step that resets PATH (`sudo` with secure_path, an "
+            f"`env -i`) loses it: run the step without that, or put the helper's directory back on PATH")
 
 
 #: What `docker run` says when the registry refuses the pull of an image it does not hold (si#1130), measured
@@ -836,9 +868,14 @@ def refused_pull(err: str, image: str = "") -> str:
     return (f"{said}. A stored ghcr.io login whose token expired is refused the same way: `docker logout ghcr.io`. "
             f"In GitHub Actions: the package must let this repository read it (the package's Package settings, "
             f"Manage Actions access, the repository with role Read), and the job needs `packages: read` and a login "
-            f"to ghcr.io with the run's token before the pull - the ci.yml, gate and cadence workflows simplon derives "
-            f"do both where the manifest pins an image on ghcr.io and the job runs on the venv route (si#1130); any "
-            f"other workflow has to do it itself. On this "
+            f"to ghcr.io with the run's token before the pull. The workflows simplon derives do both where the "
+            f"manifest pins an image on ghcr.io: ci.yml and the gate and cadence files log every job that runs the "
+            f"product's commands in, and the shell launcher's container route hands that login to the kernel's "
+            f"container - the batch launcher's (Windows) mounts nothing, so its container pulls anonymously "
+            f"(si#1130, si#1135); release.yml and pages.yml pull, before a job's commands run, exactly the pinned "
+            f"images those commands name, and keep no login, so an image such a job pulls without naming it is "
+            f"refused there. A workflow or job the manifest declares itself under `workflows:` has to log in "
+            f"itself. On this "
             f"machine: `gh auth refresh -h github.com -s read:packages`, then "
             f"`gh auth token | docker login ghcr.io -u <you> --password-stdin`")
 

@@ -3261,7 +3261,8 @@ def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
     done, config, base64, os = _run_login(tmp_path, "200")
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (tmp_path / "env").read_text() == f"DOCKER_CONFIG={config.parent}\n"
+    assert (tmp_path / "env").read_text() == (f"DOCKER_CONFIG={config.parent}\n"
+                                              f"DELIVERY_REGISTRY_CONFIG={tmp_path / 'temp' / 'docker-config-container'}\n")
     assert (tmp_path / "path").read_text() == f"{_helper(tmp_path).parent}\n"
     import json
     written = json.loads(config.read_text())
@@ -3275,6 +3276,25 @@ def test_the_login_script_writes_a_job_scoped_docker_config(tmp_path):
     assert "tok-secret" not in argv and "bearer-xyz" not in argv
     assert "repository:o/firn:pull" in argv and "/v2/o/firn/manifests/v1" in argv
     assert "someone:tok-secret" in (tmp_path / "stdin").read_text()
+
+
+def test_the_kernel_containers_config_holds_the_runs_ghcr_login_and_nothing_else(tmp_path):
+    """si#1135 F4 (Marco, option A): the launcher's container route mounts this directory as the kernel container's
+    ~/.docker, so it holds the run's token for ghcr.io alone - no copy of the runner's config, no credsStore, no
+    helper - in a 0700 directory and a 0600 file, and the token reaches base64 over a pipe, never an argv."""
+    import json
+    done, _, base64, os = _run_login(tmp_path, "200", own={"auths": {"quay.io": {"auth": "cXVheTpw"}},
+                                                           "credsStore": "desktop"})
+    container = tmp_path / "temp" / "docker-config-container"
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert sorted(path.name for path in container.iterdir()) == ["config.json"]
+    written = json.loads((container / "config.json").read_text())
+    assert written == {"auths": {"ghcr.io": {"auth": base64.b64encode(b"someone:tok-secret").decode()}}}
+    assert oct(os.stat(container).st_mode & 0o777) == "0o700"
+    assert oct(os.stat(container / "config.json").st_mode & 0o777) == "0o600"
+    assert f"DELIVERY_REGISTRY_CONFIG={container}\n" in (tmp_path / "env").read_text()
+    assert "tok-secret" not in (tmp_path / "argv").read_text()
 
 
 def test_the_credential_helper_hands_docker_the_runs_token_and_nothing_else(tmp_path):
@@ -3295,6 +3315,116 @@ def test_the_credential_helper_hands_docker_the_runs_token_and_nothing_else(tmp_
     for verb in ("store", "erase"):
         refused = subprocess.run([str(helper), verb], input="{}", capture_output=True, text=True, timeout=10)
         assert refused.returncode == 1 and "cannot be changed" in refused.stderr
+
+
+@pytest.mark.parametrize("server, handed", [
+    ("ghcr.io", True), ("GHCR.IO", True), ("https://ghcr.io", True), ("https://GHCR.io/v2/o/firn", True),
+    ("https://index.docker.io/v1/", False), ("ghcr.io.evil.example", False), ("https://quay.io/ghcr.io", False),
+    ("", False)])
+def test_the_credential_helper_answers_get_for_ghcr_io_alone(tmp_path, server, handed):
+    """si#1135 (round-3 review, item 1): fed `https://index.docker.io/v1/`, the helper handed over the ghcr.io token.
+    It answers for ghcr.io alone, case-blind, and otherwise as docker's own helpers do for a server they hold
+    nothing for."""
+    import json
+    import subprocess
+    done, _, _, _ = _run_login(tmp_path, "200")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    got = subprocess.run([str(_helper(tmp_path)), "get"], input=server, capture_output=True, text=True, timeout=10)
+    if handed:
+        assert got.returncode == 0 and json.loads(got.stdout)["Secret"] == "tok-secret"
+    else:
+        assert got.returncode == 1 and "tok-secret" not in got.stdout + got.stderr
+        assert got.stdout.strip() == "credentials not found in native keychain"
+
+
+# si#1135 option D: release.yml's and pages.yml's pull step, run in bash with a docker on PATH that records what
+# it was asked and the config it was handed. A stub: it proves what the script leaves behind, not that ghcr.io
+# serves the pull; a real release run is the measurement.
+_FAKE_DOCKER = """#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_ARGV"
+cat "$DOCKER_CONFIG/config.json" >> "$DOCKER_SEEN"
+printf '\\n' >> "$DOCKER_SEEN"
+case "$*" in *"$DOCKER_REFUSE"*) [ -n "$DOCKER_REFUSE" ] && exit 1 ;; esac
+exit 0
+"""
+
+
+def _run_pull(tmp_path, *, images: str = "ghcr.io/o/firn:v1 ghcr.io/o/builder@sha256:abc", refuse: str = "",
+              docker: bool = True, own: dict | None = None):
+    import json
+    import subprocess
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "base64", "tr", "mkdir", "mktemp", "chmod", "ln", "rm", "cat", "python3"):
+        found = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+        (bin_dir / tool).symlink_to(found)
+    (bin_dir / "sh").symlink_to(subprocess.run(["sh", "-c", "command -v sh"], capture_output=True,
+                                               text=True).stdout.strip())
+    if docker:
+        (bin_dir / "docker").write_text(_FAKE_DOCKER, encoding="utf-8")
+        (bin_dir / "docker").chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".docker" / "contexts").mkdir(parents=True)
+    if own is not None:
+        (home / ".docker" / "config.json").write_text(json.dumps(own), encoding="utf-8")
+    (tmp_path / "temp").mkdir()
+    env = {"PATH": str(bin_dir), "RUNNER_TEMP": str(tmp_path / "temp"), "GITHUB_ENV": str(tmp_path / "env"),
+           "GITHUB_PATH": str(tmp_path / "path"), "HOME": str(home), "GITHUB_ACTOR": "someone",
+           "GITHUB_TOKEN": "tok-secret", "IMAGES": images, "GITHUB_REPOSITORY": "o/product",
+           "DOCKER_ARGV": str(tmp_path / "argv"), "DOCKER_SEEN": str(tmp_path / "seen"), "DOCKER_REFUSE": refuse}
+    return subprocess.run([str(bin_dir / "bash"), "-c", cipipeline.REGISTRY_PULL_SCRIPT], env=env,
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_the_pull_step_pulls_exactly_the_jobs_pins_and_leaves_no_login_behind(tmp_path):
+    """si#1135 option D (Marco): a release job's token has write scopes and si#622 keeps it off the disk, so the
+    step logs in for its own pulls only - the pins it was handed, each once - and when it ends no file holds the
+    token and nothing is exported to a later step."""
+    import base64
+    import json
+    done = _run_pull(tmp_path, own={"currentContext": "rootless", "auths": {"quay.io": {"auth": "cXVheTpw"}},
+                                    "credsStore": "desktop"})
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "argv").read_text().splitlines() == [
+        "pull --quiet ghcr.io/o/firn:v1", "pull --quiet ghcr.io/o/builder@sha256:abc"]
+    seen = [json.loads(line) for line in (tmp_path / "seen").read_text().splitlines()]
+    assert seen[0] == {"currentContext": "rootless",
+                       "auths": {"ghcr.io": {"auth": base64.b64encode(b"someone:tok-secret").decode()}}}
+    assert list((tmp_path / "temp").iterdir()) == []
+    assert not (tmp_path / "env").exists() and not (tmp_path / "path").exists()
+    assert "tok-secret" not in (tmp_path / "argv").read_text() + done.stdout + done.stderr
+
+
+def test_a_refused_pull_is_red_names_the_image_and_still_leaves_no_login(tmp_path):
+    """See it red: the package does not grant the repository Read."""
+    done = _run_pull(tmp_path, refuse="ghcr.io/o/firn:v1")
+
+    assert done.returncode == 1
+    assert "::error::this run could not pull ghcr.io/o/firn:v1 with its token" in done.stdout
+    assert "Manage Actions access, and add o/product with role Read" in done.stdout
+    assert "pull --quiet ghcr.io/o/builder@sha256:abc" in (tmp_path / "argv").read_text()
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("images", ["", "   "])
+def test_a_pull_step_handed_no_image_is_red_and_names_itself(tmp_path, images):
+    """si#1135 review: the kernel renders the step only for a job whose leaves name a pin, so an empty list is a
+    defect of the generated file, and a green no-op would hide it."""
+    done = _run_pull(tmp_path, images=images)
+
+    assert done.returncode == 1
+    assert f'::error::the step "{cipipeline.REGISTRY_PULL_NAME}" was handed no image to pull' in done.stdout
+    assert not (tmp_path / "argv").exists() and list((tmp_path / "temp").iterdir()) == []
+
+
+def test_without_docker_the_pull_step_is_red_and_leaves_no_login(tmp_path):
+    done = _run_pull(tmp_path, docker=False)
+
+    assert done.returncode == 1
+    assert "::error::no docker client on PATH, so this job cannot pull ghcr.io/o/firn:v1" in done.stdout
+    assert list((tmp_path / "temp").iterdir()) == []
 
 
 def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):

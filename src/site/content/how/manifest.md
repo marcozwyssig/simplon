@@ -1105,21 +1105,75 @@ ci:
 - **The files must be the tested ones.** The `evidence:` results are compared with each file's path and
   sha256 before any upload.
 
-#### A native binary built on its own operating system
+#### A binary compiled from your source, for the host's platform
 
-A binary for macOS or Windows is built on a GitHub-hosted machine of that system, because neither can be
-cross-compiled from Linux by GraalVM `native-image` (si#686). Two catalogue tasks do it on the host, with no
-container: **`build:native`** fetches each toolchain named in `toolchains:` (`kind: file` entries with
-`url:` and `sha256:`, through `build:fetch`'s cache and checksum), unpacks it under `build/toolchains/`, puts
-its `bin/` first on `PATH` with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`, runs `argv` and
-checks the [`kind: binary`](#a-binary-compiled-from-your-source-for-the-hosts-platform) entry it produces at
-its `path:` (or copies it there from `built:`, where the build writes elsewhere); **`test:host-file`** runs that
-binary on the same machine and records a `test:file` result, so `release:github-attach` takes it as evidence
-unchanged. Unlike `build:compile`, which runs the Gradle the host has, it brings its toolchains pinned.
+A **`kind: binary`** entry is a file the source compiles into, for one platform (si#447). It refines
+`kind: file` and adds no key: `path:` is where the toolchain writes the binary, `platform:` is the
+`<os>/<arch>` it is built for, and `asset_name:` is the name a release attaches it under. Because it is a
+file, everything that reads a file reads it too: `release:github-attach` attaches it with its `.sha256`, and
+`test:file` runs it. Declare one entry per platform, as for a file copied out of an image.
+
+`build:compile` produces it. It runs the toolchain `tool:` names, on the host the command runs on, and only
+for that host's platform: a native compiler such as GraalVM's native-image does not cross-compile. It runs the
+toolchain the host has, or, given **`toolchains:`**, toolchains it fetches pinned by url and sha256 (si#1233).
+
+```yaml
+artifacts:
+  firn-linux-amd64:
+    kind: binary
+    path: src/java/firn-cli/build/native/nativeCompile/firn
+    platform: linux/amd64
+    asset_name: "firn-{tag}-linux-amd64"
+
+ci:
+  build:
+    commands:
+      native:
+        task: "build:compile"
+        produces: { binary: firn-linux-amd64 }
+        with:
+          tool: gradle
+          target: ":firn-cli:nativeCompile"
+          args: [--no-daemon, --console=plain]
+```
+
+- **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far. **`target:`** is what it builds
+  (for Gradle, the task) and **`args:`** follow it, verbatim, one list item per argument. **`cwd:`** is the
+  directory under the root the build runs in, and **`timeout:`** the seconds it may take (3600 when left out).
+  There is no free command line: a toolchain the kernel does not run yet is one line in the kernel.
+- **Without `toolchains:`, the host's toolchain runs:** the build's own `gradlew` (`gradlew.bat` on Windows)
+  in `cwd:` when there is one, otherwise `gradle` on the PATH.
+- **`platform:` is `<os>/<arch>`**: the os one of `linux`, `darwin` and `windows`, the arch `amd64` or
+  `arm64`. Another value is refused when the command runs, because the body could not check the file
+  against it. A binary declared for another platform than the host's is refused before anything is fetched
+  or compiled, so a binary is never written under another system's name.
+- **The file under `path:` is this run's.** It is removed before the build, so Gradle reruns the task that
+  writes it and nothing left by an earlier run can pass for the new binary.
+- **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
+  toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
+  each fails the command. A green run names the file's size and sha256.
+- **A test level runs against it.** `test:gate` takes an optional `binary` input port: a gate command with
+  `consumes: { binary: <entry> }` hands its suite the binary's absolute path in `SIMPLON_BINARY` and its
+  platform in `SIMPLON_BINARY_PLATFORM`, and the suite starts it from there. Before any test runs, the gate
+  refuses a binary declared for another platform than the host's, one that is not at its `path:` yet, and a
+  file whose header names another platform. Unbound, the gate sets neither variable.
+- **It checks the format and the architecture, not that the binary runs.** A musl binary is `linux/amd64`
+  and still cannot start on a glibc host; running it is `test:file`'s job, `test:host-file`'s on macOS and
+  Windows (below), or the smoke run of the release.
+
+**Pinned toolchains, and macOS and Windows.** A binary for macOS or Windows is built on a GitHub-hosted machine
+of that system, because neither can be cross-compiled from Linux by GraalVM `native-image` (si#686), and those
+machines have no docker. `toolchains:` names `kind: file` entries with `url:` and `sha256:`; each is fetched
+through `build:fetch`'s cache and checksum, unpacked under `build/toolchains/`, and its `bin/` goes first on
+`PATH`, with `JAVA_HOME`/`GRAALVM_HOME` on the one holding `java`. A `gradle` in a pinned toolchain's `bin/` then
+runs, even where the build has a wrapper: pinning a Gradle is asking for it. A pin with no Gradle in it (a JDK
+alone) keeps the order above, the wrapper and then the host's PATH, and the log line says which one ran. **`test:host-file`** runs the binary on the
+same machine and records a `test:file` result, so `release:github-attach` takes it as evidence unchanged.
 
 ```yaml
 artifacts:
   graalvm-macos:   { kind: file, path: build/dist/graalvm-macos.tar.gz, url: "https://...", sha256: "..." }
+  gradle-dist:     { kind: file, path: build/dist/gradle.zip, url: "https://...", sha256: "..." }
   firn-darwin-arm64: { kind: binary, path: src/java/firn-cli/build/native/nativeCompile/firn,
                        platform: darwin/arm64, asset_name: "firn-{tag}-darwin-arm64" }
   firn-darwin-arm64-runs: { kind: test-result, path: build/test/firn-darwin-arm64.json }
@@ -1128,9 +1182,9 @@ ci:
   build:
     commands:
       native-macos:
-        task: "build:native"
-        with: { toolchains: [graalvm-macos], argv: "gradle :firn-cli:nativeCompile -PnativeStatic=false",
-                cwd: src/java, timeout: 3600 }
+        task: "build:compile"
+        with: { tool: gradle, target: ":firn-cli:nativeCompile", args: [-PnativeStatic=false],
+                toolchains: [graalvm-macos, gradle-dist], cwd: src/java }
         produces: { binary: firn-darwin-arm64 }
   test:
     commands:
@@ -1157,75 +1211,21 @@ ci:
   after a `commit` job has fixed the commit and before the `release` job, with the tag cut and the version
   stamped as the release job does them; its file and test result reach the release job through the
   hand-off, and `attach` uploads them there. A release with no such member has no `commit` job.
-- **The file's `platform:` must be the host's.** `build:native` and `test:host-file` refuse a file entry
-  for another platform, so a binary is never uploaded under another system's name; neither has a container
-  route.
-- **A build that exits 0 and leaves nothing at the binary's `path:` (or `built:`) is red**, and a file an earlier run left there is
-  deleted first, so it cannot stand in for this run's. A smoke that could not run writes no record, so
-  `attach` finds no evidence rather than an old one.
-- **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before the
-  build; its `PATH` is merged into one, with the toolchains' `bin/` in front. Without Visual Studio, or when
-  `vswhere` fails (said with its exit code or its timeout), the build says so and runs anyway, because
-  `native-image` on JDK 17 and later looks for MSVC itself.
-- **`argv` is split into words like a shell line**: quotes group a word. On Windows a backslash stays a
-  backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
+- **`test:host-file` refuses a file entry for another platform than the host's**, like `build:compile`, and
+  has no container route. A smoke that could not run writes no record, so `attach` finds no evidence rather
+  than an old one.
+- **On Windows, MSVC** is taken from Visual Studio's `vcvarsall.bat x64`, found with `vswhere`, before every
+  build, pinned or not; its `PATH` is merged into one, with the toolchains' `bin/` in front. Without Visual
+  Studio, or when `vswhere` fails (said with its exit code or its timeout), the build says so and runs anyway,
+  because `native-image` on JDK 17 and later looks for MSVC itself.
+- **`test:host-file`'s `argv` is split into words like a shell line**: quotes group a word. On Windows a
+  backslash stays a backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.
 - **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.
-
-#### A binary compiled from your source, for the host's platform
-
-A **`kind: binary`** entry is a file the source compiles into, for one platform (si#447). It refines
-`kind: file` and adds no key: `path:` is where the toolchain writes the binary, `platform:` is the
-`<os>/<arch>` it is built for, and `asset_name:` is the name a release attaches it under. Because it is a
-file, everything that reads a file reads it too: `release:github-attach` attaches it with its `.sha256`, and
-`test:file` runs it. Declare one entry per platform, as for a file copied out of an image.
-
-`build:compile` produces it. It runs the toolchain `tool:` names, on the host the command runs on, and only
-for that host's platform: a native compiler such as GraalVM's native-image does not cross-compile.
-
-```yaml
-artifacts:
-  firn-darwin-arm64:
-    kind: binary
-    path: src/java/firn-cli/build/native/nativeCompile/firn
-    platform: darwin/arm64
-    asset_name: "firn-{tag}-darwin-arm64"
-
-ci:
-  build:
-    commands:
-      native-darwin-arm64:
-        task: "build:compile"
-        produces: { binary: firn-darwin-arm64 }
-        with:
-          tool: gradle
-          target: ":firn-cli:nativeCompile"
-          args: [--no-daemon, --console=plain]
-```
-
-- **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far: the build's own `gradlew`
-  (`gradlew.bat` on Windows) in `cwd:` when there is one, otherwise `gradle` on the PATH. **`target:`** is
-  what it builds (for Gradle, the task) and **`args:`** follow it, verbatim. **`cwd:`** is the directory
-  under the root the build runs in, and **`timeout:`** the seconds it may take (3600 when left out).
-- **`platform:` is `<os>/<arch>`**: the os one of `linux`, `darwin` and `windows`, the arch `amd64` or
-  `arm64`. Another value is refused when the command runs, because the body could not check the file
-  against it. A binary declared for another platform than the host's is refused before anything compiles.
-- **The file under `path:` is this run's.** It is removed before the build, so Gradle reruns the task that
-  writes it and nothing left by an earlier run can pass for the new binary.
-- **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
-  toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
-  each fails the command. A green run names the file's size and sha256.
-- **A test level runs against it.** `test:gate` takes an optional `binary` input port: a gate command with
-  `consumes: { binary: <entry> }` hands its suite the binary's absolute path in `SIMPLON_BINARY` and its
-  platform in `SIMPLON_BINARY_PLATFORM`, and the suite starts it from there. Before any test runs, the gate
-  refuses a binary declared for another platform than the host's, one that is not at its `path:` yet, and a
-  file whose header names another platform. Unbound, the gate sets neither variable.
-- **It checks the format and the architecture, not that the binary runs.** A musl binary is `linux/amd64`
-  and still cannot start on a glibc host; running it is `test:file`'s job, or the smoke run of the release.
 
 #### A built site or a directory attached as an archive
 
@@ -1841,7 +1841,7 @@ comment in another product's manifest.
 
 The two GitHub-hosted macOS and Windows kinds (si#686) take their label from the platform cell they
 name, so `ci: platforms:` and a runner kind cannot name two different machines for one system; see
-[a native binary built on its own operating system](#a-native-binary-built-on-its-own-operating-system).
+[a binary compiled from your source, for the host's platform](#a-binary-compiled-from-your-source-for-the-hosts-platform).
 
 **`self-hosted-container` is a self-hosted runner that is itself an LXC container** (#722, si#863), such as
 firn's `ghr-7` and this repository's `ghr-8`. It reaches Python and docker as `self-hosted-debian` does, and it

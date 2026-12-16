@@ -1114,57 +1114,6 @@ test_file typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
-// si#686 (firn#1133, #1134, #1136): a native binary built ON THE HOST, where there is no docker - GitHub-hosted macOS
-// and Windows (`runners.firn`), because GraalVM's native-image does not cross-compile. Each `toolchains:` entry is a
-// `kind: file` with `url:` and `sha256:` (si#668: no pinned download without its checksum), fetched through
-// `build:fetch`'s own body and cache and unpacked under the product's build directory; its `bin/` goes on PATH, and
-// the one holding `java` becomes JAVA_HOME and GRAALVM_HOME. On Windows the MSVC environment comes from Visual
-// Studio's vcvarsall.bat. Then `argv` runs (firn: `gradle :firn-cli:nativeCompile`), and what it left at `built` is
-// copied to the file artifact's `path`. The file's `platform:` must be this host's: a binary written under another
-// platform's name is refused before anything is fetched. si#447 (`build:compile`, the `binary` kind) will own the
-// port; until it lands the output is a plain `file`, which `release:github-attach` already uploads with its sha256.
-build_native typeOf simplon.pipeline.CatalogueTask {
-  key = "build:native"
-  body = "simplon.tasks.hostnative:build"
-  help = "Build a native binary on this host with pinned toolchains"
-  details = "Fetches each toolchain by url and sha256, runs the build, and checks the binary artifact it leaves."
-  unattended = true
-  params p_file typeOf simplon.pipeline.TaskParam {
-    key = "file"
-    required = true
-    help = "the file artifact to write, whose `platform:` must be this host's (normally bound with `produces:`)"
-  }
-  params p_toolchains typeOf simplon.pipeline.TaskParam {
-    key = "toolchains"
-    required = true
-    help = "the `kind: file` archives (url and sha256 each) to fetch and unpack, e.g. GraalVM and Gradle for this host"
-  }
-  params p_argv typeOf simplon.pipeline.TaskParam {
-    key = "argv"
-    required = true
-    help = "the build command, as one string, e.g. `gradle :firn-cli:nativeCompile --no-daemon`"
-  }
-  params p_built typeOf simplon.pipeline.TaskParam {
-    key = "built"
-    help = "where the build leaves the binary, when not at the binary entry's `path:`; it is copied there"
-  }
-  params p_cwd typeOf simplon.pipeline.TaskParam {
-    key = "cwd"
-    help = "the directory under the product root the build runs in; absent means the root"
-  }
-  params p_timeout typeOf simplon.pipeline.TaskParam {
-    key = "timeout"
-    required = true
-    help = "seconds the build may take; a build past it is red"
-  }
-  // si#447: the `binary` kind (#1226), as `build:compile`'s port; `test:host-file` reads it as the file it refines.
-  output binary typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.binary
-    param = "file"
-    needs = simplon.vocabulary.artifact.f_path
-    needs = simplon.vocabulary.file.f_platform
-  }
-}
 // si#686: `test:file` on the host. A binary built for macOS or Windows cannot run in `test:file`'s libc-free Linux
 // container, so this runs it directly, on the machine it was built on, with the same parameters and the same record:
 // the file's path and sha256, which `release:github-attach` compares before it uploads (si#553). The file's
@@ -1489,11 +1438,20 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
 // entry's `path:` is where the toolchain writes the binary: it is removed first, so the file there afterwards
 // is this run's, and it is checked to be an executable for the entry's `platform:`. A failed compile, a
 // compile that left no file, and a file for another platform are red.
+// si#686 + si#1233 (Marco 2026-12-16, firn#1133, #1134, #1136): the same task on a host with no docker
+// (GitHub-hosted macOS and Windows, `runners.firn`), and `toolchains:` is optional. Absent, the host's toolchain
+// runs. Present, each entry is a `kind: file` with `url:` and `sha256:` (si#668), fetched through `build:fetch`'s
+// own body and cache, unpacked under the product's build directory, its `bin/` first on PATH (the one holding
+// `java` becomes JAVA_HOME and GRAALVM_HOME); a gradle in a pinned `bin/` runs even where a wrapper exists, and a
+// pin with no Gradle in it keeps the wrapper-then-PATH order. On
+// Windows the MSVC environment comes from Visual Studio's vcvarsall.bat. `build:native`, which did the pinned half
+// with a free `argv`, is gone (it never shipped in a release); a free command line returns when a reachable product
+// needs a toolchain the kernel does not run.
 build_compile typeOf simplon.pipeline.CatalogueTask {
   key = "build:compile"
-  body = "simplon.tasks.binary:compile_binary"
+  body = "simplon.tasks.hostnative:build"
   help = "Build one binary from the source for this host's platform"
-  details = "With the toolchain `tool:` names; the binary is checked against its entry's `platform:`."
+  details = "With the toolchain `tool:` names, the host's or pinned in `toolchains:`; the binary is checked against its entry's `platform:`."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1513,6 +1471,10 @@ build_compile typeOf simplon.pipeline.CatalogueTask {
   params p_args typeOf simplon.pipeline.TaskParam {
     key = "args"
     help = "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=true, --no-daemon]"
+  }
+  params p_toolchains typeOf simplon.pipeline.TaskParam {
+    key = "toolchains"
+    help = "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH, e.g. GraalVM and Gradle for this host; absent means the host's toolchain"
   }
   params p_cwd typeOf simplon.pipeline.TaskParam {
     key = "cwd"
