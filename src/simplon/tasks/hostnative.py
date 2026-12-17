@@ -62,7 +62,7 @@ from pathlib import Path, PurePosixPath
 
 from simplon.adapters import checksum
 from simplon.kernel import log
-from simplon.kernel.run import Result, run, shown
+from simplon.kernel.run import Result, run
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
@@ -327,11 +327,33 @@ def _gradle(workdir: Path, pinned: Sequence[tuple[str, str]]) -> tuple[str, str]
     return (found, "gradle on the host's PATH") if found else None
 
 
+def resolved_tag(root: Path, tag: str) -> str:
+    """What `{tag}` stands for: `tag` when one was given, else the version the product's own checkout derives
+    (`image.provenance`, the describe `build:image` stamps as VERSION), else "" - said by provenance's warning. The one
+    resolution both tasks use (si#1253): `test:host-file`'s `expect:` and `build:compile`'s `args:`."""
+    return tag or image.provenance(root).get(image.VERSION_ARG, "")
+
+
+def no_tag(said: str) -> str:
+    """The refusal both tasks give when `said` holds `{tag}` and `resolved_tag` found nothing: one wording, naming
+    `--tag` and the `with:` key alike, since either sets the one parameter. `image.provenance` has just warned what
+    git answered, in an image build's words; this says which of them do not apply here (`walk.run_key` does the
+    same for a walk)."""
+    return (f"{said} says {{tag}}, and no tag was given and no version could be derived from the product's own git "
+            f"checkout (the warning above says what git answered; its words about VERSION/REVISION build arguments "
+            f"and the Dockerfile are build:image's, not this task's); pass --tag, or `tag:` under `with:`")
+
+
 def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] | None = None,
-          toolchains: Sequence[str] | None = None, cwd: str = "", timeout: int = DEFAULT_TIMEOUT) -> int:
+          toolchains: Sequence[str] | None = None, cwd: str = "", timeout: int = DEFAULT_TIMEOUT, tag: str = "") -> int:
     """Compile `target` with `tool` in `cwd` - with the host's toolchain, or with `toolchains` fetched, checked and put
     first - and hold the file at the binary entry `name`'s `path` to its `platform:`. rc 1, said, for every way the
-    binary is not there and right."""
+    binary is not there and right.
+
+    si#1253: every `{tag}` in an `args:` item is replaced with `tag`, else with the checkout's derived version
+    (`resolved_tag`), so a host-built binary can carry the version its smoke expects (`-PfirnVersion={tag}`). Args
+    without `{tag}` need neither. With `{tag}` and neither, it is refused naming `--tag`: an unstamped binary would
+    say a version nobody released."""
     ctx = context.current()
     document = ctx.manifest_data()
     entry, path = binary.declared(document, name)
@@ -368,6 +390,13 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
                   f"github-macos-arm64` or `github-windows-x64`), or bind the binary built for this one")
         return 1
     root = ctx.root
+    stamped = list(args or [])
+    if any(isinstance(arg, str) and "{tag}" in arg for arg in stamped):
+        version = resolved_tag(root, tag)
+        if not version:
+            log.error(f"{where}: {no_tag('`args:`')}")
+            return 1
+        stamped = [image.expand_tag(arg, version) if isinstance(arg, str) else arg for arg in stamped]
     workdir = root / validate_relative_dir(cwd, f"{where}: 'cwd'", "give a directory under the product root",
                                            inside="the product root") if cwd else root
     if not workdir.is_dir():
@@ -400,8 +429,11 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
     gradle, which = chosen
     # Removed first, so a file there afterwards is this run's (the module docstring).
     out.unlink(missing_ok=True)
-    argv = [gradle, target, *(args or [])]
-    log.info(f"{where}: {shown(argv)} in {cwd or '.'} for {platform}: {tool} is {which}"
+    argv = [gradle, target, *stamped]
+    # The whole argv after `{tag}` (si#1253), not `shown`'s first words: the args are the manifest's own text, and
+    # which version was stamped is what the line is read for.
+    said = shlex.join([Path(gradle).name, *map(str, argv[1:])])
+    log.info(f"{where}: {said} in {cwd or '.'} for {platform}: {tool} is {which}"
              + (f", with {', '.join(n for n, _ in pinned)} pinned first on PATH" if pinned else ""))
     result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
     if result.timed_out:
@@ -461,10 +493,9 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
         return 1
     expected = expect
     if "{tag}" in expect:
-        resolved = tag or image.provenance(root).get(image.VERSION_ARG, "")
+        resolved = resolved_tag(root, tag)
         if not resolved:
-            log.error("`expect:` says {tag}, and no tag was given and none could be derived (the warning above says "
-                      "why); pass `tag:`")
+            log.error(f"{CHECK}: {no_tag('`expect:`')}")
             return 1
         expected = image.expand_tag(expect, resolved)
     subject = "sha256:" + checksum.sha256_of(root / path)

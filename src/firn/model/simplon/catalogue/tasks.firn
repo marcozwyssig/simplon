@@ -1453,6 +1453,9 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
 // Windows the MSVC environment comes from Visual Studio's vcvarsall.bat. `build:native`, which did the pinned half
 // with a free `argv`, is gone (it never shipped in a release); a free command line returns when a reachable product
 // needs a toolchain the kernel does not run.
+// si#1253 (firn#1133/#1134): `{tag}` in an `args:` item is replaced with `tag`, else with the checkout's derived
+// version, the resolution `test:host-file`'s `expect:` uses; with neither it is refused naming `--tag`. `release all`
+// and the host job hand `tag` on, as they do to every task that takes it.
 build_compile typeOf simplon.pipeline.CatalogueTask {
   key = "build:compile"
   body = "simplon.tasks.hostnative:build"
@@ -1489,6 +1492,10 @@ build_compile typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds the compile may take (default 3600); a compile past it is stopped and red"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives"
   }
   output binary typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.binary

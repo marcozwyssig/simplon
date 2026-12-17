@@ -18,7 +18,7 @@ from simplon.manifest import artifactsection, runners
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.model.command import EnvValue
-from simplon.tasks import workflowgen, workflows
+from simplon.tasks import taskgen, workflowgen, workflows
 
 _PRODUCT = """
 product: app
@@ -181,11 +181,23 @@ def test_a_host_job_checks_its_architecture_then_cuts_and_stamps_before_its_memb
         names = [step.get("name") or step.get("run") or step.get("uses") for step in steps]
         check = names.index(workflowgen.HOST_ARCH_CHECK_NAME)
         cut, stamp = names.index("Cut the tag in this checkout"), names.index("The build will be stamped with the version")
-        build = names.index(f"{entry} build native-{key.rsplit('-', 1)[1]}-bin")
+        version = '"%RELEASE_VERSION%"' if entry == "app.cmd" else '"$RELEASE_VERSION"'
+        # si#1253: the compile takes `tag`, so its line hands the release's version on as the smoke's does.
+        build = names.index(f"{entry} build native-{key.rsplit('-', 1)[1]}-bin --tag {version}")
         assert check < cut < stamp < build
         assert steps[check]["env"]["EXPECTED_ARCH"] == arch
         for at in (check, cut, stamp):
             assert steps[at]["shell"] == "bash"
+
+
+def test_release_all_hands_its_tag_to_the_compile_as_to_the_smoke():
+    """si#1253: `release all --tag` reaches `build:compile`, read off its body as every other taker is."""
+    manifest = manifest_mod.load(_PRODUCT, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    passed = taskgen.receivers(manifest, "release", "all", manifest.spec_for("release", "all"))
+    takers = {each.leaf for each in passed["tag"]}
+
+    assert {"native-macos-bin", "native-windows-bin", "native-macos-version"} <= takers
 
 
 def test_on_windows_the_launcher_is_the_cmd_file_and_the_version_reaches_it_as_cmd_reads_it(release):
@@ -235,7 +247,7 @@ def test_a_member_whose_runner_is_a_linux_kind_stays_in_the_release_job_and_deri
 
     assert list(jobs) == ["release"]
     assert _needs(jobs["release"]) == []
-    assert "exec ./app.sh build native-macos-bin" in _runs(jobs["release"])
+    assert 'exec ./app.sh build native-macos-bin --tag "$RELEASE_VERSION"' in _runs(jobs["release"])
 
 
 def test_a_publishing_member_of_a_hosted_aggregate_is_refused_before_it_could_publish_from_the_host_job(tmp_path):
