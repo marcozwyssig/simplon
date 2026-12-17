@@ -1248,7 +1248,9 @@ ci:
 - **`test:host-file`'s `argv` is split into words like a shell line**: quotes group a word. On Windows a
   backslash stays a backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
 - **A written tree is compared byte for byte with `written:` and `expected:`** (si#1249), both or neither,
-  each a directory under the product root that does not hold the other:
+  each a directory under the product root that does not hold the other. Both are relative to the **product
+  root**, while `argv` runs with the **binary's own directory** as its working directory, which is why the
+  example's `--project` climbs six levels and its `written:` does not:
 
   ```yaml
   native-windows-gen-03:
@@ -1259,9 +1261,16 @@ ci:
   ```
 
   `written` is removed before the run, so the tree compared is this run's, never one an earlier run left.
-  After a green run every file that differs, is missing or is extra is named, and the run is red. A run that
-  wrote no file is red, never "no differences", and an `expected` tree that holds no file is refused before
-  anything runs. The bytes are compared as they are, on every system: a file that differs only in its line
+  Because it is removed, it is refused before anything is removed when it would take something else with
+  it: the `expected` tree, the file to run or the `stdin:` file, anything git tracks (and a git that cannot
+  answer is a refusal too, never "nothing tracked"), or a path a symlink leads out of the product root.
+  These are decided on the resolved paths. After a green run every file that differs, is missing or is
+  extra is named, and the run is red; so is a symlink, an empty directory or a special file in either
+  tree, named with its kind, since it has no bytes to compare and no symlink is followed. A run that wrote
+  no file is red, never "no differences", and an `expected` tree that holds no file is refused before
+  anything runs. A red run says the tree was not compared. The result record carries a `tree:` with both
+  paths, whether it was compared, its verdict and the counts of differing, missing, extra and irregular
+  entries. The bytes are compared as they are, on every system: a file that differs only in its line
   endings is red and said so. On Windows the checkout converts text files to CRLF
   ([below](../ci-hosts/#a-windows-checkout-crlf-and-long-paths-si1250)), so mark an expected tree `-text` in
   `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied

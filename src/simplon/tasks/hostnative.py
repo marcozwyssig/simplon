@@ -45,8 +45,10 @@ said. A smoke that does not run writes no record, and `release:github-attach` re
 
 A WRITTEN TREE, COMPARED BYTE FOR BYTE (si#1249). With `written:` and `expected:` (both or neither) `test:host-file`
 removes the written directory before the run and, after a green run, compares it with the checked-in expected one:
-every file that differs, is missing or is extra is named, and an empty or missing tree on either side is red, never
-"no differences". The bytes are compared as they are on every system; on a Windows checkout, which converts text
+every file that differs, is missing or is extra is named, an entry that is not a regular file is a difference, and an
+empty or missing tree on either side is red, never "no differences". A written directory that would take anything
+else with it (the expected tree, the file to run, its stdin, a file git tracks, a path out of the root through a
+symlink) is refused before anything is removed, on the resolved paths. The bytes are compared as they are on every system; on a Windows checkout, which converts text
 files to CRLF (core.autocrlf=true, si#1250), an expected tree is marked `-text` in the product's .gitattributes, and
 a file that differs only in its line endings is said so. A parameter rather than a sibling task, so the tree
 compared is the one this run wrote; a `test:tree` of its own is reopened when a product wants a tree compared that no
@@ -76,7 +78,7 @@ from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import binary, fetchfile, image
+from simplon.tasks import binary, fetchfile, gitops, image
 
 #: The manifest section both tasks read, and the kind `build:compile` writes (`binary`'s reader).
 SECTION = "artifacts"
@@ -498,7 +500,7 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
             return 1
         with open(fed, encoding="utf-8", newline="") as stream:  # as written: LSP frames with \r\n
             stdin_text = stream.read()
-    trees = _trees(root, written, expected)
+    trees = _trees(root, written, expected, (("file", path), *((("stdin", stdin),) if stdin else ())))
     if isinstance(trees, str):
         log.error(f"{CHECK}: {trees}")
         return 1
@@ -521,14 +523,20 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
             return 1
     subject = "sha256:" + checksum.sha256_of(root / path)
     verdict, got = _run_file(root / path, argv, stdin_text, wanted, rc, timeout)
-    if verdict == 0 and trees is not None:
-        verdict = compare_trees(*trees, written=written, expected=expected)
+    tree: dict[str, object] | None = None
+    if trees is not None and verdict == 0:
+        tree = compare_trees(*trees, written=written, expected=expected)
+        verdict = 0 if tree["verdict"] == 0 else 1
+    elif trees is not None:
+        log.error(f"{CHECK}: the run was red, so `written: {written}` was not compared with `expected: {expected}`")
+        tree = {"written": written, "expected": expected, "compared": False, "verdict": None}
     if record_path is not None:
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps({
             "file": file, "verdict": verdict,
             "runs": [{"reference": path, "id": subject, "platform": entry.platform, "argv": argv, "expected_rc": rc,
-                      "rc": got, "verdict": verdict}]}, indent=2) + "\n", encoding="utf-8")
+                      "rc": got, "verdict": verdict}],
+            **({"tree": tree} if tree is not None else {})}, indent=2) + "\n", encoding="utf-8")
     return verdict
 
 
@@ -555,12 +563,16 @@ def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
     return (0, result.rc)
 
 
-def _trees(root: Path, written: str, expected: str) -> tuple[Path, Path] | str | None:
-    """si#1249: the written and the expected tree under `root`, None when neither is named, or what is wrong.
+def _trees(root: Path, written: str, expected: str,
+           guarded: Sequence[tuple[str, str]] = ()) -> tuple[Path, Path] | str | None:
+    """si#1249: the written and the expected tree, resolved, None when neither is named, or what is wrong.
 
     Both or neither: a written tree with nothing to compare it with, or the reverse, would be a check that checks
-    nothing. The expected tree must hold a file before anything runs (an empty one would make "wrote nothing" equal),
-    and neither tree may hold the other, because the written one is removed before the run."""
+    nothing. The written tree is removed before the run, so it is refused before anything is removed when it would
+    take something else with it: the expected tree, a path `guarded` names (the file to run, the stdin to feed), or
+    anything git tracks. Each check is on the RESOLVED paths, so a symlinked component can neither alias the two trees
+    (compared with itself, green) nor point the removal out of the product root. The expected tree must hold a file
+    before anything runs, since an empty one would make "wrote nothing" equal."""
     if not written and not expected:
         return None
     if not (written and expected):
@@ -573,13 +585,37 @@ def _trees(root: Path, written: str, expected: str) -> tuple[Path, Path] | str |
         want = validate_relative_dir(expected, "`expected:`", hint, inside="the product root")
     except ValueError as exc:
         return str(exc)
-    if out == want or out.startswith(want + "/") or want.startswith(out + "/"):
-        return (f"`written: {out}` and `expected: {want}` overlap, and the written tree is removed before the run, "
-                f"so the expected one would go with it; give two separate directories")
-    if not _files(root / want):
+    base = root.resolve()
+    out_r, want_r = (root / out).resolve(), (root / want).resolve()
+    for word, given, real in (("written", out, out_r), ("expected", want, want_r)):
+        if real == base or not real.is_relative_to(base):
+            return (f"`{word}: {given}` resolves to {real}, which is not a directory under the product root {base} "
+                    f"(a symlink on the way leads out); {hint}")
+    if _holds(out_r, want_r) or _holds(want_r, out_r):
+        return (f"`written: {out}` and `expected: {want}` overlap ({out_r} and {want_r}), and the written tree is "
+                f"removed before the run, so the expected one would go with it; give two separate directories")
+    for word, path in guarded:
+        if _holds(out_r, (root / path).resolve()):
+            return (f"`written: {out}` holds {path}, the {word} this run needs, and the written tree is removed before "
+                    f"the run; give a directory the run writes and nothing else lives in")
+    listed = gitops.git(base, "ls-files", "-z", "--", out_r.relative_to(base).as_posix())
+    if not listed.ok:
+        return (f"git could not say whether `written: {out}` holds tracked files (rc {listed.rc}: "
+                f"{(listed.err or listed.not_started or 'no answer').strip()}), and the written tree is removed before "
+                f"the run; run it in the product's git checkout")
+    tracked = [name for name in listed.out.split("\0") if name]
+    if tracked:
+        return (f"`written: {out}` holds {len(tracked)} file(s) git tracks (first: {tracked[0]}), and the written tree "
+                f"is removed before the run; give a directory the run writes and git does not track")
+    if not any(kind == "file" for kind, _ in _entries(want_r).values()):
         return (f"`expected: {want}` holds no file under {root}, so nothing could differ from it; check in the "
                 f"expected tree, or check out the commit that has it")
-    return (root / out, root / want)
+    return (out_r, want_r)
+
+
+def _holds(tree: Path, path: Path) -> bool:
+    """Whether `path` is `tree` or lies under it (both resolved)."""
+    return path == tree or tree in path.parents
 
 
 def _cleared(out: Path) -> str:
@@ -595,40 +631,75 @@ def _cleared(out: Path) -> str:
     return ""
 
 
-def _files(tree: Path) -> dict[str, Path]:
-    """Every file under `tree` by its `/`-separated path relative to it; empty for no directory."""
-    if not tree.is_dir():
-        return {}
-    return {each.relative_to(tree).as_posix(): each for each in sorted(tree.rglob("*")) if each.is_file()}
+def _entries(tree: Path) -> dict[str, tuple[str, Path]]:
+    """Every entry under `tree` but a non-empty directory, by its `/`-separated path relative to it, with its kind:
+    `file` for a regular file, else `symlink`, `empty directory` or `special file`. No symlink is followed, so a loop
+    or a link out of the tree is one entry. Empty for no directory."""
+    found: dict[str, tuple[str, Path]] = {}
+    if tree.is_symlink() or not tree.is_dir():
+        return found
+
+    def walk(directory: Path) -> None:
+        with os.scandir(directory) as listing:
+            children = sorted(listing, key=lambda each: each.name)
+        if not children and directory != tree:
+            found[directory.relative_to(tree).as_posix()] = ("empty directory", directory)
+        for child in children:
+            path = Path(child.path)
+            name = path.relative_to(tree).as_posix()
+            if child.is_symlink():
+                found[name] = ("symlink", path)
+            elif child.is_dir(follow_symlinks=False):
+                walk(path)
+            elif child.is_file(follow_symlinks=False):
+                found[name] = ("file", path)
+            else:
+                found[name] = ("special file", path)
+
+    walk(tree)
+    return found
 
 
-def compare_trees(out: Path, want: Path, *, written: str, expected: str) -> int:
-    """si#1249: 0 when the tree at `out` holds exactly the files of `want`, each byte for byte, else 1 naming every
-    file that differs, is missing or is extra.
+def compare_trees(out: Path, want: Path, *, written: str, expected: str) -> dict[str, object]:
+    """si#1249: the comparison of the tree at `out` with `want` as the record's `tree`: `verdict` 0 when `out` holds
+    exactly the files of `want`, each byte for byte, else 1, every file that differs, is missing or is extra named.
 
     STRICT BYTES ON EVERY SYSTEM. A comparison that folded line endings would pass a `gen` that writes CRLF where
     the expected file pins LF, and a fixture that is CRLF on purpose would lose its meaning. A file that differs
     only in its line endings is said so, because on a Windows checkout (core.autocrlf=true, si#1250) that is the
-    checkout's doing, not the run's: the way out is `-text` for the expected tree in .gitattributes."""
-    got, wanted = _files(out), _files(want)
-    if not got:
+    checkout's doing, not the run's: the way out is `-text` for the expected tree in .gitattributes.
+
+    ONLY REGULAR FILES COMPARE EQUAL. A symlink, an empty directory or a special file in either tree is a difference,
+    named with its kind and its side: it has no bytes to compare, and leaving it out would let it pass unseen."""
+    got, wanted = _entries(out), _entries(want)
+    files = {name for name, (kind, _) in got.items() if kind == "file"}
+    expected_files = {name for name, (kind, _) in wanted.items() if kind == "file"}
+    tree: dict[str, object] = {"written": written, "expected": expected, "compared": True}
+    if not files:
         log.error(f"{CHECK}: the run wrote no file under `written: {written}`, and `expected: {expected}` holds "
-                  f"{len(wanted)}; an empty tree is not \"no differences\"")
-        return 1
-    differ = [name for name in sorted(got.keys() & wanted.keys()) if got[name].read_bytes() != wanted[name].read_bytes()]
-    missing, extra = sorted(wanted.keys() - got.keys()), sorted(got.keys() - wanted.keys())
-    if not (differ or missing or extra):
-        log.ok(f"{CHECK}: `written: {written}` holds the {len(got)} file(s) of `expected: {expected}`, byte for byte")
-        return 0
+                  f"{len(expected_files)}; an empty tree is not \"no differences\"")
+        return {**tree, "verdict": 1, "differing": 0, "missing": len(expected_files), "extra": 0, "irregular": 0}
+    irregular = sorted([(name, kind, "written") for name, (kind, _) in got.items() if kind != "file"]
+                       + [(name, kind, "expected") for name, (kind, _) in wanted.items() if kind != "file"])
+    differ = [name for name in sorted(files & expected_files)
+              if got[name][1].read_bytes() != wanted[name][1].read_bytes()]
+    missing, extra = sorted(expected_files - files), sorted(files - expected_files)
+    counts = {"differing": len(differ), "missing": len(missing), "extra": len(extra), "irregular": len(irregular)}
+    if not (differ or missing or extra or irregular):
+        log.ok(f"{CHECK}: `written: {written}` holds the {len(files)} file(s) of `expected: {expected}`, byte for byte")
+        return {**tree, "verdict": 0, **counts}
     lines = [f"{CHECK}: `written: {written}` is not `expected: {expected}` byte for byte "
-             f"({len(differ)} differ, {len(missing)} missing, {len(extra)} extra):"]
+             f"({len(differ)} differ, {len(missing)} missing, {len(extra)} extra, "
+             f"{len(irregular)} not a regular file):"]
     for name in differ:
-        mine, theirs = got[name].read_bytes(), wanted[name].read_bytes()
+        mine, theirs = got[name][1].read_bytes(), wanted[name][1].read_bytes()
         folded = mine.replace(b"\r\n", b"\n") == theirs.replace(b"\r\n", b"\n")
         lines.append(f"  differs: {name}" + (" (only in its line endings: a checkout converted one side; mark the "
                                             "expected tree `-text` in .gitattributes so none does)" if folded else ""))
     lines += [f"  missing: {name}" for name in missing]
     lines += [f"  extra:   {name}" for name in extra]
+    lines += [f"  not a regular file: {name} is {'an' if kind[0] in 'aeiou' else 'a'} {kind} in the {side} tree"
+              for name, kind, side in irregular]
     log.error("\n".join(lines))
-    return 1
+    return {**tree, "verdict": 1, **counts}
 

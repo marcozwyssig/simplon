@@ -331,3 +331,15 @@ def test_a_windows_host_job_configures_git_right_before_its_checkout_and_a_macos
     assert steps[at + 1]["uses"] == workflowgen.CHECKOUT_ACTION
     assert not any(step.get("name") == workflowgen.WINDOWS_GIT_NAME
                    for step in release["jobs"]["test-native-macos"]["steps"])
+
+
+def test_a_scheduled_aggregate_on_the_windows_kind_configures_git_before_its_checkout_too(tmp_path):
+    """si#1250: the aggregate's own CI file (cipipeline's gate/scheduled job through `on_host`), not only release.yml."""
+    files = _rendered(_PRODUCT, tmp_path)
+    steps = files["ci-test-native-windows.yml"]["jobs"]["test-native-windows"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("name") == workflowgen.WINDOWS_GIT_NAME)
+
+    assert "if" not in steps[at] and steps[at]["shell"] == "bash"
+    assert steps[at + 1]["uses"] == workflowgen.CHECKOUT_ACTION
+    assert not any(step.get("name") == workflowgen.WINDOWS_GIT_NAME
+                   for step in files["ci-test-native-macos.yml"]["jobs"]["test-native-macos"]["steps"])
