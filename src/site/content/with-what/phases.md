@@ -535,7 +535,7 @@ not declare is refused naming the ones it does.
   200 once the server started (si#934), and `venv: { path: <dir>, requirements: <file> }`, the server's
   own Python venv (si#881, below). A server's `prepare` is not `ci: prepare:` (si#992): the server's runs
   once on this host, in the server's `cwd` and environment, before any server starts, and a non-zero rc
-  ends the run; `ci: prepare:` names the commands every derived CI job runs before its leaves. A malformed entry is refused naming the server and
+  ends the run; `ci: prepare:` names the commands every derived CI job not on a platform cell runs before its leaves. A malformed entry is refused naming the server and
   the key, when the command runs: the manifest still loads, so `help` does not show it. The servers run on
   the host and inherit the caller's whole environment, so `env: { pass: [NAME] }` is accepted for symmetry
   with `toolchain:run` and changes nothing there.

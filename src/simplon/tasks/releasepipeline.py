@@ -159,7 +159,8 @@ WORKFLOW_PARAM = "workflow"
 ROLLOUT_TIMEOUT_MINUTES = 5
 
 #: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
-#: a command, and the step's one parameter, the command words.
+#: a command, and the step's one parameter, the command words. Not in a host job (`_host_job`): a platform cell runs
+#: none of them (si#1247, `cipipeline.UNPREPARED_NOTE`).
 PREPARE = "prepare"
 PREPARE_PARAM = "command"
 
