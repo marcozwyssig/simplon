@@ -13,8 +13,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -285,6 +287,54 @@ def test_a_build_without_what_it_needs_is_refused_by_name(tmp_path, monkeypatch,
     assert _build(**change) == 1
 
     assert said in _said(capsys)
+    assert served == []
+    assert not (root / "called").exists()
+
+
+# --- {tag} in args (si#1253) ---------------------------------------------------------------------------------
+
+STAMP = ["-PfirnVersion={tag}", "--no-daemon"]
+
+
+def _commit_and_tag(root: Path, tag: str) -> None:
+    """The product root as a real git checkout with `tag` at HEAD: the describe is git's answer, not a stub's."""
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e",
+           "PATH": "/usr/bin:/bin", "HOME": str(root)}
+    for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "first"], ["tag", tag]):
+        subprocess.run(["git", "-C", str(root), *argv], check=True, env=env)
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
+def test_a_tag_is_stamped_into_the_args_and_the_log_shows_the_argv_it_ran(tmp_path, monkeypatch, served, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+
+    assert _build(args=STAMP, tag="v1.2.3") == 0
+
+    assert (root / "called").read_text().split()[:3] == ["pinned", ":cli:nativeCompile", "-PfirnVersion=v1.2.3"]
+    assert "gradle :cli:nativeCompile -PfirnVersion=v1.2.3 --no-daemon in ." in _said(capsys)
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt" or shutil.which("git") is None,
+                    reason="the fake toolchain is a POSIX shell script, and git's describe is what is measured")
+def test_without_a_tag_the_args_get_the_checkouts_describe(tmp_path, monkeypatch, served):
+    root = _product(tmp_path / "p", monkeypatch)
+    _commit_and_tag(root, "v0.5.0")
+
+    assert _build(args=STAMP) == 0
+
+    assert (root / "called").read_text().split()[2] == "-PfirnVersion=v0.5.0"
+
+
+def test_args_that_say_tag_with_no_tag_and_no_checkout_are_refused_naming_the_flag(tmp_path, monkeypatch, served,
+                                                                                    capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+
+    assert _build(args=STAMP) == 1
+
+    said = _said(capsys)
+    assert "is not a git checkout" in said
+    assert "`args:` says {tag}, and no tag was given and none could be derived" in said
+    assert "pass --tag" in said
     assert served == []
     assert not (root / "called").exists()
 
