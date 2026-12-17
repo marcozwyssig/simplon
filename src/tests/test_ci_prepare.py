@@ -188,6 +188,117 @@ def test_a_gate_job_runs_the_named_commands_too_and_its_later_members_wait_for_t
     assert y["if"] == "${{ !cancelled() && steps.prepare_install.outcome == 'success' }}"
 
 
+# --- si#1247: a platform cell runs none of them ---------------------------------------------------------------
+
+
+def _installs(job: dict) -> list[str]:
+    """The `ci: prepare:` steps of `job` (`prepare_install`, `prepare_install_2`, ...), by id: a platform cell's
+    architecture check is a preparation step too (`prepare_arch`), and is not one of these."""
+    return [step["id"] for step in job["steps"] if str(step.get("id", "")).startswith("prepare_install")]
+
+
+def _file(text: str, name: str) -> dict:
+    loaded = _load(text)
+    data = yaml.safe_load(text)
+    files = {wf.path: wf for wf in cipipeline.workflows(loaded, data, product="demo")}
+    return yaml.safe_load(workflowgen.render(files[f".github/workflows/{name}"], manifest=loaded, product="demo",
+                                             source="demo.yaml", artifacts={}, reports="tests/reports"))
+
+
+_HOSTED = """two: { task: ship, unattended: true }
+      host-a: { task: ship, unattended: true }
+      host-b: { task: ship, unattended: true }
+      native: { depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.", ci: { cadence: manual, runner: RUNNER } }"""
+
+
+@pytest.mark.parametrize(("runner", "entry"), [("github-macos-arm64", "exec ./demo.sh"),
+                                               ("github-windows-x64", "demo.cmd")])
+def test_a_scheduled_aggregate_on_a_platform_runner_kind_runs_no_named_command(runner, entry):
+    """si#1247 (Marco, C1): firn's ci-test-native-macos.yml ran `build toolchain` (a docker build) on macos-latest,
+    which has no docker, and every leaf waited for it. A job on a runner kind that is a platform cell runs none of
+    the commands `ci: prepare:` names, its first member waits for nothing, and the file says why."""
+    text = _text("prepare: [support warm, support install]").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", runner))
+    (job,) = _file(text, "ci-test-native.yml")["jobs"].values()
+    assert _installs(job) == []
+    assert not any(step.get("run", "").endswith(("support warm", "support install")) for step in job["steps"])
+    first = next(step for step in job["steps"] if step.get("run") == f"{entry} test host-a")
+    second = next(step for step in job["steps"] if step.get("run") == f"{entry} test host-b")
+    assert "if" not in first
+    assert second["if"] == "${{ !cancelled() && steps.leaf_test_host_a.outcome == 'success' }}"
+    rendered = workflowgen.render(*[wf for wf in cipipeline.workflows(_load(text), yaml.safe_load(text), product="demo")
+                                    if wf.path.endswith("ci-test-native.yml")], manifest=_load(text), product="demo",
+                                  source="demo.yaml", artifacts={}, reports="tests/reports")
+    assert "si#1247: this job runs on a platform cell" in rendered
+    # The product's own machine still prepares.
+    assert _installs(_jobs(text)[0]["ci"]) == ["prepare_install", "prepare_install_2"]
+
+
+def test_a_scheduled_aggregate_on_a_linux_runner_kind_still_runs_the_named_commands():
+    """The machine decides, not the `ci: runner:` key: a Linux kind is no platform cell, and prepares."""
+    text = _text("prepare: [support install]").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', _HOSTED.replace("RUNNER", "github-ubuntu"))
+    (job,) = _file(text, "ci-test-native.yml")["jobs"].values()
+    assert _installs(job) == ["prepare_install"]
+
+
+@pytest.mark.parametrize("prepare", ["", "prepare: [support install]"], ids=["without", "with"])
+def test_a_platform_cell_job_names_the_missing_preparation_only_where_ci_prepare_is_written(prepare):
+    """si#1247 review: "no `ci: prepare:`, no note". A platform cell job of a product that writes no `ci: prepare:`
+    has nothing left out, so its file says nothing about a preparation (si#1003's rule for the absent key)."""
+    text = _text(prepare).replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { task: ship, unattended: true, ci: { platforms: [macos-arm64] } }\n"
+        + "      " + _HOSTED.replace("RUNNER", "github-macos-arm64").replace("two: { task: ship, unattended: true }\n      ", ""))
+    loaded, data = _load(text), yaml.safe_load(text)
+    rendered = "".join(workflowgen.render(wf, manifest=loaded, product="demo", source="demo.yaml", artifacts={},
+                                          reports="tests/reports")
+                       for wf in cipipeline.workflows(loaded, data, product="demo")
+                       if wf.path.endswith(("ci.yml", "ci-test-native.yml")))
+    assert rendered.count("si#1247: this job runs on a platform cell") == (2 if prepare else 0)
+
+
+def test_a_gated_aggregate_on_a_platform_runner_kind_runs_no_named_command():
+    """si#1247 review: a gate's file (si#861) with `ci: runner: github-macos-arm64`: the gated job runs on the
+    platform cell and runs none of them; the decide job runs on the product's machine and never prepared."""
+    text = _text("prepare: [support install]").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        _HOSTED.replace("cadence: manual, runner: RUNNER", "gate: { label: native }, runner: github-macos-arm64"))
+    jobs = _file(text, "ci-test-native.yml")["jobs"]
+    assert set(jobs) == {"decide", "test-native"}
+    assert _installs(jobs["test-native"]) == [] and _installs(jobs["decide"]) == []
+    second = next(step for step in jobs["test-native"]["steps"] if step.get("run") == "exec ./demo.sh test host-b")
+    assert second["if"] == "${{ !cancelled() && steps.leaf_test_host_a.outcome == 'success' }}"
+
+
+def test_a_platforms_cell_job_runs_no_named_command_and_a_python_cell_still_does():
+    """si#1247 C1: every `ci: platforms:` cell, a Linux one included, runs none of them; a `python:` cell runs on
+    GitHub-hosted Ubuntu as the product's stand-in and keeps them."""
+    text = _text("prepare: [support install]").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }\n'
+        "      three: { task: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }")
+    jobs, out = _jobs(text)
+    assert _installs(jobs["test-two-python"]) == ["prepare_install"]
+    assert _installs(jobs["test-three-platforms"]) == []
+    leaf = next(step for step in jobs["test-three-platforms"]["steps"] if "test three" in step.get("run", ""))
+    assert "prepare_install" not in leaf.get("if", "")
+    assert "si#1247: this job runs on a platform cell" in out
+
+
+def test_an_aggregate_platforms_cell_job_runs_no_named_command():
+    """si#993's matrix job of an aggregate, on platform cells: the same rule as a leaf's."""
+    text = _text("prepare: [support install]").replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "two: { task: ship, unattended: true }\n      x: { task: ship, unattended: true }\n"
+        "      y: { task: ship, unattended: true }\n"
+        '      cells: { depends_on: [x, y], help: "Cells.", ci: { platforms: [linux-x64, windows-x64] } }')
+    jobs, _ = _jobs(text)
+    cells = next(job for key, job in jobs.items() if key != "ci")
+    assert _installs(cells) == []
+    assert all("prepare_install" not in step.get("if", "") for step in cells["steps"])
+
+
 def test_the_key_prepares_without_toolchains():
     """The product named the command, so it runs whether or not `toolchains:` is declared."""
     text = _text("prepare: [support install]").replace("toolchains: [python]\n", "")
@@ -214,18 +325,19 @@ def test_the_model_says_nothing_without_the_key():
 
 def test_an_aggregates_matrix_job_runs_every_named_command_and_its_members_wait_for_them():
     """si#993 beside si#992: an aggregate's matrix job is a cell job too, so it runs the whole list, and a member
-    waits for each preparation step's success (review of #1025: the merge kept only the first)."""
+    waits for each preparation step's success (review of #1025: the merge kept only the first). A `python:` axis:
+    a `platforms:` one runs none of them since si#1247 (`test_an_aggregate_platforms_cell_job_runs_no_named_command`)."""
     text = _text("prepare: [support install, support warm]").replace(
         "      one: { task: ship, unattended: true }\n",
         "      one: { task: ship, unattended: true }\n      also: { task: ship, unattended: true }\n"
-        "      chain: { depends_on: [one, also], help: \"The chain.\", ci: { platforms: [linux-x64] } }\n").replace(
+        "      chain: { depends_on: [one, also], help: \"The chain.\", ci: { python: [\"3.12\"] } }\n").replace(
         'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }', "two: { task: ship, unattended: true }")
     jobs, _ = _jobs(text)
-    job = jobs["build-chain-platforms"]
+    job = jobs["build-chain-python"]
     assert [(step["id"], step["run"]) for step in job["steps"]
             if str(step.get("id", "")).startswith("prepare_install")] == [
-        ("prepare_install", "${{ matrix.entry }} support install"),
-        ("prepare_install_2", "${{ matrix.entry }} support warm")]
+        ("prepare_install", "exec ./demo.sh support install"),
+        ("prepare_install_2", "exec ./demo.sh support warm")]
     member = next(step for step in job["steps"] if step.get("run", "").endswith("build also"))
     assert "steps.prepare_install_2.outcome == 'success'" in member["if"]
 
@@ -299,6 +411,49 @@ def test_the_preparation_runs_after_the_launcher_is_provisioned_and_before_the_c
     assert names.index("Provision the launcher before any step holds a token") < at
     assert at < names.index("Cut the tag in this checkout")
     assert "if" not in steps[at] and "continue-on-error" not in steps[at]
+
+
+def _on_a_platform_runner(text: str) -> str:
+    """`text` with its top-level `runner:` the platform kind `github-macos-arm64`, written or replaced."""
+    import re
+    if re.search(r"^runner:.*$", text, flags=re.M):
+        return re.sub(r"^runner:.*$", "runner: github-macos-arm64", text, count=1, flags=re.M)
+    return text.replace("\nci:\n", "\nrunner: github-macos-arm64\nci:\n", 1)
+
+
+@pytest.mark.parametrize("text, product, hosted", [
+    (_simplon_text, "simplon", ()),
+    (_promotion_text, "app", ("release", "open-vsx")),
+], ids=["release-artifacts-docs", "promotion"])
+def test_on_a_platform_runner_neither_ci_yml_nor_release_yml_prepares(text, product, hosted):
+    """si#1247 review: the product's own `runner:` a platform kind. ci.yml's main job ran no `ci: prepare:` command
+    there (`cipipeline._install`) while release.yml's `release`, `artifacts`, promotion and `docs` jobs still did
+    (`releasepipeline._prepare`), which split the two runs of one declaration. Neither prepares now. The machine
+    decides, per job: simplon's release aggregate names a Linux `ci: runner:` of its own, so its `release`,
+    `artifacts` and `docs` jobs run there and keep their preparation."""
+    written = _on_a_platform_runner(_naming(text(), "prepare: [support install]"))
+    rendered = _release_jobs(written, product)
+    on_cell = {key for key, job in rendered.items() if job.get("runs-on") == "macos-latest"}
+    assert set(hosted) <= on_cell
+    for key, job in rendered.items():
+        runs = [step["run"] for step in job["steps"] if str(step.get("run", "")).endswith(" support install")]
+        if key in on_cell:
+            assert runs == [], key
+        elif key not in ("pages", "rollout"):
+            assert len(runs) == 1, key
+    loaded = _load_as(written, product)
+    workflow = cipipeline.to_workflow(cipipeline.derive(loaded, yaml.safe_load(written)), loaded,
+                                      yaml.safe_load(written), product=product)
+    out = workflowgen.render(workflow, manifest=loaded, product=product, source=f"{product}.yaml",
+                             artifacts={}, reports="tests/reports")
+    ci = yaml.safe_load(out)["jobs"]["ci"]
+    assert ci["runs-on"] == "macos-latest"
+    assert not any(str(step.get("run", "")).endswith(" support install") for step in ci["steps"])
+    assert "si#1247: this job runs on a platform cell" in out
+
+
+def _load_as(text: str, product: str) -> manifest_mod.Manifest:
+    return manifest_mod.load(text, catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
 
 
 @pytest.mark.parametrize("text, product", [(_simplon_text, "simplon"), (_promotion_text, "app")],

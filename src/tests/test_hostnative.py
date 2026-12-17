@@ -13,8 +13,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -289,6 +291,54 @@ def test_a_build_without_what_it_needs_is_refused_by_name(tmp_path, monkeypatch,
     assert not (root / "called").exists()
 
 
+# --- {tag} in args (si#1253) ---------------------------------------------------------------------------------
+
+STAMP = ["-PfirnVersion={tag}", "--no-daemon"]
+
+
+def _commit_and_tag(root: Path, tag: str) -> None:
+    """The product root as a real git checkout with `tag` at HEAD: the describe is git's answer, not a stub's."""
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e",
+           "PATH": "/usr/bin:/bin", "HOME": str(root)}
+    for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "first"], ["tag", tag]):
+        subprocess.run(["git", "-C", str(root), *argv], check=True, env=env)
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the fake toolchain is a POSIX shell script")
+def test_a_tag_is_stamped_into_the_args_and_the_log_shows_the_argv_it_ran(tmp_path, monkeypatch, served, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+
+    assert _build(args=STAMP, tag="v1.2.3") == 0
+
+    assert (root / "called").read_text().split()[:3] == ["pinned", ":cli:nativeCompile", "-PfirnVersion=v1.2.3"]
+    assert "gradle :cli:nativeCompile -PfirnVersion=v1.2.3 --no-daemon in ." in _said(capsys)
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt" or shutil.which("git") is None,
+                    reason="the fake toolchain is a POSIX shell script, and git's describe is what is measured")
+def test_without_a_tag_the_args_get_the_checkouts_describe(tmp_path, monkeypatch, served):
+    root = _product(tmp_path / "p", monkeypatch)
+    _commit_and_tag(root, "v0.5.0")
+
+    assert _build(args=STAMP) == 0
+
+    assert (root / "called").read_text().split()[2] == "-PfirnVersion=v0.5.0"
+
+
+def test_args_that_say_tag_with_no_tag_and_no_checkout_are_refused_naming_the_flag(tmp_path, monkeypatch, served,
+                                                                                    capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+
+    assert _build(args=STAMP) == 1
+
+    said = _said(capsys)
+    assert "is not a git checkout" in said
+    assert f"build:compile 'demo-bin': {hostnative.no_tag('`args:`')}" in said
+    assert "pass --tag" in said
+    assert served == []
+    assert not (root / "called").exists()
+
+
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
 def test_on_windows_the_msvc_environment_reaches_a_build_with_the_hosts_toolchain(tmp_path, monkeypatch, served):
     """si#1233 (S4): MSVC is set up on every Windows build, pinned or not. Windows is stubbed (`windows()`, and
@@ -490,6 +540,20 @@ def test_the_smoke_runs_the_file_on_the_host_and_writes_test_files_record(tmp_pa
     assert record["runs"][0]["id"] == "sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest()
     assert record["runs"][0]["reference"] == "build/release/files/demo-bin"
     assert record["runs"][0]["platform"] == HERE
+
+
+def test_a_smoke_that_expects_tag_with_no_tag_and_no_checkout_is_refused_as_the_compile_is(tmp_path, monkeypatch,
+                                                                                            capsys):
+    """si#1253: one resolution and one refusal for both tasks, naming --tag."""
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "demo"\n')
+
+    assert hostnative.check(file="smoked-bin", expect="demo {tag}", timeout=30, results="demo-version") == 1
+
+    said = _said(capsys)
+    assert f"test:host-file: {hostnative.no_tag('`expect:`')}" in said
+    assert "pass --tag" in said
+    assert not (root / "build/test/demo-version.json").exists()
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
