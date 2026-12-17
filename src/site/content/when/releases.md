@@ -23,6 +23,54 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.70.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (`support github workflows`). Two changes reach
+  generated files, and only where a product has platform cells:
+  - A job on a platform cell logs in to ghcr.io only for the images its leaves name (si#1257).
+  - A Windows checkout gets a git config step before `actions/checkout` (si#1250).
+
+  `support github workflows --check` reports drift until you regenerate. No manifest line has to change.
+- **No launcher re-render is needed for this release.**
+- **To compare a written tree, add `written:` and `expected:` to a `test:host-file` entry** (si#1249). An expected
+  tree that a Windows checkout must not convert is marked `-text` in the product's `.gitattributes`.
+
+**What changed in every release:**
+
+- **A job on a platform cell logs in only for the images its leaves name** (si#1257, reported by firn). This follows
+  up si#1247.
+  - With `ci: prepare:` gone from platform cells, nothing subtracted the image the preparation used to build. So
+    firn's `ci-test-native-*` jobs asked ghcr.io for an unpublished toolchain image, got 404, and every leaf waited
+    on that login.
+  - A platform cell now asks for what its leaves name in `with: image:`, as release.yml and pages.yml already do
+    (si#1135). A cell whose leaves name none gets no login and no `packages: read`.
+  - The trigger that reopens this is in how/manifest.md: a platform cell that pulls a private ghcr.io image none of
+    its leaves names.
+- **A derived Windows checkout sets `core.autocrlf=true` and `core.longpaths=true`** (si#1250, Marco's option A).
+  - One bash step runs before `actions/checkout`. A Windows host job gets it unconditionally; a `ci: platforms:`
+    matrix job with a `windows-x64` cell gets it under `if: runner.os == 'Windows'`.
+  - `core.longpaths` is the real change. `core.autocrlf=true` is already the runner image's default; that is read
+    from the runner-image source, not measured on a runner.
+  - The trigger that reopens this is in how/ci-hosts.md: a product needs `autocrlf` false or input.
+- **`test:host-file` compares a written tree with an expected one, byte for byte** (si#1249, Marco's option P).
+  - `written:` and `expected:` are given both or neither, relative to the product root.
+  - The written tree is removed before the run and compared after a green one.
+  - Every file that differs, is missing or is extra is named, and so is every entry that is not a regular file. A
+    file that differs only in its line endings is called out, and the message names `-text`.
+  - An empty or missing tree on either side is red. The record carries a `tree:` block.
+  - Before anything is removed, the step is refused when `written:` would take something else with it: the expected
+    tree, the file to run, its stdin, a file git tracks, or a path out of the root through a symlink. The checks run
+    on resolved paths.
+  - **With `written:` the step needs a git checkout:** a git that cannot answer is red, never "nothing tracked".
+
+**Still open:** si#1239, si#1248, si#1251, si#686, si#447, si#1211 and si#1220; `test:file` keeps its own copy of
+the `{tag}` resolution.
+
+**Also in this release:** the kernel pins its own 0.69.0 image (#1256). The changes land through the batch #1258.
+These notes came through #1259.
+
 ## 0.69.0
 
 **What a product has to do:**
