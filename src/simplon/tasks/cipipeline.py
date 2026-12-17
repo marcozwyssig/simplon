@@ -2165,8 +2165,9 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     `platforms:` cell on that cell's hosted machine, a `python:` cell on GitHub-hosted Ubuntu with that interpreter.
     In each cell the aggregate's members run as steps in plan order, so a member sees what the members before it
     left in the cell's checkout. A platform cell checks its architecture first; then `support sources` where the
-    product declares it, and the commands `ci: prepare:` names on a python cell only (si#1247, `UNPREPARED_NOTE`). Each member keeps its own `timeout_minutes:` as its
-    step's, and the aggregate's is the job's. No report: a cell's result is its job's colour.
+    product declares it, and the commands `ci: prepare:` names on a python cell only (si#1247, `UNPREPARED_NOTE`).
+    Each member keeps its own `timeout_minutes:` as its step's, and the aggregate's is the job's. No report: a
+    cell's result is its job's colour.
 
     si#1018: a `routes:` cell runs on the product's own machine and is prepared as a leaf's route cell is
     (`_route_job`). The aggregate's `ci: env:` is the job's env on every axis (F4)."""

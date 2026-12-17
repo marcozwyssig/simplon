@@ -2101,8 +2101,8 @@ success. A command the merged tree does not hold is refused at load, naming it, 
 a non-empty list. Without the key no derived job prepares, and the file says nothing about it.
 
 **A job on a platform cell runs none of them** (si#1247, Marco 2026-12-17): a job on a runner kind that is
-one (`ci: runner: github-macos-arm64` or `github-windows-x64`) and every `ci: platforms:` cell, a Linux one
-included. `ci: prepare:` sets up your own machine; a platform cell is a GitHub-hosted machine thrown away
+one (`github-macos-arm64` or `github-windows-x64`, as an aggregate's `ci: runner:` or as the product's own
+`runner:`, in ci.yml and release.yml alike) and every `ci: platforms:` cell, a Linux one included. `ci: prepare:` sets up your own machine; a platform cell is a GitHub-hosted machine thrown away
 after the job, and on macOS and Windows it has no Linux docker, so firn's `build toolchain` (a docker image
 build) failed its macOS job before the first leaf. The kernel cannot tell a command that needs docker from
 one a host needs, so the machine decides, as release.yml's host jobs always did (si#686); the job's file
@@ -2362,7 +2362,8 @@ outside the cell would not.
   cell keeps the runner's docker config, which its toolchain containers may need.
 - **A platform or python cell job carries no report.** Its result is its colour, one per cell; a python
   cell gets the commands `ci: prepare:` names and a platform cell does not (si#1247, above), and neither gets
-  a disk preflight or docker probe, since a hosted machine's disk does not persist. A route cell carries no report either. A cell job runs beside the main job, never after it, so
+  a disk preflight or docker probe, since a hosted machine's disk does not persist. A route cell carries
+  no report either. A cell job runs beside the main job, never after it, so
   an `after_all` leaf with
   `python:` or `platforms:` gets cells that run while the main job's leaves still run, not after them.
   A cell leaf that produces an artifact another leaf consumes is refused: its cells would produce it once
