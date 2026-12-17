@@ -2049,6 +2049,25 @@ def test_a_workflow_of_only_platform_cells_runs_no_main_job(tmp_path, monkeypatc
     assert list(push["jobs"]) == ["ci"]
 
 
+def test_a_platform_job_with_a_windows_cell_configures_git_there_alone_before_the_checkout(tmp_path, monkeypatch):
+    """si#1250: the matrix job's cells share one step list, so the step is the Windows cell's by its `if:`."""
+    files = _generated(tmp_path, monkeypatch, _PLATFORMS)
+
+    push, _ = files[_CI_PATH]
+    steps = push["jobs"]["test-suite-platforms"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("name") == workflowgen.WINDOWS_GIT_NAME)
+    assert steps[at] == {"name": "Configure git for a Windows checkout", "if": "runner.os == 'Windows'",
+                         "shell": "bash",
+                         "run": "git config --global core.autocrlf true\ngit config --global core.longpaths true\n"}
+    assert steps[at + 1]["uses"] == workflowgen.CHECKOUT_ACTION
+    # a job with no Windows cell, and the main job, get no such step
+    (tmp_path / "unix").mkdir()
+    files = _generated(tmp_path / "unix", monkeypatch, _PLATFORMS.replace(", windows-x64", ""))
+    push, _ = files[_CI_PATH]
+    assert not any(step.get("name") == workflowgen.WINDOWS_GIT_NAME
+                   for job in push["jobs"].values() for step in job["steps"])
+
+
 def test_windows_cell_runs_the_cmd_launcher(tmp_path, monkeypatch):
     files = _generated(tmp_path, monkeypatch, _PLATFORMS)
 
@@ -3186,6 +3205,74 @@ def test_a_built_image_of_another_tag_or_of_no_constant_tag_is_still_probed(tmp_
     push, _ = files[_CI_PATH]
     (login,) = _login_steps(push, "ci")
     assert login["env"]["IMAGES"] == pinned
+
+
+#: si#1257: firn's shape. Its toolchain image is built by `ci: prepare: [build toolchain]` (`prepare`), every Linux
+#: leaf runs in it, and two hand-run aggregates build the native binary on a macOS and a Windows host, where no
+#: member names an image.
+_FIRN_SHAPED = """
+        ci:
+          {prepare}
+          build:
+            commands:
+              toolchain: {{ depends_on: [toolchain-image], help: "Toolchain." }}
+              toolchain-image: {{ task: "build:image", produces: {{ image: img }}, with: {{ tag: "25" }},
+                                 ci: {{ skip: "a preparation" }} }}
+          test:
+            commands:
+              all: {{ task: "test:model", unattended: true, with: {{ image: "ghcr.io/o/img:25" }} }}
+              host-a: {{ task: ship, unattended: true }}
+              host-b: {{ task: ship, unattended: true }}
+              native-macos: {{ depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.",
+                              ci: {{ cadence: manual, runner: github-macos-arm64 }} }}
+              native-windows: {{ depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.",
+                                ci: {{ cadence: manual, runner: github-windows-x64 }} }}
+        """
+
+
+@pytest.mark.parametrize("prepare", ["prepare: [build toolchain]", ""], ids=["firn", "unprepared"])
+def test_a_platform_runner_kind_asks_only_for_the_images_its_leaves_name(tmp_path, monkeypatch, prepare):
+    """si#1257: since si#1247 a job on a platform cell runs no `ci: prepare:` command, so nothing there builds firn's
+    toolchain image and `job_pins` no longer took it off: ci-test-native-macos.yml logged in for it, ghcr.io answered
+    404 (firn never publishes it), and every member waited on that failed step. A platform cell asks only for the
+    images its leaves name (`job_pins(named=True)`, as release.yml's jobs do, si#1135), and these name none. ci.yml
+    is unchanged: no login where the preparation builds the pin (si#1153), the login where nothing does (si#1130)."""
+    files = _generated(tmp_path, monkeypatch, _FIRN_SHAPED.format(prepare=prepare))
+
+    for name in ("ci-test-native-macos.yml", "ci-test-native-windows.yml"):
+        doc, text = files[f".github/workflows/{name}"]
+        assert cipipeline.REGISTRY_LOGIN_NAME not in text and "prepare_registry" not in text, name
+        assert doc["permissions"] == {"contents": "read"}, name
+        (job,) = doc["jobs"].values()
+        assert all("prepare_registry" not in str(step.get("if", "")) for step in job["steps"]), name
+    push, _ = files[_CI_PATH]
+    if prepare:
+        assert _login_steps(push, "ci") == []
+    else:
+        (login,) = _login_steps(push, "ci")
+        assert login["env"]["IMAGES"] == "ghcr.io/o/img:25"
+
+
+def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monkeypatch):
+    """si#1257: a `ci: platforms:` cell, a Linux one included, is a platform cell too (si#1247): it logs in for the
+    pin its leaf names in `with: image:` and for none it does not, while the main job still asks for every pin the
+    manifest has and it does not build (si#1130: a test suite pulls images no leaf names)."""
+    files = _generated(tmp_path, monkeypatch, """
+        ci:
+          test:
+            commands:
+              model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+              named: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" },
+                       ci: { platforms: [linux-x64] } }
+              bare: { task: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }
+        """)
+
+    push, _ = files[_CI_PATH]
+    (login,) = _login_steps(push, "ci")
+    assert login["env"]["IMAGES"] == "ghcr.io/o/firn:v1 ghcr.io/o/img:25"
+    (cell,) = _login_steps(push, "test-named-platforms")
+    assert cell["env"]["IMAGES"] == "ghcr.io/o/img:25"
+    assert _login_steps(push, "test-bare-platforms") == []
 
 
 def test_a_built_reference_is_the_with_tag_else_the_entrys_own_else_none():

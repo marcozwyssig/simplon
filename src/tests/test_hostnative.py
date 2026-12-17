@@ -587,3 +587,245 @@ def test_a_smoke_that_cannot_run_writes_no_record(tmp_path, monkeypatch, capsys)
 
     assert not record.exists()
     assert "a smoke of a binary nobody ran on its own machine" in capsys.readouterr().err
+
+
+# --- the written tree (si#1249) ------------------------------------------------------------------------------
+
+#: A `gen` that writes the tree its first argument names: `a.txt` and `sub/b.txt`, LF.
+GEN = '#!/bin/sh\nmkdir -p "$1/sub"\nprintf "one\\n" > "$1/a.txt"\nprintf "two\\n" > "$1/sub/b.txt"\necho written\n'
+
+
+def _expected(root: Path, files: dict[str, bytes]) -> None:
+    for name, body in files.items():
+        path = root / "case/expected" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+
+
+def _checkout(root: Path) -> Path:
+    """The product as a git checkout, which `written:` asks whether it holds tracked files."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    return root
+
+
+def _gen(root: Path) -> None:
+    _smoke(root, GEN)
+
+
+def _compare(root: Path, **kwargs) -> int:
+    args = {"file": "smoked-bin", "argv": str(root / "case/gen"), "timeout": 30, "results": "demo-version",
+            "written": "case/gen", "expected": "case/expected", **kwargs}
+    return hostnative.check(**args)
+
+
+posix = pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
+
+
+@posix
+def test_a_written_tree_equal_to_the_expected_one_byte_for_byte_is_green(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root) == 0
+    assert "holds the 2 file(s) of `expected: case/expected`, byte for byte" in _said(capsys)
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 0
+    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": True, "verdict": 0,
+                              "differing": 0, "missing": 0, "extra": 0, "irregular": 0}
+
+
+@posix
+def test_a_differing_tree_names_every_file_that_differs_is_missing_or_is_extra(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"ONE\n", "sub/b.txt": b"two\n", "c.txt": b"three\n", "sub/d.txt": b"four\n"})
+    (root / "case/expected/sub/b.txt").unlink()
+
+    assert _compare(root) == 1
+
+    said = _said(capsys)
+    assert "(1 differ, 2 missing, 1 extra, 0 not a regular file)" in said
+    assert "  differs: a.txt\n" in said
+    assert "  missing: c.txt" in said and "  missing: sub/d.txt" in said
+    assert "  extra:   sub/b.txt" in said
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 1
+    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": True, "verdict": 1,
+                              "differing": 1, "missing": 2, "extra": 1, "irregular": 0}
+
+
+@posix
+def test_a_file_that_differs_only_in_line_endings_is_red_and_says_so(tmp_path, monkeypatch, capsys):
+    """si#1250: strict bytes on every system; the CRLF fold is a diagnosis, never a pass."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\r\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root) == 1
+    assert "differs: a.txt (only in its line endings" in (said := _said(capsys))
+    assert "`-text` in .gitattributes" in said
+
+
+@posix
+def test_a_run_that_writes_no_tree_is_red_never_no_differences(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, "#!/bin/sh\necho nothing\n")
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root) == 1
+    assert "the run wrote no file under `written: case/gen`" in _said(capsys)
+    assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
+
+
+@posix
+def test_a_tree_an_earlier_run_left_is_removed_before_the_run(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, "#!/bin/sh\necho nothing\n")
+    _expected(root, {"a.txt": b"one\n"})
+    left = root / "case/gen/a.txt"
+    left.parent.mkdir(parents=True)
+    left.write_bytes(b"one\n")
+
+    assert _compare(root) == 1
+    assert not left.exists()
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["missing", "empty"])
+def test_an_expected_tree_that_is_missing_or_empty_is_refused_before_the_run(tmp_path, monkeypatch, capsys, files):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    if files is not None:
+        (root / "case/expected/sub").mkdir(parents=True)
+
+    assert _compare(root) == 1
+    assert "`expected: case/expected` holds no file" in _said(capsys)
+    assert not (root / "case/gen").exists()
+    assert not (root / "build/test/demo-version.json").exists()
+
+
+@pytest.mark.parametrize("kwargs, said", [
+    ({"expected": ""}, "`written:` is given without `expected:`"),
+    ({"written": ""}, "`expected:` is given without `written:`"),
+    ({"written": "case/expected/gen"}, "overlap"),
+    ({"written": "case"}, "overlap"),
+    ({"written": "../gen"}, "is not a directory name"),
+])
+def test_trees_named_half_or_overlapping_or_outside_are_refused(tmp_path, monkeypatch, capsys, kwargs, said):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root, **kwargs) == 1
+    assert said in _said(capsys)
+    assert (root / "case/expected/a.txt").exists()
+
+
+@posix
+def test_a_red_run_says_the_tree_was_not_compared_and_records_so(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, "#!/bin/sh\nexit 3\n")
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root) == 3
+    assert "the run was red, so `written: case/gen` was not compared with `expected: case/expected`" in _said(capsys)
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": False, "verdict": None}
+
+
+@pytest.mark.parametrize("written, word", [("build/release", "file"), ("build/release/files", "file"),
+                                           ("case/in", "stdin")])
+def test_a_written_tree_that_holds_the_file_or_the_stdin_is_refused_before_anything_is_removed(
+        tmp_path, monkeypatch, capsys, written, word):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    binary = _smoke(root, GEN)
+    fed = root / "case/in/frames.txt"
+    fed.parent.mkdir(parents=True)
+    fed.write_text("x\n")
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root, written=written, stdin="case/in/frames.txt") == 1
+
+    assert f"the {word} this run needs" in _said(capsys)
+    assert binary.exists() and fed.exists()
+    assert not (root / "build/test/demo-version.json").exists()
+
+
+def test_a_written_tree_that_holds_tracked_files_is_refused(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, GEN)
+    _expected(root, {"a.txt": b"one\n"})
+    source = root / "src/main.c"
+    source.parent.mkdir()
+    source.write_text("int main;\n")
+    subprocess.run(["git", "-C", str(root), "add", "src/main.c"], check=True)
+
+    assert _compare(root, written="src") == 1
+
+    assert "`written: src` holds 1 file(s) git tracks (first: src/main.c)" in _said(capsys)
+    assert source.exists()
+
+
+def test_a_written_tree_git_cannot_answer_for_is_refused_never_untracked(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, GEN)
+    _expected(root, {"a.txt": b"one\n"})
+    left = root / "case/gen/kept.txt"
+    left.parent.mkdir(parents=True)
+    left.write_text("not removed\n")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+    assert _compare(root) == 1
+
+    assert "git could not say whether `written: case/gen` holds tracked files" in _said(capsys)
+    assert left.exists()
+
+
+def test_a_symlinked_written_tree_that_aliases_the_expected_one_is_refused(tmp_path, monkeypatch, capsys):
+    """Compared with itself it would be green; the overlap is decided on the resolved paths."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, "#!/bin/sh\necho nothing\n")
+    _expected(root, {"a.txt": b"one\n"})
+    (root / "case/gen").symlink_to(root / "case/expected")
+
+    assert _compare(root) == 1
+
+    assert "overlap" in _said(capsys)
+    assert (root / "case/expected/a.txt").exists()
+
+
+def test_a_written_tree_that_a_symlink_leads_out_of_the_root_is_refused(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, GEN)
+    _expected(root, {"a.txt": b"one\n"})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "precious.txt").write_text("keep\n")
+    (root / "case/link").symlink_to(outside)
+
+    assert _compare(root, written="case/link/gen") == 1
+
+    assert "which is not a directory under the product root" in _said(capsys)
+    assert (outside / "precious.txt").exists()
+
+
+def test_an_entry_that_is_not_a_regular_file_is_a_difference_named_with_its_kind(tmp_path, capsys):
+    out, want = tmp_path / "gen", tmp_path / "expected"
+    for tree in (out, want):
+        tree.mkdir()
+        (tree / "a.txt").write_bytes(b"one\n")
+    (want / "sub").mkdir()
+    (out / "empty").mkdir()
+    (out / "dangling").symlink_to(tmp_path / "nowhere")
+    (out / "loop").symlink_to(out)
+    (want / "linked.txt").symlink_to(want / "a.txt")
+
+    tree = hostnative.compare_trees(out, want, written="gen", expected="expected")
+
+    assert tree["verdict"] == 1 and tree["irregular"] == 5
+    said = _said(capsys)
+    assert "not a regular file: dangling is a symlink in the written tree" in said
+    assert "not a regular file: loop is a symlink in the written tree" in said
+    assert "not a regular file: empty is an empty directory in the written tree" in said
+    assert "not a regular file: sub is an empty directory in the expected tree" in said
+    assert "not a regular file: linked.txt is a symlink in the expected tree" in said

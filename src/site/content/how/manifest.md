@@ -1247,6 +1247,35 @@ ci:
   because `native-image` on JDK 17 and later looks for MSVC itself.
 - **`test:host-file`'s `argv` is split into words like a shell line**: quotes group a word. On Windows a
   backslash stays a backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
+- **A written tree is compared byte for byte with `written:` and `expected:`** (si#1249), both or neither,
+  each a directory under the product root that does not hold the other. Both are relative to the **product
+  root**, while `argv` runs with the **binary's own directory** as its working directory, which is why the
+  example's `--project` climbs six levels and its `written:` does not:
+
+  ```yaml
+  native-windows-gen-03:
+    task: "test:host-file"
+    consumes: { file: firn-windows-amd64 }
+    with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
+            written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected }
+  ```
+
+  `written` is removed before the run, so the tree compared is this run's, never one an earlier run left.
+  Because it is removed, it is refused before anything is removed when it would take something else with
+  it: the `expected` tree, the file to run or the `stdin:` file, anything git tracks (and a git that cannot
+  answer is a refusal too, never "nothing tracked"), or a path a symlink leads out of the product root.
+  These are decided on the resolved paths. After a green run every file that differs, is missing or is
+  extra is named, and the run is red; so is a symlink, an empty directory or a special file in either
+  tree, named with its kind, since it has no bytes to compare and no symlink is followed. A run that wrote
+  no file is red, never "no differences", and an `expected` tree that holds no file is refused before
+  anything runs. A red run says the tree was not compared. The result record carries a `tree:` with both
+  paths, whether it was compared, its verdict and the counts of differing, missing, extra and irregular
+  entries. The bytes are compared as they are, on every system: a file that differs only in its line
+  endings is red and said so. On Windows the checkout converts text files to CRLF
+  ([below](../ci-hosts/#a-windows-checkout-crlf-and-long-paths-si1250)), so mark an expected tree `-text` in
+  `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
+  to the run that wrote it; a `test:tree` is reopened when a product wants a tree compared that no
+  `test:host-file` run writes.
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.
@@ -2118,6 +2147,10 @@ says why it has no preparation. A preparation such a job needs is its aggregate'
 product with a host aggregate would have to remember it, or go red on the host at run time) and a
 catalogue mark per task for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
 when a reachable product needs a preparation on a platform machine that cannot be an aggregate member.
+Such a job's registry login asks only for the images its leaves name in `with: image:` (si#1257), as
+release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own machine is built nowhere there, so
+asking for firn's never-published toolchain image got a 404 and held every leaf back. **Reopen** when a
+platform cell pulls a private ghcr.io image none of its leaves names (a test suite on a `ci: platforms:` cell).
 
 The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
 promotion job and the website's `docs` job run the named commands, in order, before any command of their

@@ -384,12 +384,14 @@ here, red and named, before the checkout. A pull request from a branch of this r
 can push a branch can change this workflow too. A GitHub-hosted machine is destroyed after the job, so
 this step is skipped there."""
 
+#: si#1250: the step that configures git right before a Windows checkout (`WINDOWS_GIT_NOTE`).
+WINDOWS_GIT_NAME = "Configure git for a Windows checkout"
 #: The kernel's own steps ahead of the checkout, in the order they are emitted (si#756, si#991). The fork refusal
 #: (si#1139) follows them, in a workflow a pull request starts only, so it is not one of them.
 PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
-#: Every step the kernel puts ahead of the checkout, the fork refusal included: what a reader of a job's own steps
-#: looks past.
-KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, FORK_NAME)
+#: Every step the kernel puts ahead of the checkout, the fork refusal and the Windows git configuration included:
+#: what a reader of a job's own steps looks past.
+KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, FORK_NAME, WINDOWS_GIT_NAME)
 
 
 def _fork_step() -> Step:
@@ -530,6 +532,8 @@ class Job:
     #: si#1167: the workflow file the job runs instead of steps (`uses: ./.github/workflows/<file>`), "" for a job of
     #: steps. Such a job is written with no `runs-on:` and no steps; its `with:` and `secrets:` are in `extras`.
     calls: str = ""
+    #: si#1250: a platform matrix job with a Windows cell, whose checkout is configured on that cell alone.
+    windows_cells: bool = False
 
 
 @dataclass(frozen=True)
@@ -780,6 +784,16 @@ EMPTY_REF_GUARD = ('if [ -z "$CHECKOUT_REF" ]; then\n'
                    "would check out the run's own commit instead. Re-run the whole run\"\n"
                    "  exit 1\n"
                    "fi\n")
+#: si#1250: the step before the checkout on a Windows machine. `core.longpaths` lets git write a path past 260
+#: characters (the image enables long paths in the OS, git still refuses them without it); `core.autocrlf=true` is
+#: Git for Windows' installer default, stated so the checkout's bytes do not hang on how the image installed git.
+WINDOWS_GIT_NOTE = """si#1250: on Windows the checkout converts text files to CRLF (core.autocrlf=true, the Git for Windows
+default, stated here) and may write paths past 260 characters (core.longpaths=true). A file compared byte for
+byte is marked `-text` in the product's .gitattributes, so no checkout converts it."""
+WINDOWS_GIT_SCRIPT = ("git config --global core.autocrlf true\n"
+                      "git config --global core.longpaths true\n")
+#: si#1250: the `if:` of that step in a platform matrix job, whose cells are not all Windows.
+WINDOWS_ONLY = "runner.os == 'Windows'"
 #: si#1170: the branches a release line lives on, `release/vX.Y`. A push to one runs CI like a push to the default
 #: branch, because a patch release is cut from a commit of its line's branch and `release check` asks for the
 #: green ci.yml run of exactly that commit.
@@ -2215,6 +2229,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
     # si#1139: after the two above, which run only the kernel's own script, and before anything of the pull
     # request's: the checkout, or a job's own that declines it.
+    windows_host = (cell := host_cell(job.runner)) is not None and cell.windows
     if pull_request and (job.reap or job.checkout):
         fork = _fork_step()
         lines += _comment(fork.note, "      ", manifest)
@@ -2224,9 +2239,14 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         # commit, which is exactly what a handed-on ref exists to avoid. So an empty one is red here first.
         lines += _comment(EMPTY_REF_NOTE, "      ", manifest)
         # si#686: on a Windows host job the job's shell is cmd, and the guard is bash.
-        bash = {"shell": "bash"} if (cell := host_cell(job.runner)) is not None and cell.windows else {}
+        bash = {"shell": "bash"} if windows_host else {}
         lines += _dumped_step({"name": EMPTY_REF_NAME, **bash, "env": {"CHECKOUT_REF": job.checkout_ref},
                                "run": EMPTY_REF_GUARD}, "      ")
+    if job.checkout and (windows_host or job.windows_cells):
+        # si#1250: right before the checkout it configures, on the Windows machine alone.
+        lines += _comment(WINDOWS_GIT_NOTE, "      ", manifest)
+        lines += _dumped_step({"name": WINDOWS_GIT_NAME, **({} if windows_host else {"if": WINDOWS_ONLY}),
+                               "shell": "bash", "run": WINDOWS_GIT_SCRIPT}, "      ")
     if job.checkout:
         # si#3's invariant, emitted rather than declared - see the module docstring. A job that wants a
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest

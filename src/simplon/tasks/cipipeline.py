@@ -2098,15 +2098,33 @@ def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
         "run": REGISTRY_LOGIN_SCRIPT})
 
 
+def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job) -> tuple[str, ...]:
+    """The images `job`'s registry login asks for (`_logged_in`): `job_pins`, and only the named ones on a platform
+    cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247)."""
+    kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
+    platform = bool(runners.TABLE[kind].platform or (job.matrix is not None and job.matrix.platform))
+    return job_pins(manifest, data, job, named=platform)
+
+
 def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, object]) -> Derivation:
     """`derivation` with the registry login first in every job that runs the product (si#1130) and pulls an image
     the manifest pins on `REGISTRY_HOST` that it does not build itself (`job_pins`, si#1153), and the workflow's
     token given `packages: read` beside the kernel's default `contents: read` where any job does; unchanged where
     none does. A gate's decide job and the merge job run no product command and
     are left as they are. A route job's container cell then points DOCKER_CONFIG at its empty directory (si#1018),
-    since its host docker pulls only the public kernel image."""
+    since its host docker pulls only the public kernel image.
+
+    si#1257: a job on a platform cell (si#1247) asks only for the pins its leaves name in `with: image:`
+    (`_login_pins`, `job_pins(named=True)`, release.yml's and pages.yml's rule, si#1135). It runs no `ci: prepare:` command, so
+    an image the preparation builds on the product's machine is built nowhere there: asked for, ghcr.io answered
+    404 for firn's never-published toolchain image and every leaf of ci-test-native-macos.yml waited on that red
+    step. Narrower than the product's machine, which asks for every pin since a test suite pulls images no leaf
+    names (si#1130). No platform cell of a reachable manifest runs such a suite (measured over the ten, 2026-12-17:
+    firn's two host aggregates name no image, asbundle's `ci: platforms:` cells pin nothing on ghcr.io); the first
+    that pulls a private ghcr.io image none of its leaves names reopens this."""
     login = workflowschema.Step(kernel_step=REGISTRY_LOGIN)
-    jobs = tuple(job if job.gate is not None or job.merge is not None or not job_pins(manifest, data, job) else
+    jobs = tuple(job if job.gate is not None or job.merge is not None
+                 or not _login_pins(manifest, data, job) else
                  dataclasses.replace(job, step=(login, *job.step)) for job in derivation.model.job)
     if all(new is old for new, old in zip(jobs, derivation.model.job)):
         return derivation
@@ -2630,7 +2648,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             steps.append(workflowgen.emulation_step(emulates, step_id=PREPARE["emulation"])._replace(
                 note=EMULATION_NOTE))
         elif step.kernel_step == REGISTRY_LOGIN:
-            steps.append(_registry_login_step(job_pins(manifest, data, job)))
+            steps.append(_registry_login_step(_login_pins(manifest, data, job)))
         elif _prepare_id(step.kernel_step):
             prepared = kernel[step.kernel_step]
             steps.append(prepared._replace(modifiers={"id": _prepare_id(step.kernel_step), **prepared.modifiers}))
@@ -2769,6 +2787,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                steps=tuple(steps), note=note, runner=runner, prepared=True,
                                python="" if platform else python if route else "${{ matrix.python }}",
                                entry="${{ matrix.entry }}" if platform else "",
+                               windows_cells=platform and any(workflowschema.PLATFORMS[name].windows
+                                                              for name in job.matrix.platform),
                                extras=workflowgen._with_runner_env(runner, cell, where))
     if run is not None:
         notes = GATED_NOTE if run.ci.gate is not None else SCHEDULED_NOTE
