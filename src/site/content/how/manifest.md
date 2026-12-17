@@ -1158,9 +1158,16 @@ ci:
 ```
 
 - **`tool:`** names the toolchain. `gradle` is the one the kernel runs so far. **`target:`** is what it builds
-  (for Gradle, the task) and **`args:`** follow it, verbatim, one list item per argument. **`cwd:`** is the
-  directory under the root the build runs in, and **`timeout:`** the seconds it may take (3600 when left out).
-  There is no free command line: a toolchain the kernel does not run yet is one line in the kernel.
+  (for Gradle, the task) and **`args:`** follow it, one list item per argument, verbatim but for `{tag}`.
+  **`cwd:`** is the directory under the root the build runs in, and **`timeout:`** the seconds it may take
+  (3600 when left out). There is no free command line: a toolchain the kernel does not run yet is one line in
+  the kernel.
+- **`{tag}` in an `args:` item is the version** (si#1253), so the binary can say the version its smoke expects:
+  `args: [-PfirnVersion={tag}]`. It is replaced with **`tag:`** (`--tag` on the command line; `release all
+  --tag` and the release's host job hand it on), else with the version the product's own git checkout derives,
+  the same resolution `test:host-file` uses for `{tag}` in `expect:`. With neither, the command is refused and
+  names `--tag`, rather than stamping a binary with no version. `args:` without `{tag}` need neither. The log
+  line shows the arguments as they ran, after the replacement.
 - **Without `toolchains:`, the host's toolchain runs:** the build's own `gradlew` (`gradlew.bat` on Windows)
   in `cwd:` when there is one, otherwise `gradle` on the PATH.
 - **`platform:` is `<os>/<arch>`**: the os one of `linux`, `darwin` and `windows`, the arch `amd64` or
@@ -1203,7 +1210,7 @@ ci:
     commands:
       native-macos:
         task: "build:compile"
-        with: { tool: gradle, target: ":firn-cli:nativeCompile", args: [-PnativeStatic=false],
+        with: { tool: gradle, target: ":firn-cli:nativeCompile", args: [-PfirnVersion={tag}, -PnativeStatic=false],
                 toolchains: [graalvm-macos, gradle-dist], cwd: src/java }
         produces: { binary: firn-darwin-arm64 }
   test:

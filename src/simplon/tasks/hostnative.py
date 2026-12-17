@@ -334,6 +334,16 @@ def resolved_tag(root: Path, tag: str) -> str:
     return tag or image.provenance(root).get(image.VERSION_ARG, "")
 
 
+def no_tag(said: str) -> str:
+    """The refusal both tasks give when `said` holds `{tag}` and `resolved_tag` found nothing: one wording, naming
+    `--tag` and the `with:` key alike, since either sets the one parameter. `image.provenance` has just warned what
+    git answered, in an image build's words; this says which of them do not apply here (`walk.run_key` does the
+    same for a walk)."""
+    return (f"{said} says {{tag}}, and no tag was given and no version could be derived from the product's own git "
+            f"checkout (the warning above says what git answered; its words about VERSION/REVISION build arguments "
+            f"and the Dockerfile are build:image's, not this task's); pass --tag, or `tag:` under `with:`")
+
+
 def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] | None = None,
           toolchains: Sequence[str] | None = None, cwd: str = "", timeout: int = DEFAULT_TIMEOUT, tag: str = "") -> int:
     """Compile `target` with `tool` in `cwd` - with the host's toolchain, or with `toolchains` fetched, checked and put
@@ -384,8 +394,7 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
     if any(isinstance(arg, str) and "{tag}" in arg for arg in stamped):
         version = resolved_tag(root, tag)
         if not version:
-            log.error(f"{where}: `args:` says {{tag}}, and no tag was given and none could be derived from the "
-                      f"checkout (the warning above says why); pass --tag")
+            log.error(f"{where}: {no_tag('`args:`')}")
             return 1
         stamped = [image.expand_tag(arg, version) if isinstance(arg, str) else arg for arg in stamped]
     workdir = root / validate_relative_dir(cwd, f"{where}: 'cwd'", "give a directory under the product root",
@@ -486,8 +495,7 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
     if "{tag}" in expect:
         resolved = resolved_tag(root, tag)
         if not resolved:
-            log.error("`expect:` says {tag}, and no tag was given and none could be derived (the warning above says "
-                      "why); pass `tag:`")
+            log.error(f"{CHECK}: {no_tag('`expect:`')}")
             return 1
         expected = image.expand_tag(expect, resolved)
     subject = "sha256:" + checksum.sha256_of(root / path)

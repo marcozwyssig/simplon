@@ -333,7 +333,7 @@ def test_args_that_say_tag_with_no_tag_and_no_checkout_are_refused_naming_the_fl
 
     said = _said(capsys)
     assert "is not a git checkout" in said
-    assert "`args:` says {tag}, and no tag was given and none could be derived" in said
+    assert f"build:compile 'demo-bin': {hostnative.no_tag('`args:`')}" in said
     assert "pass --tag" in said
     assert served == []
     assert not (root / "called").exists()
@@ -540,6 +540,20 @@ def test_the_smoke_runs_the_file_on_the_host_and_writes_test_files_record(tmp_pa
     assert record["runs"][0]["id"] == "sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest()
     assert record["runs"][0]["reference"] == "build/release/files/demo-bin"
     assert record["runs"][0]["platform"] == HERE
+
+
+def test_a_smoke_that_expects_tag_with_no_tag_and_no_checkout_is_refused_as_the_compile_is(tmp_path, monkeypatch,
+                                                                                            capsys):
+    """si#1253: one resolution and one refusal for both tasks, naming --tag."""
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "demo"\n')
+
+    assert hostnative.check(file="smoked-bin", expect="demo {tag}", timeout=30, results="demo-version") == 1
+
+    said = _said(capsys)
+    assert f"test:host-file: {hostnative.no_tag('`expect:`')}" in said
+    assert "pass --tag" in said
+    assert not (root / "build/test/demo-version.json").exists()
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
