@@ -23,6 +23,37 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.69.0
+
+**What a product has to do:**
+
+- **Regenerate the derived workflows with the new pin** (`support github workflows`). Three changes reach
+  generated files:
+  - A release host job now passes `--tag "$RELEASE_VERSION"` to its `build:compile` member (si#1253).
+  - A job on a platform cell carries no `ci: prepare:` step any more (si#1247).
+  - Where a product writes `ci: prepare:`, the comment that explains the preparation steps has new wording.
+
+  `support github workflows --check` reports drift until you regenerate. No manifest line has to change.
+- **No launcher re-render is needed for this release.**
+
+**What changed in every release:**
+
+- **`build:compile` stamps the version it builds** (si#1253, reported by firn).
+  - It takes `tag`, like `test:host-file` and `build:image`. `release all --tag` and the derived host job hand it on.
+  - Any `args:` item may carry `{tag}`. It is replaced with the tag, or else with the checkout's derived version. Both tasks use the same resolution, `hostnative.resolved_tag`, so `test:host-file`'s `expect: "... {tag}"` and the binary's stamp cannot disagree.
+  - With neither available, the task is refused before anything is fetched or run, and the refusal names `--tag` (or `tag:` under `with:`). It is decided at run time, so it is not in the census. `args:` without `{tag}` need no tag.
+  - The log line shows the whole argv after substitution.
+- **A job on a platform cell runs no `ci: prepare:` command** (si#1247, reported by firn; Marco chose option C1: derived by machine). A platform cell is either a job whose runner kind is a platform (an aggregate's `ci: runner:` or the product's own `runner:`, e.g. `github-macos-arm64`) or a cell of a `ci: platforms:` matrix. Linux cells count too.
+  - Before, the derived `ci-test-native-*` files ran the preparation first. firn's is a docker image build, so on a macOS or Windows runner it failed before any leaf ran.
+  - release.yml's host jobs never prepared. ci.yml and release.yml now follow the same rule, release.yml's own jobs on a platform runner included.
+  - Python cells, route cells and the product's own machine keep their preparation.
+  - A product that needs a preparation on a platform machine writes it as the aggregate's first member. The rejected options and the trigger that reopens the decision are in how/manifest.md.
+
+**Still open:** `test:file` keeps its own copy of the `{tag}` resolution. si#1239, si#1248 to si#1251, si#686, si#447, si#1211 and si#1220.
+
+**Also in this release:** the kernel pins its own 0.68.0 image (#1252). The changes land through the batch #1254.
+These notes came through #1255.
+
 ## 0.68.0
 
 **What a product has to do:**
