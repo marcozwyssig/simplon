@@ -75,6 +75,7 @@
 #   v0.66.0: digest sha256:d6ce228cb6a4f718edb7bdf14e616df5c215dc8bb71c0b08bd2845f448be4535
 #   v0.67.0: digest sha256:e86efb035cb7ff6e37ed8a5b262424cac2556ba014e8cd9fa3a8cc0fc39ff1f4
 #   v0.68.0: digest sha256:a44c9fbbc1f85ffc0180b98ca0139b6f8a83943dd2a88e3a7ad863c3711877be
+#   v0.69.0: digest sha256:e5e875bc41e9d774571d9d0c301778b89598eab8687b38cf5581b09352cea59c
 #
 # THE FIRST ATTEMPT FAILED ON THE NETWORK and not on the credential - four layers were already up when
 # one timed out awaiting response headers. The second run pushed the rest and read the tag back. Noted
@@ -85,4 +86,4 @@
 # repository deliberately does not keep, so there was no route to publish at all and this file carried
 # a paragraph explaining the absence. ghcr.io needs none: `release:image` logs in with the token Actions
 # issues per run, or `gh auth token` for an operator publishing by hand.
-ghcr.io/marcozwyssig/simplon:v0.68.0
+ghcr.io/marcozwyssig/simplon:v0.69.0
