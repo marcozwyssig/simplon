@@ -587,3 +587,123 @@ def test_a_smoke_that_cannot_run_writes_no_record(tmp_path, monkeypatch, capsys)
 
     assert not record.exists()
     assert "a smoke of a binary nobody ran on its own machine" in capsys.readouterr().err
+
+
+# --- the written tree (si#1249) ------------------------------------------------------------------------------
+
+#: A `gen` that writes the tree its first argument names: `a.txt` and `sub/b.txt`, LF.
+GEN = '#!/bin/sh\nmkdir -p "$1/sub"\nprintf "one\\n" > "$1/a.txt"\nprintf "two\\n" > "$1/sub/b.txt"\necho written\n'
+
+
+def _expected(root: Path, files: dict[str, bytes]) -> None:
+    for name, body in files.items():
+        path = root / "case/expected" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+
+
+def _gen(root: Path) -> None:
+    _smoke(root, GEN)
+
+
+def _compare(root: Path, **kwargs) -> int:
+    args = {"file": "smoked-bin", "argv": str(root / "case/gen"), "timeout": 30, "results": "demo-version",
+            "written": "case/gen", "expected": "case/expected", **kwargs}
+    return hostnative.check(**args)
+
+
+posix = pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
+
+
+@posix
+def test_a_written_tree_equal_to_the_expected_one_byte_for_byte_is_green(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root) == 0
+    assert "holds the 2 file(s) of `expected: case/expected`, byte for byte" in _said(capsys)
+    assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 0
+
+
+@posix
+def test_a_differing_tree_names_every_file_that_differs_is_missing_or_is_extra(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _gen(root)
+    _expected(root, {"a.txt": b"ONE\n", "sub/b.txt": b"two\n", "c.txt": b"three\n", "sub/d.txt": b"four\n"})
+    (root / "case/expected/sub/b.txt").unlink()
+
+    assert _compare(root) == 1
+
+    said = _said(capsys)
+    assert "(1 differ, 2 missing, 1 extra)" in said
+    assert "  differs: a.txt\n" in said
+    assert "  missing: c.txt" in said and "  missing: sub/d.txt" in said
+    assert "  extra:   sub/b.txt" in said
+    assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
+
+
+@posix
+def test_a_file_that_differs_only_in_line_endings_is_red_and_says_so(tmp_path, monkeypatch, capsys):
+    """si#1250: strict bytes on every system; the CRLF fold is a diagnosis, never a pass."""
+    root = _product(tmp_path / "p", monkeypatch)
+    _gen(root)
+    _expected(root, {"a.txt": b"one\r\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root) == 1
+    assert "differs: a.txt (only in its line endings" in (said := _said(capsys))
+    assert "`-text` in .gitattributes" in said
+
+
+@posix
+def test_a_run_that_writes_no_tree_is_red_never_no_differences(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, "#!/bin/sh\necho nothing\n")
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root) == 1
+    assert "the run wrote no file under `written: case/gen`" in _said(capsys)
+    assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
+
+
+@posix
+def test_a_tree_an_earlier_run_left_is_removed_before_the_run(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, "#!/bin/sh\necho nothing\n")
+    _expected(root, {"a.txt": b"one\n"})
+    left = root / "case/gen/a.txt"
+    left.parent.mkdir(parents=True)
+    left.write_bytes(b"one\n")
+
+    assert _compare(root) == 1
+    assert not left.exists()
+
+
+@pytest.mark.parametrize("files", [None, {}], ids=["missing", "empty"])
+def test_an_expected_tree_that_is_missing_or_empty_is_refused_before_the_run(tmp_path, monkeypatch, capsys, files):
+    root = _product(tmp_path / "p", monkeypatch)
+    _gen(root)
+    if files is not None:
+        (root / "case/expected/sub").mkdir(parents=True)
+
+    assert _compare(root) == 1
+    assert "`expected: case/expected` holds no file" in _said(capsys)
+    assert not (root / "case/gen").exists()
+    assert not (root / "build/test/demo-version.json").exists()
+
+
+@pytest.mark.parametrize("kwargs, said", [
+    ({"expected": ""}, "`written:` is given without `expected:`"),
+    ({"written": ""}, "`expected:` is given without `written:`"),
+    ({"written": "case/expected/gen"}, "overlap"),
+    ({"written": "case"}, "overlap"),
+    ({"written": "../gen"}, "is not a directory name"),
+])
+def test_trees_named_half_or_overlapping_or_outside_are_refused(tmp_path, monkeypatch, capsys, kwargs, said):
+    root = _product(tmp_path / "p", monkeypatch)
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root, **kwargs) == 1
+    assert said in _said(capsys)
+    assert (root / "case/expected/a.txt").exists()

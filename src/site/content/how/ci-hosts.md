@@ -387,6 +387,27 @@ yet.
 - **The minutes are billed**, at a multiple of Linux minutes: run them at a release and on one CI cadence, not
   per push.
 
+### A Windows checkout: CRLF and long paths (si#1250)
+
+Every derived job on a Windows machine configures git in bash right before `actions/checkout`:
+`core.autocrlf=true` and `core.longpaths=true`. A job on `github-windows-x64` gets the step outright; a
+`ci: platforms:` job with a `windows-x64` cell gets it with `if: runner.os == 'Windows'`, so its other cells
+check out as before. Nothing in the manifest names it.
+
+- **`core.longpaths`** is the change: Git for Windows refuses a path past 260 characters without it, whatever
+  the OS allows (the image sets `LongPathsEnabled` in the registry, which git does not read).
+- **`core.autocrlf=true` states what the image already does, and that is inferred, not measured.** The
+  runner image installs Git for Windows silently without a line-ending option (actions/runner-images,
+  `Install-Git.ps1`), and the installer's default is "Checkout Windows-style, commit Unix-style", which sets
+  `core.autocrlf=true` system-wide (git-for-windows/build-extra, `installer/install.iss`). Both read
+  2026-12-17; no job of this kernel has run on a Windows runner yet. Stated in the job, the checkout's bytes
+  no longer hang on how a future image installs git.
+- **What it means for a byte-for-byte comparison:** a text file is CRLF in a Windows checkout. A tree that
+  `test:host-file`'s `expected:` compares is marked `-text` in the product's `.gitattributes`, so no checkout
+  converts it; the comparison itself never folds line endings, and names a file that differs only in them.
+- **Reopened when** a product needs `core.autocrlf` false or `input` on Windows: then the product names it,
+  rather than the kernel deciding for every Windows checkout.
+
 The release job needs the host jobs, so a release whose macOS or Windows job does not succeed - failed,
 cancelled, or never started because GitHub serves no machine for its label - does not publish. What GitHub
 shows for a label it no longer serves (a queued job or a failed one) was not measured.

@@ -1124,6 +1124,9 @@ test_file typeOf simplon.pipeline.CatalogueTask {
 // container, so this runs it directly, on the machine it was built on, with the same parameters and the same record:
 // the file's path and sha256, which `release:github-attach` compares before it uploads (si#553). The file's
 // `platform:` must be this host's; a smoke that did not run writes no record, so the attach refuses the file.
+// si#1249: `written:` and `expected:` compare the tree the run writes with a checked-in one, byte for byte; a
+// parameter and not a sibling task, so the tree compared is this run's (reopened when a product wants a tree
+// compared that no run of this task writes).
 test_host_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:host-file"
   body = "simplon.tasks.hostnative:check"
@@ -1163,6 +1166,14 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   params p_results typeOf simplon.pipeline.TaskParam {
     key = "results"
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  params p_written typeOf simplon.pipeline.TaskParam {
+    key = "written"
+    help = "a directory under the product the run writes, removed before it and compared with `expected:` (both or neither)"
+  }
+  params p_expected typeOf simplon.pipeline.TaskParam {
+    key = "expected"
+    help = "the checked-in directory `written:` must equal byte for byte; differing, missing and extra files are named"
   }
   input file typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file

@@ -319,3 +319,15 @@ def test_ci_prepare_runs_in_the_release_job_and_never_on_a_host_in_the_release_o
         own = next(iter(rendered[name]["jobs"].values()))
         assert not any("support warm" in run for run in _runs(own)), name
         assert not any(str(step.get("id", "")).startswith("prepare_install") for step in own["steps"]), name
+
+
+def test_a_windows_host_job_configures_git_right_before_its_checkout_and_a_macos_one_does_not(release):
+    """si#1250: core.autocrlf and core.longpaths, set in bash on the Windows machine before actions/checkout."""
+    steps = release["jobs"]["test-native-windows"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("name") == workflowgen.WINDOWS_GIT_NAME)
+
+    assert steps[at] == {"name": "Configure git for a Windows checkout", "shell": "bash",
+                         "run": "git config --global core.autocrlf true\ngit config --global core.longpaths true\n"}
+    assert steps[at + 1]["uses"] == workflowgen.CHECKOUT_ACTION
+    assert not any(step.get("name") == workflowgen.WINDOWS_GIT_NAME
+                   for step in release["jobs"]["test-native-macos"]["steps"])

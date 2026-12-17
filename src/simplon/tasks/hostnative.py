@@ -43,6 +43,15 @@ Mach-O or PE header, not off its name) is red. Only a file that is all of that i
 said. A smoke that does not run writes no record, and `release:github-attach` refuses a file no record names
 (si#553).
 
+A WRITTEN TREE, COMPARED BYTE FOR BYTE (si#1249). With `written:` and `expected:` (both or neither) `test:host-file`
+removes the written directory before the run and, after a green run, compares it with the checked-in expected one:
+every file that differs, is missing or is extra is named, and an empty or missing tree on either side is red, never
+"no differences". The bytes are compared as they are on every system; on a Windows checkout, which converts text
+files to CRLF (core.autocrlf=true, si#1250), an expected tree is marked `-text` in the product's .gitattributes, and
+a file that differs only in its line endings is said so. A parameter rather than a sibling task, so the tree
+compared is the one this run wrote; a `test:tree` of its own is reopened when a product wants a tree compared that no
+`test:host-file` run writes.
+
 The output is si#447's `binary` kind (#1226); `test:host-file` and `release:github-attach` read it as the `file` it
 refines, the attach with its `.sha256` (si#552, si#553). The entry and the host's platform are `binary`'s, the one
 reader and the one mapping.
@@ -460,9 +469,11 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
 
 
 def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: str = "", stdin: str = "",
-          timeout: int = 0, results: str = "") -> int:
+          timeout: int = 0, results: str = "", written: str = "", expected: str = "") -> int:
     """Run the file `file` names on this host and check its answer, writing `test:file`'s record (si#553): an
-    earlier record is removed before any refusal, a refused run writes none, a red run writes its verdict."""
+    earlier record is removed before any refusal, a refused run writes none, a red run writes its verdict. With
+    `written` and `expected` (si#1249) the tree the run writes is removed first and compared byte for byte with the
+    expected one after a green run (`compare_trees`)."""
     record_path = results_mod.path_of(results) if results else None
     if record_path is not None:
         record_path.unlink(missing_ok=True)
@@ -487,19 +498,31 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
             return 1
         with open(fed, encoding="utf-8", newline="") as stream:  # as written: LSP frames with \r\n
             stdin_text = stream.read()
+    trees = _trees(root, written, expected)
+    if isinstance(trees, str):
+        log.error(f"{CHECK}: {trees}")
+        return 1
     if not (root / path).is_file():
         log.error(f"file '{file}' has nothing at {path}, so there is nothing to run; build it first "
                   f"(`{BUILD}` with `produces: {{ binary: {file} }}`)")
         return 1
-    expected = expect
+    wanted = expect
     if "{tag}" in expect:
         resolved = resolved_tag(root, tag)
         if not resolved:
             log.error(f"{CHECK}: {no_tag('`expect:`')}")
             return 1
-        expected = image.expand_tag(expect, resolved)
+        wanted = image.expand_tag(expect, resolved)
+    if trees is not None:
+        # si#1249: the run's own tree or none: a tree an earlier run left would compare green without this one.
+        cleared = _cleared(trees[0])
+        if cleared:
+            log.error(f"{CHECK}: {cleared}")
+            return 1
     subject = "sha256:" + checksum.sha256_of(root / path)
-    verdict, got = _run_file(root / path, argv, stdin_text, expected, rc, timeout)
+    verdict, got = _run_file(root / path, argv, stdin_text, wanted, rc, timeout)
+    if verdict == 0 and trees is not None:
+        verdict = compare_trees(*trees, written=written, expected=expected)
     if record_path is not None:
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps({
@@ -530,3 +553,82 @@ def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
         return (1, result.rc)
     log.ok(f"ran {shown} on {host_platform()}")
     return (0, result.rc)
+
+
+def _trees(root: Path, written: str, expected: str) -> tuple[Path, Path] | str | None:
+    """si#1249: the written and the expected tree under `root`, None when neither is named, or what is wrong.
+
+    Both or neither: a written tree with nothing to compare it with, or the reverse, would be a check that checks
+    nothing. The expected tree must hold a file before anything runs (an empty one would make "wrote nothing" equal),
+    and neither tree may hold the other, because the written one is removed before the run."""
+    if not written and not expected:
+        return None
+    if not (written and expected):
+        given, absent = ("written", "expected") if written else ("expected", "written")
+        return (f"`{given}:` is given without `{absent}:`, and a tree is compared only with another; give both, "
+                f"e.g. `written: tests/case/gen, expected: tests/case/expected`, or neither")
+    hint = "give a directory under the product root, e.g. `tests/case/gen`"
+    try:
+        out = validate_relative_dir(written, "`written:`", hint, inside="the product root")
+        want = validate_relative_dir(expected, "`expected:`", hint, inside="the product root")
+    except ValueError as exc:
+        return str(exc)
+    if out == want or out.startswith(want + "/") or want.startswith(out + "/"):
+        return (f"`written: {out}` and `expected: {want}` overlap, and the written tree is removed before the run, "
+                f"so the expected one would go with it; give two separate directories")
+    if not _files(root / want):
+        return (f"`expected: {want}` holds no file under {root}, so nothing could differ from it; check in the "
+                f"expected tree, or check out the commit that has it")
+    return (root / out, root / want)
+
+
+def _cleared(out: Path) -> str:
+    """Remove what is at `out`, "" when nothing is left there, else why not: a tree that stayed would be compared."""
+    try:
+        if out.is_dir() and not out.is_symlink():
+            shutil.rmtree(out)
+        elif out.exists() or out.is_symlink():
+            out.unlink()
+    except OSError as exc:
+        return (f"the written tree {out} could not be removed before the run ({exc}), and what an earlier run left "
+                f"there would be compared as this run's")
+    return ""
+
+
+def _files(tree: Path) -> dict[str, Path]:
+    """Every file under `tree` by its `/`-separated path relative to it; empty for no directory."""
+    if not tree.is_dir():
+        return {}
+    return {each.relative_to(tree).as_posix(): each for each in sorted(tree.rglob("*")) if each.is_file()}
+
+
+def compare_trees(out: Path, want: Path, *, written: str, expected: str) -> int:
+    """si#1249: 0 when the tree at `out` holds exactly the files of `want`, each byte for byte, else 1 naming every
+    file that differs, is missing or is extra.
+
+    STRICT BYTES ON EVERY SYSTEM. A comparison that folded line endings would pass a `gen` that writes CRLF where
+    the expected file pins LF, and a fixture that is CRLF on purpose would lose its meaning. A file that differs
+    only in its line endings is said so, because on a Windows checkout (core.autocrlf=true, si#1250) that is the
+    checkout's doing, not the run's: the way out is `-text` for the expected tree in .gitattributes."""
+    got, wanted = _files(out), _files(want)
+    if not got:
+        log.error(f"{CHECK}: the run wrote no file under `written: {written}`, and `expected: {expected}` holds "
+                  f"{len(wanted)}; an empty tree is not \"no differences\"")
+        return 1
+    differ = [name for name in sorted(got.keys() & wanted.keys()) if got[name].read_bytes() != wanted[name].read_bytes()]
+    missing, extra = sorted(wanted.keys() - got.keys()), sorted(got.keys() - wanted.keys())
+    if not (differ or missing or extra):
+        log.ok(f"{CHECK}: `written: {written}` holds the {len(got)} file(s) of `expected: {expected}`, byte for byte")
+        return 0
+    lines = [f"{CHECK}: `written: {written}` is not `expected: {expected}` byte for byte "
+             f"({len(differ)} differ, {len(missing)} missing, {len(extra)} extra):"]
+    for name in differ:
+        mine, theirs = got[name].read_bytes(), wanted[name].read_bytes()
+        folded = mine.replace(b"\r\n", b"\n") == theirs.replace(b"\r\n", b"\n")
+        lines.append(f"  differs: {name}" + (" (only in its line endings: a checkout converted one side; mark the "
+                                            "expected tree `-text` in .gitattributes so none does)" if folded else ""))
+    lines += [f"  missing: {name}" for name in missing]
+    lines += [f"  extra:   {name}" for name in extra]
+    log.error("\n".join(lines))
+    return 1
+

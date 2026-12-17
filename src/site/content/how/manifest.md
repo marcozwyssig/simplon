@@ -1247,6 +1247,26 @@ ci:
   because `native-image` on JDK 17 and later looks for MSVC itself.
 - **`test:host-file`'s `argv` is split into words like a shell line**: quotes group a word. On Windows a
   backslash stays a backslash (`-p C:\src\app`), as it is a path separator there, not an escape.
+- **A written tree is compared byte for byte with `written:` and `expected:`** (si#1249), both or neither,
+  each a directory under the product root that does not hold the other:
+
+  ```yaml
+  native-windows-gen-03:
+    task: "test:host-file"
+    consumes: { file: firn-windows-amd64 }
+    with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
+            written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected }
+  ```
+
+  `written` is removed before the run, so the tree compared is this run's, never one an earlier run left.
+  After a green run every file that differs, is missing or is extra is named, and the run is red. A run that
+  wrote no file is red, never "no differences", and an `expected` tree that holds no file is refused before
+  anything runs. The bytes are compared as they are, on every system: a file that differs only in its line
+  endings is red and said so. On Windows the checkout converts text files to CRLF
+  ([below](../ci-hosts/#a-windows-checkout-crlf-and-long-paths-si1250)), so mark an expected tree `-text` in
+  `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
+  to the run that wrote it; a `test:tree` is reopened when a product wants a tree compared that no
+  `test:host-file` run writes.
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.
