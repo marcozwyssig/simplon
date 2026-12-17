@@ -83,8 +83,9 @@ class Manifest(NamedTuple):
     # The `sources:` section as `simplon.manifest.sources` read it (si#873): a generated module confines its
     # commands when one declares a secret, because the launcher then forwards that secret.
     sources: tuple[sources.Source, ...] = ()
-    # `ci: prepare:` (si#992): the command words every derived job runs before its leaves, in the order written,
-    # each one a command of the merged tree. Empty when unwritten, and then no derived job prepares (si#1003).
+    # `ci: prepare:` (si#992): the command words every derived job not on a platform cell (si#1247) runs before its
+    # leaves, in the order written, each one a command of the merged tree. Empty when unwritten, and then no
+    # derived job prepares (si#1003).
     prepare: tuple[str, ...] = ()
     # `ci: main_queue:` (si#1075): one of `MAIN_QUEUES`, "" when unwritten, which is `each` (si#990).
     main_queue: str = ""

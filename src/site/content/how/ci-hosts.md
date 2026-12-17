@@ -355,7 +355,9 @@ out, and `rc=1`.
 
 The `github-macos-arm64` and `github-windows-x64` runner kinds are thrown away after the job, so none of the
 commands above applies to them; what a native build needs, it fetches pinned in the job
-([`build:compile` with `toolchains:`](../manifest/#a-binary-compiled-from-your-source-for-the-hosts-platform)). They run on the labels of
+([`build:compile` with `toolchains:`](../manifest/#a-binary-compiled-from-your-source-for-the-hosts-platform)).
+Nor do the commands `ci: prepare:` names: a job on either kind runs none of them, in release.yml and in the
+aggregate's own CI file alike (si#1247). They run on the labels of
 the `macos-arm64` and `windows-x64` platform cells, **`macos-latest` and `windows-latest`** (Marco, 2026-12-15).
 What those labels pointed at when the kinds were added (actions/runner-images README and image release notes,
 2026-12-07 images):

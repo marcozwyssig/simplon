@@ -159,7 +159,8 @@ WORKFLOW_PARAM = "workflow"
 ROLLOUT_TIMEOUT_MINUTES = 5
 
 #: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
-#: a command, and the step's one parameter, the command words.
+#: a command, and the step's one parameter, the command words. Not in a host job (`_host_job`): a platform cell runs
+#: none of them (si#1247, `cipipeline.UNPREPARED_NOTE`).
 PREPARE = "prepare"
 PREPARE_PARAM = "command"
 
@@ -1085,7 +1086,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                       *((workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ()),
                       *((workflowschema.StepParam(param_name=COMMIT_FROM_JOB, param_value=COMMIT_JOB),) if hosts
                         else ()))),
-                  workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest)]
+                  workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest, runner.platform)]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
     if passes_secrets:
@@ -1217,10 +1218,14 @@ def _on_the_commit(job: workflowschema.Job, release: workflowschema.Job) -> work
     return replace(job, needs=needs, checkout_ref=COMMIT_REF)
 
 
-def _prepare(manifest: Manifest) -> list[workflowschema.Step]:
+def _prepare(manifest: Manifest, platform: str) -> list[workflowschema.Step]:
     """F5 (si#992, Marco, 2026-12-08): the preparation steps of a derived release job that runs a command, one per
-    command `ci: prepare:` names, in that order; none without the key. Kernel steps, not command steps, so nothing
-    that reads a job's commands (its secrets, a promotion's note) takes one for the job's own."""
+    command `ci: prepare:` names, in that order; none without the key, and none on a machine that is a platform cell
+    (`platform`, the job's runner kind's: si#1247, `cipipeline.UNPREPARED_NOTE`), as ci.yml's jobs there get none.
+    Kernel steps, not command steps, so nothing that reads a job's commands (its secrets, a promotion's note) takes
+    one for the job's own."""
+    if platform:
+        return []
     return [workflowschema.Step(kernel_step=PREPARE, params=(
         workflowschema.StepParam(param_name=PREPARE_PARAM, param_value=words),)) for words in manifest.prepare]
 
@@ -1558,7 +1563,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
     steps = [workflowschema.Step(kernel_step=PROVISION)]
     if spec.ci.emulates:
         steps.append(workflowschema.Step(kernel_step=EMULATION))
-    steps += _prepare(manifest)
+    steps += _prepare(manifest, release.runner.kind.platform)
     if any(_passes_secrets(step) for step in leaves):
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
@@ -1903,7 +1908,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         workflowgen.require_unattended(leaf.spec, leaf.words, where)
         _refuse_unbound_input(leaf, where)
         taken.add(key)
-        steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest),
+        steps = [workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest, release.runner.kind.platform),
                  workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
                  workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)]
         runs = [*inside.get(leaf.words, ()), leaf]
@@ -2109,7 +2114,8 @@ def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages,
         key=DOCS_JOB, runner=runner, needs=needs, timeout_minutes=timeout_minutes,
         permission=_permissions({"contents": "read", **({"packages": "read"} if fetching else {})}), env=env,
         # si#718: the launcher's first run, its pip install, in a step of its own before the token is handed over.
-        step=(*_prepare(manifest), *opening, *((workflowschema.Step(kernel_step=PROVISION),) if fetching else ()),
+        step=(*_prepare(manifest, runner.kind.platform), *opening,
+              *((workflowschema.Step(kernel_step=PROVISION),) if fetching else ()),
               workflowschema.Step(command=manifest.commands[group][name], command_words=pages.by,
                                   env=token if fetching else ()),
               workflowschema.Step(kernel_step=PAGES_UPLOAD,

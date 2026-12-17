@@ -515,8 +515,8 @@ jobs:
       - id: prepare_disk
         run: exec ./netctl.sh support runner disk-preflight
       # si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
-      # before any leaf. Every later leaf waits for their success: a failed preparation would otherwise turn every
-      # leaf red.
+      # before any leaf, as every derived job not on a platform cell does (si#1247). Every later leaf waits for their
+      # success: a failed preparation would otherwise turn every leaf red.
       - id: prepare_install
         run: exec ./netctl.sh support install
       - id: leaf_deploy_down

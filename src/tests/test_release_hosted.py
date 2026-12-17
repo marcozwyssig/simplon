@@ -297,3 +297,25 @@ def test_the_hosted_aggregate_runs_on_its_cadence_on_its_cell_and_never_per_push
     assert not any("native-" in run for run in _runs(rendered["ci.yml"]["jobs"]["ci"]))
     windows = next(iter(rendered["ci-test-native-windows.yml"]["jobs"].values()))
     assert "app.cmd build native-windows-bin" in _runs(windows)
+
+
+# --- si#1247: `ci: prepare:` is the product machine's, never a platform cell's -----------------------------
+
+_PREPARED = _PRODUCT.replace("ci:\n  build:", "support:\n  commands:\n    warm: { task: ship }\nci:\n  prepare: [support warm]\n  build:", 1)
+
+
+def test_ci_prepare_runs_in_the_release_job_and_never_on_a_host_in_the_release_or_its_own_file(tmp_path):
+    """si#1247 (Marco, C1): the release's host jobs ran no `ci: prepare:` command since si#686, by construction and
+    untested; the aggregate's own CI file ran them, and firn's `build toolchain` (docker) failed on macos-latest
+    before its first leaf. Both runs of the one declaration now agree, and the release job keeps its preparation."""
+    rendered = _rendered(_PREPARED, tmp_path)
+    jobs = rendered["release.yml"]["jobs"]
+
+    assert any(run.endswith("support warm") for run in _runs(jobs["release"]))
+    assert any(run.endswith("support warm") for run in _runs(rendered["ci.yml"]["jobs"]["ci"]))
+    for key, name in (("test-native-macos", "ci-test-native-macos.yml"),
+                      ("test-native-windows", "ci-test-native-windows.yml")):
+        assert not any("support warm" in run for run in _runs(jobs[key])), key
+        own = next(iter(rendered[name]["jobs"].values()))
+        assert not any("support warm" in run for run in _runs(own)), name
+        assert not any(str(step.get("id", "")).startswith("prepare_install") for step in own["steps"]), name

@@ -2102,10 +2102,22 @@ ci:
 ```
 
 Each runs as a preparation step (`prepare_install`, then `prepare_install_2`, ...) in the main job, a
-cadence or gate job and every cell job, whatever body the command runs (the catalogue's `support:install`
-or one of the product's own, `override: true`), and every later leaf waits for each one's success. A
-command the merged tree does not hold is refused at load, naming it, and so is a value that is not a
-non-empty list. Without the key no derived job prepares, and the file says nothing about it.
+cadence or gate job and every python or route cell job, whatever body the command runs (the catalogue's
+`support:install` or one of the product's own, `override: true`), and every later leaf waits for each one's
+success. A command the merged tree does not hold is refused at load, naming it, and so is a value that is not
+a non-empty list. Without the key no derived job prepares, and the file says nothing about it.
+
+**A job on a platform cell runs none of them** (si#1247, Marco 2026-12-17): a job on a runner kind that is
+one (`github-macos-arm64` or `github-windows-x64`, as an aggregate's `ci: runner:` or as the product's own
+`runner:`, in ci.yml and release.yml alike) and every `ci: platforms:` cell, a Linux one included. `ci: prepare:` sets up your own machine; a platform cell is a GitHub-hosted machine thrown away
+after the job, and on macOS and Windows it has no Linux docker, so firn's `build toolchain` (a docker image
+build) failed its macOS job before the first leaf. The kernel cannot tell a command that needs docker from
+one a host needs, so the machine decides, as release.yml's host jobs always did (si#686); the job's file
+says why it has no preparation. A preparation such a job needs is its aggregate's first member, with
+`stop_on_failure: true` holding the rest behind it. Rejected: a per-aggregate `ci: { prepare: [] }` (every
+product with a host aggregate would have to remember it, or go red on the host at run time) and a
+catalogue mark per task for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
+when a reachable product needs a preparation on a platform machine that cannot be an aggregate member.
 
 The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
 promotion job and the website's `docs` job run the named commands, in order, before any command of their
@@ -2355,9 +2367,10 @@ outside the cell would not.
   empty directory under the runner's temp: on that route the host's docker only pulls and starts the public
   kernel image, and a stale login the runner holds makes ghcr.io deny the pull (firn#1039). The `venv`
   cell keeps the runner's docker config, which its toolchain containers may need.
-- **A platform or python cell job carries no report.** Its result is its colour, one per cell; it gets
-  the commands `ci: prepare:` names, and no disk preflight or docker probe, since a hosted machine's disk does
-  not persist. A route cell carries no report either. A cell job runs beside the main job, never after it, so
+- **A platform or python cell job carries no report.** Its result is its colour, one per cell; a python
+  cell gets the commands `ci: prepare:` names and a platform cell does not (si#1247, above), and neither gets
+  a disk preflight or docker probe, since a hosted machine's disk does not persist. A route cell carries
+  no report either. A cell job runs beside the main job, never after it, so
   an `after_all` leaf with
   `python:` or `platforms:` gets cells that run while the main job's leaves still run, not after them.
   A cell leaf that produces an artifact another leaf consumes is refused: its cells would produce it once

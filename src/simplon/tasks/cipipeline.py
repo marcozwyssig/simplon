@@ -906,8 +906,21 @@ _TRIGGERS: Mapping[str, tuple[str, object]] = {
 }
 
 PREPARE_NOTE = """si#992: the product names these commands in `ci: prepare:`, so the job runs them, in that order,
-before any leaf. Every later leaf waits for their success: a failed preparation would otherwise turn every
-leaf red."""
+before any leaf, as every derived job not on a platform cell does (si#1247). Every later leaf waits for their
+success: a failed preparation would otherwise turn every leaf red."""
+
+#: si#1247 (Marco, 2026-12-17, option C1): a job on a platform cell - a runner kind that is one
+#: (`runners.Runner.platform`: `github-macos-arm64`, `github-windows-x64`) or a `ci: platforms:` matrix cell - runs
+#: none of the commands `ci: prepare:` names, as release.yml's host jobs never did (si#686). `ci: prepare:` sets up the
+#: product's own machine; a platform cell is a GitHub-hosted machine thrown away after the job, macOS and Windows
+#: with no Linux docker, where firn's `build toolchain` (a docker image build) failed the job before its first leaf.
+#: The kernel cannot tell a docker-bound command from one a host needs (the catalogue says nothing about docker, and a
+#: product `impl:` or an aggregate is opaque to it), so the machine decides. A preparation such a job needs is the
+#: aggregate's first member (`stop_on_failure: true` holds the rest behind it). Reopens when a reachable product
+#: needs a preparation on a platform machine that cannot be an aggregate member.
+UNPREPARED_NOTE = """si#1247: this job runs on a platform cell, so it runs none of the commands `ci: prepare:` names:
+they prepare the product's own machine, and this one is a GitHub-hosted machine thrown away after the job. A
+preparation this job needs is its aggregate's first member."""
 
 
 class Derivation(NamedTuple):
@@ -924,10 +937,13 @@ class Derivation(NamedTuple):
     chains: tuple[ChainRun, ...] = ()
 
 
-def _install(manifest: Manifest) -> "tuple[workflowgen.Step, ...]":
-    """The install steps: one per command `ci: prepare:` names (si#992), in that order, whatever body each runs.
-    Nothing else derives one: si#1003 deleted the step `toolchains:` with a placed `support:install` derived
-    (si#858), so a product that writes no `ci: prepare:` gets no preparation and no note about one."""
+def _install(manifest: Manifest, runner: runners.Runner) -> "tuple[workflowgen.Step, ...]":
+    """The install steps: one per command `ci: prepare:` names (si#992), in that order, whatever body each runs;
+    none on a runner kind that is a platform cell (si#1247, `UNPREPARED_NOTE`). Nothing else derives one: si#1003
+    deleted the step `toolchains:` with a placed `support:install` derived (si#858), so a product that writes no
+    `ci: prepare:` gets no preparation and no note about one."""
+    if runner.platform:
+        return ()
     return tuple(workflowgen.Step(command=words, note=PREPARE_NOTE if at == 0 else "")
                  for at, words in enumerate(manifest.prepare))
 
@@ -940,7 +956,7 @@ def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
     machine = workflowgen.Job(name=JOB, runs_on="", steps=(), runner=runner)
     probe, probe_unplaced = workflowgen._docker_step(machine, manifest)
     pre, post, disk_unplaced = workflowgen._disk_steps(machine, manifest)
-    installs = _install(manifest)
+    installs = _install(manifest, runner)
     # si#873: on every machine, hosted or not, so a cell job gets it too.
     fetch, fetch_unplaced = workflowgen._sources_step(manifest, sources.declared(data))
     steps = {name: step for name, step in ((SOURCES, fetch), (DOCKER_PREFLIGHT, probe), (DISK_PREFLIGHT, pre),
@@ -2114,8 +2130,8 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     `runner:` is (decision 5), or a cell per `ci: platforms:` name on that cell's hosted machine. Every cell is a
     hosted machine, so it gets no disk preflight and no docker probe (the kind's `disk_persists` decides it, as
     for any job), `support sources` where the product declares `sources:` (si#873) and the commands
-    `ci: prepare:` names (si#992). A platform cell checks its architecture first. No report: a cell's result is its
-    job's colour.
+    `ci: prepare:` names (si#992), which a platform cell does not get (si#1247, `UNPREPARED_NOTE`). A platform cell
+    checks its architecture first. No report: a cell's result is its job's colour.
 
     si#1018: a cell per `ci: routes:` name runs on the product's own machine instead, since the route is what the
     cell varies and the machine is the one every other leaf runs on; it is prepared as the main job is (`_job`), and
@@ -2126,7 +2142,8 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     kernel, _ = _kernel_steps(manifest, data, hosted)
     platforms, python = leaf.spec.ci.platforms, leaf.spec.ci.python
     steps = [workflowschema.Step(kernel_step=ARCH_CHECK)] if platforms else []
-    steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, *_install_steps(kernel)) if name in kernel]
+    steps += [workflowschema.Step(kernel_step=name)
+              for name in (SOURCES, *(() if platforms else _install_steps(kernel))) if name in kernel]
     # `emulates:` beside `platforms:` is refused at load, so this is a python cell on github-ubuntu, which can.
     steps += [workflowschema.Step(kernel_step=EMULATION)] if leaf.spec.ci.emulates else []
     steps.append(_leaf_step(leaf, f"derived job '{_cell_key(leaf)}'"))
@@ -2147,9 +2164,10 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     """An aggregate's matrix job (si#993): a cell per value of its axis, as a leaf's cell job has (`_cell_job`): a
     `platforms:` cell on that cell's hosted machine, a `python:` cell on GitHub-hosted Ubuntu with that interpreter.
     In each cell the aggregate's members run as steps in plan order, so a member sees what the members before it
-    left in the cell's checkout. A platform cell checks its architecture first; then `support sources` and
-    `support install` where the product declares them. Each member keeps its own `timeout_minutes:` as its
-    step's, and the aggregate's is the job's. No report: a cell's result is its job's colour.
+    left in the cell's checkout. A platform cell checks its architecture first; then `support sources` where the
+    product declares it, and the commands `ci: prepare:` names on a python cell only (si#1247, `UNPREPARED_NOTE`).
+    Each member keeps its own `timeout_minutes:` as its step's, and the aggregate's is the job's. No report: a
+    cell's result is its job's colour.
 
     si#1018: a `routes:` cell runs on the product's own machine and is prepared as a leaf's route cell is
     (`_route_job`). The aggregate's `ci: env:` is the job's env on every axis (F4)."""
@@ -2172,7 +2190,8 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     kernel, _ = _kernel_steps(manifest, data, hosted)
     platforms = run.matrix.platforms
     steps = [workflowschema.Step(kernel_step=ARCH_CHECK)] if platforms else []
-    steps += [workflowschema.Step(kernel_step=name) for name in (SOURCES, *_install_steps(kernel)) if name in kernel]
+    steps += [workflowschema.Step(kernel_step=name)
+              for name in (SOURCES, *(() if platforms else _install_steps(kernel))) if name in kernel]
     steps += members
     if platforms:
         labels = tuple(workflowschema.PLATFORMS[cell].label for cell in platforms)
@@ -2567,6 +2586,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     runner = runners.TABLE[kind]
     kernel, unplaced = _kernel_steps(manifest, data, runner)
+    # si#1247: a platform cell runs no `ci: prepare:` command, and its file says why.
+    if manifest.prepare and (runner.platform or (job.matrix is not None and job.matrix.platform)):
+        unplaced = (*unplaced, textwrap.fill(" ".join(UNPREPARED_NOTE.split()), width=95))
     held = chain.members if chain is not None else selection.leaves
     words = {id(leaf.spec): leaf.words for leaf in held}
     mine = {id(step.command) for step in job.step if step.command is not None}
