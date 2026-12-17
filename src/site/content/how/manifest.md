@@ -2118,6 +2118,10 @@ says why it has no preparation. A preparation such a job needs is its aggregate'
 product with a host aggregate would have to remember it, or go red on the host at run time) and a
 catalogue mark per task for "needs docker" (a product `impl:` or an aggregate is opaque to it). **Reopen**
 when a reachable product needs a preparation on a platform machine that cannot be an aggregate member.
+Such a job's registry login asks only for the images its leaves name in `with: image:` (si#1257), as
+release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own machine is built nowhere there, so
+asking for firn's never-published toolchain image got a 404 and held every leaf back. **Reopen** when a
+platform cell pulls a private ghcr.io image none of its leaves names (a test suite on a `ci: platforms:` cell).
 
 The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
 promotion job and the website's `docs` job run the named commands, in order, before any command of their
