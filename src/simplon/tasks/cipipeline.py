@@ -2787,6 +2787,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                steps=tuple(steps), note=note, runner=runner, prepared=True,
                                python="" if platform else python if route else "${{ matrix.python }}",
                                entry="${{ matrix.entry }}" if platform else "",
+                               windows_cells=platform and any(workflowschema.PLATFORMS[name].windows
+                                                              for name in job.matrix.platform),
                                extras=workflowgen._with_runner_env(runner, cell, where))
     if run is not None:
         notes = GATED_NOTE if run.ci.gate is not None else SCHEDULED_NOTE

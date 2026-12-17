@@ -2049,6 +2049,25 @@ def test_a_workflow_of_only_platform_cells_runs_no_main_job(tmp_path, monkeypatc
     assert list(push["jobs"]) == ["ci"]
 
 
+def test_a_platform_job_with_a_windows_cell_configures_git_there_alone_before_the_checkout(tmp_path, monkeypatch):
+    """si#1250: the matrix job's cells share one step list, so the step is the Windows cell's by its `if:`."""
+    files = _generated(tmp_path, monkeypatch, _PLATFORMS)
+
+    push, _ = files[_CI_PATH]
+    steps = push["jobs"]["test-suite-platforms"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("name") == workflowgen.WINDOWS_GIT_NAME)
+    assert steps[at] == {"name": "Configure git for a Windows checkout", "if": "runner.os == 'Windows'",
+                         "shell": "bash",
+                         "run": "git config --global core.autocrlf true\ngit config --global core.longpaths true\n"}
+    assert steps[at + 1]["uses"] == workflowgen.CHECKOUT_ACTION
+    # a job with no Windows cell, and the main job, get no such step
+    (tmp_path / "unix").mkdir()
+    files = _generated(tmp_path / "unix", monkeypatch, _PLATFORMS.replace(", windows-x64", ""))
+    push, _ = files[_CI_PATH]
+    assert not any(step.get("name") == workflowgen.WINDOWS_GIT_NAME
+                   for job in push["jobs"].values() for step in job["steps"])
+
+
 def test_windows_cell_runs_the_cmd_launcher(tmp_path, monkeypatch):
     files = _generated(tmp_path, monkeypatch, _PLATFORMS)
 
