@@ -617,7 +617,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.hostnative", "check"): _RECORD,
     ("simplon.tasks.hostnative", "unpack"): _RECORD,
     # si#1248: test case ids and verdicts read out of the run's own JUnit XML, the host's platform and the run's rc
-    ("simplon.tasks.hostnative", "gradle_test"): _RECORD,
+    ("simplon.tasks.hostnative", "_record"): _RECORD,
     ("simplon.tasks.hostnative", "_summarise"): _RECORD,
     ("simplon.tasks.githubrelease", "_attached"): f"{_FETCHED}, and {_RECORD}",
     ("simplon.tasks.asset", "_attached"): f"{_RECORD}: the `.sha256` sidecar, a file's digest and its asset name",

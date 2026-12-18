@@ -391,3 +391,30 @@ def test_without_advisory_the_hosted_workflows_are_as_they_were(tmp_path):
     leaf, after, _ = _advisory_steps(unwritten["release.yml"]["jobs"]["test-native-windows"])
     assert "continue-on-error" not in leaf and "id" not in leaf and "OUTCOME" not in str(after)
     assert plain["release.yml"]["jobs"]["test-native-macos"] == unwritten["release.yml"]["jobs"]["test-native-macos"]
+
+
+def test_an_advisory_test_about_a_released_binary_is_no_evidence_the_release_must_bind(tmp_path):
+    """Review of si#1248: rule 6 asks a release to bind every test result about what it releases, and the advisory
+    rule forbids a release consuming an advisory leaf's result. An advisory test about the released binary is not
+    evidence: rule 6 does not ask for it, so the two rules never refuse one manifest in a circle."""
+    text = (_PRODUCT
+            .replace("  app-windows-version: { kind: test-result",
+                     "  app-windows-lsp: { kind: test-result, path: build/test/app-windows-lsp.json }\n"
+                     "  app-windows-version: { kind: test-result", 1)
+            .replace("      native-windows:\n        depends_on: [native-windows-bin, native-windows-version]\n",
+                     "      native-windows-lsp:\n"
+                     "        task: \"test:host-file\"\n"
+                     "        advisory: true\n"
+                     "        consumes: { file: app-windows-amd64 }\n"
+                     "        produces: { test-result: app-windows-lsp }\n"
+                     "        with: { argv: \"lsp --stdio\", timeout: 60 }\n"
+                     "      native-windows:\n"
+                     "        depends_on: [native-windows-bin, native-windows-version, native-windows-lsp]\n", 1))
+
+    rendered = _rendered(text, tmp_path)  # loads: neither rule 6 nor the advisory rule refuses
+
+    assert "release.yml" in rendered
+    with pytest.raises(ValueError, match=r"'test native-windows-lsp' is `advisory`"):
+        manifest_mod.load(text.replace("evidence: [app-darwin-version, app-windows-version]",
+                                       "evidence: [app-darwin-version, app-windows-version, app-windows-lsp]"),
+                          catalogue=catalogue_mod.load(), manifest_path="app.yaml")

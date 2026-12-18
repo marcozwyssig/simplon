@@ -1094,6 +1094,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1248 (Marco, 2026-12-18): EXPRESSION - a consumer of an advisory leaf's artifact would have run, on whatever
     # a tolerated red or a skipped run left; what it decides would rest on a verdict the run does not depend on.
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): EXPRESSION,
+    # Review of si#1248: the same rule, reached through the job: every later leaf waits for a deploy, so an advisory
+    # deploy is a deciding leaf depending on an advisory one. EXPRESSION, as the rule it belongs to.
+    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
     ("ports", "bindings", "binds a port to an artifact"): DIAGNOSIS,
     ("ports", "bindings", "has no"): DIAGNOSIS,
     ("ports", "_artifacts", "hands ONE artifact's name"): DIAGNOSIS,
@@ -2203,6 +2206,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # placements included.
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): REACH_MERGED,
     ("load", "_validate_taxonomy", "advisory and before_all together"): REACH_MERGED,
+    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
     ("ports", "_check_bundles", "the aggregate makes its bundle"): REACH_MERGED,
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): REACH_MERGED,

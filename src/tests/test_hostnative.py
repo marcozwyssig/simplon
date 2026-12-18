@@ -892,7 +892,8 @@ def test_every_fixture_is_said_with_its_verdict_and_a_green_run_is_green(tmp_pat
 
     assert _gradle_test() == 0
 
-    assert (root / "called").read_text().split() == ["acceptanceTest", "-PnativeStatic=false"]
+    # review of si#1248: `--no-build-cache` last, so a FROM-CACHE task cannot restore an earlier run's reports
+    assert (root / "called").read_text().split() == ["acceptanceTest", "-PnativeStatic=false", "--no-build-cache"]
     said = _said(capsys)
     assert "PASSED  Scenario::03-hello-entity" in said
     assert "PASSED  Scenario::12-template-functions" in said
@@ -992,18 +993,49 @@ def test_a_report_that_is_not_junit_xml_did_not_run(tmp_path, monkeypatch, capsy
 def test_a_gradle_test_without_what_it_needs_is_refused_by_name_and_runs_nothing(tmp_path, monkeypatch, capsys,
                                                                                  change, said):
     root = _acceptance(tmp_path / "p", monkeypatch, {"TEST-A.xml": _junit("A", {"01-ok": "passed"})})
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
 
     assert _gradle_test(**change) == 1
 
     assert said in _said(capsys)
     assert not (root / "called").exists()
+    # review of si#1248: a refusal is a run that did not run, said so in the record and the summary
+    assert _record(root)["ran"] is False and _record(root)["verdict"] == 1 and said in _record(root)["why"]
+    assert "did not run" in summary.read_text(encoding="utf-8")
 
 
-def test_a_results_from_outside_the_root_is_refused(tmp_path, monkeypatch):
-    _acceptance(tmp_path / "p", monkeypatch, {})
+@posix_only
+def test_a_run_whose_every_case_was_skipped_did_not_run(tmp_path, monkeypatch, capsys):
+    """Review of si#1248: no case passed and none failed is no verdict, as zero cases is - never green."""
+    root = _acceptance(tmp_path / "p", monkeypatch, {"TEST-A.xml": _junit("A", {"01": "skipped", "02": "skipped"})})
 
-    with pytest.raises(ValueError, match="results_from"):
-        _gradle_test(results_from="../elsewhere")
+    assert _gradle_test() == 1
+
+    said = _said(capsys)
+    assert "did not run" in said and "SKIPPED A::01" in said
+    assert _record(root)["ran"] is False and len(_record(root)["cases"]) == 2
+
+
+@posix_only
+def test_a_toolchain_that_cannot_be_prepared_did_not_run_and_records_so(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {})
+    (root / "gradlew").unlink()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+
+    assert _gradle_test(toolchains=None) == 1
+
+    assert "no gradlew" in _said(capsys)
+    assert _record(root)["ran"] is False
+
+
+def test_a_results_from_outside_the_root_is_refused_and_did_not_run(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {})
+
+    assert _gradle_test(results_from="../elsewhere") == 1
+
+    assert "results_from" in _said(capsys)
+    assert _record(root)["ran"] is False and not (root / "called").exists()
 
 
 @posix_only

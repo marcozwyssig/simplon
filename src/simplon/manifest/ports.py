@@ -551,7 +551,8 @@ def _under(manifest: "Manifest", group: str, phase: str) -> bool:
 def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],
                    kinds: Mapping[str, str]) -> dict[str, set[str]]:
     """A produced test result has a `path:` and is produced under `ci: test:` (si#344 C.3). Returns what
-    each artifact's test results are: artifact -> the results whose producer consumes it."""
+    each artifact's test results are: artifact -> the results whose producer consumes it, an `advisory` producer's
+    left out (si#1248: tolerated, so no evidence)."""
     about: dict[str, set[str]] = {}
     for group, members in manifest.commands.items():
         for name, spec in members.items():
@@ -569,6 +570,10 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
                 raise ValueError(
                     f"command '{where}' produces the test result '{made[0]}' outside `ci: test:` - a test "
                     f"result is evidence that a test ran, so only a command under `ci: test:` produces one")
+            # Review of si#1248: an advisory test's result is no evidence - the run does not depend on it - so rule 6
+            # never asks a release to bind what `_check_advisory_consumed` forbids it to consume.
+            if isinstance(spec, TaskCommand) and spec.advisory:
+                continue
             for subject in (a for names in _bound(spec, "consumes").values() for a in names):
                 about.setdefault(subject, set()).update(made)
     return about

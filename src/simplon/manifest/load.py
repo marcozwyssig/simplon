@@ -1818,6 +1818,14 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
         return ReleaseCommand(**common, **planned, release=spec.produces["release"][0],
                               ci=_ci_release(spec, f"{group.replace('.', ' ')} {name}"))
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
+    if spec.advisory and kind is Deploy:
+        # Review of si#1248: si#1248's rule that a command which decides may not depend on an advisory one, reached
+        # through the job rather than an artifact. A deploy prepares its job: every later leaf waits for its step's
+        # success (si#861 decision 6), so a tolerated red deploy would skip every deciding leaf and end green.
+        raise ValueError(
+            f"command '{group.replace('.', ' ')} {name}' is a deploy, and every later leaf of its job waits for it: "
+            f"`advisory` there would tolerate a failed deploy, skip every leaf after it and leave the job green. Take "
+            f"`advisory` off it; mark the checks after it advisory instead")
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,

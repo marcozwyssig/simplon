@@ -1192,7 +1192,8 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
 // preparation (the toolchain pinned or the host's, MSVC on Windows, `{tag}` in `args:`), so a macOS or Windows cell can
 // run firn's `acceptanceTest -PnativeStatic=false` against the binary built there. It says every test case of the
 // JUnit XML (`TEST-*.xml`) the run wrote into `results_from:`, with its verdict: on stdout, in the job summary and in
-// the record. No report, or none holding a case, is "did not run" and red, never green. Typically `advisory: true`
+// the record. No report, none holding a case, only skipped cases, or a refused run is "did not run" and red, never
+// green. Gradle runs with `--no-build-cache`: a cached test task restores an earlier run's reports. Typically `advisory: true`
 // on its command, so a derived job reports it without being decided by it. Reopened as a free command line when a
 // reachable product needs a test runner other than Gradle.
 test_host_gradle typeOf simplon.pipeline.CatalogueTask {

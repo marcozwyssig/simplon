@@ -1332,6 +1332,17 @@ def test_advisory_on_an_aggregate_is_refused_as_it_makes_nothing_advisory():
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
 
+def test_an_advisory_deploy_is_refused_as_every_later_leaf_depends_on_it():
+    """Review of si#1248: a Deploy prepares its job - every later leaf waits for its step's success - so a tolerated
+    red deploy would skip every deciding leaf after it and leave the job green. The approved rule, a command that
+    decides may not depend on an advisory one, reaches the deploy too."""
+    with pytest.raises(ValueError, match=r"command 'deploy up' is a deploy, and every later leaf of its job waits "
+                                         r"for it: `advisory` there"):
+        manifest.load(_lab_text().replace("up: { task: ship, unattended: true }",
+                                          "up: { task: ship, unattended: true, advisory: true }"),
+                      catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
 def _produced_by_advisory(consumer: str) -> str:
     return (_lab_text()
             .replace('tasks:\n', 'tasks:\n'

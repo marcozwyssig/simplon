@@ -1296,10 +1296,13 @@ ci:
     `toolchains:` fetched and put first on PATH (or the host's toolchain), MSVC on Windows, `{tag}` in `args:`. It
     reads every `TEST-*.xml` at the top of `results_from:` (a path under the product root) and says each test case
     with its verdict: as lines in the log, as a table in the job summary, and in the record `results` names. Those
-    reports are removed before the run, and no other file in that directory is touched, so the cases said are this
-    run's. A failing case is named and the run is red. Gradle red over an all-green report is red too. **No report,
-    a report with no case in it, one that is not JUnit XML, or a Gradle that did not start or finish is "did not
-    run"**: red, `ran: false` in the record, never green and never "0 failed".
+    reports are removed before the run, and no other file in that directory is touched. Gradle runs with
+    `--no-build-cache`, last on its line, because a test task restored from the build cache would bring back an
+    earlier run's reports, and with them an earlier run's verdict. A failing case is named and the run is red. Gradle
+    red over an all-green report is red too. **Everything else is "did not run"**: a refused parameter or
+    preparation, a Gradle that did not start or finish, no report, a report that is not JUnit XML, no case, or only
+    skipped cases. That is red, said in the summary, and `ran: false` in the record; never green and never "0
+    failed".
   - **`advisory: true`** on a command has every derived job run it where it stands, report its verdict and not
     depend on it: ci.yml, a cadence or gate file, a matrix cell, and a release host job alike. Its step carries
     `continue-on-error: true`. The step after it runs `always()` and says one of three things, in the log and the
@@ -1309,8 +1312,11 @@ ci:
     as red as any other. It is the command's own, never inherited from its task.
   - **Refused:** `advisory` that is not true or false; `advisory` on an aggregate, which has no step of its own to
     tolerate (write it on the leaves); `advisory` beside `before_all`, which already tolerates the leaf's red ahead
-    of every other leaf; and a command that is not advisory consuming what an advisory one produces, since it would
-    run on what a tolerated red or a skipped run left. An advisory consumer is fine.
+    of every other leaf; a command that is not advisory consuming what an advisory one produces, since it would
+    run on what a tolerated red or a skipped run left (an advisory consumer is fine); and `advisory` on a deploy,
+    which every later leaf of its job waits for, so a tolerated red deploy would skip them all and end green.
+  - **An advisory test's result is no evidence.** A release is not asked to bind a result an advisory command
+    writes about what it releases, and it may not consume one.
   - **The cadence is the one above**, a weekly cron: it gives the schedule and a dispatch. Nothing new says
     "manual and weekly".
   - **Rejected, with what reopens each.**

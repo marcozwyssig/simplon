@@ -96,6 +96,9 @@ TEST = "test:host-gradle"
 #: si#1248: the JUnit files `test:host-gradle` reads and clears in its `results_from:` directory, at its top level: the
 #: name Gradle's (and Surefire's) XML reports carry, so no other XML a directory holds is ever read or removed.
 REPORT_GLOB = "TEST-*.xml"
+#: Review of si#1248: last on Gradle's line, so a task Gradle would restore FROM-CACHE (an earlier run's reports, an
+#: earlier run's verdict) runs instead.
+NO_BUILD_CACHE = "--no-build-cache"
 #: si#1248: a case's verdict, as the task says it and records it.
 PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
 #: si#1248: the heading the task's lines open with in `$GITHUB_STEP_SUMMARY`.
@@ -758,101 +761,111 @@ def gradle_test(tool: str = "", target: str = "", args: Sequence[str] | None = N
     test case of the JUnit XML it wrote into `results_from` with its verdict: on stdout, in `$GITHUB_STEP_SUMMARY`, and
     in the record `results` names.
 
-    THREE ANSWERS, NOT TWO. Every case passed and Gradle was green: 0. A case failed, or Gradle was red over a report:
-    rc 1 with every case said, the failing ones named. No report, a report with no case in it, a report that is not
-    JUnit XML, Gradle that could not start or did not finish: DID NOT RUN, rc 1 and `ran: false` in the record - never
-    green, and never "0 failed", which is what an empty list would print (the recurring defect). The reports an earlier
-    run left (`REPORT_GLOB`, at the directory's top level only) are removed first, so the cases read are this run's."""
+    THREE ANSWERS, NOT TWO. Some case passed, none failed, and Gradle was green: 0. A case failed, or Gradle was red
+    over a report: rc 1 with every case said, the failing ones named. Everything else is DID NOT RUN, rc 1 and `ran:
+    false` in the record and the summary: a refused parameter or preparation, Gradle that could not start or did not
+    finish, no report, a report that is not JUnit XML, no case, or only skipped cases. Never green, and never "0
+    failed", which is what an empty list would print (the recurring defect). The reports an earlier run left
+    (`REPORT_GLOB`, at the directory's top level only) are removed first, and Gradle runs with `--no-build-cache`, last
+    on its line: a task restored FROM-CACHE would restore an earlier run's reports, an earlier run's verdict."""
     where = f"{TEST} {target}".strip()
     record_path = results_mod.path_of(results) if results else None
     if record_path is not None:
         record_path.unlink(missing_ok=True)
+    here = host_platform() or f"{host.system()}/{host.machine()}"
+
+    def did_not_run(why: str, cases: Sequence[tuple[str, str]] = (), rc: int | None = None, said: bool = False) -> int:
+        """Said once (unless the line above already said it), in the summary and in a `ran: false` record."""
+        if not said:
+            log.error(f"{where}: did not run - {why}. No test case has a verdict, so none is green")
+        _summarise(where, here, cases, "", why, rc)
+        _record(record_path, target, here, 1, False, rc, why, cases)
+        return 1
+
     if tool not in TOOLS:
-        log.error(f"{where}: `tool: {tool}` is {'empty' if not tool else 'no toolchain this kernel runs'}; "
-                  f"the toolchains are {', '.join(TOOLS)}")
-        return 1
+        return did_not_run(f"`tool: {tool}` is {'empty' if not tool else 'no toolchain this kernel runs'}; the "
+                           f"toolchains are {', '.join(TOOLS)}")
     if not target.strip():
-        log.error(f"{TEST}: no `target:`, so there is nothing to run; give the {tool} test task, e.g. "
-                  f"`acceptanceTest`")
-        return 1
+        return did_not_run(f"no `target:`, so there is nothing to run; give the {tool} test task, e.g. "
+                           f"`acceptanceTest`")
     if timeout <= 0:
-        log.error(f"{where}: `timeout: {timeout}` is no limit, and a test run without one has no verdict; give "
-                  f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
-        return 1
+        return did_not_run(f"`timeout: {timeout}` is no limit, and a test run without one has no verdict; give "
+                           f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
     if not results_from.strip():
-        log.error(f"{where}: no `results_from:`, so no test case could be said; give the directory the {tool} task "
-                  f"writes its JUnit XML into, e.g. `build/test-results/{target.strip()}`")
-        return 1
+        return did_not_run(f"no `results_from:`, so no test case could be said; give the directory the {tool} task "
+                           f"writes its JUnit XML into, e.g. `build/test-results/{target.strip()}`")
     if isinstance(args, str):
-        log.error(f"{where}: `args:` is a list, one item per argument, and it is the string {args!r}; write "
-                  f"`args: [{args}]`, splitting it where the words part")
-        return 1
+        return did_not_run(f"`args:` is a list, one item per argument, and it is the string {args!r}; write "
+                           f"`args: [{args}]`, splitting it where the words part")
     if isinstance(toolchains, str):
-        log.error(f"{where}: `toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, "
-                  f"Gradle), and it is the string {toolchains!r}; write `toolchains: [{toolchains}]`")
-        return 1
+        return did_not_run(f"`toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, Gradle), "
+                           f"and it is the string {toolchains!r}; write `toolchains: [{toolchains}]`")
     ctx = context.current()
     root = ctx.root
-    reports = root / validate_relative_dir(results_from, f"{where}: 'results_from'",
-                                           "give the directory under the product root the JUnit XML is written to",
-                                           inside="the product root")
-    here = host_platform() or f"{host.system()}/{host.machine()}"
-    stamped = _stamped(where, root, args, tag)
-    if stamped is None:
-        return 1
-    workdir = _workdir(where, root, cwd)
-    if workdir is None:
-        return 1
+    prepared = "its preparation was refused, as the line above says"
+    try:
+        reports = root / validate_relative_dir(results_from, "'results_from'", "give the directory under the product "
+                                               "root the JUnit XML is written to", inside="the product root")
+        stamped = _stamped(where, root, args, tag)
+        workdir = _workdir(where, root, cwd) if stamped is not None else None
+    except ValueError as exc:
+        return did_not_run(str(exc))
+    if stamped is None or workdir is None:
+        return did_not_run(prepared, said=True)
     document = ctx.manifest_data()
     pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
     chosen = _toolchain(where, pinned, workdir, cwd)
     if chosen is None:
-        return 1
+        return did_not_run(prepared, said=True)
     gradle, which, env = chosen
     if reports.is_dir():
         for stale in reports.glob(REPORT_GLOB):
             stale.unlink()
-    argv = [gradle, target, *stamped]
+    argv = [gradle, target, *stamped, NO_BUILD_CACHE]
     said = shlex.join([Path(gradle).name, *map(str, argv[1:])])
     log.info(f"{where}: {said} in {cwd or '.'} on {here}: {tool} is {which}"
              + (f", with {', '.join(n for n, _ in pinned)} pinned first on PATH" if pinned else ""))
     result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
-    rc: int | None = None
-    why = ""
-    cases: list[tuple[str, str]] = []
     if result.timed_out:
-        why = f"{tool} did not finish within {timeout} s and was stopped"
-    elif result.not_started:
-        why = f"{gradle} could not be started: {result.not_started}"
-    else:
-        rc = result.rc
-        read = read_cases(reports, results_from)
-        if isinstance(read, str):
-            why = read + (f"; {tool} exited {rc}" if rc else "")
-        else:
-            cases = read
-    failed = [case for case, verdict in cases if verdict == FAILED]
-    verdict = 0 if cases and not failed and rc == 0 else 1
-    for case, said_verdict in cases:
-        log.info(f"  {said_verdict.upper():<7} {case}")
-    counts = (f"{sum(v == PASSED for _, v in cases)} passed, {len(failed)} failed"
-              + (f", {sum(v == SKIPPED for _, v in cases)} skipped" if any(v == SKIPPED for _, v in cases) else ""))
-    if not cases:
-        log.error(f"{where}: did not run - {why}. No test case has a verdict, so none is green")
-    elif failed:
+        return did_not_run(f"{tool} did not finish within {timeout} s and was stopped")
+    if result.not_started:
+        return did_not_run(f"{gradle} could not be started: {result.not_started}")
+    rc = result.rc
+    read = read_cases(reports, results_from)
+    if isinstance(read, str):
+        return did_not_run(read + (f"; {tool} exited {rc}" if rc else ""), rc=rc)
+    cases = read
+    for case, verdict_of in cases:
+        log.info(f"  {verdict_of.upper():<7} {case}")
+    failed = [case for case, v in cases if v == FAILED]
+    passed = sum(v == PASSED for _, v in cases)
+    skipped = sum(v == SKIPPED for _, v in cases)
+    if not failed and not passed:
+        return did_not_run(f"every one of its {skipped} test cases was skipped" + (f"; {tool} exited {rc}" if rc else ""),
+                           cases, rc)
+    counts = f"{passed} passed, {len(failed)} failed" + (f", {skipped} skipped" if skipped else "")
+    verdict = 0 if not failed and rc == 0 else 1
+    if failed:
         log.error(f"{where}: {counts}; failed: {', '.join(failed)}")
     elif rc != 0:
         log.error(f"{where}: {counts}, and {tool} {target} failed with rc {rc}, so the run is red over a green report")
     else:
         log.ok(f"{where}: {counts}")
-    _summarise(where, here, cases, counts, why, rc)
-    if record_path is not None:
-        record_path.parent.mkdir(parents=True, exist_ok=True)
-        record_path.write_text(json.dumps({
-            "task": TEST, "target": target, "platform": here, "verdict": verdict, "ran": bool(cases), "rc": rc,
-            **({"why": why} if why else {}),
-            "cases": [{"id": case, "verdict": v} for case, v in cases]}, indent=2) + "\n", encoding="utf-8")
+    _summarise(where, here, cases, counts, "", rc)
+    _record(record_path, target, here, verdict, True, rc, "", cases)
     return verdict
+
+
+def _record(path: Path | None, target: str, here: str, verdict: int, ran: bool, rc: int | None, why: str,
+            cases: Sequence[tuple[str, str]]) -> None:
+    """si#1248: `test:host-gradle`'s record, where `results` names one: what ran where, whether it ran, and every case."""
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "task": TEST, "target": target, "platform": here, "verdict": verdict, "ran": ran, "rc": rc,
+        **({"why": why} if why else {}),
+        "cases": [{"id": case, "verdict": v} for case, v in cases]}, indent=2) + "\n", encoding="utf-8")
 
 
 def read_cases(reports: Path, shown: str) -> list[tuple[str, str]] | str:
@@ -883,15 +896,15 @@ def read_cases(reports: Path, shown: str) -> list[tuple[str, str]] | str:
 def _summarise(where: str, here: str, cases: Sequence[tuple[str, str]], counts: str, why: str,
                rc: int | None) -> None:
     """si#1248: the run's cases as a table in `$GITHUB_STEP_SUMMARY`, where Actions gives one; nothing by hand. A run
-    with no case says DID NOT RUN there and why, never an empty table."""
+    that did not run (`why`) says so there first, with the skipped cases it read, if any; never an empty table."""
     target = os.environ.get("GITHUB_STEP_SUMMARY", "")
     if not target:
         return
     lines = [SUMMARY_HEADING.format(where=where, platform=here), ""]
-    if not cases:
-        lines.append(f"**did not run**: {why}. No test case has a verdict.")
-    else:
-        lines += [f"{counts}" + (f"; the {where.split()[0]} run exited {rc}" if rc else ""), "",
+    if why:
+        lines += [f"**did not run**: {why}. No test case has a verdict.", ""]
+    if cases:
+        lines += [*([f"{counts}" + (f"; the {where.split()[0]} run exited {rc}" if rc else ""), ""] if counts else []),
                   "| test case | verdict |", "|---|---|", *(f"| `{case}` | {verdict} |" for case, verdict in cases)]
     with open(target, "a", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n\n")
