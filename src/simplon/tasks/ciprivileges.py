@@ -22,7 +22,6 @@ grant did nothing. The verification runs AS the user - the same distinction si#8
 from __future__ import annotations
 
 import os
-import pwd
 from pathlib import Path
 
 from simplon.kernel import log
@@ -37,6 +36,7 @@ INCLUDEDIR = "#includedir /etc/sudoers.d"
 
 
 def _user_exists(user: str) -> bool:
+    import pwd  # POSIX only; imported here so the CLI that places this task assembles on Windows (si#1263)
     try:
         pwd.getpwnam(user)
         return True
