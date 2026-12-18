@@ -1559,6 +1559,27 @@ def test_a_smoke_run_refuses_output_that_does_not_say_what_was_expected(_no_prov
     assert "0 errors" in capsys.readouterr().err
 
 
+def test_a_smoke_run_whose_expected_text_is_on_stderr_says_stdout_was_searched(_no_provenance, _product,
+                                                                              _tagged, monkeypatch, capsys):
+    """si#1264: the wording `test:host-file` pins against a real run (`test_hostnative.ON_STDERR`), here."""
+    (_product / "fixture").mkdir()
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+    monkeypatch.setattr(image, "run", lambda argv, **kw: Result(rc=0, out="something else\n",
+                                                                err="2 output files written\n"))
+
+    rc = image.smoke("app", argv="check", mount="fixture:/workspace", expect="2 output files")
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert (" exited 0 and did not print what was expected on stdout, the stream `expect:` searches.\n"
+            "  expected to find: 2 output files\n"
+            "  found on stderr; `expect:` searches stdout\n"
+            "  stdout:\n"
+            "    something else\n"
+            "  stderr:\n"
+            "    2 output files written\n") in err
+
+
 def test_expand_tag_replaces_every_tag_placeholder():
     # act / assert
     assert image.expand_tag("firn {tag} / {tag}", "v1.2.3") == "firn v1.2.3 / v1.2.3"
@@ -4732,3 +4753,10 @@ def test_a_build_that_names_no_github_host_says_no_login_was_attempted(monkeypat
     # assert: a form the search missed fails beside this line, not with a bare 401
     assert rc == 0
     assert "names ghcr.io, so no GitHub login was attempted" in "".join(capsys.readouterr())
+
+
+def test_the_shown_streams_keep_the_first_lines_indentation():
+    """si#1264 review: a stream is shown as the tool printed it; only blank lines around it are dropped."""
+    shown = image.unsaid("tool", Result(0, "\n  indented\nflush\n", "   \n"), "missing")
+    assert shown is not None
+    assert "  stdout:\n      indented\n    flush\n  stderr:\n    (nothing)" in shown

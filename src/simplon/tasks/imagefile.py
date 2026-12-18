@@ -524,9 +524,8 @@ def _run_file(path: str, platform: str, mount: list[str], argv: str, stdin_text:
                   + advice)
         # `or 1`: when a refusal was expected and the file exited 0, that 0 is the success being refused.
         return (result.rc or 1, result.rc)
-    if expect and expect not in result.out:
-        log.error(f"{path} exited {result.rc} and did not say what was expected.\n"
-                  f"  expected to find: {expect}\n" + image._indented(result))
+    if refused := image.unsaid(path, result, expect):
+        log.error(refused)
         return (1, result.rc)
     log.ok(f"ran {path} in {FILE_TEST_IMAGE}" + (f" for {platform}" if platform else ""))
     return (0, result.rc)

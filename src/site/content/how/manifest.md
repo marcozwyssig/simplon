@@ -270,6 +270,14 @@ artifacts:
   kernel-release: { kind: release }
 ```
 
+**`expect:` searches stdout, and only stdout** (si#1264), in `test:image`, `test:file` and `test:host-file`
+alike. When the text is not there, the refusal says stdout was searched, shows each stream under its own name,
+and adds "found on stderr; `expect:` searches stdout" when the text stood on the other stream. A tool that
+prints its summary on stderr (firn's `gen` does) is better tested by what it writes, `test:host-file`'s
+`written:` and `expected:` below, than by its words. Matching both streams and an `expect_stream:` parameter
+were not taken (Marco, 2026-12-18): no product needs them. Reopened by a product whose tool prints its only
+success text on stderr and has no tree or file to compare. `test:wheel`'s `expect:` is not one of these: it searches stdout and stderr together.
+
 Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#ports)):
 
 - **Rule 6.** A release command that consumes an artifact must bind every test result about it to `evidence`.

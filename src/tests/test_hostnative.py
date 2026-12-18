@@ -567,6 +567,47 @@ def test_a_smoke_that_does_not_say_what_was_expected_is_red_and_recorded_red(tmp
     assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
 
 
+#: si#1264: the one wording the three run-and-expect tasks share, pinned against a real run's output.
+ON_STDERR = ("demo-bin exited 0 and did not print what was expected on stdout, the stream `expect:` searches.\n"
+             "  expected to find: 2 output files\n"
+             "  found on stderr; `expect:` searches stdout\n"
+             "  stdout:\n"
+             "    something else\n"
+             "  stderr:\n"
+             "    2 output files written\n")
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
+def test_expect_on_stderr_is_red_and_the_refusal_says_stdout_was_searched_and_where_the_text_stood(
+        tmp_path, monkeypatch, capsys):
+    """si#1264: firn's `gen` prints its summary on stderr; the refusal showed that text and called it missing."""
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "something else"\necho "2 output files written" >&2\n')
+
+    rc = hostnative.check(file="smoked-bin", expect="2 output files", timeout=30, results="demo-version")
+
+    assert rc == 1
+    assert ON_STDERR in capsys.readouterr().err
+    assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
+def test_expect_on_neither_stream_names_stdout_and_claims_nothing_about_stderr(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "something else"\n')
+
+    assert hostnative.check(file="smoked-bin", expect="2 output files", timeout=30) == 1
+
+    err = capsys.readouterr().err
+    assert ("demo-bin exited 0 and did not print what was expected on stdout, the stream `expect:` searches.\n"
+            "  expected to find: 2 output files\n"
+            "  stdout:\n"
+            "    something else\n"
+            "  stderr:\n"
+            "    (nothing)\n") in err
+    assert "found on stderr" not in err
+
+
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
 def test_a_smoke_past_its_timeout_is_red(tmp_path, monkeypatch, capsys):
     root = _product(tmp_path / "p", monkeypatch)
