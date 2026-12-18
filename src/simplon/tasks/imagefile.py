@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import json
 import os
-import pwd
 import shlex
 import shutil
 import tempfile
@@ -264,7 +263,10 @@ def docker_config_file() -> Path:
     configured = os.environ.get("DOCKER_CONFIG", "")
     if configured:
         return Path(configured) / "config.json"
-    home = os.environ.get("HOME", "") or pwd.getpwuid(os.getuid()).pw_dir
+    home = os.environ.get("HOME", "")
+    if not home:
+        import pwd  # POSIX only; imported here so the CLI that places this task assembles on Windows (si#1263)
+        home = pwd.getpwuid(os.getuid()).pw_dir
     return Path(home) / ".docker" / "config.json"
 
 
