@@ -819,10 +819,19 @@ module has `<module>-<version>.jar` and `<module>-<version>.pom`, no jar has a f
 (`forbid_entries`, default `**/*.java`, where `**` is any number of directories), and each POM names its own
 artifactId and version. `[]` forbids nothing; leaving the key out keeps the default. A missing file, an
 unreadable jar or POM, and nothing staged at the version are red; so is a module list that is empty, because
-a verdict about nothing is not green. Its record has one run per module, named `group:module:version` with
-the sha256 of the jar and of the POM. `release:maven` holds each module's jar and POM against that record
-before it asks for the token, so a jar re-staged after the test, or a module the test did not run, is refused,
-and the upload hashes the two again as it reads them.
+a verdict about nothing is not green.
+
+**The test and the release cover the whole file set** (si#1239, Marco). The set is every file in a coordinate's
+version directory except the checksums (`.md5`, `.sha1`, `.sha256`, `.sha512`, also over an `.asc`): jars of
+every classifier, the POM, Gradle's `.module`, and anything else staged there. The forbid rules apply to every
+jar in it, so a forbidden classifier staged at all is red; an unreadable file is red with its reason, and so
+is a checksum that does not name the digest of a file in the set. The record has one run per coordinate, named
+`group:module:version`, whose id is `<file>:sha256:<hex>` for every file of the set, sorted and comma-joined.
+`release:maven` reads each directory once, holds the set against that record before it asks for the token,
+and uploads exactly that set plus the checksums that name a file of it. A file added, removed or changed after
+the test, or a coordinate the test did not run, is refused before the token, and every body is held to that
+one reading before the first PUT. The module's own `maven-metadata.xml`, beside the version directories, is
+not uploaded: no test runs it, and GitHub builds that file itself (si#436).
 
 **A Gradle plugin is declared by its id** (si#1239, Marco's option B'). A plugin's marker
 `<id>:<id>.gradle.plugin:<version>` sits in the plugin id's group, not in `group:`, and is a POM with no jar,
@@ -832,8 +841,9 @@ so it is no module:
     gradle_plugins: [com.example.myctl.gradle]
 ```
 
-Each marker is staged, tested, uploaded and read back beside the modules. `test:maven` holds it to a POM with
-no jar (a jar staged beside it is red: the POM says there is none) that names its own coordinate and depends on
+Each marker is staged, tested, uploaded and read back beside the modules. Measured with `gradle:9.7.1-jdk21`
+(`java-gradle-plugin` and `maven-publish`): a marker's version directory holds its POM and the POM's four
+checksums, and no `.module`. `test:maven` holds it to a POM with no jar (a jar staged beside it is red: the POM says there is none) that names its own coordinate and depends on
 a module of this entry staged with a jar at the version. A module keeps its jar rule, so a marker never
 excuses a missing jar. The staging itself is `build:maven-pack`'s, which runs the root build's publications:
 firn found that a plugin in an included build does not reach the staging path through it (firn #1595).

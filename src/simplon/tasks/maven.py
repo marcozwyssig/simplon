@@ -63,7 +63,7 @@ import zipfile
 from fnmatch import fnmatchcase
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
@@ -366,10 +366,13 @@ def verify(registry: str, group: str, modules: Sequence[str], version: str,
 
 def staged(staging: Path, group: str, modules: Sequence[str], version: str,
            markers: Sequence[str] = ()) -> tuple[list[Path], list[str]]:
-    """The files to upload for `modules` and the plugin `markers` at `version`, in upload order - each one's
-    version directory with its own metadata last, then its `maven-metadata.xml*` - and those with nothing staged.
+    """Every file in the version directory of `modules` and the plugin `markers` at `version`, in upload order -
+    each directory's own metadata last - and those with nothing staged.
 
     METADATA LAST, because a reader who sees the metadata first may resolve a version whose jar is not there yet.
+    The module's own `maven-metadata.xml*`, beside the version directories, is NOT listed (si#1239): no test runs
+    it, so it is no tested byte, and GitHub builds that file itself rather than serving the one uploaded
+    (measured in si#436, the module head).
     """
     files: list[Path] = []
     missing: list[str] = []
@@ -382,7 +385,6 @@ def staged(staging: Path, group: str, modules: Sequence[str], version: str,
         inner = sorted(p for p in here.iterdir() if p.is_file())
         files += [p for p in inner if not p.name.startswith("maven-metadata")]
         files += [p for p in inner if p.name.startswith("maven-metadata")]
-        files += sorted(p for p in base.glob("maven-metadata.xml*") if p.is_file())
     return files, missing
 
 
@@ -409,13 +411,13 @@ def upload(registry: str, staging: Path, files: Sequence[Path], token: str,
            expected: "Mapping[Path, str] | None" = None) -> tuple[int, str]:
     """PUT each file at its path relative to `staging`; `(0, "")`, or the first refusal and its path.
 
-    EVERY FILE IS READ BEFORE THE FIRST PUT (si#1239): a file in `expected` whose bytes do not have that
-    `sha256:` digest is `(CHANGED, its path)` with NOTHING uploaded, because a release version is immutable and a
+    EVERY FILE IS READ BEFORE THE FIRST PUT (si#1239): with `expected`, a file that is not in it, or whose bytes
+    do not have that `sha256:` digest, is `(CHANGED, its path)` with NOTHING uploaded, because a release version is immutable and a
     refusal half-way would leave the modules before it published. The bytes held are the bytes PUT."""
     base = repository_url(registry)
     held = [(path.relative_to(staging).as_posix(), path.read_bytes()) for path in files]
     for path, (relative, data) in zip(files, held):
-        if expected is not None and path in expected and _sha256_of(data) != expected[path]:
+        if expected is not None and _sha256_of(data) != expected.get(path):
             return CHANGED, relative
     for relative, data in held:
         status = _put(f"{base}/{relative}", data, token)
@@ -529,10 +531,12 @@ def _to_push(document: Mapping[str, Any], name: str,
 def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     """Upload what `build:maven-pack` staged for this version and read it back (si#344 C.3).
 
-    ONLY TESTED BYTES (si#1239, si#938's one rule): before the token is asked for, each module's jar and POM
-    must be what the bound `test:maven` record ran, by `group:module:version` and the two sha256s
-    (`results.untested`); a jar re-staged after the test is refused, and so is a module no test ran. The upload
-    hashes each jar and POM again as it reads it, so a file swapped after that comparison is refused too.
+    ONLY TESTED BYTES (si#1239, si#938's one rule, Marco: "check the whole file set"): before the token is asked
+    for, every file in each coordinate's version directory but the checksums must be what the bound `test:maven`
+    record ran, by `group:module:version` and the id over the whole set (`staged_id`, `results.untested`); a file
+    added, removed or changed after the test is refused, and so is a coordinate no test ran. A checksum file is
+    uploaded only when it names the digest of a file of that set. Each file is read once for all of that, and the
+    upload holds every body it sends to that reading before the first PUT, so nothing changed since is sent.
 
     `dry_run` (si#1239, si#1251's shape): every check and the registry's answer to "is this version taken?",
     then each file it would upload; nothing is uploaded. That question needs the token, as a real run does.
@@ -547,17 +551,26 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     if missing:
         raise ValueError(f"nothing staged for {resolved} under {relative}: run `build:maven-pack` first "
                          f"(missing: {', '.join(missing)})")
-    # Each jar and POM is hashed ONCE: the ids compared with the evidence and the digests the upload holds each
-    # body to are the same reading, so a file re-staged after the comparison cannot slip between two hashings.
-    hashed = [(g, a, jar, _digests(_version_dir(staging, g, a, resolved), a, resolved))
-              for g, a, jar in staged_coordinates(group, modules, markers)]
-    expected = {path: digest for _, _, _, found in hashed for path, digest in found}
+    # Each file is read ONCE: the ids compared with the evidence, the checksums held against the set and the
+    # digests the upload holds each body to are one reading, so nothing re-staged in between slips through.
+    read = [(g, a, jar, _version_dir(staging, g, a, resolved), read_set(_version_dir(staging, g, a, resolved)))
+            for g, a, jar in staged_coordinates(group, modules, markers)]
     if results_mod.refused_untested(
             PUSH_COORDINATE,
-            [(reference(g, a, resolved), {id_} if (id_ := _id_of(found, jar)) else set())
-             for g, a, jar, found in hashed],
+            [(reference(g, a, resolved), {id_} if (id_ := id_of(found, a, resolved, jar)) else set())
+             for g, a, jar, _, found in read],
             "run test:maven on these modules with its result bound to `evidence`, then release"):
         return 1
+    wrong = [f"{reference(g, a, resolved)}: {problem}" for g, a, _, _, found in read
+             for problem in checksum_problems(found)]
+    if wrong:
+        log.error("nothing was published: a checksum staged beside the tested files does not hold\n  "
+                  + "\n  ".join(wrong) + "\n  stage again, then test and release")
+        return 1
+    expected = {here / name: "sha256:" + digests["sha256"] for _, _, _, here, found in read
+                for name, digests in found.files.items()}
+    expected |= {here / name: _sha256_of(data) for _, _, _, here, found in read
+                 for name, data in found.checksums.items()}
 
     token = githubpackages.token()
     # si#330: a release version that is already published is refused BEFORE anything is uploaded, because
@@ -575,12 +588,12 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
                f"{repository_url(registry)}, each tested, and upload nothing:\n  "
                + "\n  ".join(path.relative_to(staging).as_posix() for path in files))
         return 0
-    log.info(f"uploading {len(files)} file(s) of {group}:{{{','.join(modules)}}}:{resolved} to "
+    log.info(f"uploading {len(files)} file(s) of {counted} at {resolved} to "
              f"{repository_url(registry)}")
     status, refused = upload(registry, staging, files, token, expected=expected)
     if status == CHANGED:
-        log.error(f"{refused} changed after it was compared with the evidence, so nothing was uploaded. Stage and "
-                  f"test again, then release")
+        log.error(f"{refused} changed, appeared or went after it was compared with the evidence, so nothing was "
+                  f"uploaded. Stage and test again, then release")
         return 1
     if status != 0:
         log.error(f"the registry refused {refused} (HTTP {status})\n"
@@ -644,17 +657,46 @@ def _sha256_of(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _digests(here: Path, module: str, version: str) -> list[tuple[Path, str]]:
-    """The module's jar and POM with their `sha256:` digests, the ones present and readable. One that cannot be
-    read is left out, so the id is incomplete and reads as "" (`_id_of`); `module_problems` says why it is red."""
-    found = []
-    for path in (here / f"{module}-{version}.jar", here / f"{module}-{version}.pom"):
-        if path.is_file():
-            try:
-                found.append((path, _sha256_of(path.read_bytes())))
-            except OSError:
-                continue
-    return found
+#: The checksum files Gradle writes beside each staged file, by suffix, with the algorithm each names. They are
+#: derived from the file they sit beside, so the set a test runs leaves them out (si#1239); `release:maven`
+#: uploads one only after holding it against the bytes of a tested file. `.asc.sha1` is a checksum of a
+#: signature, and the `.asc` itself is in the set.
+CHECKSUMS = {".md5": "md5", ".sha1": "sha1", ".sha256": "sha256", ".sha512": "sha512"}
+
+
+def is_checksum(name: str) -> bool:
+    """Whether the file `name` is a checksum of another (`CHECKSUMS`). Pure."""
+    return any(name.endswith(suffix) for suffix in CHECKSUMS)
+
+
+class Read(NamedTuple):
+    """One version directory read once (si#1239): each file of the set by name with its hex digest per
+    algorithm, the checksum files with their bytes, and the files that could not be read."""
+    files: dict[str, dict[str, str]]
+    checksums: dict[str, bytes]
+    unreadable: dict[str, str]
+
+
+def read_set(here: Path) -> Read:
+    """Every file in `here`, read ONCE: the set (all but checksums) hashed with every algorithm a checksum may
+    name, the checksums kept as bytes, and an unreadable file named with why. A missing directory is empty."""
+    files: dict[str, dict[str, str]] = {}
+    checksums: dict[str, bytes] = {}
+    unreadable: dict[str, str] = {}
+    for path in sorted(here.iterdir()) if here.is_dir() else ():
+        if not path.is_file():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError as refused:
+            unreadable[path.name] = str(refused)
+            continue
+        if is_checksum(path.name):
+            checksums[path.name] = data
+        else:
+            files[path.name] = {algorithm: hashlib.new(algorithm, data).hexdigest()
+                                for algorithm in CHECKSUMS.values()}
+    return Read(files, checksums, unreadable)
 
 
 def staged_coordinates(group: str, modules: Sequence[str], markers: Sequence[str]) -> list[tuple[str, str, bool]]:
@@ -663,18 +705,34 @@ def staged_coordinates(group: str, modules: Sequence[str], markers: Sequence[str
 
 
 def staged_id(here: Path, module: str, version: str, jar: bool = True) -> str:
-    """The id a run records for a module: the jar's digest and the POM's, `+`-joined, so a refusal shows which
-    of the two changed; "" when either is missing, which no comparison reads as tested. A plugin marker
-    (`jar=False`) is its POM's digest, and a jar staged beside it joins the id, so one staged after the test
-    does not compare equal."""
-    return _id_of(_digests(here, module, version), jar)
+    """The id a run records for a coordinate: EVERY file of its version directory but the checksums - jars of
+    every classifier, the POM, the Gradle `.module`, anything else staged there - as `name:sha256:<hex>`,
+    sorted and comma-joined, so a refusal shows which file was added, removed or changed. "" when the POM is
+    missing, a module's (`jar=True`) jar is missing, or a file cannot be read: no comparison reads that as tested."""
+    return id_of(read_set(here), module, version, jar)
 
 
-def _id_of(found: Sequence[tuple[Path, str]], jar: bool) -> str:
-    """`staged_id` over digests already read by `_digests`, so a caller that hashed once compares that reading."""
-    has_pom = any(path.suffix == ".pom" for path, _ in found)
-    complete = len(found) == 2 if jar else has_pom
-    return "+".join(digest for _, digest in found) if complete else ""
+def id_of(found: Read, module: str, version: str, jar: bool = True) -> str:
+    """`staged_id` over a directory already read by `read_set`, so a caller that read once compares that reading."""
+    needed = [f"{module}-{version}.pom"] + ([f"{module}-{version}.jar"] if jar else [])
+    if found.unreadable or any(name not in found.files for name in needed):
+        return ""
+    return ",".join(f"{name}:sha256:{digests['sha256']}" for name, digests in sorted(found.files.items()))
+
+
+def checksum_problems(found: Read) -> list[str]:
+    """Why a checksum file in `found` may not be uploaded beside the set: its file is not in the set, or it does
+    not name that file's digest. [] when every one holds. Pure."""
+    problems = []
+    for name, data in sorted(found.checksums.items()):
+        suffix = next(suffix for suffix in CHECKSUMS if name.endswith(suffix))
+        base = found.files.get(name[:-len(suffix)])
+        said = data.decode("ascii", "replace").split()[:1]
+        if base is None:
+            problems.append(f"{name} is the checksum of {name[:-len(suffix)]}, which is not staged")
+        elif [word.lower() for word in said] != [base[CHECKSUMS[suffix]]]:
+            problems.append(f"{name} does not name the {CHECKSUMS[suffix]} of {name[:-len(suffix)]}")
+    return problems
 
 
 def glob_matches(name: str, pattern: str) -> bool:
@@ -736,7 +794,15 @@ def module_problems(here: Path, module: str, version: str, classifiers: Sequence
                             f"({', '.join(hits[:5])}{', ...' if len(hits) > 5 else ''})")
     if pom.is_file():
         problems += _pom_problems(pom, module, version)[0]
-    return problems
+    return problems + _set_problems(here)
+
+
+def _set_problems(here: Path) -> list[str]:
+    """What else in `here` keeps the whole set from being uploaded (si#1239): a file that is neither a jar nor a
+    POM and cannot be read (those two say so themselves), and a checksum that does not hold."""
+    found = read_set(here)
+    return [f"{name} cannot be read: {why}" for name, why in found.unreadable.items()
+            if not name.endswith((".jar", ".pom"))] + checksum_problems(found)
 
 
 def marker_problems(here: Path, plugin: str, version: str, group: str, with_jar: Sequence[str]) -> list[str]:
@@ -753,7 +819,7 @@ def marker_problems(here: Path, plugin: str, version: str, group: str, with_jar:
     if not pom.is_file():
         return [*problems, f"{pom.name} is missing"]
     own, dependencies = _pom_problems(pom, artifact, version)
-    problems += own
+    problems += own + _set_problems(here)
     if not any(d.get("groupId") == group and d.get("artifactId") in with_jar and d.get("version") == version
                for d in dependencies):
         named = ", ".join(f"{d.get('groupId')}:{d.get('artifactId')}:{d.get('version')}" for d in dependencies)
@@ -789,9 +855,9 @@ def check(name: str = "", tag: str = "", results: str = "", forbid_classifiers: 
     `gradle_plugins:`, as staged at the version, and write the verdict to `results` (si#1239). 0 when each is fit
     to upload; 1 after naming each that is not and why.
 
-    THE RECORD is the one every evidence reader takes (`results`): an integer `verdict` and one run per module,
-    naming it `group:module:version` with the id of its jar and POM (`staged_id`), so `release:maven` holds
-    what it uploads against what ran here. Written red too, so a red run says why. An earlier run's record is
+    THE RECORD is the one every evidence reader takes (`results`): an integer `verdict` and one run per
+    coordinate, naming it `group:module:version` with the id of every file in its version directory but the
+    checksums (`staged_id`), so `release:maven` holds what it uploads against what ran here. Written red too, so a red run says why. An earlier run's record is
     removed first, so a refused setup leaves none. NO MODULE IS RED, never green: there would be nothing the
     verdict is about."""
     ctx = context.current()

@@ -2096,14 +2096,15 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
 // si#1239 (firn #1595): the test result about what `build:maven-pack` staged, so `release:maven` can be placed
 // (rule 6). Green when every declared module has its jar and POM at the version, no forbidden classifier jar
 // (sources, javadoc), no jar entry a forbidden glob matches (`**/*.java`), and each POM names its own
-// artifactId and version. An empty module list, a missing file or an unreadable jar is red. Its record names
-// each module as `group:module:version` with the sha256 of its jar and its POM, which `release:maven` holds
-// against what it uploads. DECLARED, NOT PLACED: a product that publishes no jar has nothing for it.
+// artifactId and version. An empty module list, a missing file, an unreadable file or a checksum that does not
+// hold is red. Its record names each coordinate as `group:module:version` with the sha256 of every file in its
+// version directory but the checksums (Marco: "check the whole file set"), which `release:maven` holds against
+// what it uploads. DECLARED, NOT PLACED: a product that publishes no jar has nothing for it.
 test_maven typeOf simplon.pipeline.CatalogueTask {
   key = "test:maven"
   body = "simplon.tasks.maven:check"
   help = "Check the staged Maven modules before they are uploaded"
-  details = "Each declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Writes the result record."
+  details = "Each declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Records every staged file."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -2175,8 +2176,9 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
-    // si#1239: the `test:maven` record about the staged modules. The body holds each module's jar and POM against
-    // what the record ran (`results.untested`) before anything is uploaded, so a jar re-staged after the test is refused.
+    // si#1239: the `test:maven` record about the staged modules. The body holds every staged file but the checksums
+    // against what the record ran (`results.untested`) before anything is uploaded, so a file added, removed or
+    // changed after the test is refused.
     compares_evidence = true
   }
 }
