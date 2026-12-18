@@ -1003,3 +1003,94 @@ def test_a_jar_swapped_after_the_evidence_check_is_refused_before_the_upload(_pu
     assert rc == 1
     assert _registry.puts == []
     assert "g/h/core/1.0/core-1.0.jar changed after it was compared with the evidence" in capsys.readouterr().err
+
+
+# --- si#1239 review: a scalar forbid list, a partial publish, an unreadable file, the plugin list, the counts -----
+
+@pytest.mark.parametrize("key, value", [("forbid_classifiers", "tests"), ("forbid_entries", "**/*.java"),
+                                        ("forbid_classifiers", [""]), ("forbid_entries", [1])])
+def test_a_forbid_list_that_is_no_list_of_strings_is_refused_not_split_into_characters(_publishable, tmp_path,
+                                                                                       key, value):
+    # arrange: `with:` hands the body what the manifest wrote; a list parameter's type is not checked on the way
+    _real(tmp_path / "build" / "maven")
+
+    # act / assert
+    with pytest.raises(ValueError, match=rf"`{key}` is a list of non-empty strings"):
+        maven.check("firn", results="firn-check", **{key: value})
+    assert not (tmp_path / "build" / "firn-check.json").exists()
+
+
+def test_a_file_changed_after_the_comparison_uploads_nothing_not_the_files_before_it(tmp_path, _registry):
+    # arrange: the SECOND module's jar is the one that changed, so a per-file check would PUT the first module
+    _stage(tmp_path, module="a")
+    _stage(tmp_path, module="b")
+    files, _ = maven.staged(tmp_path, "g.h", ["a", "b"], "1.0")
+    expected = {path: maven._sha256_of(path.read_bytes()) for path in files}
+    late = tmp_path / "g" / "h" / "b" / "1.0" / "b-1.0.jar"
+    expected[late] = maven._sha256_of(b"what the test ran")
+
+    # act
+    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t", expected=expected)
+
+    # assert
+    assert (status, refused) == (maven.CHANGED, "g/h/b/1.0/b-1.0.jar")
+    assert _registry.puts == []
+
+
+@pytest.mark.parametrize("unreadable", ["core-1.0.jar", "core-1.0.pom"])
+def test_an_unreadable_jar_or_pom_is_red_with_a_reason_not_a_crash(_publishable, tmp_path, monkeypatch, unreadable):
+    # arrange: as non-root a mode-000 file cannot be opened; root reads it, so the read is made to fail the same way
+    here = _real(tmp_path / "build" / "maven")
+    target = here / unreadable
+    real_read = maven.Path.read_bytes
+
+    def _read_bytes(self):
+        if self == target:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read(self)
+    monkeypatch.setattr(maven.Path, "read_bytes", _read_bytes)
+    monkeypatch.setattr(maven.zipfile, "ZipFile", _refusing(maven.zipfile.ZipFile, target))
+    monkeypatch.setattr(maven.ElementTree, "parse", _refusing(maven.ElementTree.parse, target))
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    run = _record(tmp_path)["runs"][0]
+    assert run["id"] == ""
+    assert "Permission denied" in run["problem"]
+
+
+def _refusing(real, target):
+    def _call(path, *a, **k):
+        if maven.Path(path) == target:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, *a, **k)
+    return _call
+
+
+def test_an_empty_plugin_id_is_refused_when_the_manifest_is_read(_publishable, tmp_path):
+    # arrange: the schema's `texts` shape refuses it, so every maven task says so before anything runs
+    path = tmp_path / "firn.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "    modules: [core]\n", "    modules: [core]\n    gradle_plugins: ['']\n"), encoding="utf-8")
+
+    # act / assert
+    with pytest.raises(ValueError, match="'gradle_plugins' must be a list of non-empty strings"):
+        maven.check("firn", results="firn-check")
+
+
+def test_the_push_counts_the_plugin_markers_it_uploaded(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    _plugin_staged(tmp_path)
+    assert maven.check("firn", results="firn-check") == 0
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: (0, ""))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 0
+    assert "uploaded and read back 1 module(s) and 1 plugin marker(s) at 1.0" in capsys.readouterr().out

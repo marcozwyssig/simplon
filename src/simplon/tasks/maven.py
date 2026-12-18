@@ -409,14 +409,15 @@ def upload(registry: str, staging: Path, files: Sequence[Path], token: str,
            expected: "Mapping[Path, str] | None" = None) -> tuple[int, str]:
     """PUT each file at its path relative to `staging`; `(0, "")`, or the first refusal and its path.
 
-    A file in `expected` is PUT only when the bytes read for the PUT have that `sha256:` digest; otherwise
-    `(CHANGED, its path)` and nothing after it is uploaded (si#1239)."""
+    EVERY FILE IS READ BEFORE THE FIRST PUT (si#1239): a file in `expected` whose bytes do not have that
+    `sha256:` digest is `(CHANGED, its path)` with NOTHING uploaded, because a release version is immutable and a
+    refusal half-way would leave the modules before it published. The bytes held are the bytes PUT."""
     base = repository_url(registry)
-    for path in files:
-        relative = path.relative_to(staging).as_posix()
-        data = path.read_bytes()
+    held = [(path.relative_to(staging).as_posix(), path.read_bytes()) for path in files]
+    for path, (relative, data) in zip(files, held):
         if expected is not None and path in expected and _sha256_of(data) != expected[path]:
             return CHANGED, relative
+    for relative, data in held:
         status = _put(f"{base}/{relative}", data, token)
         if not 200 <= status < 300:
             return status or 1, relative
@@ -568,8 +569,9 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     if said:
         log.warn(said)
 
+    counted = f"{len(modules)} module(s)" + (f" and {len(markers)} plugin marker(s)" if markers else "")
     if dry_run:
-        log.ok(f"dry run: would upload {len(files)} file(s) of {group}:{{{','.join(modules)}}}:{resolved} to "
+        log.ok(f"dry run: would upload {len(files)} file(s) of {counted} at {resolved} to "
                f"{repository_url(registry)}, each tested, and upload nothing:\n  "
                + "\n  ".join(path.relative_to(staging).as_posix() for path in files))
         return 0
@@ -577,8 +579,8 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
              f"{repository_url(registry)}")
     status, refused = upload(registry, staging, files, token, expected=expected)
     if status == CHANGED:
-        log.error(f"{refused} changed after it was compared with the evidence: nothing more was uploaded, and "
-                  f"what went before it is in the registry. Stage and test again, then release a new version")
+        log.error(f"{refused} changed after it was compared with the evidence, so nothing was uploaded. Stage and "
+                  f"test again, then release")
         return 1
     if status != 0:
         log.error(f"the registry refused {refused} (HTTP {status})\n"
@@ -602,10 +604,10 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     # the artefact there, because `may_publish` established it was absent beforehand; for a snapshot only
     # presence.
     if is_snapshot(resolved):
-        log.ok(f"{len(modules)} module(s) present as {group}:*:{resolved} at {repository_url(registry)} - a "
+        log.ok(f"{counted} present at {resolved} at {repository_url(registry)} - a "
                f"snapshot, so this confirms they are THERE and not that this run put them there")
     else:
-        log.ok(f"uploaded and read back {len(modules)} module(s) as {group}:*:{resolved} at "
+        log.ok(f"uploaded and read back {counted} at {resolved} at "
                f"{repository_url(registry)}")
     return 0
 
@@ -643,10 +645,16 @@ def _sha256_of(data: bytes) -> str:
 
 
 def _digests(here: Path, module: str, version: str) -> list[tuple[Path, str]]:
-    """The module's jar and POM with their `sha256:` digests, the ones present."""
-    return [(path, _sha256_of(path.read_bytes())) for path in (here / f"{module}-{version}.jar",
-                                                              here / f"{module}-{version}.pom")
-            if path.is_file()]
+    """The module's jar and POM with their `sha256:` digests, the ones present and readable. One that cannot be
+    read is left out, so the id is incomplete and reads as "" (`_id_of`); `module_problems` says why it is red."""
+    found = []
+    for path in (here / f"{module}-{version}.jar", here / f"{module}-{version}.pom"):
+        if path.is_file():
+            try:
+                found.append((path, _sha256_of(path.read_bytes())))
+            except OSError:
+                continue
+    return found
 
 
 def staged_coordinates(group: str, modules: Sequence[str], markers: Sequence[str]) -> list[tuple[str, str, bool]]:
@@ -755,6 +763,18 @@ def marker_problems(here: Path, plugin: str, version: str, group: str, with_jar:
     return problems
 
 
+def _listed(value: object, default: Sequence[str], key: str) -> tuple[str, ...]:
+    """`value` as the list of strings it must be, or `default` when it is None. A string is refused rather than
+    read: `tuple("sources")` is seven one-letter classifiers, and the default would be gone without a word.
+    `with:` hands a body what the manifest wrote, and a list parameter's type is not checked on the way."""
+    if value is None:
+        return tuple(default)
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) and item for item in value):
+        raise ValueError(f"`{key}` is a list of non-empty strings, e.g. `{key}: [{', '.join(default)}]`, "
+                         f"and {value!r} is not one; `[]` forbids nothing, and leaving it out keeps the default")
+    return tuple(value)
+
+
 def _to_check(document: Mapping[str, Any], name: str,
               tag: str) -> tuple[artifactschema.MavenEntry, list[str], str]:
     """`test:maven`'s manifest half, decided with nothing running (si#928): the entry, its modules and the
@@ -781,8 +801,8 @@ def check(name: str = "", tag: str = "", results: str = "", forbid_classifiers: 
     spec, modules, version = _to_check(ctx.manifest_data(), name, tag)
     group, relative = spec.group or "", spec.path or ""
     staging = (ctx.root / relative).resolve()
-    classifiers = FORBIDDEN_CLASSIFIERS if forbid_classifiers is None else tuple(forbid_classifiers)
-    entries = FORBIDDEN_ENTRIES if forbid_entries is None else tuple(forbid_entries)
+    classifiers = _listed(forbid_classifiers, FORBIDDEN_CLASSIFIERS, "forbid_classifiers")
+    entries = _listed(forbid_entries, FORBIDDEN_ENTRIES, "forbid_entries")
     plugins = spec.gradle_plugins or ()
     runs = []
     for module in modules:
