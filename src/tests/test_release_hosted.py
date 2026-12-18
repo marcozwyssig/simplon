@@ -418,3 +418,11 @@ def test_an_advisory_test_about_a_released_binary_is_no_evidence_the_release_mus
         manifest_mod.load(text.replace("evidence: [app-darwin-version, app-windows-version]",
                                        "evidence: [app-darwin-version, app-windows-version, app-windows-lsp]"),
                           catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+def test_an_advisory_publishing_leaf_is_refused_as_a_tolerated_publish_is_no_release():
+    """si#1248 point 5 (Marco, 2026-12-18): a release whose publish is tolerated is no release."""
+    text = _PRODUCT.replace('      publish: { task: "release:github-publish" }',
+                            '      publish: { task: "release:github-publish", advisory: true }')
+    with pytest.raises(ValueError, match=r"command 'release publish' publishes, and `advisory` would tolerate its red"):
+        manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")

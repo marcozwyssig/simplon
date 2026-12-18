@@ -72,16 +72,17 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 604 | nothing - the declaration had no working meaning |
-| expression rule | 82 | something it could otherwise have said |
-| **all load-time refusals** | **686** | |
+| expression rule | 83 | something it could otherwise have said |
+| **all load-time refusals** | **687** | |
 
-si#1248 added two diagnoses and three expression rules around `advisory: true`, the command key that has a derived
+si#1248 added two diagnoses and four expression rules around `advisory: true`, the command key that has a derived
 job run a leaf where it stands, report its verdict and not depend on it. The diagnoses: an `advisory` that is not
 true or false, and one on an aggregate, which has no step of its own to tolerate. The expression rules, both held
 over the merged tree: `advisory` beside `before_all` on one command, which would have rendered as `before_all`
 alone, and a command that is not advisory depending on an advisory one: consuming what it produces, which would have
 run on what a tolerated red or a skipped run left (Marco, 2026-12-18), or following an advisory deploy, which every
-later leaf of the job waits for, so a tolerated red one would skip them and end green.
+later leaf of the job waits for, so a tolerated red one would skip them and end green. The fourth is `advisory` on a publishing leaf:
+a release whose publish is tolerated is no release (Marco, 2026-12-18).
 
 si#685 added three diagnoses, all in what `release:asset` would attach before GitHub is asked: a host its
 `{os}`/`{arch}` words do not name, a source that matches no file, and an asset name GitHub would store as another
@@ -620,7 +621,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 74 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 75 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

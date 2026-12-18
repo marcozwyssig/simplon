@@ -1314,7 +1314,9 @@ ci:
     tolerate (write it on the leaves); `advisory` beside `before_all`, which already tolerates the leaf's red ahead
     of every other leaf; a command that is not advisory consuming what an advisory one produces, since it would
     run on what a tolerated red or a skipped run left (an advisory consumer is fine); and `advisory` on a deploy,
-    which every later leaf of its job waits for, so a tolerated red deploy would skip them all and end green.
+    which every later leaf of its job waits for, so a tolerated red deploy would skip them all and end green; and
+    `advisory` on a publishing leaf (a task with `publishes: true`), because a release whose publish is tolerated is
+    no release (Marco, 2026-12-18).
   - **An advisory test's result is no evidence.** A release is not asked to bind a result an advisory command
     writes about what it releases, and it may not consume one.
   - **The cadence is the one above**, a weekly cron: it gives the schedule and a dispatch. Nothing new says

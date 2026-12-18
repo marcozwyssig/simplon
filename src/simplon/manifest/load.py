@@ -1818,6 +1818,12 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
         return ReleaseCommand(**common, **planned, release=spec.produces["release"][0],
                               ci=_ci_release(spec, f"{group.replace('.', ' ')} {name}"))
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
+    if spec.advisory and not aggregate and spec.publishes:
+        # si#1248 point 5 (Marco, 2026-12-18): a release whose publish is tolerated is no release - the run would go
+        # green past an act that cannot be taken back and did not happen, or happened half.
+        raise ValueError(
+            f"command '{group.replace('.', ' ')} {name}' publishes, and `advisory` would tolerate its red: a release "
+            f"whose publish failed would end green. Take `advisory` off it")
     if spec.advisory and kind is Deploy:
         # Review of si#1248: si#1248's rule that a command which decides may not depend on an advisory one, reached
         # through the job rather than an artifact. A deploy prepares its job: every later leaf waits for its step's

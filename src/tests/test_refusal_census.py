@@ -1097,6 +1097,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # Review of si#1248: the same rule, reached through the job: every later leaf waits for a deploy, so an advisory
     # deploy is a deciding leaf depending on an advisory one. EXPRESSION, as the rule it belongs to.
     ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
+    # si#1248 point 5 (Marco, 2026-12-18): EXPRESSION, the same family - a tolerated publish would have rendered and
+    # run, and a release whose publish failed would end green; a release whose publish is tolerated is no release.
+    ("load", "_command", "publishes, and `advisory` would tolerate its red"): EXPRESSION,
     ("ports", "bindings", "binds a port to an artifact"): DIAGNOSIS,
     ("ports", "bindings", "has no"): DIAGNOSIS,
     ("ports", "_artifacts", "hands ONE artifact's name"): DIAGNOSIS,
@@ -2207,6 +2210,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): REACH_MERGED,
     ("load", "_validate_taxonomy", "advisory and before_all together"): REACH_MERGED,
     ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
+    ("load", "_command", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
     ("ports", "_check_bundles", "the aggregate makes its bundle"): REACH_MERGED,
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): REACH_MERGED,
