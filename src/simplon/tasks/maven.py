@@ -546,16 +546,17 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     if missing:
         raise ValueError(f"nothing staged for {resolved} under {relative}: run `build:maven-pack` first "
                          f"(missing: {', '.join(missing)})")
-    coordinates = staged_coordinates(group, modules, markers)
+    # Each jar and POM is hashed ONCE: the ids compared with the evidence and the digests the upload holds each
+    # body to are the same reading, so a file re-staged after the comparison cannot slip between two hashings.
+    hashed = [(g, a, jar, _digests(_version_dir(staging, g, a, resolved), a, resolved))
+              for g, a, jar in staged_coordinates(group, modules, markers)]
+    expected = {path: digest for _, _, _, found in hashed for path, digest in found}
     if results_mod.refused_untested(
             PUSH_COORDINATE,
-            [(reference(g, a, resolved), {id_} if (id_ := staged_id(_version_dir(staging, g, a, resolved), a,
-                                                                     resolved, jar=jar)) else set())
-             for g, a, jar in coordinates],
+            [(reference(g, a, resolved), {id_} if (id_ := _id_of(found, jar)) else set())
+             for g, a, jar, found in hashed],
             "run test:maven on these modules with its result bound to `evidence`, then release"):
         return 1
-    expected = {path: digest for g, a, _ in coordinates
-                for path, digest in _digests(_version_dir(staging, g, a, resolved), a, resolved)}
 
     token = githubpackages.token()
     # si#330: a release version that is already published is refused BEFORE anything is uploaded, because
@@ -658,7 +659,11 @@ def staged_id(here: Path, module: str, version: str, jar: bool = True) -> str:
     of the two changed; "" when either is missing, which no comparison reads as tested. A plugin marker
     (`jar=False`) is its POM's digest, and a jar staged beside it joins the id, so one staged after the test
     does not compare equal."""
-    found = _digests(here, module, version)
+    return _id_of(_digests(here, module, version), jar)
+
+
+def _id_of(found: Sequence[tuple[Path, str]], jar: bool) -> str:
+    """`staged_id` over digests already read by `_digests`, so a caller that hashed once compares that reading."""
     has_pom = any(path.suffix == ".pom" for path, _ in found)
     complete = len(found) == 2 if jar else has_pom
     return "+".join(digest for _, digest in found) if complete else ""

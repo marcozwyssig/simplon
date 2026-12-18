@@ -981,3 +981,25 @@ def test_a_module_missing_its_jar_has_no_id_so_no_comparison_reads_it_as_tested(
     assert maven.staged_id(here, "core", "1.0") == ""
     assert rc == 1
     assert "g.h:core:1.0: its id cannot be read" in capsys.readouterr().err
+
+
+def test_a_jar_swapped_after_the_evidence_check_is_refused_before_the_upload(_publishable, tmp_path, monkeypatch,
+                                                                            _registry, capsys):
+    # arrange: the comparison passes on the tested jar; then the jar is re-staged before the upload reads it
+    here = _real(tmp_path / "build" / "maven")
+    assert maven.check("firn", results="firn-check") == 0
+    compared = maven.results_mod.refused_untested
+
+    def _then_swap(*a, **k):
+        verdict = compared(*a, **k)
+        (here / "core-1.0.jar").write_bytes(b"swapped after the comparison")
+        return verdict
+    monkeypatch.setattr(maven.results_mod, "refused_untested", _then_swap)
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 1
+    assert _registry.puts == []
+    assert "g/h/core/1.0/core-1.0.jar changed after it was compared with the evidence" in capsys.readouterr().err
