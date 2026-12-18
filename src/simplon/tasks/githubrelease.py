@@ -83,8 +83,11 @@ def unpublished(tag: str = "") -> int:
     return 0
 
 
-def draft(name: str = "", tag: str = "") -> int:
-    """Create, or reuse, the DRAFT release for `tag` with the `release-notes` artifact `name` as its body."""
+def draft(name: str = "", tag: str = "", dry_run: bool = False) -> int:
+    """Create, or reuse, the DRAFT release for `tag` with the `release-notes` artifact `name` as its body.
+
+    `dry_run` (si#1251): every check and every question to GitHub, then what it would create or reuse; nothing is
+    written."""
     version = _tag(tag)
     body = _notes(name)
     if body is None:
@@ -94,6 +97,14 @@ def draft(name: str = "", tag: str = "") -> int:
         usable, found = _one_draft(repo, version)
         if not usable:
             return 1
+        if dry_run:
+            notes = _notes_entry(context.current().manifest_data(), name).path
+            lines = len(body.splitlines())
+            would = (f"reuse the draft release {version} an earlier run left ({found.html_url})" if found is not None
+                     else f"create the draft release {version} at {gitops.head_commit()}")
+            log.ok(f"dry run: would {would}, with {notes} ({lines} line{'' if lines == 1 else 's'}) as its body; "
+                   f"nothing was created or changed")
+            return 0
         if found is not None:
             # `prerelease` is passed back as it is: PyGithub sends False for it otherwise, and a draft somebody
             # marked as a pre-release by hand would become a full release (si#486's final review)
@@ -135,7 +146,7 @@ class _Upload:
     archive: bool = False
 
 
-def attach(tag: str = "", assets: str = "") -> int:
+def attach(tag: str = "", assets: str = "", dry_run: bool = False) -> int:
     """Attach the tested files bound to `files` and the tested directories bound to `directories` (each packed as a
     reproducible tar.gz, si#1195), and a `.sha256` sidecar for each, to the DRAFT release for `tag`, and write what
     was attached to the `release-assets` artifact `assets` (si#553).
@@ -148,12 +159,18 @@ def attach(tag: str = "", assets: str = "") -> int:
 
     A failure after the first upload leaves a half-attached draft, which is the normal state of a failed
     release step: the message names what is on the draft and that a re-run replaces it. `attach` never calls
-    `update_release`, so it cannot publish."""
+    `update_release`, so it cannot publish.
+
+    `dry_run` (si#1251): every refusal and every question to GitHub, then each asset it would upload and each it
+    would delete; nothing is uploaded or deleted, and the record is neither written nor removed. A rehearsal makes
+    no draft, so a missing one is said as the draft step's to make, not refused."""
     version = _tag(tag)
     record_path = _record_path(context.current().manifest_data(), assets)
     # A record from an earlier run says "attached"; this run has not yet, and may refuse below, so it is not
-    # left standing. Needs no GitHub, so no request precedes a refusal.
-    record_path.unlink(missing_ok=True)
+    # left standing. Needs no GitHub, so no request precedes a refusal. A rehearsal attaches nothing and leaves the
+    # record of the last real attach as it is (si#1251).
+    if not dry_run:
+        record_path.unlink(missing_ok=True)
     plan = _planned(context.current().manifest_data(), version)
     if plan is None or not _tested(plan):
         return 1
@@ -163,6 +180,8 @@ def attach(tag: str = "", assets: str = "") -> int:
         usable, release = _one_draft(repo, version)
         if not usable:
             return 1
+        if dry_run:
+            return _rehearsed_attach(release, version, plan)
         if release is None:
             log.error(f"there is no draft release for {version} to attach to: `release:github-draft` makes "
                       f"it, before the build")
@@ -171,6 +190,27 @@ def attach(tag: str = "", assets: str = "") -> int:
     except github.Unanswered as unanswered:
         log.error(f"nothing was attached to {version}: {unanswered}")
         return 1
+
+
+def _rehearsed_attach(release: GitRelease | None, tag: str, plan: list[_Upload]) -> int:
+    """si#1251: what `attach` would do to `release` (None: no draft yet), said and not done."""
+    names = [f"{u.name} (sha256:{u.sha256}) and {u.name}.sha256" for u in plan]
+    if release is None:
+        log.info(f"dry run: there is no draft release for {tag} yet; `release:github-draft` makes it before this "
+                 f"step on a real run, and a rehearsal makes none")
+        stale: list[str] = []
+        taken: set[str] = set()
+    else:
+        on_draft = {a.name for a in github.assets(release)}
+        kept = {u.name for u in plan} | {f"{u.name}.sha256" for u in plan}
+        taken = on_draft & kept
+        stale = sorted(on_draft - kept)
+    log.ok(f"dry run: would attach to the draft {tag}"
+           + (f" ({release.html_url})" if release is not None else "") + ":\n  " + "\n  ".join(names)
+           + (f"\n  replacing the earlier {', '.join(sorted(taken))}" if taken else "")
+           + "".join(f"\n  and would delete {name}: this run would not upload it" for name in stale)
+           + "\nnothing was uploaded or deleted")
+    return 0
 
 
 def _notes_entry(document: Mapping[str, Any], name: str) -> artifactschema.Release_notesEntry:
@@ -375,15 +415,21 @@ def _tested(planned: list[_Upload]) -> bool:
         "its result bound to `evidence`, then attach")
 
 
-def publish(tag: str = "") -> int:
-    """Publish the draft release for `tag`, which origin must already carry."""
+def publish(tag: str = "", dry_run: bool = False) -> int:
+    """Publish the draft release for `tag`, which origin must already carry.
+
+    `dry_run` (si#1251): every question, then what it would publish and whether it would mark it "Latest"; nothing
+    is changed. A rehearsal pushes no tag and makes no draft, so a missing one is said as its step's to make."""
     version = _tag(tag)
     at = gitops.remote_tag_commit(version)
     if at is None:
         log.error(f"could not ask origin for the tag {version}, so nothing was published: publishing a tag "
                   f"origin may not carry would make GitHub create it")
         return 1
-    if not at:
+    if not at and dry_run:
+        log.info(f"dry run: origin has no tag {version} yet; `release:tag` pushes it before this step on a real "
+                 f"run, and a rehearsal pushes none")
+    elif not at:
         log.error(f"origin has no tag {version}, and publishing would create it at the default branch's "
                   f"head: nothing was published. `release:tag` pushes it")
         return 1
@@ -405,6 +451,15 @@ def publish(tag: str = "") -> int:
         usable, found = _one_draft(_repository(), version, publishing=True)
         if not usable:
             return 1
+        if dry_run:
+            mark = ("" if latest is None else " and mark it \"Latest\"" if latest else
+                    " without the \"Latest\" mark")
+            if found is None:
+                log.info(f"dry run: there is no draft release for {version} yet; `release:github-draft` makes it "
+                         f"before the build on a real run, and a rehearsal makes none")
+            log.ok(f"dry run: would publish the draft release {version}"
+                   + (f" ({found.html_url})" if found is not None else "") + f"{mark}; nothing was changed")
+            return 0
         if found is None:
             log.error(f"there is no draft release for {version} to publish: `release:github-draft` makes it, "
                       f"before the build")

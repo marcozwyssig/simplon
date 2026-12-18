@@ -56,6 +56,7 @@ before the next create is handled, so that create loses the race.
 `state["upload_delay"]` is how many seconds an upload waits, after its body arrived, before it answers (si#685).
 `state["fail"]` forces a status for a `(method, path prefix)`; `state["keep_draft"]` makes a PATCH answer
 200 while leaving `draft` as it was (a proxy, a race); `state["force_public"]` makes a PATCH answer with the release public whatever was asked;
+`state["secrets"]` lists the names of the repository's Actions secrets (si#1251; never values);
 `state["requests"]` records every call as (method, path, body) and `state["auth"]` the Authorization header of
 each, at the same index.
 """
@@ -206,6 +207,11 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif method == "GET" and rest == "/actions/secrets":
+                names = shared.get("secrets", [])
+                self._send(200, {"total_count": len(names), "secrets": [
+                    {"name": n, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"}
+                    for n in names]})
             elif method == "GET" and rest.startswith("/contents/"):
                 self._contents_get(unquote(rest[len("/contents/"):]), parse_qs(split.query))
             elif method == "PUT" and rest.startswith("/contents/"):

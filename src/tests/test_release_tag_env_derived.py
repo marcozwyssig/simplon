@@ -107,7 +107,7 @@ def _app() -> typer.Typer:
 def test_the_tag_command_keeps_them_with_nothing_declared(product, monkeypatch):
     # arrange: what the body sees of the environment is the subject, not the cut
     seen: list[tuple[str | None, str | None]] = []
-    monkeypatch.setattr(release, "_tag", lambda tag: seen.append((os.environ.get(APP), os.environ.get(SAID))) or 0)
+    monkeypatch.setattr(release, "_tag", lambda tag, **_: seen.append((os.environ.get(APP), os.environ.get(SAID))) or 0)
 
     # act
     result = CliRunner().invoke(_app(), ["release", "tag", "v1.0.0"])
@@ -153,7 +153,7 @@ def test_release_tag_told_app_without_a_token_refuses_and_pushes_nothing(monkeyp
     monkeypatch.setenv(APP, "")
     monkeypatch.setenv("GITHUB_TOKEN", "run-token")
     cut: list[str] = []
-    monkeypatch.setattr(release, "_tag", lambda tag: cut.append(tag) or 0)
+    monkeypatch.setattr(release, "_tag", lambda tag, **_: cut.append(tag) or 0)
 
     # act
     rc = release.tag("v1.0.0")
@@ -174,7 +174,7 @@ def test_release_tag_goes_on_when_the_decision_and_the_token_agree(monkeypatch, 
     monkeypatch.setenv(SAID, said)
     monkeypatch.setenv(APP, token)
     cut: list[str] = []
-    monkeypatch.setattr(release, "_tag", lambda tag: cut.append(tag) or 0)
+    monkeypatch.setattr(release, "_tag", lambda tag, **_: cut.append(tag) or 0)
 
     # act
     rc = release.tag("v1.0.0")

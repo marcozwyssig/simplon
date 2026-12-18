@@ -607,7 +607,7 @@ def test_attach_command_hands_the_bound_release_assets_name_to_the_body():
     from simplon import cli
     seen: dict[str, object] = {}
 
-    def body(tag: str = "", assets: str = "") -> int:
+    def body(tag: str = "", assets: str = "", dry_run: bool = False) -> int:   # the catalogue's params (si#1251)
         seen.update(tag=tag, assets=assets)
         return 0
 
@@ -841,3 +841,115 @@ def test_a_manifest_attaching_a_site_loads_with_its_test_and_not_without():
         "  other: { kind: directory, path: build/other, registry: ghcr.io/o }\n")
     with pytest.raises(ValueError, match="no test produces a result about it"):
         manifest_mod.load(untested, catalogue=catalogue.load(), manifest_path="demo.yaml")
+
+
+# --- si#1251: each GitHub moment rehearsed with `dry_run` - every check and read, no write ------------------
+
+def _changed(api) -> list:
+    """Every call that would change something on GitHub: a write, an upload or a delete."""
+    return [r for r in api["requests"] if r[0] != "GET"]
+
+
+def test_draft_dry_run_says_the_draft_it_would_create_and_creates_none(api, capsys):
+    assert githubrelease.draft("notes", "v1.0.0", dry_run=True) == 0
+    assert _changed(api) == [] and api["releases"] == []
+    said = _said(capsys)
+    assert "dry run: would create the draft release v1.0.0" in said, said
+    assert gitops.head_commit() in said and "build/release/notes.md" in said
+
+
+def test_draft_dry_run_names_the_draft_it_would_reuse(api, capsys):
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True, body="old"))
+    assert githubrelease.draft("notes", "v1.0.0", dry_run=True) == 0
+    assert _changed(api) == [] and api["releases"][0]["body"] == "old"
+    assert "dry run: would reuse the draft release v1.0.0" in _said(capsys)
+
+
+def test_draft_dry_run_is_red_where_the_real_run_is(api, product, capsys):
+    api["releases"].append(githubstandin.release(1, "v1.0.0", draft=False))
+    assert githubrelease.draft("notes", "v1.0.0", dry_run=True) == 1
+    api["releases"].clear()
+    (product / "build" / "release" / "notes.md").write_text(" \n", encoding="utf-8")
+    assert githubrelease.draft("notes", "v1.0.0", dry_run=True) == 1
+    api["fail"][("GET", "/repos/o/n/releases")] = 500
+    (product / "build" / "release" / "notes.md").write_text(NOTES, encoding="utf-8")
+    assert githubrelease.draft("notes", "v1.0.0", dry_run=True) == 1
+    assert _changed(api) == []
+
+
+def test_publish_dry_run_says_what_it_would_publish_and_publishes_nothing(api, monkeypatch, capsys):
+    _origin_has(monkeypatch, "a" * 40, tags=("v1.0.0", "v0.9.0"))
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True, body=NOTES))
+    assert githubrelease.publish("v1.0.0", dry_run=True) == 0
+    assert _changed(api) == [] and api["releases"][0]["draft"] is True
+    said = _said(capsys)
+    assert "dry run: would publish the draft release v1.0.0" in said and "Latest" in said, said
+
+
+def test_publish_dry_run_without_the_tag_or_the_draft_says_the_earlier_step_makes_it(api, monkeypatch, capsys):
+    # a rehearsal pushes no tag and makes no draft, so the publish rehearsed after them finds neither
+    _origin_has(monkeypatch, "")
+    assert githubrelease.publish("v1.0.0", dry_run=True) == 0
+    said = _said(capsys)
+    assert "release:tag" in said and "release:github-draft" in said, said
+    assert _changed(api) == []
+
+
+def test_publish_dry_run_is_red_on_a_question_without_answer_and_on_a_published_release(api, monkeypatch):
+    _origin_has(monkeypatch, None)
+    assert githubrelease.publish("v1.0.0", dry_run=True) == 1
+    _origin_has(monkeypatch, "a" * 40)
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=False))
+    assert githubrelease.publish("v1.0.0", dry_run=True) == 1
+    monkeypatch.setenv("RELEASE_NEWEST", "maybe")
+    api["releases"].clear()
+    assert githubrelease.publish("v1.0.0", dry_run=True) == 1
+    assert _changed(api) == []
+
+
+def _attach_dry(tag="v1.2.3", files=("linux", "mac"), evidence=("proof",), assets="shipped") -> int:
+    return bound.within({"files": files}, lambda: results.guarded(
+        evidence, lambda: githubrelease.attach(tag, assets, dry_run=True)))
+
+
+def test_attach_dry_run_names_each_asset_and_each_delete_and_changes_nothing(built, api, capsys):
+    _draft(api)
+    _left(api, "stray-binary", b"nobody tested me")
+    assert _attach_dry() == 0
+    assert _changed(api) == [] and list(_on_draft(api)) == ["stray-binary"]
+    assert not (built / "build" / "release" / "assets.json").exists(), "a rehearsal writes no record of an attach"
+    said = _said(capsys)
+    for name, raw in ((LINUX_NAME, LINUX), (MAC_NAME, MAC)):
+        assert f"{name} (sha256:{_hex(raw)})" in said and f"{name}.sha256" in said, said
+    assert "would delete stray-binary" in said
+
+
+def test_attach_dry_run_leaves_the_record_of_a_real_attach_alone(built, api):
+    # arrange: a real attach wrote its record (review of si#1251: a rehearsal after it deleted it)
+    _draft(api)
+    assert _attach("v1.2.3") == 0
+    record = built / "build" / "release" / "assets.json"
+    written = record.read_bytes()
+
+    # act
+    assert _attach_dry() == 0
+
+    # assert
+    assert record.read_bytes() == written
+
+
+def test_attach_dry_run_without_a_draft_says_the_draft_step_makes_it(built, api, capsys):
+    assert _attach_dry() == 0
+    said = _said(capsys)
+    assert "release:github-draft" in said and LINUX_NAME in said, said
+    assert _changed(api) == []
+
+
+def test_attach_dry_run_is_red_where_the_real_run_is(built, api, capsys):
+    (built / "build" / "tool-mac").write_bytes(b"changed after its test")
+    assert _attach_dry() == 1
+    _both_tested(built)
+    (built / "build" / "tool-mac").write_bytes(MAC)
+    _draft(api, draft=False)
+    assert _attach_dry() == 1
+    assert _changed(api) == []

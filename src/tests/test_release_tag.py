@@ -719,3 +719,237 @@ def test_the_release_page_is_reachable_rather_than_only_present():
     # act / assert
     assert "releasing/" in index
     assert "releasing/" in examples
+
+
+# --- si#1251: a rehearsal - every check, every question to origin, and nothing cut or pushed -----------------
+
+def _remote_heads(lab: Lab) -> list[str]:
+    return sorted(line.split("\t")[1] for line in
+                  _git(lab.work, "ls-remote", "--heads", str(lab.origin)).stdout.splitlines())
+
+
+def test_a_dry_run_says_the_tag_the_commit_and_the_push_and_cuts_nothing(lab, capsys):
+    # arrange
+    heads = _remote_heads(lab)
+
+    # act
+    rc = release.tag("v1.0.0", dry_run=True)
+
+    # assert: green, nothing here or on origin, and the whole act said
+    assert rc == 0
+    assert lab.local_tags() == [] and lab.remote_tags() == {} and _remote_heads(lab) == heads
+    out = capsys.readouterr().out
+    assert "dry run: would cut v1.0.0" in out and _sha(lab.work)[:7] in out, out
+    assert "git push --atomic origin v1.0.0" in out and "release/v1.0" in out, out
+    assert "nothing was cut or pushed" in out
+
+
+def test_a_dry_run_of_a_patch_says_the_one_tag_push(lab, capsys):
+    # arrange: the line's branch the .0 release opened, and a patch cut from it
+    _git(lab.work, "push", "-q", "origin", "HEAD:refs/heads/release/v1.0")
+
+    # act
+    rc = release.tag("v1.0.1", dry_run=True)
+
+    # assert
+    assert rc == 0 and lab.local_tags() == [] and lab.remote_tags() == {}
+    assert "git push origin v1.0.1  (this one tag" in capsys.readouterr().out
+
+
+def test_a_dry_run_is_refused_where_the_real_run_is_and_cuts_nothing(lab, capsys):
+    # arrange
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    _commit(lab.work, "two")
+
+    # act / assert
+    assert release.tag("v1.0.0", dry_run=True) == 1
+    assert lab.local_tags() == [] and lab.remote_tags() == {}
+
+
+def test_a_dry_run_asks_origin_the_question_the_push_would_answer(lab, tmp_path, capsys):
+    # arrange: a rival holds the number; the real run learns it from the refused push, which a rehearsal never
+    # makes, so the rehearsal asks
+    claimed = _rival_claims(lab, tmp_path, "v1.0.0")
+    _git(lab.work, "fetch", "-q", "--no-tags", "origin")
+    _git(lab.work, "merge", "-q", "--ff-only", "origin/main")
+
+    # act
+    rc = release.tag("v1.0.0", dry_run=True)
+
+    # assert: red, said, and nothing cut here
+    assert rc == 1
+    assert lab.local_tags() == []
+    err = capsys.readouterr().err
+    assert "would be refused" in err and claimed[:7] in err, err
+
+
+def test_a_dry_run_of_a_tag_origin_carries_here_says_the_push_changes_nothing(lab, capsys):
+    # arrange: an earlier real run pushed it
+    assert release.tag("v1.0.0") == 0
+    capsys.readouterr()
+
+    # act
+    rc = release.tag("v1.0.0", dry_run=True)
+
+    # assert
+    assert rc == 0
+    assert "origin carries v1.0.0 at this commit already" in capsys.readouterr().out
+
+
+def test_a_dry_run_whose_origin_cannot_be_asked_is_red(lab, monkeypatch, capsys):
+    # arrange: no answer about the tag is not "free"
+    monkeypatch.setattr(gitops, "remote_tag_commit", lambda name: None)
+
+    # act / assert
+    assert release.tag("v1.0.0", dry_run=True) == 1
+    assert lab.local_tags() == []
+    assert "cannot tell" in capsys.readouterr().err
+
+
+def _workflows_moved_on_main(lab: Lab) -> None:
+    """The line release/v1.0 at a commit with one workflow, and main past it with that workflow changed - firn's
+    v0.28.1 (run 50001220824), whose patch commit differed from main in five workflow files."""
+    flows = lab.work / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (flows / "ci.yml").write_text("on: push\n", encoding="utf-8")
+    _git(lab.work, "add", "-A")
+    _git(lab.work, "commit", "-qm", "ci")
+    _git(lab.work, "push", "-q", "origin", "main", "HEAD:refs/heads/release/v1.0")
+    (flows / "ci.yml").write_text("on: [push, workflow_dispatch]\n", encoding="utf-8")
+    _git(lab.work, "commit", "-qam", "ci moves on")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "checkout", "-q", "-b", "line", "origin/release/v1.0")
+    _git(lab.work, "fetch", "-q", "origin")
+
+
+def test_a_dry_run_in_the_release_job_shows_the_workflow_refusal_before_the_real_run(lab, monkeypatch, capsys):
+    # arrange: the release job says the run's token cuts the tag
+    _workflows_moved_on_main(lab)
+    monkeypatch.setenv("RELEASE_TAG_TOKEN", "github")
+    monkeypatch.delenv("GH_APP_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/n")
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.example.invalid")
+
+    # act
+    rc = release.tag("v1.0.1", dry_run=True)
+
+    # assert: red, with the files and the way out the commit step names, and nothing cut
+    assert rc == 1 and lab.local_tags() == [] and lab.remote_tags() == {}
+    err = capsys.readouterr().err
+    assert ".github/workflows/ci.yml" in err and "would be refused" in err, err
+    assert release.WORKFLOWS_WAY.format(prefix="N") in err, "the way out names the repository's own secrets"
+
+
+def test_a_dry_run_whose_push_carries_the_app_token_lets_the_workflow_change_through(lab, monkeypatch, capsys):
+    # arrange
+    _workflows_moved_on_main(lab)
+    monkeypatch.setenv("RELEASE_TAG_TOKEN", "app")
+    monkeypatch.setenv("GH_APP_TOKEN", "fake-app-token-1251")
+
+    # act / assert
+    assert release.tag("v1.0.1", dry_run=True) == 0
+    assert "the GitHub App's token" in capsys.readouterr().out
+
+
+def test_a_dry_run_where_git_cannot_compare_the_workflows_is_red(lab, monkeypatch, capsys):
+    # arrange
+    _workflows_moved_on_main(lab)
+    monkeypatch.setattr(gitops, "workflows_differing", lambda commit, ref: None)
+
+    # act / assert
+    assert release.tag("v1.0.1", dry_run=True) == 1
+    assert "cannot tell" in capsys.readouterr().err
+
+
+@pytest.fixture
+def secrets_api(monkeypatch):
+    """GitHub's API as a local stand-in, which names the repository's secrets (si#1251)."""
+    import githubstandin
+    shared = githubstandin.state()
+    base, stop = githubstandin.serve(shared)
+    monkeypatch.setenv("GITHUB_TOKEN", "fake-token-1251")
+    monkeypatch.setenv("GITHUB_API_URL", base)
+    monkeypatch.setenv("GITHUB_REPOSITORY", githubstandin.REPO)
+    for name in ("RELEASE_TAG_TOKEN", "GH_APP_TOKEN", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(name, raising=False)
+    try:
+        yield shared
+    finally:
+        stop()
+
+
+# the stand-in's repository is o/n, so the App's secrets are N_CLIENT_ID and N_APP_KEY
+@pytest.mark.parametrize("held, rc, said", [
+    ([], 1, "holds neither N_CLIENT_ID nor N_APP_KEY"),
+    (["N_CLIENT_ID"], 1, "holds N_CLIENT_ID but not N_APP_KEY"),
+    (["N_CLIENT_ID", "N_APP_KEY", "OTHER"], 0, "pushes with the GitHub App's token"),
+])
+def test_a_dry_run_by_hand_asks_github_whether_the_app_cuts_the_tag(lab, secrets_api, capsys, held, rc, said):
+    # arrange: by hand the push carries the caller's credentials; the release job's depends on the App's secrets
+    _workflows_moved_on_main(lab)
+    secrets_api["secrets"] = held
+
+    # act / assert
+    assert release.tag("v1.0.1", dry_run=True) == rc
+    out = capsys.readouterr()
+    assert said in out.out + out.err, out
+    assert lab.local_tags() == [] and lab.remote_tags() == {}
+    assert all(method == "GET" for method, _, _ in secrets_api["requests"])
+
+
+def test_a_dry_run_by_hand_that_cannot_list_the_secrets_is_red(lab, secrets_api, capsys):
+    # arrange: a token that may not administer the repository's secrets
+    _workflows_moved_on_main(lab)
+    secrets_api["fail"][("GET", "/repos/o/n/actions/secrets")] = 403
+
+    # act / assert: "could not ask" is not "no App"
+    assert release.tag("v1.0.1", dry_run=True) == 1
+    err = capsys.readouterr().err
+    assert "has no answer" in err and "could not list the Actions secrets" in err, err
+
+
+def test_a_dry_run_by_hand_whose_workflows_match_asks_github_nothing(lab, secrets_api):
+    # arrange: a patch whose workflows are main's
+    _git(lab.work, "push", "-q", "origin", "HEAD:refs/heads/release/v1.0")
+
+    # act / assert
+    assert release.tag("v1.0.1", dry_run=True) == 0
+    assert secrets_api["requests"] == []
+
+
+def test_the_way_out_by_hand_names_the_repositorys_own_secrets(lab, secrets_api, capsys):
+    # arrange: review of si#1251 - the commit step names `${prefix}_CLIENT_ID`; by hand the prefix is known
+    _workflows_moved_on_main(lab)
+
+    # act
+    release.tag("v1.0.1", dry_run=True)
+
+    # assert
+    err = capsys.readouterr().err
+    assert release.WORKFLOWS_WAY.format(prefix="N") in err, err
+    assert "<PREFIX>" not in err
+
+
+def test_the_release_jobs_commit_step_and_the_rehearsal_say_one_way_out():
+    # arrange: one constant, two renderings - the shell's `${prefix}` and Python's format
+    from simplon.tasks import releasepipeline
+
+    # act
+    script = releasepipeline._commit_script()
+
+    # assert
+    assert release.WORKFLOWS_WAY.format(prefix="${prefix}") in script
+
+
+def test_a_workflow_whose_name_holds_a_space_is_named_whole(lab):
+    # arrange: review of si#1251 - a split on whitespace named two files that do not exist
+    flows = lab.work / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (flows / "my flow.yml").write_text("on: push\n", encoding="utf-8")
+    _git(lab.work, "add", "-A")
+    _git(lab.work, "commit", "-qm", "a flow")
+
+    gitops.configure(lab.work)
+
+    # act / assert
+    assert gitops.workflows_differing("HEAD", "origin/main") == [".github/workflows/my flow.yml"]
