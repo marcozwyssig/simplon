@@ -924,6 +924,20 @@ def test_attach_dry_run_names_each_asset_and_each_delete_and_changes_nothing(bui
     assert "would delete stray-binary" in said
 
 
+def test_attach_dry_run_leaves_the_record_of_a_real_attach_alone(built, api):
+    # arrange: a real attach wrote its record (review of si#1251: a rehearsal after it deleted it)
+    _draft(api)
+    assert _attach("v1.2.3") == 0
+    record = built / "build" / "release" / "assets.json"
+    written = record.read_bytes()
+
+    # act
+    assert _attach_dry() == 0
+
+    # assert
+    assert record.read_bytes() == written
+
+
 def test_attach_dry_run_without_a_draft_says_the_draft_step_makes_it(built, api, capsys):
     assert _attach_dry() == 0
     said = _said(capsys)

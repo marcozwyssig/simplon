@@ -365,12 +365,13 @@ def check(tag: str) -> int:
     return 0
 
 
-#: si#1251: the way out of the workflow-diff refusal, as the release job's commit step says it
-#: (`releasepipeline._commit_script`).
+#: si#1251: the way out of the workflow-diff refusal, ONE text for the release job's commit step
+#: (`releasepipeline._commit_script` renders `{prefix}` as the shell's `${prefix}`) and the tag's rehearsal (the
+#: repository's own prefix, `workflowgen.secret_prefix`).
 WORKFLOWS_WAY = ("Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a "
                  "GitHub App cut it: install an App with Contents and Workflows read and write on this repository, and "
-                 "store its client id and private key as the secrets <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY "
-                 "(PREFIX: the repository's name); nothing in the manifest (how/releasing.md)")
+                 "store its client id and private key as the secrets {prefix}_CLIENT_ID and {prefix}_APP_KEY; nothing "
+                 "in the manifest (how/releasing.md)")
 
 
 #: si#1170 decision 8: the release job's decision, `app` or `github`, handed to `release tag` beside the token
@@ -464,9 +465,24 @@ def workflows_pushable(name: str, head: str, branch: str) -> bool:
         return True
     if os.environ.get(TAG_TOKEN_ENV, "") == "github" or os.environ.get("GITHUB_ACTIONS") == "true":
         log.error(f"dry run: the push would be refused: this commit differs from origin/{branch} in {which}, and "
-                  f"GitHub refuses the run's token every tag and branch at such a commit (si#1170). {WORKFLOWS_WAY}")
+                  f"GitHub refuses the run's token every tag and branch at such a commit (si#1170). {_way_out_of(_prefix())}")
         return False
     return _workflows_by_hand(name, which, branch)
+
+
+def _prefix() -> str:
+    """The prefix of the GitHub App's secrets (`workflowgen.secret_prefix` of the repository's name), or "" when no
+    GitHub repository can be named here."""
+    try:
+        return workflowgen.secret_prefix(github.where(gitops.origin_url())[0])
+    except github.Unanswered:
+        return ""
+
+
+def _way_out_of(prefix: str) -> str:
+    """`WORKFLOWS_WAY` with the repository's own prefix, or with `<PREFIX>` and what it stands for."""
+    return (WORKFLOWS_WAY.format(prefix=prefix) if prefix else
+            WORKFLOWS_WAY.format(prefix="<PREFIX>") + " - PREFIX is the repository's name")
 
 
 def _workflows_by_hand(name: str, which: str, branch: str) -> bool:
@@ -484,7 +500,7 @@ def _workflows_by_hand(name: str, which: str, branch: str) -> bool:
                   f"push {name} has no answer: {unanswered}. The job pushes with the run's token, which GitHub refuses "
                   f"at such a commit, unless the repository holds the GitHub App's secrets, and listing their names "
                   f"needs a token that may administer the repository's secrets. Run the rehearsal with such a token "
-                  f"- or {WORKFLOWS_WAY[0].lower()}{WORKFLOWS_WAY[1:]}")
+                  f"- or {_way_out_of(_prefix())[0].lower()}{_way_out_of(_prefix())[1:]}")
         return False
     wanted = (f"{prefix}_CLIENT_ID", f"{prefix}_APP_KEY")
     held = [secret for secret in wanted if secret in names]
@@ -501,7 +517,7 @@ def _workflows_by_hand(name: str, which: str, branch: str) -> bool:
         return False
     log.error(f"dry run: the release job's push of {name} would be refused: this commit differs from origin/{branch} "
               f"in {which}, the repository holds neither {wanted[0]} nor {wanted[1]}, so the job pushes with the "
-              f"run's token, and GitHub refuses it every tag and branch at such a commit (si#1170). {WORKFLOWS_WAY}")
+              f"run's token, and GitHub refuses it every tag and branch at such a commit (si#1170). {_way_out_of(prefix)}")
     return False
 
 

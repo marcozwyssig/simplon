@@ -827,6 +827,8 @@ def test_a_dry_run_in_the_release_job_shows_the_workflow_refusal_before_the_real
     _workflows_moved_on_main(lab)
     monkeypatch.setenv("RELEASE_TAG_TOKEN", "github")
     monkeypatch.delenv("GH_APP_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/n")
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.example.invalid")
 
     # act
     rc = release.tag("v1.0.1", dry_run=True)
@@ -835,7 +837,7 @@ def test_a_dry_run_in_the_release_job_shows_the_workflow_refusal_before_the_real
     assert rc == 1 and lab.local_tags() == [] and lab.remote_tags() == {}
     err = capsys.readouterr().err
     assert ".github/workflows/ci.yml" in err and "would be refused" in err, err
-    assert "<PREFIX>_CLIENT_ID" in err
+    assert release.WORKFLOWS_WAY.format(prefix="N") in err, "the way out names the repository's own secrets"
 
 
 def test_a_dry_run_whose_push_carries_the_app_token_lets_the_workflow_change_through(lab, monkeypatch, capsys):
@@ -913,3 +915,41 @@ def test_a_dry_run_by_hand_whose_workflows_match_asks_github_nothing(lab, secret
     # act / assert
     assert release.tag("v1.0.1", dry_run=True) == 0
     assert secrets_api["requests"] == []
+
+
+def test_the_way_out_by_hand_names_the_repositorys_own_secrets(lab, secrets_api, capsys):
+    # arrange: review of si#1251 - the commit step names `${prefix}_CLIENT_ID`; by hand the prefix is known
+    _workflows_moved_on_main(lab)
+
+    # act
+    release.tag("v1.0.1", dry_run=True)
+
+    # assert
+    err = capsys.readouterr().err
+    assert release.WORKFLOWS_WAY.format(prefix="N") in err, err
+    assert "<PREFIX>" not in err
+
+
+def test_the_release_jobs_commit_step_and_the_rehearsal_say_one_way_out():
+    # arrange: one constant, two renderings - the shell's `${prefix}` and Python's format
+    from simplon.tasks import releasepipeline
+
+    # act
+    script = releasepipeline._commit_script()
+
+    # assert
+    assert release.WORKFLOWS_WAY.format(prefix="${prefix}") in script
+
+
+def test_a_workflow_whose_name_holds_a_space_is_named_whole(lab):
+    # arrange: review of si#1251 - a split on whitespace named two files that do not exist
+    flows = lab.work / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (flows / "my flow.yml").write_text("on: push\n", encoding="utf-8")
+    _git(lab.work, "add", "-A")
+    _git(lab.work, "commit", "-qm", "a flow")
+
+    gitops.configure(lab.work)
+
+    # act / assert
+    assert gitops.workflows_differing("HEAD", "origin/main") == [".github/workflows/my flow.yml"]

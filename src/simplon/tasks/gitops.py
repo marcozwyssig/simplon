@@ -722,8 +722,8 @@ def workflows_differing(commit: str, ref: str) -> list[str] | None:
     """The files under `.github/workflows` in which `commit` and `ref` differ (`git diff --name-only`), sorted; `[]`
     when none do, and None when git could not answer - which is not "none differ" (si#1251). The question of the
     release job's commit step (`releasepipeline._commit_script`), asked here for a rehearsal of `release:tag`."""
-    result = git(ROOT, "diff", "--name-only", commit, ref, "--", WORKFLOWS_DIRECTORY)
-    return sorted((result.out or "").split()) if result.ok else None
+    result = git(ROOT, "diff", "--name-only", "-z", commit, ref, "--", WORKFLOWS_DIRECTORY)
+    return sorted(name for name in (result.out or "").split("\0") if name) if result.ok else None
 
 
 def ref_present(ref: str) -> bool | None:

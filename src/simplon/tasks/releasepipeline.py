@@ -621,10 +621,7 @@ def _commit_script() -> str:
         f'  echo "::error::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed), and GitHub refuses the '
         "run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update "
         'workflow ... without \\`workflows\\` permission; measured for si#1170), so the release could not be '
-        'tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch\'s, once it has its '
-        'green ci.yml run - or let a GitHub App cut it: install an App with Contents and Workflows read and write '
-        'on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and '
-        '${prefix}_APP_KEY; nothing in the manifest (how/releasing.md)"\n'
+        f'tagged. ${{skipped:+$skipped. }}{release_task.WORKFLOWS_WAY.format(prefix="${prefix}")}"\n'
         "  exit 1\n"
         "fi\n"
         'git checkout --quiet --detach "$sha"\n'

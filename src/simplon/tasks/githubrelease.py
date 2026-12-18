@@ -162,14 +162,15 @@ def attach(tag: str = "", assets: str = "", dry_run: bool = False) -> int:
     `update_release`, so it cannot publish.
 
     `dry_run` (si#1251): every refusal and every question to GitHub, then each asset it would upload and each it
-    would delete; nothing is uploaded or deleted and no record is written. The record an earlier run left is
-    removed all the same, so nothing after a rehearsal reads it as this run's. A rehearsal makes no draft, so a
-    missing one is said as the draft step's to make, not refused."""
+    would delete; nothing is uploaded or deleted, and the record is neither written nor removed. A rehearsal makes
+    no draft, so a missing one is said as the draft step's to make, not refused."""
     version = _tag(tag)
     record_path = _record_path(context.current().manifest_data(), assets)
     # A record from an earlier run says "attached"; this run has not yet, and may refuse below, so it is not
-    # left standing. Needs no GitHub, so no request precedes a refusal.
-    record_path.unlink(missing_ok=True)
+    # left standing. Needs no GitHub, so no request precedes a refusal. A rehearsal attaches nothing and leaves the
+    # record of the last real attach as it is (si#1251).
+    if not dry_run:
+        record_path.unlink(missing_ok=True)
     plan = _planned(context.current().manifest_data(), version)
     if plan is None or not _tested(plan):
         return 1

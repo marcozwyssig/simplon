@@ -675,8 +675,10 @@ ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task wit
 note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four). si#916's
 "no token on a rehearsal" stands. Rejected: handing the rehearsal the run's token (P2), which reverses
 si#916 for a token that holds `contents: write` there; and letting the rehearsal go red (P3), which
-turns a green dispatch dry run red. No reachable product places one of the four in a promotion job.
-Reopen if one does and wants it rehearsed there.
+turns a green dispatch dry run red. Reopen if a product places one of the four in a promotion job
+and wants it rehearsed there. That is measured by `releasepipeline.promotions` over each product's
+manifest: on 2026-12-18 no loadable manifest placed one there. On this kernel nine of the ten
+manifests named in `simplon.cli.surface.CONSUMERS` load; agile-cockpit's is refused at load.
 
 **The run starts with `release:check`** (si#487), before the tag is cut in the checkout and before
 anything is built. The load holds it there: every release aggregate must plan it first (si#862). It
