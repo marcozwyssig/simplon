@@ -638,10 +638,10 @@ nothing:
 - `release:github-publish`: the draft it would publish, and whether it would mark it "Latest".
 
 **`release:maven` takes `dry_run` too** (si#1239). Its rehearsal runs every check the upload makes - the
-staged files, every one of them but the checksums against the bound `test:maven` record, and each checksum
-against its file - and asks GitHub Packages
+staged files, and every one of them but the checksums against the bound `test:maven` record - and asks GitHub
+Packages
 whether the version is already published, with the token a real run uses. Then it lists each file it would
-upload and uploads nothing. A taken release version is red, as in the real run. A registry that answers
+upload, the checksums it derives included, and uploads nothing. A taken release version is red, as in the real run. A registry that answers
 neither 200 nor 404 is the real run's warning and not red: the real run proceeds there too, because that
 answer is a token that may not read and not a version that is taken.
 

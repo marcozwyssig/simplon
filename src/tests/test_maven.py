@@ -427,30 +427,26 @@ def _registry(monkeypatch):
     server.shutdown()
 
 
-def test_upload_puts_every_staged_file_at_its_relative_path_with_the_token(tmp_path, _registry):
+def test_upload_puts_every_body_at_its_relative_path_with_the_token(tmp_path, _registry):
     # arrange
-    _stage(tmp_path)
-    files, _ = maven.staged(tmp_path, "g.h", ["core"], "1.0")
+    bodies = [("g/h/core/1.0/core-1.0.jar", b"jar"), ("g/h/core/1.0/core-1.0.jar.sha1", b"abc")]
 
     # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t")
+    status, refused = maven.upload("maven.pkg.github.com/o/r", bodies, "t")
 
     # assert
     assert (status, refused) == (0, "")
-    paths = [p for p, _ in _registry.puts]
-    assert paths[0] == "/o/r/g/h/core/1.0/core-1.0.jar"
-    assert paths[-1] == "/o/r/g/h/core/1.0/core-1.0.pom.sha1"
+    assert [p for p, _ in _registry.puts] == ["/o/r/g/h/core/1.0/core-1.0.jar", "/o/r/g/h/core/1.0/core-1.0.jar.sha1"]
     assert {auth for _, auth in _registry.puts} == {"Bearer t"}
 
 
 def test_upload_stops_at_the_first_refused_file_and_names_it(tmp_path, _registry):
     # arrange
-    _stage(tmp_path)
-    files, _ = maven.staged(tmp_path, "g.h", ["core"], "1.0")
+    bodies = [("g/h/core/1.0/core-1.0.jar", b"jar"), ("g/h/core/1.0/core-1.0.pom", b"pom")]
     _registry.status = 403
 
     # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t")
+    status, refused = maven.upload("maven.pkg.github.com/o/r", bodies, "t")
 
     # assert
     assert status == 403
@@ -548,9 +544,8 @@ def test_a_release_tag_reaches_the_push_as_the_same_version(_publishable, monkey
     _stage(tmp_path / "build" / "maven", version="1.2.3")
     versions: list = []
     monkeypatch.setattr(maven, "may_publish", lambda *a: versions.append(a[3]) or (True, ""))
-    monkeypatch.setattr(maven, "upload", lambda registry, staging, files, token, **k:
-                        versions.append({f.parent.name for f in files if f.suffix != ".xml"
-                                         and not f.name.startswith("maven-metadata")}) or (0, ""))
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token:
+                        versions.append({relative.split("/")[-2] for relative, _ in bodies}) or (0, ""))
     monkeypatch.setattr(maven, "verify", lambda *a: versions.append(a[3]) or (maven.PRESENT, []))
 
     # act
@@ -591,6 +586,7 @@ def test_a_constant_tag_on_the_entry_stays_verbatim(_publishable, monkeypatch, t
 
 # --- si#1239: test:maven, the result release:maven holds its upload against ---------------------------------
 
+import hashlib  # noqa: E402
 import json  # noqa: E402
 import zipfile  # noqa: E402
 
@@ -761,14 +757,16 @@ def test_a_green_check_lets_the_push_upload_exactly_what_it_ran(_publishable, tm
     _real(tmp_path / "build" / "maven")
     assert maven.check("firn", results="firn-check") == 0
     uploaded: list = []
-    monkeypatch.setattr(maven, "upload", lambda *a, **k: uploaded.append(k["expected"]) or (0, ""))
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token: uploaded.extend(bodies) or (0, ""))
 
     # act
     rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
 
-    # assert
+    # assert: the set as read, each followed by the four checksums derived from it
     assert rc == 0
-    assert sorted(path.name for path in uploaded[0]) == ["core-1.0.jar", "core-1.0.pom"]
+    names = [relative.rsplit("/", 1)[1] for relative, _ in uploaded]
+    assert names == [f"{base}{suffix}" for base in ("core-1.0.jar", "core-1.0.pom")
+                     for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512")]
 
 
 def test_a_jar_restaged_after_the_test_is_refused_before_the_token_is_asked(_publishable, tmp_path, monkeypatch,
@@ -802,21 +800,6 @@ def test_a_push_bound_to_no_evidence_is_refused(_publishable, tmp_path, monkeypa
     assert "no evidence bound" in capsys.readouterr().err
 
 
-def test_a_file_swapped_after_the_comparison_is_not_uploaded(tmp_path, _registry):
-    # arrange: compared as one jar, read for the PUT as another
-    _stage(tmp_path)
-    files, _ = maven.staged(tmp_path, "g.h", ["core"], "1.0")
-    jar = tmp_path / "g" / "h" / "core" / "1.0" / "core-1.0.jar"
-    expected = {jar: maven._sha256_of(b"what the test ran")}
-
-    # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t", expected=expected)
-
-    # assert
-    assert (status, refused) == (maven.CHANGED, "g/h/core/1.0/core-1.0.jar")
-    assert _registry.puts == []
-
-
 def test_a_dry_run_asks_the_registry_and_uploads_nothing(_publishable, tmp_path, monkeypatch, capsys):
     # arrange
     _real(tmp_path / "build" / "maven")
@@ -832,7 +815,7 @@ def test_a_dry_run_asks_the_registry_and_uploads_nothing(_publishable, tmp_path,
     assert rc == 0
     assert asked == ["1.0"]
     out = capsys.readouterr().out
-    assert "dry run: would upload 2 file(s)" in out and "g/h/core/1.0/core-1.0.jar" in out
+    assert "dry run: would upload 10 file(s)" in out and "g/h/core/1.0/core-1.0.jar.sha1" in out
 
 
 def test_a_dry_run_refuses_what_a_real_run_refuses(_publishable, tmp_path, monkeypatch):
@@ -930,8 +913,8 @@ def test_the_push_uploads_the_marker_and_asks_the_registry_for_it(_publishable, 
     assert maven.check("firn", results="firn-check") == 0
     seen: dict = {}
     monkeypatch.setattr(maven, "may_publish", lambda *a: seen.setdefault("asked", a[5]) and (True, ""))
-    monkeypatch.setattr(maven, "upload", lambda registry, staging, files, token, **k:
-                        seen.setdefault("files", [f.relative_to(staging).as_posix() for f in files]) and (0, ""))
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token:
+                        seen.setdefault("files", [relative for relative, _ in bodies]) and (0, ""))
     monkeypatch.setattr(maven, "verify", lambda *a: seen.setdefault("read", a[5]) and (maven.PRESENT, []))
 
     # act
@@ -990,10 +973,11 @@ def test_a_module_missing_its_jar_has_no_id_so_no_comparison_reads_it_as_tested(
     assert "g.h:core:1.0: its id cannot be read" in capsys.readouterr().err
 
 
-def test_a_jar_swapped_after_the_evidence_check_is_refused_before_the_upload(_publishable, tmp_path, monkeypatch,
-                                                                            _registry, capsys):
-    # arrange: the comparison passes on the tested jar; then the jar is re-staged before the upload reads it
+def test_a_jar_swapped_after_the_evidence_check_is_never_what_is_uploaded(_publishable, tmp_path, monkeypatch,
+                                                                         _registry):
+    # arrange: the comparison passes on the tested jar; then the jar is re-staged before the upload
     here = _real(tmp_path / "build" / "maven")
+    tested = (here / "core-1.0.jar").read_bytes()
     assert maven.check("firn", results="firn-check") == 0
     compared = maven.results_mod.refused_untested
 
@@ -1002,14 +986,18 @@ def test_a_jar_swapped_after_the_evidence_check_is_refused_before_the_upload(_pu
         (here / "core-1.0.jar").write_bytes(b"swapped after the comparison")
         return verdict
     monkeypatch.setattr(maven.results_mod, "refused_untested", _then_swap)
+    bodies: dict = {}
+    real_put = maven._put
+    monkeypatch.setattr(maven, "_put", lambda url, data, token: bodies.setdefault(url.split("/o/r/")[1], data)
+                        and real_put(url, data, token))
 
     # act
     rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
 
-    # assert
-    assert rc == 1
-    assert _registry.puts == []
-    assert "g/h/core/1.0/core-1.0.jar changed, appeared or went after it was compared" in capsys.readouterr().err
+    # assert: the bytes sent are the bytes compared, read once, never the file on disk afterwards
+    assert rc == 0
+    assert bodies["g/h/core/1.0/core-1.0.jar"] == tested
+    assert bodies["g/h/core/1.0/core-1.0.jar.sha256"] == hashlib.sha256(tested).hexdigest().encode()
 
 
 # --- si#1239 review: a scalar forbid list, a partial publish, an unreadable file, the plugin list, the counts -----
@@ -1025,23 +1013,6 @@ def test_a_forbid_list_that_is_no_list_of_strings_is_refused_not_split_into_char
     with pytest.raises(ValueError, match=rf"`{key}` is a list of non-empty strings"):
         maven.check("firn", results="firn-check", **{key: value})
     assert not (tmp_path / "build" / "firn-check.json").exists()
-
-
-def test_a_file_changed_after_the_comparison_uploads_nothing_not_the_files_before_it(tmp_path, _registry):
-    # arrange: the SECOND module's jar is the one that changed, so a per-file check would PUT the first module
-    _stage(tmp_path, module="a")
-    _stage(tmp_path, module="b")
-    files, _ = maven.staged(tmp_path, "g.h", ["a", "b"], "1.0")
-    expected = {path: maven._sha256_of(path.read_bytes()) for path in files}
-    late = tmp_path / "g" / "h" / "b" / "1.0" / "b-1.0.jar"
-    expected[late] = maven._sha256_of(b"what the test ran")
-
-    # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t", expected=expected)
-
-    # assert
-    assert (status, refused) == (maven.CHANGED, "g/h/b/1.0/b-1.0.jar")
-    assert _registry.puts == []
 
 
 @pytest.mark.parametrize("unreadable", ["core-1.0.jar", "core-1.0.pom"])
@@ -1182,58 +1153,56 @@ def test_a_file_added_changed_or_removed_after_the_test_is_refused_before_the_to
     assert "g.h:core:1.0 changed after it was tested" in capsys.readouterr().err
 
 
-def test_the_push_uploads_the_set_and_the_checksums_that_hold(_publishable, tmp_path, monkeypatch):
-    # arrange
-    _whole(tmp_path)
+def test_the_push_uploads_the_set_with_checksums_it_derives_and_no_staged_checksum(_publishable, tmp_path,
+                                                                                   monkeypatch):
+    # arrange: staged checksums that hold
+    here = _whole(tmp_path)
     assert maven.check("firn", results="firn-check") == 0
-    seen: dict = {}
-    monkeypatch.setattr(maven, "upload", lambda registry, staging, files, token, **k: seen.update(
-        files=[f.name for f in files], expected={p.name for p in k["expected"]}) or (0, ""))
+    sent: list = []
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token: sent.extend(bodies) or (0, ""))
 
     # act
     rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
 
-    # assert: every file sent is held to a digest read once, the checksums included
+    # assert: every file of the set, each with four checksums computed from the bytes sent beside it
     assert rc == 0
-    assert set(seen["files"]) == seen["expected"]
-    assert {"core-1.0.module", "core-1.0.jar.sha1", "core-1.0.pom.md5"} <= set(seen["files"])
+    by_name = {relative.rsplit("/", 1)[1]: data for relative, data in sent}
+    assert set(by_name) == {f"{base}{suffix}" for base in ("core-1.0.jar", "core-1.0.module", "core-1.0.pom")
+                            for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512")}
+    for base in ("core-1.0.jar", "core-1.0.module", "core-1.0.pom"):
+        for algorithm in ("md5", "sha1", "sha256", "sha512"):
+            assert by_name[f"{base}.{algorithm}"] == hashlib.new(algorithm, by_name[base]).hexdigest().encode()
+    assert by_name["core-1.0.jar"] == (here / "core-1.0.jar").read_bytes()
 
 
 @pytest.mark.parametrize("breakage, said", [
     (lambda here: (here / "core-1.0.jar.sha1").write_text("0" * 40, encoding="utf-8"),
      "core-1.0.jar.sha1 does not name the sha1 of core-1.0.jar"),
+    # the security review's case: the right digest first, anything after it
+    (lambda here: (here / "core-1.0.jar.sha1").write_text(
+        hashlib.sha1((here / "core-1.0.jar").read_bytes()).hexdigest() + "\n<script>untested</script>\n",
+        encoding="utf-8"), "core-1.0.jar.sha1 does not name the sha1 of core-1.0.jar"),
     (lambda here: (here / "gone.jar.sha1").write_text("0" * 40, encoding="utf-8"),
      "gone.jar.sha1 is the checksum of gone.jar, which is not staged"),
-])
-def test_a_checksum_that_does_not_hold_is_red_and_never_uploaded(_publishable, tmp_path, monkeypatch, capsys,
-                                                                 breakage, said):
+], ids=["wrong-digest", "digest-and-trailing-bytes", "orphan"])
+def test_a_staged_checksum_that_does_not_hold_is_red_and_no_staged_checksum_byte_is_uploaded(
+        _publishable, tmp_path, monkeypatch, breakage, said):
     # arrange
     here = _whole(tmp_path)
     breakage(here)
-    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded a checksum that does not hold"))
+    sent: list = []
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token: sent.extend(bodies) or (0, ""))
 
-    # act
+    # act: the test diagnoses the staging; a push past it (evidence forced) still sends only derived checksums
     red = maven.check("firn", results="firn-check")
-    pushed = _as_tested(tmp_path, lambda: maven.push("firn"))
+    _as_tested(tmp_path, lambda: maven.push("firn"))
 
     # assert
-    assert (red, pushed) == (1, 1)
+    assert red == 1
     assert said in _record(tmp_path)["runs"][0]["problem"]
-    assert said in capsys.readouterr().err
-
-
-def test_an_upload_held_to_a_reading_refuses_a_file_that_reading_did_not_see(tmp_path, _registry):
-    # arrange: a file that appeared after the reading has no expected digest
-    _stage(tmp_path)
-    files, _ = maven.staged(tmp_path, "g.h", ["core"], "1.0")
-    expected = {path: maven._sha256_of(path.read_bytes()) for path in files if path.suffix != ".module"}
-
-    # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t", expected=expected)
-
-    # assert
-    assert (status, refused) == (maven.CHANGED, "g/h/core/1.0/core-1.0.module")
-    assert _registry.puts == []
+    by_name = {relative.rsplit("/", 1)[1]: data for relative, data in sent}
+    assert "gone.jar.sha1" not in by_name
+    assert by_name["core-1.0.jar.sha1"] == hashlib.sha1((here / "core-1.0.jar").read_bytes()).hexdigest().encode()
 
 
 def test_an_unreadable_file_of_the_set_is_red_with_its_reason(_publishable, tmp_path, monkeypatch):

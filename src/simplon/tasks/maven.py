@@ -402,24 +402,14 @@ def _put(url: str, data: bytes, token: str) -> int:
         return 0
 
 
-#: `upload`'s answer when a file's bytes are not the ones the evidence ran (si#1239): not an HTTP status, so
-#: it cannot be read as one the registry sent.
-CHANGED = -1
+def upload(registry: str, bodies: Sequence[tuple[str, bytes]], token: str) -> tuple[int, str]:
+    """PUT each body at its path relative to the repository; `(0, "")`, or the first refusal and its path.
 
-
-def upload(registry: str, staging: Path, files: Sequence[Path], token: str,
-           expected: "Mapping[Path, str] | None" = None) -> tuple[int, str]:
-    """PUT each file at its path relative to `staging`; `(0, "")`, or the first refusal and its path.
-
-    EVERY FILE IS READ BEFORE THE FIRST PUT (si#1239): with `expected`, a file that is not in it, or whose bytes
-    do not have that `sha256:` digest, is `(CHANGED, its path)` with NOTHING uploaded, because a release version is immutable and a
-    refusal half-way would leave the modules before it published. The bytes held are the bytes PUT."""
+    THE BODIES ARE BYTES ALREADY READ (si#1239), never paths: `release:maven` hands it the one reading it held
+    against the evidence, and the checksums it derived from that reading, so nothing on disk is read again
+    and nothing staged after the comparison can be sent."""
     base = repository_url(registry)
-    held = [(path.relative_to(staging).as_posix(), path.read_bytes()) for path in files]
-    for path, (relative, data) in zip(files, held):
-        if expected is not None and _sha256_of(data) != expected.get(path):
-            return CHANGED, relative
-    for relative, data in held:
+    for relative, data in bodies:
         status = _put(f"{base}/{relative}", data, token)
         if not 200 <= status < 300:
             return status or 1, relative
@@ -534,9 +524,9 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     ONLY TESTED BYTES (si#1239, si#938's one rule, Marco: "check the whole file set"): before the token is asked
     for, every file in each coordinate's version directory but the checksums must be what the bound `test:maven`
     record ran, by `group:module:version` and the id over the whole set (`staged_id`, `results.untested`); a file
-    added, removed or changed after the test is refused, and so is a coordinate no test ran. A checksum file is
-    uploaded only when it names the digest of a file of that set. Each file is read once for all of that, and the
-    upload holds every body it sends to that reading before the first PUT, so nothing changed since is sent.
+    added, removed or changed after the test is refused, and so is a coordinate no test ran. Each file is read
+    once, and what is uploaded is that reading: the set's bytes and, beside each, the four checksums derived from
+    them (`bodies`). No staged checksum byte reaches the registry, and nothing changed on disk since is sent.
 
     `dry_run` (si#1239, si#1251's shape): every check and the registry's answer to "is this version taken?",
     then each file it would upload; nothing is uploaded. That question needs the token, as a real run does.
@@ -547,12 +537,12 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     relative = spec.path or ""
     staging = (root / relative).resolve()
     markers = spec.gradle_plugins or ()
-    files, missing = staged(staging, group, modules, resolved, markers)
+    _, missing = staged(staging, group, modules, resolved, markers)
     if missing:
         raise ValueError(f"nothing staged for {resolved} under {relative}: run `build:maven-pack` first "
                          f"(missing: {', '.join(missing)})")
-    # Each file is read ONCE: the ids compared with the evidence, the checksums held against the set and the
-    # digests the upload holds each body to are one reading, so nothing re-staged in between slips through.
+    # Each file is read ONCE: the ids compared with the evidence and the bytes uploaded are one reading, so
+    # nothing re-staged in between slips through.
     read = [(g, a, jar, _version_dir(staging, g, a, resolved), read_set(_version_dir(staging, g, a, resolved)))
             for g, a, jar in staged_coordinates(group, modules, markers)]
     if results_mod.refused_untested(
@@ -561,16 +551,8 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
              for g, a, jar, _, found in read],
             "run test:maven on these modules with its result bound to `evidence`, then release"):
         return 1
-    wrong = [f"{reference(g, a, resolved)}: {problem}" for g, a, _, _, found in read
-             for problem in checksum_problems(found)]
-    if wrong:
-        log.error("nothing was published: a checksum staged beside the tested files does not hold\n  "
-                  + "\n  ".join(wrong) + "\n  stage again, then test and release")
-        return 1
-    expected = {here / name: "sha256:" + digests["sha256"] for _, _, _, here, found in read
-                for name, digests in found.files.items()}
-    expected |= {here / name: _sha256_of(data) for _, _, _, here, found in read
-                 for name, data in found.checksums.items()}
+    sent = [body for _, _, _, here, found in read
+            for body in bodies(here.relative_to(staging).as_posix(), found)]
 
     token = githubpackages.token()
     # si#330: a release version that is already published is refused BEFORE anything is uploaded, because
@@ -584,17 +566,13 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 
     counted = f"{len(modules)} module(s)" + (f" and {len(markers)} plugin marker(s)" if markers else "")
     if dry_run:
-        log.ok(f"dry run: would upload {len(files)} file(s) of {counted} at {resolved} to "
-               f"{repository_url(registry)}, each tested, and upload nothing:\n  "
-               + "\n  ".join(path.relative_to(staging).as_posix() for path in files))
+        log.ok(f"dry run: would upload {len(sent)} file(s) of {counted} at {resolved} to "
+               f"{repository_url(registry)}, each tested or derived from a tested file, and upload nothing:\n  "
+               + "\n  ".join(relative for relative, _ in sent))
         return 0
-    log.info(f"uploading {len(files)} file(s) of {counted} at {resolved} to "
+    log.info(f"uploading {len(sent)} file(s) of {counted} at {resolved} to "
              f"{repository_url(registry)}")
-    status, refused = upload(registry, staging, files, token, expected=expected)
-    if status == CHANGED:
-        log.error(f"{refused} changed, appeared or went after it was compared with the evidence, so nothing was "
-                  f"uploaded. Stage and test again, then release")
-        return 1
+    status, refused = upload(registry, sent, token)
     if status != 0:
         log.error(f"the registry refused {refused} (HTTP {status})\n"
                   f"if it refused rather than the network, the usual cause is a token without the package "
@@ -658,9 +636,9 @@ def _sha256_of(data: bytes) -> str:
 
 
 #: The checksum files Gradle writes beside each staged file, by suffix, with the algorithm each names. They are
-#: derived from the file they sit beside, so the set a test runs leaves them out (si#1239); `release:maven`
-#: uploads one only after holding it against the bytes of a tested file. `.asc.sha1` is a checksum of a
-#: signature, and the `.asc` itself is in the set.
+#: derived from the file they sit beside, so the set a test runs leaves them out (si#1239); `test:maven` holds
+#: each staged one to its file as a diagnosis, and `release:maven` uploads none of them, only the four it derives
+#: from the bytes it read (`bodies`). `.asc.sha1` is a checksum of a signature, and the `.asc` itself is in the set.
 CHECKSUMS = {".md5": "md5", ".sha1": "sha1", ".sha256": "sha256", ".sha512": "sha512"}
 
 
@@ -675,6 +653,7 @@ class Read(NamedTuple):
     files: dict[str, dict[str, str]]
     checksums: dict[str, bytes]
     unreadable: dict[str, str]
+    data: dict[str, bytes]
 
 
 def read_set(here: Path) -> Read:
@@ -683,6 +662,7 @@ def read_set(here: Path) -> Read:
     files: dict[str, dict[str, str]] = {}
     checksums: dict[str, bytes] = {}
     unreadable: dict[str, str] = {}
+    held: dict[str, bytes] = {}
     for path in sorted(here.iterdir()) if here.is_dir() else ():
         if not path.is_file():
             continue
@@ -694,9 +674,22 @@ def read_set(here: Path) -> Read:
         if is_checksum(path.name):
             checksums[path.name] = data
         else:
+            held[path.name] = data
             files[path.name] = {algorithm: hashlib.new(algorithm, data).hexdigest()
                                 for algorithm in CHECKSUMS.values()}
-    return Read(files, checksums, unreadable)
+    return Read(files, checksums, unreadable, held)
+
+
+def bodies(directory: str, found: Read) -> list[tuple[str, bytes]]:
+    """What `release:maven` uploads for one version directory, in upload order: each file of the set as read,
+    followed by its four checksums as bare hex DERIVED from those bytes, the directory's own metadata last
+    (si#1239). A staged checksum file is never sent: only its first word is a digest anyone checked, and the
+    rest of the file would be published untested. Pure."""
+    ordered = sorted(found.data, key=lambda name: (name.startswith("maven-metadata"), name))
+    return [body for name in ordered
+            for body in [(f"{directory}/{name}", found.data[name])]
+            + [(f"{directory}/{name}{suffix}", found.files[name][algorithm].encode("ascii"))
+               for suffix, algorithm in CHECKSUMS.items()]]
 
 
 def staged_coordinates(group: str, modules: Sequence[str], markers: Sequence[str]) -> list[tuple[str, str, bool]]:
@@ -721,16 +714,17 @@ def id_of(found: Read, module: str, version: str, jar: bool = True) -> str:
 
 
 def checksum_problems(found: Read) -> list[str]:
-    """Why a checksum file in `found` may not be uploaded beside the set: its file is not in the set, or it does
-    not name that file's digest. [] when every one holds. Pure."""
+    """Why a staged checksum file in `found` shows a broken staging: its file is not in the set, or it is not
+    exactly that file's digest as bare hex, which is what Gradle writes. [] when every one holds. A diagnosis for
+    `test:maven` only: `release:maven` uploads checksums it derives itself (`bodies`). Pure."""
     problems = []
     for name, data in sorted(found.checksums.items()):
         suffix = next(suffix for suffix in CHECKSUMS if name.endswith(suffix))
         base = found.files.get(name[:-len(suffix)])
-        said = data.decode("ascii", "replace").split()[:1]
+        said = data.decode("ascii", "replace").strip().lower()
         if base is None:
             problems.append(f"{name} is the checksum of {name[:-len(suffix)]}, which is not staged")
-        elif [word.lower() for word in said] != [base[CHECKSUMS[suffix]]]:
+        elif said != base[CHECKSUMS[suffix]]:
             problems.append(f"{name} does not name the {CHECKSUMS[suffix]} of {name[:-len(suffix)]}")
     return problems
 

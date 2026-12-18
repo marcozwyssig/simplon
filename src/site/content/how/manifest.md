@@ -825,12 +825,14 @@ a verdict about nothing is not green.
 version directory except the checksums (`.md5`, `.sha1`, `.sha256`, `.sha512`, also over an `.asc`): jars of
 every classifier, the POM, Gradle's `.module`, and anything else staged there. The forbid rules apply to every
 jar in it, so a forbidden classifier staged at all is red; an unreadable file is red with its reason, and so
-is a checksum that does not name the digest of a file in the set. The record has one run per coordinate, named
+is a staged checksum that is not exactly the bare-hex digest of a file in the set (a diagnosis of the staging). The record has one run per coordinate, named
 `group:module:version`, whose id is `<file>:sha256:<hex>` for every file of the set, sorted and comma-joined.
 `release:maven` reads each directory once, holds the set against that record before it asks for the token,
-and uploads exactly that set plus the checksums that name a file of it. A file added, removed or changed after
-the test, or a coordinate the test did not run, is refused before the token, and every body is held to that
-one reading before the first PUT. The module's own `maven-metadata.xml`, beside the version directories, is
+and uploads exactly the bytes of that reading, each followed by its `.md5`, `.sha1`, `.sha256` and `.sha512` as
+bare hex computed from those bytes. No staged checksum file is uploaded: only its digest could be checked, and
+anything after it would be published untested. Measured on a real `gradle:9.7.1-jdk21` staging: the derived
+checksums are byte for byte the ones Gradle wrote. A file added, removed or changed after the test, or a
+coordinate the test did not run, is refused before the token, and nothing on disk is read again for the upload. The module's own `maven-metadata.xml`, beside the version directories, is
 not uploaded: no test runs it, and GitHub builds that file itself (si#436).
 
 **A Gradle plugin is declared by its id** (si#1239, Marco's option B'). A plugin's marker
