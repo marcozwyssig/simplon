@@ -607,7 +607,7 @@ def test_attach_command_hands_the_bound_release_assets_name_to_the_body():
     from simplon import cli
     seen: dict[str, object] = {}
 
-    def body(tag: str = "", assets: str = "") -> int:
+    def body(tag: str = "", assets: str = "", dry_run: bool = False) -> int:   # the catalogue's params (si#1251)
         seen.update(tag=tag, assets=assets)
         return 0
 

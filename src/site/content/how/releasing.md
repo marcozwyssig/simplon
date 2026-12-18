@@ -637,6 +637,31 @@ nothing:
   already is a push that would change nothing;
 - `release:github-publish`: the draft it would publish, and whether it would mark it "Latest".
 
+**The tag's rehearsal also asks the release job's last commit-step question** (si#1251, Marco's option A).
+The question: does this commit's `.github/workflows` differ from the default branch's? GitHub refuses
+the run's token every tag and branch at such a commit. firn met that refusal only in a real run (its
+v0.28.1). When nothing differs, the rehearsal goes on. When something differs, it decides as the
+release job would:
+
+- in the release job, or wherever `RELEASE_TAG_TOKEN` or `GITHUB_ACTIONS` says the push carries a run's
+  token: with the GitHub App's token (`GH_APP_TOKEN`, or `RELEASE_TAG_TOKEN=app`), a notice; otherwise
+  red, naming the files and the commit step's way out;
+- by hand, where the push would carry your own credentials, GitHub is asked for the NAMES of the
+  repository's Actions secrets (never a value). That is the same presence question the job's App step
+  asks. Both `<PREFIX>_CLIENT_ID` and `<PREFIX>_APP_KEY`: a notice. Neither: red. One alone: red, as
+  the job refuses that setup too. No answer: red. Listing secret names needs a token that may
+  administer the repository's secrets, and without that answer the rehearsal cannot tell what the
+  release job would do;
+- git cannot compare the two trees: red.
+
+Rejected, with what would reopen each:
+- **A warning by hand** (B): a green rehearsal over a red real run is exactly what cost firn its
+  v0.28.1 run. Reopen if a product's maintainers rehearse without a token that may list secrets, and
+  the red is measured to cost more than the warning would.
+- **The check in `release:check`** (C): it would repeat the commit step in every real hosted run, and
+  `release:check` is handed no App decision today. Reopen if a release without `release:tag` needs
+  the check.
+
 A rehearsal makes no draft and pushes no tag. So the attach and the publish after them find neither,
 and they say that the earlier step makes it on a real run. That is not refused: otherwise no rehearsal
 could reach the end. A question GitHub or origin does not answer is red, because a rehearsal that
@@ -647,7 +672,11 @@ The derived release.yml does not change. Its `release` job skips every publishin
 dry run, whether or not the task takes `dry_run`. A promotion job (a publishing command of `ci:
 release:` outside the release aggregate) rehearses with no token (si#916), and these four dry runs must
 ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task with no `dry_run`, and its
-note says why.
+note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four). si#916's
+"no token on a rehearsal" stands. Rejected: handing the rehearsal the run's token (P2), which reverses
+si#916 for a token that holds `contents: write` there; and letting the rehearsal go red (P3), which
+turns a green dispatch dry run red. No reachable product places one of the four in a promotion job.
+Reopen if one does and wants it rehearsed there.
 
 **The run starts with `release:check`** (si#487), before the tag is cut in the checkout and before
 anything is built. The load holds it there: every release aggregate must plan it first (si#862). It

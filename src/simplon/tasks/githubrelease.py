@@ -189,10 +189,6 @@ def attach(tag: str = "", assets: str = "", dry_run: bool = False) -> int:
     except github.Unanswered as unanswered:
         log.error(f"nothing was attached to {version}: {unanswered}")
         return 1
-    except GithubException as refused:
-        log.error(f"nothing was attached to {version}: GitHub refused to list the draft's assets: "
-                  f"{github.said(refused)}")
-        return 1
 
 
 def _rehearsed_attach(release: GitRelease | None, tag: str, plan: list[_Upload]) -> int:

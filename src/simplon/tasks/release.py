@@ -470,8 +470,39 @@ def workflows_pushable(name: str, head: str, branch: str) -> bool:
 
 
 def _workflows_by_hand(name: str, which: str, branch: str) -> bool:
-    """si#1251: PENDING DECISION - the verdict by hand, where the release job's token is not known here."""
-    return True
+    """si#1251 (Marco, 2026-12-18, option A): by hand the push here carries the caller's own credentials, and what the
+    release job's would meet depends on whether the repository holds the GitHub App's two secrets - so GitHub is asked
+    for their NAMES, as the job's `RELEASE_APP` step asks for their presence. Both: the App cuts the tag, a notice.
+    Neither, or one alone (a broken setup the job refuses too): red. No answer (a token that may not list the
+    repository's secrets): red, because the rehearsal cannot tell what the release job would do."""
+    try:
+        repo = github.repository(gitops.origin_url())
+        prefix = workflowgen.secret_prefix(repo.full_name)
+        names = github.secret_names(repo)
+    except github.Unanswered as unanswered:
+        log.error(f"dry run: this commit differs from origin/{branch} in {which}, and whether the release job could "
+                  f"push {name} has no answer: {unanswered}. The job pushes with the run's token, which GitHub refuses "
+                  f"at such a commit, unless the repository holds the GitHub App's secrets, and listing their names "
+                  f"needs a token that may administer the repository's secrets. Run the rehearsal with such a token "
+                  f"- or {WORKFLOWS_WAY[0].lower()}{WORKFLOWS_WAY[1:]}")
+        return False
+    wanted = (f"{prefix}_CLIENT_ID", f"{prefix}_APP_KEY")
+    held = [secret for secret in wanted if secret in names]
+    if len(held) == len(wanted):
+        log.info(f"dry run: this commit differs from origin/{branch} in {which}; the repository holds {wanted[0]} and "
+                 f"{wanted[1]}, so the release job pushes with the GitHub App's token, which has `workflows` "
+                 f"(si#1170). Here the push would carry your own credentials")
+        return True
+    if held:
+        log.error(f"dry run: the release job would refuse {name}: the repository holds {held[0]} but not "
+                  f"{next(s for s in wanted if s not in held)}, so the GitHub App can mint no token - store both, or "
+                  f"remove both to push with the run's token (si#1170). This commit differs from origin/{branch} in "
+                  f"{which}, where the run's token is refused")
+        return False
+    log.error(f"dry run: the release job's push of {name} would be refused: this commit differs from origin/{branch} "
+              f"in {which}, the repository holds neither {wanted[0]} nor {wanted[1]}, so the job pushes with the "
+              f"run's token, and GitHub refuses it every tag and branch at such a commit (si#1170). {WORKFLOWS_WAY}")
+    return False
 
 
 def variable_roles() -> dict[str, str]:
