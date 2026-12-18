@@ -1394,7 +1394,7 @@ def unsaid(subject: str, result: Result, expect: str) -> str | None:
 def _streams(result: Result) -> str:
     """Both streams, each under its own name, so a reader sees which one a line came from."""
     def shown(text: str) -> str:
-        return "\n".join(f"    {line}" for line in text.strip().splitlines()) or "    (nothing)"
+        return "\n".join(f"    {line}" for line in text.strip("\n").rstrip().splitlines()) or "    (nothing)"
     return f"  stdout:\n{shown(result.out)}\n  stderr:\n{shown(result.err)}"
 
 

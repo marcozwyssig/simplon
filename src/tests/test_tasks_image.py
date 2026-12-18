@@ -4753,3 +4753,10 @@ def test_a_build_that_names_no_github_host_says_no_login_was_attempted(monkeypat
     # assert: a form the search missed fails beside this line, not with a bare 401
     assert rc == 0
     assert "names ghcr.io, so no GitHub login was attempted" in "".join(capsys.readouterr())
+
+
+def test_the_shown_streams_keep_the_first_lines_indentation():
+    """si#1264 review: a stream is shown as the tool printed it; only blank lines around it are dropped."""
+    shown = image.unsaid("tool", Result(0, "\n  indented\nflush\n", "   \n"), "missing")
+    assert shown is not None
+    assert "  stdout:\n      indented\n    flush\n  stderr:\n    (nothing)" in shown
