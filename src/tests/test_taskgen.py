@@ -2207,3 +2207,18 @@ def test_a_generated_cli_runs_a_catalogue_coordinates_class_not_just_builds_it()
 
     # assert
     assert "simplon.tasks.vcs_push.VcsPush().run(" in out
+
+
+# --- si#1251: the kernel's own release is rehearsable now that release:tag takes a dry_run -------------------------
+
+def test_this_kernels_own_release_all_is_rehearsed_with_no_leaf_refused():
+    # arrange: si#1124 refused it by name at `release.tag`, which took no `dry_run`
+    from conftest import ROOT
+    mf = manifest.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+
+    # act
+    planned = taskgen.rehearsal(mf, "release", "all")
+
+    # assert: nothing blocks it, and the tag is handed its own flag
+    assert planned.blocked == ()
+    assert planned.flags.get("tag") == "--dry-run", planned.flags

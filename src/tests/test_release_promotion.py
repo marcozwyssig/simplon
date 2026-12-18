@@ -201,16 +201,20 @@ def test_the_scopes_of_the_promotion_job_are_its_tasks():
     assert jobs["gh-publish"]["permissions"] == {"contents": "write"}
 
 
-def test_a_task_without_dry_run_is_skipped_on_a_rehearsal():
-    # arrange: `release:github-publish` takes no `dry_run`
+def test_a_task_whose_dry_run_asks_github_is_skipped_on_a_rehearsal():
+    # arrange: `release:github-publish` takes a `dry_run` since si#1251, and that dry run asks GitHub and origin, which
+    # a promotion rehearsal cannot: it holds no token (si#916)
     text = _product("check, notes, extension, vsix, tag")
 
     # act
     steps = _jobs(text)["gh-publish"]["steps"]
     runs = [step for step in steps if "app.sh release gh-publish" in str(step.get("run", ""))]
 
-    # assert
+    # assert: skipped as before, and the note says why rather than "takes no `dry_run`", which is no longer true
     assert [step["if"] for step in runs] == ["${{ !inputs.dry_run }}"]
+    said = " ".join(_rendered(text).split())
+    assert "promotion rehearsal holds no token (si#1251)" in said.replace("# ", "")
+    assert "release:github-publish" in releasepipeline.REHEARSED_WITH_A_TOKEN
 
 
 def test_a_publishing_command_a_declared_job_runs_gets_no_derived_job():

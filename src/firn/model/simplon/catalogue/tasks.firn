@@ -2541,7 +2541,12 @@ release_tag typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag to cut, exactly as it will exist (e.g. v1.4.0)"
     metavar = "TAG"
+  }  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the cut needs and say the tag, the commit and the push it would make; cut and push nothing."
+    short = "-n"
   }
+
   input release_notes typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_notes
   }
@@ -2595,7 +2600,12 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"
     metavar = "TAG"
+  }  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the draft needs and say the release it would create or reuse; change nothing on GitHub."
+    short = "-n"
   }
+
   input release_notes typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.release_notes
     param = "name"
@@ -2619,7 +2629,12 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"
     metavar = "TAG"
+  }  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the attach needs and say each asset it would upload and delete; change nothing on GitHub."
+    short = "-n"
   }
+
   input files typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
     needs = simplon.vocabulary.artifact.f_path
@@ -2658,7 +2673,12 @@ release_github_publish typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag exactly as it exists or will exist (e.g. v1.4.0)"
     metavar = "TAG"
+  }  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the publish needs and say the release it would publish; change nothing on GitHub."
+    short = "-n"
   }
+
   output github_release typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.github_release
   }

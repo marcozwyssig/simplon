@@ -617,11 +617,37 @@ takes it (`release:image` checks everything a push needs and pushes nothing), an
 `with: { dry_run: true }` as rehearsed already. A publishing leaf that takes no `dry_run`, or pins it
 false, is neither run for real nor skipped: the rehearsal is refused before anything runs, with exit 1,
 naming each such leaf and its task. Running it would publish under a dry run, and skipping it would
-leave a rehearsal that reads green over a leaf nobody rehearsed. `release:tag` takes no `dry_run`, so a
-plan that holds it is refused - this kernel's own `release all --tag vX.Y.Z --dry-run` stops with
-"`release.tag` (release:tag) publishes and takes no `dry_run`" and runs nothing. A plan over
-`release:image` and its builds and tests is rehearsable. Whether a publisher takes a `dry_run` is its
+leave a rehearsal that reads green over a leaf nobody rehearsed. `release:homebrew-tap` takes no
+`dry_run`, so a plan that holds it is refused that way. Whether a publisher takes a `dry_run` is its
 task's own parameter list, in the task reference.
+
+**`release:tag` and the `release:github-*` publishers take `dry_run`** (si#1251), so a release that ends
+in a tag and a GitHub Release is rehearsed all the way through: this kernel's own `release all --tag
+vX.Y.Z --dry-run`, and firn's check, draft, attach, tag and publish. Each runs every check its real run
+makes and asks GitHub and origin what its real run would ask, then says what it would do and changes
+nothing:
+
+- `release:github-draft`: the draft it would create at which commit, or the earlier draft it would
+  reuse, and the notes file that would be its body;
+- `release:github-attach`: each asset name with its sha256 and its sidecar, each asset an earlier run
+  left that it would replace, and each asset it would delete. It writes no record;
+- `release:tag`: the tag, the commit and the exact push (the one tag, or for vX.Y.0 the atomic push
+  with `release/vX.Y`). The push is the claim, and a rehearsal makes none, so origin is asked: a tag
+  taken at another commit, or a line branch elsewhere, is red; a tag origin carries at this commit
+  already is a push that would change nothing;
+- `release:github-publish`: the draft it would publish, and whether it would mark it "Latest".
+
+A rehearsal makes no draft and pushes no tag. So the attach and the publish after them find neither,
+and they say that the earlier step makes it on a real run. That is not refused: otherwise no rehearsal
+could reach the end. A question GitHub or origin does not answer is red, because a rehearsal that
+cannot tell what the real run would do is no rehearsal. A published release, two drafts, an untested
+file and an empty notes file are red, as in the real run.
+
+The derived release.yml does not change. Its `release` job skips every publishing step on a dispatch
+dry run, whether or not the task takes `dry_run`. A promotion job (a publishing command of `ci:
+release:` outside the release aggregate) rehearses with no token (si#916), and these four dry runs must
+ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task with no `dry_run`, and its
+note says why.
 
 **The run starts with `release:check`** (si#487), before the tag is cut in the checkout and before
 anything is built. The load holds it there: every release aggregate must plan it first (si#862). It

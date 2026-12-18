@@ -719,3 +719,141 @@ def test_the_release_page_is_reachable_rather_than_only_present():
     # act / assert
     assert "releasing/" in index
     assert "releasing/" in examples
+
+
+# --- si#1251: a rehearsal - every check, every question to origin, and nothing cut or pushed -----------------
+
+def _remote_heads(lab: Lab) -> list[str]:
+    return sorted(line.split("\t")[1] for line in
+                  _git(lab.work, "ls-remote", "--heads", str(lab.origin)).stdout.splitlines())
+
+
+def test_a_dry_run_says_the_tag_the_commit_and_the_push_and_cuts_nothing(lab, capsys):
+    # arrange
+    heads = _remote_heads(lab)
+
+    # act
+    rc = release.tag("v1.0.0", dry_run=True)
+
+    # assert: green, nothing here or on origin, and the whole act said
+    assert rc == 0
+    assert lab.local_tags() == [] and lab.remote_tags() == {} and _remote_heads(lab) == heads
+    out = capsys.readouterr().out
+    assert "dry run: would cut v1.0.0" in out and _sha(lab.work)[:7] in out, out
+    assert "git push --atomic origin v1.0.0" in out and "release/v1.0" in out, out
+    assert "nothing was cut or pushed" in out
+
+
+def test_a_dry_run_of_a_patch_says_the_one_tag_push(lab, capsys):
+    # arrange: the line's branch the .0 release opened, and a patch cut from it
+    _git(lab.work, "push", "-q", "origin", "HEAD:refs/heads/release/v1.0")
+
+    # act
+    rc = release.tag("v1.0.1", dry_run=True)
+
+    # assert
+    assert rc == 0 and lab.local_tags() == [] and lab.remote_tags() == {}
+    assert "git push origin v1.0.1  (this one tag" in capsys.readouterr().out
+
+
+def test_a_dry_run_is_refused_where_the_real_run_is_and_cuts_nothing(lab, capsys):
+    # arrange
+    _git(lab.work, "checkout", "-q", "-b", "feature")
+    _commit(lab.work, "two")
+
+    # act / assert
+    assert release.tag("v1.0.0", dry_run=True) == 1
+    assert lab.local_tags() == [] and lab.remote_tags() == {}
+
+
+def test_a_dry_run_asks_origin_the_question_the_push_would_answer(lab, tmp_path, capsys):
+    # arrange: a rival holds the number; the real run learns it from the refused push, which a rehearsal never
+    # makes, so the rehearsal asks
+    claimed = _rival_claims(lab, tmp_path, "v1.0.0")
+    _git(lab.work, "fetch", "-q", "--no-tags", "origin")
+    _git(lab.work, "merge", "-q", "--ff-only", "origin/main")
+
+    # act
+    rc = release.tag("v1.0.0", dry_run=True)
+
+    # assert: red, said, and nothing cut here
+    assert rc == 1
+    assert lab.local_tags() == []
+    err = capsys.readouterr().err
+    assert "would be refused" in err and claimed[:7] in err, err
+
+
+def test_a_dry_run_of_a_tag_origin_carries_here_says_the_push_changes_nothing(lab, capsys):
+    # arrange: an earlier real run pushed it
+    assert release.tag("v1.0.0") == 0
+    capsys.readouterr()
+
+    # act
+    rc = release.tag("v1.0.0", dry_run=True)
+
+    # assert
+    assert rc == 0
+    assert "origin carries v1.0.0 at this commit already" in capsys.readouterr().out
+
+
+def test_a_dry_run_whose_origin_cannot_be_asked_is_red(lab, monkeypatch, capsys):
+    # arrange: no answer about the tag is not "free"
+    monkeypatch.setattr(gitops, "remote_tag_commit", lambda name: None)
+
+    # act / assert
+    assert release.tag("v1.0.0", dry_run=True) == 1
+    assert lab.local_tags() == []
+    assert "cannot tell" in capsys.readouterr().err
+
+
+def _workflows_moved_on_main(lab: Lab) -> None:
+    """The line release/v1.0 at a commit with one workflow, and main past it with that workflow changed - firn's
+    v0.28.1 (run 50001220824), whose patch commit differed from main in five workflow files."""
+    flows = lab.work / ".github" / "workflows"
+    flows.mkdir(parents=True)
+    (flows / "ci.yml").write_text("on: push\n", encoding="utf-8")
+    _git(lab.work, "add", "-A")
+    _git(lab.work, "commit", "-qm", "ci")
+    _git(lab.work, "push", "-q", "origin", "main", "HEAD:refs/heads/release/v1.0")
+    (flows / "ci.yml").write_text("on: [push, workflow_dispatch]\n", encoding="utf-8")
+    _git(lab.work, "commit", "-qam", "ci moves on")
+    _git(lab.work, "push", "-q", "origin", "main")
+    _git(lab.work, "checkout", "-q", "-b", "line", "origin/release/v1.0")
+    _git(lab.work, "fetch", "-q", "origin")
+
+
+def test_a_dry_run_in_the_release_job_shows_the_workflow_refusal_before_the_real_run(lab, monkeypatch, capsys):
+    # arrange: the release job says the run's token cuts the tag
+    _workflows_moved_on_main(lab)
+    monkeypatch.setenv("RELEASE_TAG_TOKEN", "github")
+    monkeypatch.delenv("GH_APP_TOKEN", raising=False)
+
+    # act
+    rc = release.tag("v1.0.1", dry_run=True)
+
+    # assert: red, with the files and the way out the commit step names, and nothing cut
+    assert rc == 1 and lab.local_tags() == [] and lab.remote_tags() == {}
+    err = capsys.readouterr().err
+    assert ".github/workflows/ci.yml" in err and "would be refused" in err, err
+    assert "<PREFIX>_CLIENT_ID" in err
+
+
+def test_a_dry_run_whose_push_carries_the_app_token_lets_the_workflow_change_through(lab, monkeypatch, capsys):
+    # arrange
+    _workflows_moved_on_main(lab)
+    monkeypatch.setenv("RELEASE_TAG_TOKEN", "app")
+    monkeypatch.setenv("GH_APP_TOKEN", "fake-app-token-1251")
+
+    # act / assert
+    assert release.tag("v1.0.1", dry_run=True) == 0
+    assert "the GitHub App's token" in capsys.readouterr().out
+
+
+def test_a_dry_run_where_git_cannot_compare_the_workflows_is_red(lab, monkeypatch, capsys):
+    # arrange
+    _workflows_moved_on_main(lab)
+    monkeypatch.setattr(gitops, "workflows_differing", lambda commit, ref: None)
+
+    # act / assert
+    assert release.tag("v1.0.1", dry_run=True) == 1
+    assert "cannot tell" in capsys.readouterr().err
