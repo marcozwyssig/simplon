@@ -339,7 +339,7 @@ tasks:
       tag: { help: "the tag to run, when it is not the one the build derives" }
       argv: { help: "what to run in the container, as one string" }
       mount: { help: "'<directory under the product>:<absolute path in the container>' to bind" }
-      expect: { help: "text the output must contain for the run to count as green; `{tag}` is replaced with the tag" }
+      expect: { help: "text stdout must contain for the run to count as green (stderr is not searched); `{tag}` is replaced with the tag" }
       rc: { help: "the exit code to expect (default 0); `rc: 2` means exactly 2, and 0 is then red" }
       user: { help: "run as the invoking uid:gid (default true), so bind-mounted output is owned" }
       platform: { help: "one of the image's declared `platforms:` to run; default every declared one" }
@@ -371,7 +371,7 @@ tasks:
     params:
       file: { help: "the file artifact to run, whose `platform:` names the platform (normally bound with `consumes:`)" }
       argv: { help: "the arguments to run it with, as one string" }
-      expect: { help: "text the output must contain for the run to count as green; `{tag}` is replaced with the tag" }
+      expect: { help: "text stdout must contain for the run to count as green (stderr is not searched); `{tag}` is replaced with the tag" }
       rc: { help: "the exit code to expect (default 0); `rc: 2` means exactly 2, and 0 is then red" }
       tag: { help: "the tag `{tag}` stands for, when it is not the version the checkout derives" }
       stdin: { help: "a file under the product fed to the run's standard input" }
@@ -383,7 +383,7 @@ tasks:
     params:
       file: { help: "the file artifact to run, whose `platform:` must be this host's (normally bound with `consumes:`)" }
       argv: { help: "the arguments to run it with, as one string" }
-      expect: { help: "text the output must contain for the run to count as green; `{tag}` is replaced with the tag" }
+      expect: { help: "text stdout must contain for the run to count as green (stderr is not searched); `{tag}` is replaced with the tag" }
       rc: { help: "the exit code to expect (default 0); `rc: 2` means exactly 2, and 0 is then red" }
       tag: { help: "the tag `{tag}` stands for, when it is not the version the checkout derives" }
       stdin: { help: "a file under the product fed to the run's standard input" }
@@ -391,6 +391,19 @@ tasks:
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
       written: { help: "a directory under the product the run writes, removed before it and compared with `expected:` (both or neither)" }
       expected: { help: "the checked-in directory `written:` must equal byte for byte; differing, missing and extra files are named" }
+  test:host-gradle:
+    help: "Run a Gradle test task on this host and say every test case\n\nReads the JUnit XML it wrote; no report means it did not run, which is never green."
+    unattended: true
+    params:
+      tool: { help: "the toolchain that runs the tests: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)" }
+      target: { help: "the test task, e.g. `acceptanceTest`" }
+      args: { help: "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=false, --no-daemon]" }
+      toolchains: { help: "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH; absent means the host's toolchain" }
+      cwd: { help: "the directory under the root the tests run in (a plain relative path); absent means the root" }
+      timeout: { help: "seconds the run may take (default 3600); a run past it is stopped and did not run" }
+      tag: { help: "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives" }
+      results_from: { help: "the directory under the root the test task writes its JUnit XML to; its TEST-*.xml are removed before the run" }
+      results: { help: "the test result to write every case's verdict to (normally bound with `produces:`)" }
   build:vsix-pack:
     help: "Package the extension into a .vsix\n\nWrites it to the artifact's path, stamped with the version the tag names."
     unattended: true
@@ -681,6 +694,7 @@ tasks:
     token: github
     params:
       tag: { help: "the tag to cut, exactly as it will exist (e.g. v1.4.0)", metavar: "TAG" }
+      dry_run: { help: "Run every check the cut needs and say the tag, the commit and the push it would make; cut and push nothing.", short: "-n" }
   release:github-unpublished:
     help: "Check that a tag's GitHub Release is unpublished\n\nUnpublished means a draft or none. Red when it is published or GitHub does not answer."
     unattended: true
@@ -695,6 +709,7 @@ tasks:
     params:
       name: { help: "the release-notes artifact whose text is the body (normally bound with `consumes:`)" }
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
+      dry_run: { help: "Run every check the draft needs and say the release it would create or reuse; change nothing on GitHub.", short: "-n" }
   release:github-attach:
     help: "Attach tested files and directories to the draft release\n\nA directory as a reproducible tar.gz; each with its .sha256 sidecar; every other asset on the draft is deleted."
     unattended: true
@@ -702,6 +717,7 @@ tasks:
     token: github
     params:
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
+      dry_run: { help: "Run every check the attach needs and say each asset it would upload and delete; change nothing on GitHub.", short: "-n" }
   release:github-publish:
     help: "Publish the tag's draft GitHub Release\n\nOnce origin carries the tag."
     unattended: true
@@ -709,6 +725,7 @@ tasks:
     token: github
     params:
       tag: { help: "the tag exactly as it exists or will exist (e.g. v1.4.0)", metavar: "TAG" }
+      dry_run: { help: "Run every check the publish needs and say the release it would publish; change nothing on GitHub.", short: "-n" }
   tasks:generate:
     help: "Regenerate the CLI module from the manifest"
     unattended: true
@@ -740,4 +757,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,bc9f7ea6c7f6e37e]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,9490c9dc1a25e396]

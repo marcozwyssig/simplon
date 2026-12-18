@@ -924,6 +924,24 @@ def test_a_pull_past_its_limit_warns_and_the_run_goes_on(product, box, capsys):
     assert len(box.runs()) == 1
 
 
+def test_expect_on_stderr_is_red_and_says_stdout_was_searched(product, box, capsys):
+    """si#1264: the wording `test:host-file` pins against a real run (`test_hostnative.ON_STDERR`), here."""
+    box.answer = (0, "something else\n", "2 output files written\n")
+
+    rc = imagefile.check(file="firn-arm64", argv="gen", expect="2 output files", timeout=5, results="firn-checked")
+
+    assert rc == 1
+    assert ("build/firn-linux-arm64 exited 0 and did not print what was expected on stdout, the stream `expect:` "
+            "searches.\n"
+            "  expected to find: 2 output files\n"
+            "  found on stderr; `expect:` searches stdout\n"
+            "  stdout:\n"
+            "    something else\n"
+            "  stderr:\n"
+            "    2 output files written\n") in capsys.readouterr().err
+    assert _record(product)["verdict"] == 1
+
+
 def test_without_the_image_the_run_is_red_with_dockers_words(product, box, capsys):
     # arrange: the warm-up failed and the daemon holds nothing; `--pull never` keeps the run from pulling
     box.pulled = (1, "", "dial tcp: i/o timeout")

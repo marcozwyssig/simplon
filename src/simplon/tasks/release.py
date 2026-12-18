@@ -365,13 +365,25 @@ def check(tag: str) -> int:
     return 0
 
 
+#: si#1251: the way out of the workflow-diff refusal, ONE text for the release job's commit step
+#: (`releasepipeline._commit_script` renders `{prefix}` as the shell's `${prefix}`) and the tag's rehearsal (the
+#: repository's own prefix, `workflowgen.secret_prefix`).
+WORKFLOWS_WAY = ("Release a commit whose workflows are the default branch's, once it has its green ci.yml run - or let a "
+                 "GitHub App cut it: install an App with Contents and Workflows read and write on this repository, and "
+                 "store its client id and private key as the secrets {prefix}_CLIENT_ID and {prefix}_APP_KEY; nothing "
+                 "in the manifest (how/releasing.md)")
+
+
 #: si#1170 decision 8: the release job's decision, `app` or `github`, handed to `release tag` beside the token
 #: (`releasepipeline.TAG_TOKEN_ENV` is this name).
 TAG_TOKEN_ENV = "RELEASE_TAG_TOKEN"
 
 
-def tag(tag: str) -> int:
+def tag(tag: str, dry_run: bool = False) -> int:
     """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version (`_tag`).
+
+    `dry_run` (si#1251): every check the cut makes, and the questions to origin the push would answer, then the tag,
+    the commit and the push it would make; nothing is cut or pushed.
 
     si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing declared): where the repository holds the
     secrets <PREFIX>_CLIENT_ID and <PREFIX>_APP_KEY, the derived release job mints a GitHub App token with
@@ -390,7 +402,123 @@ def tag(tag: str) -> int:
                   f"re-rendered with `{launcherenv.FIX}`; check that the mint step before this one ran (si#1170)")
         return 1
     with gitops.authenticated(token):
-        return _tag(tag)
+        return _tag(tag, dry_run=dry_run)
+
+
+def _rehearsed(name: str, head: str, line: str, cut_here: bool, branch: str) -> int:
+    """si#1251: the rest of `_tag` said and not done, past every check before the cut. The push is the claim, and a
+    rehearsal makes none, so origin is asked what the push would meet: the tag (taken elsewhere, or here already)
+    and, for vX.Y.0, its line's branch. A question origin does not answer is red: a rehearsal that cannot tell what
+    the push would do is no rehearsal."""
+    theirs = gitops.remote_tag_commit(name)
+    if theirs is None:
+        log.error(f"dry run: origin could not be asked whether it carries {name}, so this rehearsal cannot tell what "
+                  f"the push would do. Check the remote and the network, then run this again")
+        return 1
+    if theirs and theirs != head:
+        log.error(f"dry run: the push would be refused: origin carries {name} at {gitops.describe(theirs)}, not at "
+                  f"this commit. The number is taken; choose the next one")
+        return 1
+    opens = line if line and not is_patch(name) else ""
+    if opens:
+        opened = gitops.remote_branch_commit(opens)
+        if opened is None:
+            log.error(f"dry run: origin could not be asked whether {opens} exists, so this rehearsal cannot tell what "
+                      f"the push would do. Check the remote and the network, then run this again")
+            return 1
+        if opened and opened != head:
+            log.error(f"dry run: the push would be refused: origin already has {opens}, at {gitops.describe(opened)}, "
+                      f"not at this commit, and {name} opens its line at the commit it is cut from (si#1170). Release "
+                      f"that commit, or choose the next minor version")
+            return 1
+    if not workflows_pushable(name, head, branch):
+        return 1
+    push = (f"git push --atomic origin {name} {name}^{{commit}}:refs/heads/{opens}  (the tag, and its line's branch at "
+            f"the same commit, si#1170)" if opens else f"git push origin {name}  (this one tag)")
+    if theirs:
+        log.ok(f"dry run: origin carries {name} at this commit already, so the push would change nothing: "
+               f"{push}; nothing was cut or pushed")
+        return 0
+    log.ok(f"dry run: would cut {name} at {gitops.describe(head)}"
+           + ("" if cut_here else " (it is cut here already)")
+           + f" and push it: {push}, then read it back off origin; nothing was cut or pushed")
+    return 0
+
+
+def workflows_pushable(name: str, head: str, branch: str) -> bool:
+    """si#1251: the release job's commit step's last question (`releasepipeline._commit_script`), asked for a
+    rehearsal, because firn's v0.28.1 met it only in the real run: GitHub refuses a token without `workflows` every
+    tag and branch at a commit whose `.github/workflows` differs from the default branch's (measured for si#1170).
+    True when the push would not meet it - nothing differs, or the GitHub App's token cuts the tag - else False after
+    saying why. A question git does not answer is red."""
+    changed = gitops.workflows_differing(head, f"origin/{branch}")
+    if changed is None:
+        log.error(f"dry run: git could not say whether this commit's {gitops.WORKFLOWS_DIRECTORY} differs from "
+                  f"origin/{branch}'s, so this rehearsal cannot tell whether GitHub would let the push through")
+        return False
+    if not changed:
+        return True
+    which = ", ".join(changed)
+    if os.environ.get(TAG_TOKEN_ENV, "") == "app" or secrets.read(workflowgen.APP_TOKEN_ENV).strip():
+        log.info(f"dry run: this commit differs from origin/{branch} in {which}; the push would carry the GitHub App's "
+                 f"token, which has `workflows` (si#1170)")
+        return True
+    if os.environ.get(TAG_TOKEN_ENV, "") == "github" or os.environ.get("GITHUB_ACTIONS") == "true":
+        log.error(f"dry run: the push would be refused: this commit differs from origin/{branch} in {which}, and "
+                  f"GitHub refuses the run's token every tag and branch at such a commit (si#1170). {_way_out_of(_prefix())}")
+        return False
+    return _workflows_by_hand(name, which, branch)
+
+
+def _prefix() -> str:
+    """The prefix of the GitHub App's secrets (`workflowgen.secret_prefix` of the repository's name), or "" when no
+    GitHub repository can be named here."""
+    try:
+        return workflowgen.secret_prefix(github.where(gitops.origin_url())[0])
+    except github.Unanswered:
+        return ""
+
+
+def _way_out_of(prefix: str) -> str:
+    """`WORKFLOWS_WAY` with the repository's own prefix, or with `<PREFIX>` and what it stands for."""
+    return (WORKFLOWS_WAY.format(prefix=prefix) if prefix else
+            WORKFLOWS_WAY.format(prefix="<PREFIX>") + " - PREFIX is the repository's name")
+
+
+def _workflows_by_hand(name: str, which: str, branch: str) -> bool:
+    """si#1251 (Marco, 2026-12-18, option A): by hand the push here carries the caller's own credentials, and what the
+    release job's would meet depends on whether the repository holds the GitHub App's two secrets - so GitHub is asked
+    for their NAMES, as the job's `RELEASE_APP` step asks for their presence. Both: the App cuts the tag, a notice.
+    Neither, or one alone (a broken setup the job refuses too): red. No answer (a token that may not list the
+    repository's secrets): red, because the rehearsal cannot tell what the release job would do."""
+    try:
+        repo = github.repository(gitops.origin_url())
+        prefix = workflowgen.secret_prefix(repo.full_name)
+        names = github.secret_names(repo)
+    except github.Unanswered as unanswered:
+        log.error(f"dry run: this commit differs from origin/{branch} in {which}, and whether the release job could "
+                  f"push {name} has no answer: {unanswered}. The job pushes with the run's token, which GitHub refuses "
+                  f"at such a commit, unless the repository holds the GitHub App's secrets, and listing their names "
+                  f"needs a token that may administer the repository's secrets. Run the rehearsal with such a token "
+                  f"- or {_way_out_of(_prefix())[0].lower()}{_way_out_of(_prefix())[1:]}")
+        return False
+    wanted = (f"{prefix}_CLIENT_ID", f"{prefix}_APP_KEY")
+    held = [secret for secret in wanted if secret in names]
+    if len(held) == len(wanted):
+        log.info(f"dry run: this commit differs from origin/{branch} in {which}; the repository holds {wanted[0]} and "
+                 f"{wanted[1]}, so the release job pushes with the GitHub App's token, which has `workflows` "
+                 f"(si#1170). Here the push would carry your own credentials")
+        return True
+    if held:
+        log.error(f"dry run: the release job would refuse {name}: the repository holds {held[0]} but not "
+                  f"{next(s for s in wanted if s not in held)}, so the GitHub App can mint no token - store both, or "
+                  f"remove both to push with the run's token (si#1170). This commit differs from origin/{branch} in "
+                  f"{which}, where the run's token is refused")
+        return False
+    log.error(f"dry run: the release job's push of {name} would be refused: this commit differs from origin/{branch} "
+              f"in {which}, the repository holds neither {wanted[0]} nor {wanted[1]}, so the job pushes with the "
+              f"run's token, and GitHub refuses it every tag and branch at such a commit (si#1170). {_way_out_of(prefix)}")
+    return False
 
 
 def variable_roles() -> dict[str, str]:
@@ -408,7 +536,7 @@ def newest_roles() -> dict[str, str]:
     return {NEWEST_ENV: secrets.PLAIN}
 
 
-def _tag(tag: str) -> int:
+def _tag(tag: str, *, dry_run: bool = False) -> int:
     """Cut the release tag at HEAD and push it to origin - the whole act of choosing a version.
 
     `tag` is the tag EXACTLY as it will exist (`v1.4.0`), not a version the kernel decorates into one.
@@ -531,6 +659,8 @@ def _tag(tag: str) -> int:
         return 1
 
     log.info(f"{gitops.describe(head)} is carried by origin/{carrier}")
+    if dry_run:
+        return _rehearsed(name, head, line, action == "cut", branch)
 
     cut_here = action == "cut"
     if cut_here:

@@ -369,6 +369,7 @@ class _CommandSpecModel(BaseModel):
     publishes: bool = False
     after_all: bool = False
     before_all: bool = False
+    advisory: bool = False
     token: str = ""
     task: str = ""
     produces: dict[str, tuple[str, ...]] = Field(default_factory=dict)
@@ -456,6 +457,19 @@ class _CommandSpecModel(BaseModel):
             raise ValueError(
                 f"'before_all' is true or false, got '{value}'. It says whether a derived CI job also runs this "
                 f"command first, ahead of every other leaf, with its red tolerated")
+        return value
+
+    @field_validator("advisory", mode="before")
+    @classmethod
+    def _strict_advisory(cls, value: object) -> bool:
+        # si#1248: strict for `_strict_after_all`'s reason. A quoted "false" that coerced would tolerate the red of a
+        # leaf whose verdict was meant to decide the run.
+        if value is None:
+            return False
+        if not isinstance(value, bool):
+            raise ValueError(
+                f"'advisory' is true or false, got '{value}'. It says whether a derived CI job runs this command, "
+                f"reports its verdict and does not depend on it")
         return value
 
     @field_validator("token", mode="before")
@@ -581,6 +595,21 @@ class _ManifestModel(BaseModel):
                         f"command '{group}.{name}': passes applies to an aggregate (depends_on); a "
                         f"leaf plans no other command to pass a value to - a leaf takes the value "
                         f"on its own command line")
+                # si#1248: `advisory` makes a derived job's STEP for this leaf tolerated; an aggregate has no step of
+                # its own, so the key would do nothing where it is written - parallel's trap above - while it reads
+                # as "this whole run decides nothing" (the job-level form Marco rejected, A3).
+                if spec.advisory and spec.depends_on and not (spec.impl or spec.task):
+                    raise ValueError(
+                        f"command '{group}.{name}': advisory applies to a leaf, whose step a derived job runs; an "
+                        f"aggregate has no step of its own, so it would make nothing advisory - write `advisory: "
+                        f"true` on each leaf whose verdict the run should not depend on")
+                # si#1248: `before_all` already tolerates the leaf's red, ahead of every other leaf; `advisory` beside
+                # it would say a second, different thing about the same step (where it runs, and what it reports).
+                if spec.advisory and spec.before_all:
+                    raise ValueError(
+                        f"command '{group}.{name}': advisory and before_all together - a `before_all` leaf already "
+                        f"runs first with its red tolerated, and an advisory one runs where it stands and reports "
+                        f"its verdict; keep the one you mean")
                 # keep_awake is honoured by `run_command`, which only ever runs an aggregate's PLAN. The
                 # CLI binds a leaf straight to its impl, so the flag there would be silently ignored -
                 # and a flag that does nothing where it is written is worse than no flag (netctl#1238).
@@ -1789,10 +1818,24 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
         return ReleaseCommand(**common, **planned, release=spec.produces["release"][0],
                               ci=_ci_release(spec, f"{group.replace('.', ' ')} {name}"))
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
+    if spec.advisory and not aggregate and spec.publishes:
+        # si#1248 point 5 (Marco, 2026-12-18): a release whose publish is tolerated is no release - the run would go
+        # green past an act that cannot be taken back and did not happen, or happened half.
+        raise ValueError(
+            f"command '{group.replace('.', ' ')} {name}' publishes, and `advisory` would tolerate its red: a release "
+            f"whose publish failed would end green. Take `advisory` off it")
+    if spec.advisory and kind is Deploy:
+        # Review of si#1248: si#1248's rule that a command which decides may not depend on an advisory one, reached
+        # through the job rather than an artifact. A deploy prepares its job: every later leaf waits for its step's
+        # success (si#861 decision 6), so a tolerated red deploy would skip every deciding leaf and end green.
+        raise ValueError(
+            f"command '{group.replace('.', ' ')} {name}' is a deploy, and every later leaf of its job waits for it: "
+            f"`advisory` there would tolerate a failed deploy, skip every leaf after it and leave the job green. Take "
+            f"`advisory` off it; mark the checks after it advisory instead")
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, token=spec.token, env_pass=env_pass,
+                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
                 ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,

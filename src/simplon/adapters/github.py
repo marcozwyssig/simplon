@@ -215,6 +215,18 @@ def assets(release: GitRelease) -> list[GitReleaseAsset]:
         raise Unanswered(f"could not list the assets of release {release.id}: {unreachable}") from None
 
 
+def secret_names(repo: Repository) -> set[str]:
+    """The names of `repo`'s Actions secrets, never their values (si#1251: whether the GitHub App that cuts the tag is
+    set up). GitHub answers only a token that may administer the repository's secrets; any failure is Unanswered,
+    never an empty set: "could not ask" is not "none set"."""
+    try:
+        return {secret.name for secret in repo.get_secrets()}
+    except GithubException as refused:
+        raise Unanswered(f"could not list the Actions secrets of {repo.full_name}: {said(refused)}") from None
+    except requests.exceptions.RequestException as unreachable:
+        raise Unanswered(f"could not list the Actions secrets of {repo.full_name}: {unreachable}") from None
+
+
 def upload(release: GitRelease, path: Path, name: str) -> GitReleaseAsset:
     """Upload the file at `path` to `release` as the asset `name`, content type `application/octet-stream`
     (si#553). A taken name is GitHub's own HTTP 422 `already_exists`, a GithubException the caller sees as

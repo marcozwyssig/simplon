@@ -270,6 +270,14 @@ artifacts:
   kernel-release: { kind: release }
 ```
 
+**`expect:` searches stdout, and only stdout** (si#1264), in `test:image`, `test:file` and `test:host-file`
+alike. When the text is not there, the refusal says stdout was searched, shows each stream under its own name,
+and adds "found on stderr; `expect:` searches stdout" when the text stood on the other stream. A tool that
+prints its summary on stderr (firn's `gen` does) is better tested by what it writes, `test:host-file`'s
+`written:` and `expected:` below, than by its words. Matching both streams and an `expect_stream:` parameter
+were not taken (Marco, 2026-12-18): no product needs them. Reopened by a product whose tool prints its only
+success text on stderr and has no tree or file to compare. `test:wheel`'s `expect:` is not one of these: it searches stdout and stderr together.
+
 Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#ports)):
 
 - **Rule 6.** A release command that consumes an artifact must bind every test result about it to `evidence`.
@@ -1279,6 +1287,63 @@ ci:
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.
+- **A run that reports and never decides: `advisory: true` and `test:host-gradle`** (si#1248, Marco 2026-12-18).
+  A product's acceptance suite on a host cell, against the binary built there, with its result per test case,
+  that must not hold the smoke or a release:
+
+  ```yaml
+  native-windows-acceptance:
+    task: "test:host-gradle"
+    advisory: true
+    produces: { test-result: firn-windows-acceptance }
+    with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false], toolchains: [graalvm-windows, gradle-dist],
+            results_from: tests/acceptance/firn-cli/build/test-results/acceptanceTest, timeout: 3600 }
+  ```
+
+  - **`test:host-gradle`** runs the Gradle test task `target:` on the host, with `build:compile`'s preparation:
+    `toolchains:` fetched and put first on PATH (or the host's toolchain), MSVC on Windows, `{tag}` in `args:`. It
+    reads every `TEST-*.xml` at the top of `results_from:` (a path under the product root) and says each test case
+    with its verdict: as lines in the log, as a table in the job summary, and in the record `results` names. Those
+    reports are removed before the run, and no other file in that directory is touched. Gradle runs with
+    `--no-build-cache`, last on its line, because a test task restored from the build cache would bring back an
+    earlier run's reports, and with them an earlier run's verdict. A failing case is named and the run is red. Gradle
+    red over an all-green report is red too. **Everything else is "did not run"**: a refused parameter or
+    preparation, a Gradle that did not start or finish, no report, a report that is not JUnit XML, no case, or only
+    skipped cases. That is red, said in the summary, and `ran: false` in the record; never green and never "0
+    failed".
+  - **`advisory: true`** on a command has every derived job run it where it stands, report its verdict and not
+    depend on it: ci.yml, a cadence or gate file, a matrix cell, and a release host job alike. Its step carries
+    `continue-on-error: true`. The step after it runs `always()` and says one of three things, in the log and the
+    job summary: **passed**, **failed (tolerated)** or **did not run** (its step was skipped or cancelled). The
+    last two are also warning annotations. In a `stop_on_failure` aggregate the advisory member waits for the
+    member before it, as any member does, and no member waits for it. CI only: run by hand, an advisory command is
+    as red as any other. It is the command's own, never inherited from its task.
+  - **Refused:** `advisory` that is not true or false; `advisory` on an aggregate, which has no step of its own to
+    tolerate (write it on the leaves); `advisory` beside `before_all`, which already tolerates the leaf's red ahead
+    of every other leaf; a command that is not advisory consuming what an advisory one produces, since it would
+    run on what a tolerated red or a skipped run left (an advisory consumer is fine); and `advisory` on a deploy,
+    which every later leaf of its job waits for, so a tolerated red deploy would skip them all and end green; and
+    `advisory` on a publishing leaf (a task with `publishes: true`), because a release whose publish is tolerated is
+    no release (Marco, 2026-12-18).
+  - **An advisory test's result is no evidence.** A release is not asked to bind a result an advisory command
+    writes about what it releases, and it may not consume one.
+  - **The cadence is the one above**, a weekly cron: it gives the schedule and a dispatch. Nothing new says
+    "manual and weekly".
+  - **Rejected, with what reopens each.**
+    - `ci: { advisory: true }`. Every other `ci:` key moves a leaf between files or cells, and this one moves
+      nothing. The release host job also does not read a leaf's `ci:` variant. Reopens if `advisory` should ever
+      differ per cell or per cadence.
+    - An advisory aggregate (job-level `continue-on-error`). It would also tolerate a broken build, and GitHub
+      shows the run green. Reopens if a product needs a whole job advisory, with every leaf in it advisory.
+    - `build:compile` without a binary, or a product task running Gradle. The first is a build coordinate that
+      tests, and the second is a product writing what the kernel derives. Reopens if a reachable product needs a
+      test runner other than Gradle on a host (a free command line, as `build:compile`'s reopening says).
+    - `test:failures` reading the run through a `suites:` gate with `results_from:`. It is red on NO VERDICT for
+      every declared gate (si#1052), so in a host job every gate that job never runs would be red. It also lists
+      failures only, never the cases that passed. Reopens with `test:failures`' own trigger: a product measuring a
+      run in which NO VERDICT is red for a gate that run was never meant to execute.
+    - Naming the cases that fail on one system only. macOS and Windows run in jobs of their own, so that needs a
+      job after both that reads both records. It is a follow-up ticket, not part of si#1248.
 - **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.
@@ -2659,7 +2724,9 @@ ci:
   Its red is tolerated **by design**, so `before_all` belongs on a pre-clean and never on a command whose
   failure must fail the run: a real check marked `before_all` reports its red as a warning and lets the job
   go green. `before_all` is the command's own and never inherited from its task; a `before_all` leaf that consumes
-  what another leaf of the job produces is refused, as it would run before its producer. The gated job reads `stop_on_failure` as ci.yml's
+  what another leaf of the job produces is refused, as it would run before its producer. A check whose verdict is
+  wanted but must not decide the run is `advisory: true` instead (si#1248, [a binary for the host's platform](#a-binary-compiled-from-your-source-for-the-hosts-platform)
+  has the details): it runs where it stands, and its outcome is said whether it passed, failed or did not run. The gated job reads `stop_on_failure` as ci.yml's
   main job does (si#1013): a member of a `stop_on_failure: true` aggregate waits for the success of the
   member before it, so CI skips what a local run of that aggregate skips, and the job's note names the
   members it binds. Without the flag the verifying members stay independent.

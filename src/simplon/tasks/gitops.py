@@ -714,6 +714,18 @@ def is_ancestor(commit: str, ref: str) -> bool | None:
     return None
 
 
+#: si#1251: where GitHub keeps a repository's workflows, which it refuses a token without `workflows` to change.
+WORKFLOWS_DIRECTORY = ".github/workflows"
+
+
+def workflows_differing(commit: str, ref: str) -> list[str] | None:
+    """The files under `.github/workflows` in which `commit` and `ref` differ (`git diff --name-only`), sorted; `[]`
+    when none do, and None when git could not answer - which is not "none differ" (si#1251). The question of the
+    release job's commit step (`releasepipeline._commit_script`), asked here for a rehearsal of `release:tag`."""
+    result = git(ROOT, "diff", "--name-only", "-z", commit, ref, "--", WORKFLOWS_DIRECTORY)
+    return sorted(name for name in (result.out or "").split("\0") if name) if result.ok else None
+
+
 def ref_present(ref: str) -> bool | None:
     """Whether `ref` resolves here, with git's three answers kept apart (si#1225): rc 0 yes, rc 1 no (`--quiet`
     says nothing for a ref that is not there), None for anything else - a git that could not look is no "absent"."""

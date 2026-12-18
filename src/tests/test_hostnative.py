@@ -567,6 +567,47 @@ def test_a_smoke_that_does_not_say_what_was_expected_is_red_and_recorded_red(tmp
     assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
 
 
+#: si#1264: the one wording the three run-and-expect tasks share, pinned against a real run's output.
+ON_STDERR = ("demo-bin exited 0 and did not print what was expected on stdout, the stream `expect:` searches.\n"
+             "  expected to find: 2 output files\n"
+             "  found on stderr; `expect:` searches stdout\n"
+             "  stdout:\n"
+             "    something else\n"
+             "  stderr:\n"
+             "    2 output files written\n")
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
+def test_expect_on_stderr_is_red_and_the_refusal_says_stdout_was_searched_and_where_the_text_stood(
+        tmp_path, monkeypatch, capsys):
+    """si#1264: firn's `gen` prints its summary on stderr; the refusal showed that text and called it missing."""
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "something else"\necho "2 output files written" >&2\n')
+
+    rc = hostnative.check(file="smoked-bin", expect="2 output files", timeout=30, results="demo-version")
+
+    assert rc == 1
+    assert ON_STDERR in capsys.readouterr().err
+    assert json.loads((root / "build/test/demo-version.json").read_text())["verdict"] == 1
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
+def test_expect_on_neither_stream_names_stdout_and_claims_nothing_about_stderr(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "something else"\n')
+
+    assert hostnative.check(file="smoked-bin", expect="2 output files", timeout=30) == 1
+
+    err = capsys.readouterr().err
+    assert ("demo-bin exited 0 and did not print what was expected on stdout, the stream `expect:` searches.\n"
+            "  expected to find: 2 output files\n"
+            "  stdout:\n"
+            "    something else\n"
+            "  stderr:\n"
+            "    (nothing)\n") in err
+    assert "found on stderr" not in err
+
+
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")
 def test_a_smoke_past_its_timeout_is_red(tmp_path, monkeypatch, capsys):
     root = _product(tmp_path / "p", monkeypatch)
@@ -829,3 +870,221 @@ def test_an_entry_that_is_not_a_regular_file_is_a_difference_named_with_its_kind
     assert "not a regular file: empty is an empty directory in the written tree" in said
     assert "not a regular file: sub is an empty directory in the expected tree" in said
     assert "not a regular file: linked.txt is a symlink in the expected tree" in said
+
+
+# --- test:host-gradle (si#1248) ------------------------------------------------------------------------------
+
+REPORTS = "build/test-results/acceptanceTest"
+
+#: The build's own wrapper for `test:host-gradle`: it writes each file of the product's `scenario/` directory into
+#: the reports directory, as Gradle writes one TEST-*.xml per test class, then exits with the rc in `rc` (0 without).
+TESTING = f"""#!/bin/sh
+echo "$*" > called
+mkdir -p {REPORTS}
+[ -d scenario ] && cp scenario/* {REPORTS}/
+[ -f rc ] && exit "$(cat rc)"
+exit 0
+"""
+
+
+def _junit(classname: str, cases: dict[str, str]) -> str:
+    """One Gradle-shaped JUnit file: each case `passed`, `failed`, `error` or `skipped`."""
+    body = {"passed": "", "failed": "<failure message='no'>trace</failure>", "error": "<error message='x'/>",
+            "skipped": "<skipped/>"}
+    rows = "".join(f"<testcase name='{name}' classname='{classname}'>{body[verdict]}</testcase>"
+                   for name, verdict in cases.items())
+    return f"<?xml version='1.0'?><testsuite name='{classname}' tests='{len(cases)}'>{rows}</testsuite>"
+
+
+def _acceptance(root: Path, monkeypatch, files: dict[str, str], rc: int = 0) -> Path:
+    # A runner sets its own summary file; a test that asks for one sets it after this, so no run writes into CI's.
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    _product(root, monkeypatch, _manifest() + "  acceptance-runs: { kind: test-result, path: build/test/acc.json }\n")
+    wrapper = root / "gradlew"
+    wrapper.write_text(TESTING, encoding="utf-8")
+    wrapper.chmod(0o755)
+    (root / "scenario").mkdir()
+    for name, text in files.items():
+        (root / "scenario" / name).write_text(text, encoding="utf-8")
+    if rc:
+        (root / "rc").write_text(str(rc), encoding="utf-8")
+    return root
+
+
+def _gradle_test(**kwargs) -> int:
+    args = {"tool": "gradle", "target": "acceptanceTest", "args": ["-PnativeStatic=false"], "timeout": 60,
+            "results_from": REPORTS, "results": "acceptance-runs", **kwargs}
+    return hostnative.gradle_test(**args)
+
+
+def _record(root: Path) -> dict:
+    return json.loads((root / "build/test/acc.json").read_text(encoding="utf-8"))
+
+
+posix_only = pytest.mark.skipif(os.name == "nt", reason="the stand-in gradlew is a POSIX shell script")
+
+
+@posix_only
+def test_every_fixture_is_said_with_its_verdict_and_a_green_run_is_green(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {
+        "TEST-Scenario.xml": _junit("Scenario", {"03-hello-entity": "passed", "12-template-functions": "passed"})})
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    assert _gradle_test() == 0
+
+    # review of si#1248: `--no-build-cache` last, so a FROM-CACHE task cannot restore an earlier run's reports
+    assert (root / "called").read_text().split() == ["acceptanceTest", "-PnativeStatic=false", "--no-build-cache"]
+    said = _said(capsys)
+    assert "PASSED  Scenario::03-hello-entity" in said
+    assert "PASSED  Scenario::12-template-functions" in said
+    assert "2 passed, 0 failed" in said
+    page = summary.read_text(encoding="utf-8")
+    assert "| `Scenario::03-hello-entity` | passed |" in page and "| `Scenario::12-template-functions` | passed |" in page
+    record = _record(root)
+    assert record["verdict"] == 0 and record["ran"] is True and record["platform"] == HERE
+    assert record["cases"] == [{"id": "Scenario::03-hello-entity", "verdict": "passed"},
+                               {"id": "Scenario::12-template-functions", "verdict": "passed"}]
+
+
+@posix_only
+def test_a_failing_fixture_is_named_beside_the_passing_ones_and_the_run_is_red(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {
+        "TEST-A.xml": _junit("A", {"01-ok": "passed", "02-broken": "failed"}),
+        "TEST-B.xml": _junit("B", {"03-crash": "error", "04-later": "skipped"})}, rc=1)
+
+    assert _gradle_test() == 1
+
+    said = _said(capsys)
+    assert "PASSED  A::01-ok" in said
+    assert "FAILED  A::02-broken" in said
+    assert "FAILED  B::03-crash" in said
+    assert "SKIPPED B::04-later" in said
+    assert "1 passed, 2 failed, 1 skipped" in said
+    assert [case["verdict"] for case in _record(root)["cases"]] == ["passed", "failed", "failed", "skipped"]
+    assert _record(root)["verdict"] == 1
+
+
+@posix_only
+def test_a_run_that_left_no_report_did_not_run_and_is_never_green(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {}, rc=1)
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    assert _gradle_test() == 1
+
+    said = _said(capsys)
+    assert "did not run" in said and "PASSED" not in said
+    assert "did not run" in summary.read_text(encoding="utf-8")
+    assert _record(root) == {**_record(root), "ran": False, "verdict": 1, "cases": []}
+
+
+@posix_only
+def test_a_report_with_no_test_case_did_not_run_even_when_gradle_was_green(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {"TEST-Empty.xml": _junit("Empty", {})})
+
+    assert _gradle_test() == 1
+
+    assert "did not run" in _said(capsys)
+    assert _record(root)["ran"] is False
+
+
+@posix_only
+def test_a_report_an_earlier_run_left_is_removed_before_the_run(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {}, rc=1)
+    (root / REPORTS).mkdir(parents=True)
+    (root / REPORTS / "TEST-Old.xml").write_text(_junit("Old", {"stale": "passed"}), encoding="utf-8")
+    (root / REPORTS / "keep.txt").write_text("not a report", encoding="utf-8")
+
+    assert _gradle_test() == 1
+
+    assert "stale" not in _said(capsys)
+    assert not (root / REPORTS / "TEST-Old.xml").exists()
+    assert (root / REPORTS / "keep.txt").is_file()
+
+
+@posix_only
+def test_gradle_red_over_an_all_green_report_is_red_and_says_gradles_rc(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {"TEST-A.xml": _junit("A", {"01-ok": "passed"})}, rc=3)
+
+    assert _gradle_test() == 1
+
+    said = _said(capsys)
+    assert "PASSED  A::01-ok" in said
+    assert "failed with rc 3" in said
+    assert _record(root)["verdict"] == 1 and _record(root)["rc"] == 3
+
+
+@posix_only
+def test_a_report_that_is_not_junit_xml_did_not_run(tmp_path, monkeypatch, capsys):
+    _acceptance(tmp_path / "p", monkeypatch, {"TEST-A.xml": "<not xml"})
+
+    assert _gradle_test() == 1
+
+    assert "cannot be read as JUnit XML" in _said(capsys)
+
+
+@pytest.mark.parametrize(("change", "said"), [
+    ({"timeout": 0}, "`timeout: 0` is no limit"),
+    ({"results_from": ""}, "no `results_from:`"),
+    ({"tool": "maven"}, "`tool: maven` is no toolchain this kernel runs"),
+    ({"target": " "}, "no `target:`"),
+    ({"args": "-Px"}, "`args:` is a list"),
+    ({"toolchains": "jdk"}, "it is the string 'jdk'")])
+def test_a_gradle_test_without_what_it_needs_is_refused_by_name_and_runs_nothing(tmp_path, monkeypatch, capsys,
+                                                                                 change, said):
+    root = _acceptance(tmp_path / "p", monkeypatch, {"TEST-A.xml": _junit("A", {"01-ok": "passed"})})
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    assert _gradle_test(**change) == 1
+
+    assert said in _said(capsys)
+    assert not (root / "called").exists()
+    # review of si#1248: a refusal is a run that did not run, said so in the record and the summary
+    assert _record(root)["ran"] is False and _record(root)["verdict"] == 1 and said in _record(root)["why"]
+    assert "did not run" in summary.read_text(encoding="utf-8")
+
+
+@posix_only
+def test_a_run_whose_every_case_was_skipped_did_not_run(tmp_path, monkeypatch, capsys):
+    """Review of si#1248: no case passed and none failed is no verdict, as zero cases is - never green."""
+    root = _acceptance(tmp_path / "p", monkeypatch, {"TEST-A.xml": _junit("A", {"01": "skipped", "02": "skipped"})})
+
+    assert _gradle_test() == 1
+
+    said = _said(capsys)
+    assert "did not run" in said and "SKIPPED A::01" in said
+    assert _record(root)["ran"] is False and len(_record(root)["cases"]) == 2
+
+
+@posix_only
+def test_a_toolchain_that_cannot_be_prepared_did_not_run_and_records_so(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {})
+    (root / "gradlew").unlink()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+
+    assert _gradle_test(toolchains=None) == 1
+
+    assert "no gradlew" in _said(capsys)
+    assert _record(root)["ran"] is False
+
+
+def test_a_results_from_outside_the_root_is_refused_and_did_not_run(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {})
+
+    assert _gradle_test(results_from="../elsewhere") == 1
+
+    assert "results_from" in _said(capsys)
+    assert _record(root)["ran"] is False and not (root / "called").exists()
+
+
+@posix_only
+def test_a_gradle_test_past_its_timeout_has_no_verdict(tmp_path, monkeypatch, capsys):
+    root = _acceptance(tmp_path / "p", monkeypatch, {})
+    (root / "gradlew").write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
+
+    assert _gradle_test(timeout=1) == 1
+
+    assert "did not finish within 1 s" in _said(capsys)
+    assert _record(root)["ran"] is False

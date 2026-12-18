@@ -6,6 +6,9 @@ Each refusal here is a diagnosis except the gate on a leaf, which is an expressi
 """
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import textwrap
 
 import pytest
@@ -1259,6 +1262,125 @@ def test_the_first_leaf_waits_for_a_before_all_producer_whose_red_is_tolerated()
     doc = _lab_doc(text)
     early = next(step for step in _gated_steps(doc) if step.get("continue-on-error") is True and "run" in step)
     assert f"steps.{early['id']}.outcome == 'success'" in _lab_step(doc, "test system")["if"]
+
+
+# --- si#1248: an advisory leaf runs where it stands, reported and never deciding ------------------------------
+
+def _advisory(text: str | None = None, words: str = "acceptance-dataplane") -> str:
+    return (text or _lab_text()).replace(f"{words}: {{ task: ship, unattended: true }}",
+                                         f"{words}: {{ task: ship, unattended: true, advisory: true }}")
+
+
+def test_an_advisory_leaf_runs_where_it_stands_tolerated_and_its_outcome_is_said_always():
+    doc = _lab_doc(_advisory())
+    steps = _gated_steps(doc)
+    assert _gated_runs(doc) == _gated_runs(_lab_doc())  # in its place, nothing moved
+    leaf = _lab_step(doc, "test acceptance-dataplane")
+    assert leaf["continue-on-error"] is True and leaf["id"] == "leaf_test_acceptance_dataplane"
+    assert leaf["if"] == _lab_step(_lab_doc(), "test acceptance-dataplane")["if"]  # it waits as it did
+    said = steps[steps.index(leaf) + 1]
+    assert said["if"] == "always()" and said["shell"] == "bash"
+    assert said["env"] == {"WORDS": "test acceptance-dataplane",
+                           "OUTCOME": "${{ steps.leaf_test_acceptance_dataplane.outcome }}"}
+    assert all("continue-on-error" not in step for step in steps
+               if step is not leaf and str(step.get("run", "")).startswith("exec ./netctl.sh")
+               and "disk-cleanup" not in step["run"])  # the cleanup's own tolerance is si#1194's
+
+
+def test_no_member_waits_for_an_advisory_leaf_in_a_stop_on_failure_aggregate():
+    """si#1013 binds each member of a `stop_on_failure` aggregate to the member before it. An advisory member waits
+    as any member does, and the one after it waits for the nearest member that decides, never for the advisory one:
+    its red is tolerated, so waiting for its success would make it decide after all."""
+    stopping = (_lab_text().replace('        help: "Lab."\n', '        help: "Lab."\n        stop_on_failure: true\n')
+                .replace("      report: { task: \"test:report\" }\n",
+                         "      later: { task: ship, unattended: true }\n      report: { task: \"test:report\" }\n")
+                .replace("acceptance-dataplane, report]", "acceptance-dataplane, later, report]"))
+    doc = _lab_doc(_advisory(stopping))
+    assert "steps.leaf_test_system.outcome == 'success'" in _lab_step(doc, "test acceptance-dataplane")["if"]
+    after = str(_lab_step(doc, "test later")["if"])
+    assert "steps.leaf_test_system.outcome == 'success'" in after and "leaf_test_acceptance_dataplane.outcome" not in after
+    plain = str(_lab_step(_lab_doc(stopping), "test later")["if"])
+    assert "steps.leaf_test_acceptance_dataplane.outcome == 'success'" in plain
+
+
+def test_advisory_reads_false_when_unwritten_and_the_file_is_as_before():
+    from simplon.model.command import TaskCommand
+    loaded = manifest.load(_lab_text(), catalogue=catalogue.load(), manifest_path="netctl.yaml")
+    leaf = loaded.commands["test"]["acceptance-dataplane"]
+    assert isinstance(leaf, TaskCommand) and leaf.advisory is False
+    assert _lab_rendered() == _GOLDEN.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", ['"false"', "1", "yes please"])
+def test_an_advisory_that_is_no_boolean_is_refused(value):
+    with pytest.raises(ValueError, match=r"'advisory' is true or false, got"):
+        manifest.load(_lab_text().replace("seed: { task: ship, unattended: true }",
+                                          f"seed: {{ task: ship, unattended: true, advisory: {value} }}"),
+                      catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
+def test_advisory_beside_before_all_is_refused():
+    with pytest.raises(ValueError, match=r"command 'deploy.down': advisory and before_all together"):
+        manifest.load(_lab_text().replace("down: { task: ship, unattended: true }",
+                                          "down: { task: ship, unattended: true, before_all: true, advisory: true }"),
+                      catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
+def test_advisory_on_an_aggregate_is_refused_as_it_makes_nothing_advisory():
+    with pytest.raises(ValueError, match=r"command 'test.lab': advisory applies to a leaf"):
+        manifest.load(_lab_text().replace('        help: "Lab."\n', '        help: "Lab."\n        advisory: true\n'),
+                      catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
+def test_an_advisory_deploy_is_refused_as_every_later_leaf_depends_on_it():
+    """Review of si#1248: a Deploy prepares its job - every later leaf waits for its step's success - so a tolerated
+    red deploy would skip every deciding leaf after it and leave the job green. The approved rule, a command that
+    decides may not depend on an advisory one, reaches the deploy too."""
+    with pytest.raises(ValueError, match=r"command 'deploy up' is a deploy, and every later leaf of its job waits "
+                                         r"for it: `advisory` there"):
+        manifest.load(_lab_text().replace("up: { task: ship, unattended: true }",
+                                          "up: { task: ship, unattended: true, advisory: true }"),
+                      catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
+def _produced_by_advisory(consumer: str) -> str:
+    return (_lab_text()
+            .replace('tasks:\n', 'tasks:\n'
+                     '  take: { impl: "simplon.test_impls:nullary", help: "Take.", input: { source: { accepts: directory } } }\n'
+                     '  make: { impl: "simplon.test_impls:nullary", help: "Make.", output: { target: { accepts: directory } } }\n', 1)
+            .replace("runner:", "artifacts:\n  bundle: { kind: directory, path: build/bundle }\nrunner:", 1)
+            .replace("system: { task: ship, unattended: true }",
+                     "system: { task: make, unattended: true, advisory: true, produces: { target: bundle } }")
+            .replace("acceptance-dataplane: { task: ship, unattended: true }",
+                     f"acceptance-dataplane: {{ task: take, unattended: true{consumer}, consumes: {{ source: bundle }} }}"))
+
+
+def test_a_leaf_that_decides_may_not_consume_what_an_advisory_leaf_produces():
+    with pytest.raises(ValueError, match=r"command 'test acceptance-dataplane' consumes 'bundle', which 'test system' "
+                                         r"produces, and 'test system' is `advisory`"):
+        manifest.load(_produced_by_advisory(""), catalogue=catalogue.load(), manifest_path="netctl.yaml")
+    manifest.load(_produced_by_advisory(", advisory: true"), catalogue=catalogue.load(), manifest_path="netctl.yaml")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="the step's script is bash, as on every runner")
+@pytest.mark.parametrize(("outcome", "said", "warned"), [
+    ("success", "passed", False),
+    ("failure", "failed (tolerated)", True),
+    ("skipped", "did not run (its step was skipped)", True),
+    ("cancelled", "did not run (its step was cancelled)", True),
+    ("", "did not run (its step was never started)", True)])
+def test_the_step_after_an_advisory_leaf_says_each_outcome_and_never_says_did_not_run_as_passed(tmp_path, outcome,
+                                                                                               said, warned):
+    """The script, run by bash with the outcome GitHub would hand it: three answers, and the two that are not green
+    are annotations as well as summary lines."""
+    from simplon.tasks import cipipeline
+    summary = tmp_path / "summary.md"
+    done = subprocess.run(["bash", "-c", cipipeline.ADVISORY_SCRIPT], capture_output=True, text=True, check=True,
+                          env={"PATH": os.environ["PATH"], "WORDS": "test acceptance", "OUTCOME": outcome,
+                               "GITHUB_STEP_SUMMARY": str(summary)})
+    assert f"test acceptance (advisory): {said}" in done.stdout
+    assert ("::warning" in done.stdout) is warned
+    assert f"### `test acceptance` (advisory): {said}" in summary.read_text(encoding="utf-8")
 
 
 # --- si#1114: a gate's report upload carries the junit, the failure list and the logs --------------------------

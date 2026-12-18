@@ -621,10 +621,7 @@ def _commit_script() -> str:
         f'  echo "::error::$sha differs from origin/${DEFAULT_BRANCH_ENV} in $(echo $changed), and GitHub refuses the '
         "run's token every tag and branch at such a commit (refusing to allow a GitHub App to create or update "
         'workflow ... without \\`workflows\\` permission; measured for si#1170), so the release could not be '
-        'tagged. ${skipped:+$skipped. }Release a commit whose workflows are the default branch\'s, once it has its '
-        'green ci.yml run - or let a GitHub App cut it: install an App with Contents and Workflows read and write '
-        'on this repository, and store its client id and private key as the secrets ${prefix}_CLIENT_ID and '
-        '${prefix}_APP_KEY; nothing in the manifest (how/releasing.md)"\n'
+        f'tagged. ${{skipped:+$skipped. }}{release_task.WORKFLOWS_WAY.format(prefix="${prefix}")}"\n'
         "  exit 1\n"
         "fi\n"
         'git checkout --quiet --detach "$sha"\n'
@@ -727,6 +724,13 @@ PROMOTION_REHEARSED ="A rehearsal runs it with `--dry-run` and no secret."
 PROMOTION_PLACED = """{producers} run{s} here first, before the promotion: {they} consume{s2} what a promotion of this
 run published, so {it_they} cannot run in `artifacts`, which comes before every promotion."""
 PROMOTION_SKIPPED = "A rehearsal skips it: its task takes no `dry_run`."
+#: si#1251: the publishers whose `dry_run` asks GitHub or origin what the real run would meet, which a promotion
+#: rehearsal cannot: it runs with no token (si#916). A promotion job skips them on a rehearsal, as it skips a task
+#: with no `dry_run`, rather than run a rehearsal that can only be red; the CLI rehearses them with the caller's token.
+REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
+    {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish"})
+PROMOTION_SKIPPED_TOKEN = ("A rehearsal skips it: its task's `dry_run` asks GitHub what a real run would meet, and a "
+                           "promotion rehearsal holds no token (si#1251).")
 
 ON_ORIGIN_NOTE = """On a REAL run nothing is cut here: the tag must be the one the release job pushed,
 fetched by the checkout. A tag deleted from origin after a failed publish, then "Re-run failed jobs",
@@ -1265,7 +1269,7 @@ def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
     params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
-                               env=env, params=params)
+                               env=env, params=params, advisory=leaf.advisory)
 
 
 def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, before: Sequence[TaskCommand],
@@ -1834,7 +1838,7 @@ def _branched(step: workflowschema.Step, spec: TaskCommand, where: str, words: s
     """One leaf of a promotion job as its steps: the step as it is where nothing is bound per branch; else a
     rehearsal under `inputs.dry_run` with no token and no secret, and the real run under its negation."""
     takes = {p.name for p in signatures.bindable(task.body_of(spec, where=f"{where}, '{words}'"))}
-    rehearsal, real = _branch_params(spec, takes)
+    rehearsal, real = _branch_params(spec, takes - ({DRY_RUN_PARAM} if spec.task in REHEARSED_WITH_A_TOKEN else set()))
     if not rehearsal:
         return [step]
     return [replace(step, condition=_DRY_RUN, env=(), params=(*step.params, *rehearsal)),
@@ -1989,8 +1993,11 @@ def _promotion_note(job: workflowschema.Job, release: str) -> str:
     commands = list(dict.fromkeys(step.command_words for step in job.step if step.command is not None))
     words, before = commands[-1], commands[:-1]
     waits = " and ".join(f"`{name}`" for name in (*(need.key for need in job.needs), *job.needs_declared))
+    last = next(step for step in reversed(job.step) if step.command_words == words)
     rehearsal = (PROMOTION_REHEARSED if any(step.command_words == words and step.condition == _DRY_RUN
-                                            for step in job.step) else PROMOTION_SKIPPED)
+                                            for step in job.step) else
+                 PROMOTION_SKIPPED_TOKEN if isinstance(last.command, TaskCommand)
+                 and last.command.task in REHEARSED_WITH_A_TOKEN else PROMOTION_SKIPPED)
     text = PROMOTION_NOTE.format(words=words, release=release, waits=waits, rehearsal=rehearsal)
     if before:
         many = len(before) > 1
@@ -2349,6 +2356,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     cell = workflowgen.host_cell(runners.TABLE[kind])
     bash: dict[str, object] = {"shell": "bash"} if cell is not None else {}
     steps: list[workflowgen.Step] = []
+    # si#1248: the ids of the advisory leaves' steps, unique in the job (`cipipeline._leaf_ids`), by step index; two
+    # steps of one leaf (a rehearsal and the real run) each get one.
+    advisory_at = [at for at, step in enumerate(job.step) if step.advisory and not step.step_id]
+    advisory_ids = dict(zip(advisory_at, cipipeline._leaf_ids(
+        [job.step[at].command_words + "#" * n for n, at in enumerate(advisory_at)]).values()))
     for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
@@ -2460,14 +2472,22 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                         if any(p.param_name == TAG_TOKEN_PARAM for p in step.params) else "github"},
                 "run": _commit_script()}, note=COMMIT_NOTE))
         else:
-            modifiers: dict[str, object] = {"id": step.step_id} if step.step_id else {}
+            # si#1248: an advisory leaf's step carries an id the step after it reads, and its red is tolerated.
+            ident = step.step_id or (advisory_ids[at] if step.advisory else "")
+            modifiers: dict[str, object] = {"id": ident} if ident else {}
             if step.condition:
                 modifiers["if"] = step.condition
             if step.env:
                 modifiers["env"] = {env.env_name: env.env_value for env in step.env}
+            if step.advisory:
+                modifiers["continue-on-error"] = True
             params = {param.param_name: EnvValue(param.param_env) if param.param_env else param.param_value
                       for param in step.params}
-            steps.append(workflowgen.Step(command=step.command_words, modifiers=modifiers, params=params))
+            steps.append(workflowgen.Step(command=step.command_words, modifiers=modifiers, params=params,
+                                          note=cipipeline.ADVISORY_NOTE.format(words=step.command_words)
+                                          if step.advisory else ""))
+            if step.advisory:
+                steps.append(cipipeline.advisory_step(step.command_words, ident))
     runner = runners.TABLE[kind]
     labels = job.runner.labels
     extras: dict[str, object] = {}

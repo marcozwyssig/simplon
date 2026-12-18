@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import json
 import os
-import pwd
 import shlex
 import shutil
 import tempfile
@@ -257,15 +256,16 @@ def docker_config_file() -> Path:
     """The registry login file docker itself reads, for oras to read the same one.
 
     `$DOCKER_CONFIG/config.json`, else `$HOME/.docker/config.json`, else the passwd entry's home - the
-    order docker resolves it in. Handed to oras as `--registry-config` because oras, unlike docker, has
+    order docker resolves it in (`%USERPROFILE%` on Windows). Handed to oras as `--registry-config` because oras, unlike docker, has
     no fallback: without `$HOME` it dies with "failed to get user home directory" before it asks the
     registry (measured on ghr-8, whose self-build runs without HOME). Inside `scoped_credentials()`
     `DOCKER_CONFIG` is the scope's, so the GitHub Packages path reads the minted login as before."""
     configured = os.environ.get("DOCKER_CONFIG", "")
     if configured:
         return Path(configured) / "config.json"
-    home = os.environ.get("HOME", "") or pwd.getpwuid(os.getuid()).pw_dir
-    return Path(home) / ".docker" / "config.json"
+    # `Path.home()` is that order on POSIX ($HOME, else the passwd entry) and `%USERPROFILE%` on Windows, so no
+    # Unix-only module is imported here, at load or at run time (si#1263)
+    return Path.home() / ".docker" / "config.json"
 
 
 def published_reference(cfg: image.Image, tag: str, platform: str) -> str | None:
@@ -524,9 +524,8 @@ def _run_file(path: str, platform: str, mount: list[str], argv: str, stdin_text:
                   + advice)
         # `or 1`: when a refusal was expected and the file exited 0, that 0 is the success being refused.
         return (result.rc or 1, result.rc)
-    if expect and expect not in result.out:
-        log.error(f"{path} exited {result.rc} and did not say what was expected.\n"
-                  f"  expected to find: {expect}\n" + image._indented(result))
+    if refused := image.unsaid(path, result, expect):
+        log.error(refused)
         return (1, result.rc)
     log.ok(f"ran {path} in {FILE_TEST_IMAGE}" + (f" for {platform}" if platform else ""))
     return (0, result.rc)
