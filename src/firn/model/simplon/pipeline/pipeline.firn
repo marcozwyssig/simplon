@@ -580,6 +580,14 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.Command {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1248: the command's own, never inherited: a derived job (ci.yml, a cadence or gate file, a release host job)
+  // runs this leaf where it stands, reports its verdict and does not depend on it (GitHub's `continue-on-error`, the
+  // outcome said by a step after it: passed, failed (tolerated) or did not run). CI only: run by hand it is as red as
+  // any leaf.
+  property advisory typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
   // si#490, si#534: the token the leaf's step is handed, `github` or `app`.
   property token typeOf firn.core.Attribute {
     range = firn.core.StringLiteral

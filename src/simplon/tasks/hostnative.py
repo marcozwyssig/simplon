@@ -1,4 +1,5 @@
-"""`build:compile` and `test:host-file` - a binary built and run ON THE HOST (si#447, si#686, merged by si#1233).
+"""`build:compile`, `test:host-file` and `test:host-gradle` - a binary built and run ON THE HOST (si#447, si#686, merged by
+si#1233), and its tests run there (si#1248).
 
 ONE TASK, THE TOOLCHAIN PINNED OR NOT (Marco, si#1233, 2026-12-16). `build:compile` runs the toolchain `tool:` names,
 `target:` and `args:` after it, and holds the file at the `binary` entry's `path:` to its `platform:`. Without
@@ -54,6 +55,11 @@ a file that differs only in its line endings is said so. A parameter rather than
 compared is the one this run wrote; a `test:tree` of its own is reopened when a product wants a tree compared that no
 `test:host-file` run writes.
 
+A GRADLE TEST TASK ON THE HOST (si#1248, `test:host-gradle`, `gradle_test`). The same preparation as `build:compile`
+(`_stamped`, `_workdir`, `_toolchain`), then every test case of the JUnit XML the run wrote, said with its verdict;
+no report is "did not run", never green. Its command is typically `advisory: true`, so a derived job reports it and
+does not depend on it (`cipipeline.advisory_step`).
+
 The output is si#447's `binary` kind (#1226); `test:host-file` and `release:github-attach` read it as the `file` it
 refines, the attach with its `.sha256` (si#552, si#553). The entry and the host's platform are `binary`'s, the one
 reader and the one mapping.
@@ -85,6 +91,18 @@ SECTION = "artifacts"
 ENTRY = binary.ENTRY
 BUILD = "build:compile"
 CHECK = "test:host-file"
+TEST = "test:host-gradle"
+
+#: si#1248: the JUnit files `test:host-gradle` reads and clears in its `results_from:` directory, at its top level: the
+#: name Gradle's (and Surefire's) XML reports carry, so no other XML a directory holds is ever read or removed.
+REPORT_GLOB = "TEST-*.xml"
+#: Review of si#1248: last on Gradle's line, so a task Gradle would restore FROM-CACHE (an earlier run's reports, an
+#: earlier run's verdict) runs instead.
+NO_BUILD_CACHE = "--no-build-cache"
+#: si#1248: a case's verdict, as the task says it and records it.
+PASSED, FAILED, SKIPPED = "passed", "failed", "skipped"
+#: si#1248: the heading the task's lines open with in `$GITHUB_STEP_SUMMARY`.
+SUMMARY_HEADING = "### `{where}` on {platform}"
 
 #: Where the toolchains are unpacked, under the output root (beside `tools/bin`, not among the kinds), and the
 #: marker beside each tree naming the archive's sha256.
@@ -296,7 +314,8 @@ def environment_delta(listing: str, before: Mapping[str, str]) -> dict[str, str]
     return delta
 
 
-def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path) -> dict[str, str] | None:
+def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path,
+                   where: str = BUILD) -> dict[str, str] | None:
     """Fetch and unpack each toolchain, and the environment they give the build: PATH with each `bin/` in front, in
     the order named, and JAVA_HOME and GRAALVM_HOME on the first that holds `java`. None, said, when one cannot be
     fetched. Handed the validated entries, not the document: `fetchfile.declared` has ruled on each already."""
@@ -304,7 +323,7 @@ def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path)
     env: dict[str, str] = {}
     for name, spec in toolchains:
         if fetchfile.fetch(name) != 0:
-            log.error(f"{BUILD}: toolchain '{name}' could not be fetched (above); nothing was built")
+            log.error(f"{where}: toolchain '{name}' could not be fetched (above); nothing ran")
             return None
         root = context.current().root
         dest = base / name
@@ -336,6 +355,57 @@ def _gradle(workdir: Path, pinned: Sequence[tuple[str, str]]) -> tuple[str, str]
         return str(wrapper), "the build's own wrapper"
     found = shutil.which("gradle")
     return (found, "gradle on the host's PATH") if found else None
+
+
+def _stamped(where: str, root: Path, args: Sequence[str] | None, tag: str) -> list[str] | None:
+    """`args` with every `{tag}` replaced (si#1253): `tag`, else the checkout's derived version. None, said, when an
+    item says `{tag}` and neither gives one."""
+    stamped: list[str] = list(args or [])
+    if any(isinstance(arg, str) and "{tag}" in arg for arg in stamped):
+        version = resolved_tag(root, tag)
+        if not version:
+            log.error(f"{where}: {no_tag('`args:`')}")
+            return None
+        stamped = [image.expand_tag(arg, version) if isinstance(arg, str) else arg for arg in stamped]
+    return stamped
+
+
+def _workdir(where: str, root: Path, cwd: str) -> Path | None:
+    """The directory the toolchain runs in: `cwd` under the root, or the root. None, said, when it is no directory."""
+    workdir = root / validate_relative_dir(cwd, f"{where}: 'cwd'", "give a directory under the product root",
+                                           inside="the product root") if cwd else root
+    if not workdir.is_dir():
+        log.error(f"{where}: `cwd: {cwd}` is no directory under the product root")
+        return None
+    return workdir
+
+
+def _toolchain(where: str, pinned: Sequence[tuple[str, fetchfile.File]], workdir: Path,
+               cwd: str) -> tuple[str, str, dict[str, str]] | None:
+    """The gradle that runs and the environment it runs in, the one preparation `build:compile` and
+    `test:host-gradle` share (si#1248): each pinned toolchain fetched, checked and put first on PATH, MSVC on
+    Windows, then `_gradle`'s choice. None, said, when a toolchain cannot be fetched or no gradle is found. Handed the
+    entries the caller read off the document, as `_toolchain_env` is."""
+    env: dict[str, str] = {}
+    bins: list[tuple[str, str]] = []
+    if pinned:
+        fetched = _toolchain_env(pinned, outputs.root() / TOOLCHAINS, where)
+        if fetched is None:
+            return None
+        env = fetched
+        # Each toolchain's `bin/`, in the order named: the first entries of the PATH `_toolchain_env` built.
+        bins = list(zip((n for n, _ in pinned), env["PATH"].split(os.pathsep)))
+    if windows():
+        env = with_msvc({"PATH": os.environ.get("PATH", ""), **env}, msvc_environment() or {}, len(pinned))
+    chosen = _gradle(workdir, bins)
+    if chosen is None:
+        log.error(f"{where}: " + (f"no gradle in the `bin/` of the pinned {', '.join(n for n, _ in pinned)}, " if pinned
+                                  else "") +
+                  f"no gradlew in {cwd or 'the product root'} and no gradle on the host's PATH, so nothing can "
+                  f"run; pin a Gradle in `toolchains:`, check in the build's wrapper, or install Gradle on this "
+                  f"host")
+        return None
+    return chosen[0], chosen[1], env
 
 
 def resolved_tag(root: Path, tag: str) -> str:
@@ -401,43 +471,21 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
                   f"github-macos-arm64` or `github-windows-x64`), or bind the binary built for this one")
         return 1
     root = ctx.root
-    stamped = list(args or [])
-    if any(isinstance(arg, str) and "{tag}" in arg for arg in stamped):
-        version = resolved_tag(root, tag)
-        if not version:
-            log.error(f"{where}: {no_tag('`args:`')}")
-            return 1
-        stamped = [image.expand_tag(arg, version) if isinstance(arg, str) else arg for arg in stamped]
-    workdir = root / validate_relative_dir(cwd, f"{where}: 'cwd'", "give a directory under the product root",
-                                           inside="the product root") if cwd else root
-    if not workdir.is_dir():
-        log.error(f"{where}: `cwd: {cwd}` is no directory under the product root")
+    stamped = _stamped(where, root, args, tag)
+    if stamped is None:
+        return 1
+    workdir = _workdir(where, root, cwd)
+    if workdir is None:
         return 1
     out = root / path
     if out.is_dir():
         log.error(f"{where}: {path} is a directory, and a binary is one file; give the file's path in `path:`")
         return 1
     pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
-    env: dict[str, str] = {}
-    bins: list[tuple[str, str]] = []
-    if pinned:
-        fetched = _toolchain_env(pinned, outputs.root() / TOOLCHAINS)
-        if fetched is None:
-            return 1
-        env = fetched
-        # Each toolchain's `bin/`, in the order named: the first entries of the PATH `_toolchain_env` built.
-        bins = list(zip((n for n, _ in pinned), env["PATH"].split(os.pathsep)))
-    if windows():
-        env = with_msvc({"PATH": os.environ.get("PATH", ""), **env}, msvc_environment() or {}, len(pinned))
-    chosen = _gradle(workdir, bins)
+    chosen = _toolchain(where, pinned, workdir, cwd)
     if chosen is None:
-        log.error(f"{where}: " + (f"no gradle in the `bin/` of the pinned {', '.join(n for n, _ in pinned)}, " if pinned
-                                  else "") +
-                  f"no gradlew in {cwd or 'the product root'} and no gradle on the host's PATH, so nothing can "
-                  f"compile; pin a Gradle in `toolchains:`, check in the build's wrapper, or install Gradle on this "
-                  f"host")
         return 1
-    gradle, which = chosen
+    gradle, which, env = chosen
     # Removed first, so a file there afterwards is this run's (the module docstring).
     out.unlink(missing_ok=True)
     argv = [gradle, target, *stamped]
@@ -703,3 +751,160 @@ def compare_trees(out: Path, want: Path, *, written: str, expected: str) -> dict
     log.error("\n".join(lines))
     return {**tree, "verdict": 1, **counts}
 
+
+
+def gradle_test(tool: str = "", target: str = "", args: Sequence[str] | None = None,
+                toolchains: Sequence[str] | None = None, cwd: str = "", timeout: int = DEFAULT_TIMEOUT, tag: str = "",
+                results_from: str = "", results: str = "") -> int:
+    """si#1248: run a Gradle test task on this host - firn's `acceptanceTest -PnativeStatic=false` on a macOS or
+    Windows cell - with `build:compile`'s preparation (the toolchain pinned or the host's, MSVC, `{tag}`), and say every
+    test case of the JUnit XML it wrote into `results_from` with its verdict: on stdout, in `$GITHUB_STEP_SUMMARY`, and
+    in the record `results` names.
+
+    THREE ANSWERS, NOT TWO. Some case passed, none failed, and Gradle was green: 0. A case failed, or Gradle was red
+    over a report: rc 1 with every case said, the failing ones named. Everything else is DID NOT RUN, rc 1 and `ran:
+    false` in the record and the summary: a refused parameter or preparation, Gradle that could not start or did not
+    finish, no report, a report that is not JUnit XML, no case, or only skipped cases. Never green, and never "0
+    failed", which is what an empty list would print (the recurring defect). The reports an earlier run left
+    (`REPORT_GLOB`, at the directory's top level only) are removed first, and Gradle runs with `--no-build-cache`, last
+    on its line: a task restored FROM-CACHE would restore an earlier run's reports, an earlier run's verdict."""
+    where = f"{TEST} {target}".strip()
+    record_path = results_mod.path_of(results) if results else None
+    if record_path is not None:
+        record_path.unlink(missing_ok=True)
+    here = host_platform() or f"{host.system()}/{host.machine()}"
+
+    def did_not_run(why: str, cases: Sequence[tuple[str, str]] = (), rc: int | None = None, said: bool = False) -> int:
+        """Said once (unless the line above already said it), in the summary and in a `ran: false` record."""
+        if not said:
+            log.error(f"{where}: did not run - {why}. No test case has a verdict, so none is green")
+        _summarise(where, here, cases, "", why, rc)
+        _record(record_path, target, here, 1, False, rc, why, cases)
+        return 1
+
+    if tool not in TOOLS:
+        return did_not_run(f"`tool: {tool}` is {'empty' if not tool else 'no toolchain this kernel runs'}; the "
+                           f"toolchains are {', '.join(TOOLS)}")
+    if not target.strip():
+        return did_not_run(f"no `target:`, so there is nothing to run; give the {tool} test task, e.g. "
+                           f"`acceptanceTest`")
+    if timeout <= 0:
+        return did_not_run(f"`timeout: {timeout}` is no limit, and a test run without one has no verdict; give "
+                           f"`timeout:` in seconds, greater than 0, or leave it out for {DEFAULT_TIMEOUT}")
+    if not results_from.strip():
+        return did_not_run(f"no `results_from:`, so no test case could be said; give the directory the {tool} task "
+                           f"writes its JUnit XML into, e.g. `build/test-results/{target.strip()}`")
+    if isinstance(args, str):
+        return did_not_run(f"`args:` is a list, one item per argument, and it is the string {args!r}; write "
+                           f"`args: [{args}]`, splitting it where the words part")
+    if isinstance(toolchains, str):
+        return did_not_run(f"`toolchains:` is a list of `kind: file` archives with url and sha256 (GraalVM, Gradle), "
+                           f"and it is the string {toolchains!r}; write `toolchains: [{toolchains}]`")
+    ctx = context.current()
+    root = ctx.root
+    prepared = "its preparation was refused, as the line above says"
+    try:
+        reports = root / validate_relative_dir(results_from, "'results_from'", "give the directory under the product "
+                                               "root the JUnit XML is written to", inside="the product root")
+        stamped = _stamped(where, root, args, tag)
+        workdir = _workdir(where, root, cwd) if stamped is not None else None
+    except ValueError as exc:
+        return did_not_run(str(exc))
+    if stamped is None or workdir is None:
+        return did_not_run(prepared, said=True)
+    document = ctx.manifest_data()
+    pinned = [(each, fetchfile._from_document(document, each, ctx.manifest_path.name)) for each in toolchains or ()]
+    chosen = _toolchain(where, pinned, workdir, cwd)
+    if chosen is None:
+        return did_not_run(prepared, said=True)
+    gradle, which, env = chosen
+    if reports.is_dir():
+        for stale in reports.glob(REPORT_GLOB):
+            stale.unlink()
+    argv = [gradle, target, *stamped, NO_BUILD_CACHE]
+    said = shlex.join([Path(gradle).name, *map(str, argv[1:])])
+    log.info(f"{where}: {said} in {cwd or '.'} on {here}: {tool} is {which}"
+             + (f", with {', '.join(n for n, _ in pinned)} pinned first on PATH" if pinned else ""))
+    result = run(argv, capture=False, cwd=str(workdir), timeout=timeout, env=env or None)
+    if result.timed_out:
+        return did_not_run(f"{tool} did not finish within {timeout} s and was stopped")
+    if result.not_started:
+        return did_not_run(f"{gradle} could not be started: {result.not_started}")
+    rc = result.rc
+    read = read_cases(reports, results_from)
+    if isinstance(read, str):
+        return did_not_run(read + (f"; {tool} exited {rc}" if rc else ""), rc=rc)
+    cases = read
+    for case, verdict_of in cases:
+        log.info(f"  {verdict_of.upper():<7} {case}")
+    failed = [case for case, v in cases if v == FAILED]
+    passed = sum(v == PASSED for _, v in cases)
+    skipped = sum(v == SKIPPED for _, v in cases)
+    if not failed and not passed:
+        return did_not_run(f"every one of its {skipped} test cases was skipped" + (f"; {tool} exited {rc}" if rc else ""),
+                           cases, rc)
+    counts = f"{passed} passed, {len(failed)} failed" + (f", {skipped} skipped" if skipped else "")
+    verdict = 0 if not failed and rc == 0 else 1
+    if failed:
+        log.error(f"{where}: {counts}; failed: {', '.join(failed)}")
+    elif rc != 0:
+        log.error(f"{where}: {counts}, and {tool} {target} failed with rc {rc}, so the run is red over a green report")
+    else:
+        log.ok(f"{where}: {counts}")
+    _summarise(where, here, cases, counts, "", rc)
+    _record(record_path, target, here, verdict, True, rc, "", cases)
+    return verdict
+
+
+def _record(path: Path | None, target: str, here: str, verdict: int, ran: bool, rc: int | None, why: str,
+            cases: Sequence[tuple[str, str]]) -> None:
+    """si#1248: `test:host-gradle`'s record, where `results` names one: what ran where, whether it ran, and every case."""
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "task": TEST, "target": target, "platform": here, "verdict": verdict, "ran": ran, "rc": rc,
+        **({"why": why} if why else {}),
+        "cases": [{"id": case, "verdict": v} for case, v in cases]}, indent=2) + "\n", encoding="utf-8")
+
+
+def read_cases(reports: Path, shown: str) -> list[tuple[str, str]] | str:
+    """si#1248: every test case of the JUnit files (`REPORT_GLOB`) at the top of `reports`, as (`classname::name`,
+    verdict) in file and document order; an error is `failed`. A str, saying why, where there is no case to say: no
+    directory, no report, a report that is not JUnit XML, or reports that hold no case."""
+    from xml.etree import ElementTree  # lazy: only this task reads XML
+
+    if not reports.is_dir():
+        return f"no directory at {shown}"
+    files = sorted(reports.glob(REPORT_GLOB))
+    if not files:
+        return f"no {REPORT_GLOB} report in {shown}"
+    cases: list[tuple[str, str]] = []
+    for path in files:
+        try:
+            document = ElementTree.parse(path).getroot()
+        except (OSError, ElementTree.ParseError) as exc:
+            return f"{shown}/{path.name} cannot be read as JUnit XML ({exc})"
+        for case in document.iter("testcase"):
+            ident = "::".join(part for part in (case.get("classname"), case.get("name")) if part)
+            verdict = (FAILED if case.find("failure") is not None or case.find("error") is not None
+                       else SKIPPED if case.find("skipped") is not None else PASSED)
+            cases.append((ident, verdict))
+    return cases or f"the reports in {shown} hold no test case"
+
+
+def _summarise(where: str, here: str, cases: Sequence[tuple[str, str]], counts: str, why: str,
+               rc: int | None) -> None:
+    """si#1248: the run's cases as a table in `$GITHUB_STEP_SUMMARY`, where Actions gives one; nothing by hand. A run
+    that did not run (`why`) says so there first, with the skipped cases it read, if any; never an empty table."""
+    target = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    if not target:
+        return
+    lines = [SUMMARY_HEADING.format(where=where, platform=here), ""]
+    if why:
+        lines += [f"**did not run**: {why}. No test case has a verdict.", ""]
+    if cases:
+        lines += [*([f"{counts}" + (f"; the {where.split()[0]} run exited {rc}" if rc else ""), ""] if counts else []),
+                  "| test case | verdict |", "|---|---|", *(f"| `{case}` | {verdict} |" for case, verdict in cases)]
+    with open(target, "a", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n\n")

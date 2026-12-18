@@ -210,6 +210,9 @@ class TaskCommand(Command):
     #: si#1113: the command's own, never inherited from its task - a derived CI job also runs this leaf first, ahead of
     #: every other leaf, and tolerates its red; beside `after_all` the one command is a pre-clean and a teardown.
     before_all: bool = False
+    #: si#1248: the command's own, never inherited from its task - a derived job (ci.yml, a cadence or gate file, a
+    #: release host job) runs this leaf where it stands, says its verdict and does not depend on it. CI only.
+    advisory: bool = False
     #: si#858, si#860: the leaf's `ci:`. `ci.skip` is why it stays out of the derived CI, "" when it runs there;
     #: the other fields are its variant keys, each empty when unwritten.
     ci: CiVariant = CiVariant()

@@ -274,6 +274,13 @@ Step typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1248: the step runs an `advisory` leaf where it stands: GitHub's `continue-on-error`, and a step after it that
+  // says passed, failed (tolerated) or did not run. Written by `cipipeline` and `releasepipeline`, read by both
+  // renderers.
+  property advisory typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // One parameter a derived step hands its command (si#863): `param_value` a scalar's text, or `param_env` the name

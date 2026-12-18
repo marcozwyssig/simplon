@@ -220,6 +220,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
             if isinstance(spec, AggregateCommand) or (isinstance(spec, TaskCommand) and spec.depends_on):
                 _check_plan(manifest, f"{group} {name}", manifest.plan_tree_for(name, group=group))
     _check_bundles(manifest, declared, kinds)
+    _check_advisory_consumed(manifest)
     _check_plan_order(manifest)
     _check_release_first(manifest, release_commands or {})
     about = _check_results(manifest, declared, kinds)
@@ -417,6 +418,28 @@ def _check_release_first(manifest: "Manifest", release_commands: Mapping[str, st
                 f'add `check: {{ task: "release:check" }}` and put it first in `depends_on`')
 
 
+def _check_advisory_consumed(manifest: "Manifest") -> None:
+    """si#1248 (Marco, 2026-12-18): no command that is not `advisory` consumes what an `advisory` one produces. A derived
+    job tolerates the advisory leaf's red, so its consumer would run on a missing or stale file, and whatever that
+    consumer decides - a release attaching it, a gate reading it - would rest on a verdict the run said it does not
+    depend on. An EXPRESSION RULE: such a consumer would have run, differently. An advisory consumer is fine: its own
+    red is tolerated too."""
+    made = {artifact: f"{group} {name}" for group, members in manifest.commands.items()
+            for name, spec in members.items() if isinstance(spec, TaskCommand) and spec.advisory
+            for artifact in (a for names in spec.produces.values() for a in names)}
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, TaskCommand) or spec.advisory:
+                continue
+            for artifact in (a for names in spec.consumes.values() for a in names):
+                if artifact in made:
+                    raise ValueError(
+                        f"command '{group} {name}' consumes '{artifact}', which '{made[artifact]}' produces, and "
+                        f"'{made[artifact]}' is `advisory`: a derived job does not depend on its verdict, so "
+                        f"'{group} {name}' would run on what a red or skipped run left. Take `advisory` off "
+                        f"'{made[artifact]}', or make '{group} {name}' advisory too")
+
+
 def _bound(spec: Command | None, side: str) -> Mapping[str, tuple[str, ...]]:
     """A command's port bindings on one side (`produces` or `consumes`): a task command's own, and none for
     an aggregate or an absent command - an aggregate binds no port (si#400 4d reads only its own kind)."""
@@ -528,7 +551,8 @@ def _under(manifest: "Manifest", group: str, phase: str) -> bool:
 def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],
                    kinds: Mapping[str, str]) -> dict[str, set[str]]:
     """A produced test result has a `path:` and is produced under `ci: test:` (si#344 C.3). Returns what
-    each artifact's test results are: artifact -> the results whose producer consumes it."""
+    each artifact's test results are: artifact -> the results whose producer consumes it, an `advisory` producer's
+    left out (si#1248: tolerated, so no evidence)."""
     about: dict[str, set[str]] = {}
     for group, members in manifest.commands.items():
         for name, spec in members.items():
@@ -546,6 +570,10 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
                 raise ValueError(
                     f"command '{where}' produces the test result '{made[0]}' outside `ci: test:` - a test "
                     f"result is evidence that a test ran, so only a command under `ci: test:` produces one")
+            # Review of si#1248: an advisory test's result is no evidence - the run does not depend on it - so rule 6
+            # never asks a release to bind what `_check_advisory_consumed` forbids it to consume.
+            if isinstance(spec, TaskCommand) and spec.advisory:
+                continue
             for subject in (a for names in _bound(spec, "consumes").values() for a in names):
                 about.setdefault(subject, set()).update(made)
     return about

@@ -844,6 +844,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1113: the command field a derived CI job reads to run a leaf first as well; the quoted string "false" is
     # true to Python and would run a teardown ahead of the job it tears down.
     ("load", "_strict_before_all", "'before_all' is true or false, got"): DIAGNOSIS,
+    # si#1248: the command field a derived job reads to tolerate a leaf's red where it stands; the quoted "false" is
+    # true to Python and would make a deciding leaf decide nothing.
+    ("load", "_strict_advisory", "'advisory' is true or false, got"): DIAGNOSIS,
     # si#858: a command's `ci: { skip: "<reason>" }`. An empty reason and a boolean `ci:` are expression rules:
     # the bare `ci: false` spelling would have worked and said why nowhere. The rest name a declaration with
     # no working reading (not a mapping, a key nothing reads, a skip on an aggregate or on a command a derived
@@ -986,6 +989,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_validate_taxonomy", "parallel applies to an aggregate"): DIAGNOSIS,
     ("load", "_validate_taxonomy", "passes applies to an aggregate"): DIAGNOSIS,
     ("load", "_validate_taxonomy", "keep_awake applies to an aggregate's plan"): DIAGNOSIS,
+    # si#1248: `advisory` tolerates a derived job's STEP for a leaf; an aggregate has none, so the key would make
+    # nothing advisory where it is written (keep_awake's trap above).
+    ("load", "_validate_taxonomy", "advisory applies to a leaf"): DIAGNOSIS,
+    # si#1248 (Marco, 2026-12-18): EXPRESSION - the pair would have rendered as `before_all` alone and worked; it is
+    # refused so the one step does not carry two different statements about where it runs and what it reports.
+    ("load", "_validate_taxonomy", "advisory and before_all together"): EXPRESSION,
     ("load", "_validate_taxonomy", "hidden has no effect on a group-default namesake"): DIAGNOSIS,
     # si#60: a nested group-default group answered `KeyError` out of `cli.assemble`. The refused
     # manifest produced no working product - it produced a stacktrace - so this is diagnosis, and
@@ -1082,6 +1091,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # --- ports.py (si#344 C.2) ------------------------------------------------------------------------
     # A binding the task cannot take: no working meaning, so all four are diagnosis. Rule 4 (port names exist
     # on the task) is the second; the spec files it under C.5 as a merged-reach diagnosis.
+    # si#1248 (Marco, 2026-12-18): EXPRESSION - a consumer of an advisory leaf's artifact would have run, on whatever
+    # a tolerated red or a skipped run left; what it decides would rest on a verdict the run does not depend on.
+    ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): EXPRESSION,
+    # Review of si#1248: the same rule, reached through the job: every later leaf waits for a deploy, so an advisory
+    # deploy is a deciding leaf depending on an advisory one. EXPRESSION, as the rule it belongs to.
+    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
+    # si#1248 point 5 (Marco, 2026-12-18): EXPRESSION, the same family - a tolerated publish would have rendered and
+    # run, and a release whose publish failed would end green; a release whose publish is tolerated is no release.
+    ("load", "_command", "publishes, and `advisory` would tolerate its red"): EXPRESSION,
     ("ports", "bindings", "binds a port to an artifact"): DIAGNOSIS,
     ("ports", "bindings", "has no"): DIAGNOSIS,
     ("ports", "_artifacts", "hands ONE artifact's name"): DIAGNOSIS,
@@ -2187,6 +2205,12 @@ REACH: dict[tuple[str, str, str], str] = {
     ("ports", "_check_release", "and binds no test result to its"): REACH_MERGED,
     ("load", "_command", "only an aggregate under `ci: release:` does"): REACH_MERGED,
     ("load", "_command", "a release aggregate names exactly"): REACH_MERGED,
+    # si#1248: MERGED - `_check_advisory_consumed` and `_validate_taxonomy` are handed the merged tree, the catalogue's
+    # placements included.
+    ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): REACH_MERGED,
+    ("load", "_validate_taxonomy", "advisory and before_all together"): REACH_MERGED,
+    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
+    ("load", "_command", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
     ("ports", "_check_bundles", "the aggregate makes its bundle"): REACH_MERGED,
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): REACH_MERGED,

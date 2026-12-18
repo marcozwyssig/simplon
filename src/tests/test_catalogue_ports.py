@@ -38,6 +38,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#686: the host's smoke, with the file's platform, which must be the host's (its build is build:compile)
         "test:host-file": (P("file", "input", "file", "file", ("path", "platform")),
                            P("test-result", "output", "test-result", "results", ("path",))),
+        # si#1248: a Gradle test task on the host; it reads no artifact, it records every case
+        "test:host-gradle": (P("test-result", "output", "test-result", "results", ("path",)),),
         "build:vsix-pack": (P("vsix", "output", "vsix", "name", ("path", "image", "extension")),),
         # si#549: the vsix port binds `file`, and nothing binds `name`
         "test:vsix": (P("vsix", "input", "vsix", "file", ("path", "extension")),
