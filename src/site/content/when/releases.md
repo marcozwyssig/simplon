@@ -23,6 +23,65 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.71.0
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change and no launcher re-render is needed. Run
+  `support github workflows --check` after the bump: this kernel's own release.yml is byte-identical, and a derived
+  workflow changes only where a manifest adopts `advisory: true` (si#1248) or places one of the four GitHub
+  release tasks in a promotion job (si#1251, measured on no reachable manifest).
+- **To rehearse a hosted release by hand, run `release all --tag vX.Y.Z --dry-run`** (si#1251). It now goes all the
+  way through.
+- **To run a suite on a host cell that reports but never decides, add a `test:host-gradle` leaf with
+  `advisory: true`** (si#1248), and give the aggregate a weekly `ci: cadence:` cron for schedule plus dispatch.
+
+**What changed in every release:**
+
+- **`release:tag`, `release:github-draft`, `release:github-attach` and `release:github-publish` take `dry_run`**
+  (si#1251, reported by firn). This reopens what si#1124 recorded as "no dry_run yet".
+  - Each runs every check its real run makes, asks GitHub and origin what the real run would ask, says what it
+    would do (tag, commit, push, release, asset names with sha256, assets it would delete) and changes nothing.
+    A rehearsed attach leaves an earlier real run's record alone.
+  - A rehearsal makes no draft and pushes no tag, so attach and publish say the earlier step makes them on a real
+    run and stay green. A question GitHub, origin or git does not answer is red.
+  - `release:tag --dry-run` applies the release job's workflow-diff check (Marco's option A): a commit whose
+    `.github/workflows` differ from the default branch's is a notice with the App token and red without it; by
+    hand it asks GitHub for the names of the repository's two App secrets, and none, one or no answer is red. The
+    way-out text is one constant shared with the release job's commit step.
+  - Promotion jobs keep skipping these four on a dispatch rehearsal (option P1): their dry runs must ask GitHub,
+    and a promotion rehearsal runs with no token (si#916). The job's note now says so.
+  - Rejected options and the triggers that reopen them are in how/releasing.md.
+- **`advisory: true` and `test:host-gradle`: a run that reports per test case and never decides** (si#1248,
+  reported by firn; Marco's options A1, B1, C1).
+  - `advisory: true` is a key of the command, never inherited from its task, and only affects derived CI. The
+    step runs with `continue-on-error`, and a step after it says passed, failed (tolerated) or did not run, in the
+    log, the job summary and, for the two that are not green, an annotation. In a `stop_on_failure` aggregate
+    nothing waits for an advisory member.
+  - `test:host-gradle` runs gradle on a host or platform cell with `build:compile`'s toolchain, MSVC and `{tag}`
+    handling, reads the JUnit XML under `results_from:` and reports every test case to the log, the job summary
+    and the `results:` record. It passes `--no-build-cache`, so a cached test task cannot bring back an earlier
+    run's reports. No report, no case, all cases skipped, unreadable XML, or a gradle that did not start is "did
+    not run": red, `ran: false`.
+  - Refusals: `advisory` that is not true or false, and `advisory` on an aggregate (diagnoses); `advisory`
+    beside `before_all`, a command that is not advisory consuming what an advisory one produces or depending on an
+    advisory deploy, and `advisory` on a publishing leaf (expression rules). The census on with-what/rules.md
+    carries them.
+  - The cross-OS comparison (fixtures that fail on one system only) is si#1261.
+- **A product's CLI assembles on Windows** (si#1263, reported by firn's first real Windows run on 0.70.0). Two task
+  modules imported the Unix-only `pwd` at module level, and assembly resolves every task's implementation, so no
+  command worked. `pwd` is now imported where it is used, `docker_config_file` takes `Path.home()`, and a test
+  assembles the kernel's CLI and a product's with the Unix-only modules blocked.
+- **`expect:` says it searched stdout, and where the text stood** (si#1264, reported by firn; Marco's decision:
+  message only). `test:image`, `test:file` and `test:host-file` still match stdout; the refusal now shows each
+  stream under its own name and says "found on stderr" when the text was there. `test:wheel`'s `expect:` searches
+  both streams and is unchanged.
+
+**Still open:** si#1261, si#1262, si#1265, si#1239, si#686, si#447, si#1211 and si#1220.
+
+**Also in this release:** the kernel pins its own 0.70.0 image (#1260). The changes land through the batch #1266.
+These notes came through #1267.
+
 ## 0.70.0
 
 **What a product has to do:**
