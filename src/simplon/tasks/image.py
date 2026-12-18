@@ -1296,9 +1296,8 @@ def _run_once(ref: str, options: list[str], argv: str, expect: str, rc: int,
         # container's own code is the success this test is refusing to accept, and handing it back would
         # report the failure as green.
         return (result.rc or 1, result.rc)
-    if expect and expect not in result.out:
-        log.error(f"{ref} exited {result.rc} and did not say what was expected.\n"
-                  f"  expected to find: {expect}\n" + _indented(result))
+    if refused := unsaid(ref, result, expect):
+        log.error(refused)
         return (1, result.rc)
     log.ok(f"ran {ref}")
     return (0, result.rc)
@@ -1370,6 +1369,33 @@ def _indented(result: Result) -> str:
     fails usually says why on the one nobody printed."""
     said = "\n".join(part for part in (result.out.strip(), result.err.strip()) if part)
     return "\n".join(f"  {line}" for line in said.splitlines()) if said else "  (it said nothing)"
+
+
+def unsaid(subject: str, result: Result, expect: str) -> str | None:
+    """si#1264: the refusal when `expect` is not on `result`'s stdout; None when it is, or when none was given.
+
+    `expect:` SEARCHES STDOUT, AND ONLY STDOUT, in all three run-and-expect tasks (`test:image`, `test:file`,
+    `test:host-file`), and this is the one wording they share. The refusal names the stream it searched, shows
+    each stream under its own name, and says so when the text stood on stderr: firn's `gen` prints its summary
+    there, and the refusal used to show that text among both streams, unlabelled, while saying it was missing.
+    A refusal that shows what it claims is absent, without saying why it did not count, is decoration.
+
+    Matching stays on stdout (Marco, 2026-12-18): matching both streams and an `expect_stream:` parameter were
+    not taken, because no product needs them (firn compares the tree `gen` writes, si#1249). Reopened by a
+    product whose tool prints its only success text on stderr and leaves no tree or file to compare.
+    """
+    if not expect or expect in result.out:
+        return None
+    where = "\n  found on stderr; `expect:` searches stdout" if expect in result.err else ""
+    return (f"{subject} exited {result.rc} and did not print what was expected on stdout, the stream `expect:` "
+            f"searches.\n  expected to find: {expect}{where}\n" + _streams(result))
+
+
+def _streams(result: Result) -> str:
+    """Both streams, each under its own name, so a reader sees which one a line came from."""
+    def shown(text: str) -> str:
+        return "\n".join(f"    {line}" for line in text.strip().splitlines()) or "    (nothing)"
+    return f"  stdout:\n{shown(result.out)}\n  stderr:\n{shown(result.err)}"
 
 
 def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = False,

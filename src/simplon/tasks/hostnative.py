@@ -555,9 +555,8 @@ def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
         log.error(f"{shown} exited {result.rc}" + (f", and {rc} was expected" if rc else "") + "\n"
                   + image._indented(result))
         return (result.rc or 1, result.rc)
-    if expect and expect not in result.out:
-        log.error(f"{shown} exited {result.rc} and did not say what was expected.\n"
-                  f"  expected to find: {expect}\n" + image._indented(result))
+    if refused := image.unsaid(shown, result, expect):
+        log.error(refused)
         return (1, result.rc)
     log.ok(f"ran {shown} on {host_platform()}")
     return (0, result.rc)

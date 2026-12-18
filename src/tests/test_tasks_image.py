@@ -1559,6 +1559,27 @@ def test_a_smoke_run_refuses_output_that_does_not_say_what_was_expected(_no_prov
     assert "0 errors" in capsys.readouterr().err
 
 
+def test_a_smoke_run_whose_expected_text_is_on_stderr_says_stdout_was_searched(_no_provenance, _product,
+                                                                              _tagged, monkeypatch, capsys):
+    """si#1264: the wording `test:host-file` pins against a real run (`test_hostnative.ON_STDERR`), here."""
+    (_product / "fixture").mkdir()
+    monkeypatch.setattr(image, "present_locally", lambda ref: True)
+    monkeypatch.setattr(image, "run", lambda argv, **kw: Result(rc=0, out="something else\n",
+                                                                err="2 output files written\n"))
+
+    rc = image.smoke("app", argv="check", mount="fixture:/workspace", expect="2 output files")
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert (" exited 0 and did not print what was expected on stdout, the stream `expect:` searches.\n"
+            "  expected to find: 2 output files\n"
+            "  found on stderr; `expect:` searches stdout\n"
+            "  stdout:\n"
+            "    something else\n"
+            "  stderr:\n"
+            "    2 output files written\n") in err
+
+
 def test_expand_tag_replaces_every_tag_placeholder():
     # act / assert
     assert image.expand_tag("firn {tag} / {tag}", "v1.2.3") == "firn v1.2.3 / v1.2.3"

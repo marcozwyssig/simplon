@@ -908,7 +908,7 @@ test_image typeOf simplon.pipeline.CatalogueTask {
   }
   params p_expect typeOf simplon.pipeline.TaskParam {
     key = "expect"
-    help = "text the output must contain for the run to count as green; `{tag}` is replaced with the tag"
+    help = "text stdout must contain for the run to count as green (stderr is not searched); `{tag}` is replaced with the tag"
   }
   params p_rc typeOf simplon.pipeline.TaskParam {
     key = "rc"
@@ -1086,7 +1086,7 @@ test_file typeOf simplon.pipeline.CatalogueTask {
   }
   params p_expect typeOf simplon.pipeline.TaskParam {
     key = "expect"
-    help = "text the output must contain for the run to count as green; `{tag}` is replaced with the tag"
+    help = "text stdout must contain for the run to count as green (stderr is not searched); `{tag}` is replaced with the tag"
   }
   params p_rc typeOf simplon.pipeline.TaskParam {
     key = "rc"
@@ -1144,7 +1144,7 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   }
   params p_expect typeOf simplon.pipeline.TaskParam {
     key = "expect"
-    help = "text the output must contain for the run to count as green; `{tag}` is replaced with the tag"
+    help = "text stdout must contain for the run to count as green (stderr is not searched); `{tag}` is replaced with the tag"
   }
   params p_rc typeOf simplon.pipeline.TaskParam {
     key = "rc"
