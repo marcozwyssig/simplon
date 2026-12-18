@@ -10,6 +10,9 @@ ImportError. Each check runs in a child interpreter, because a module this suite
 cached with its `pwd` reference and would hide the defect, and because blocking in this process would
 reach every other test. This holds the IMPORT half only: what a task does on Windows once it runs is the
 real run's to show (the ticket's last point), and a blocked import cannot stand in for it.
+It blocks MODULES, not attributes: a module-level `os.getuid()` or `signal.SIGKILL`, which exist on Linux
+and not on Windows, stays green here. None exists today (checked by reading, 2026-12-18); one added later
+is the real Windows run's to catch.
 """
 from __future__ import annotations
 
