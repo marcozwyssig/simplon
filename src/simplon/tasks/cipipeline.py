@@ -1749,7 +1749,7 @@ def _leaf_step(leaf: Leaf, where: str, *, timeout_minutes: int | None = None) ->
     `env: pass:` secrets (`leaf_env`, si#1017) and, since si#1018, its `ci: env:` literals, in the order written,
     as the step's own `env:`. `where` names the file or job a refused `env: pass:` name is reported in."""
     return workflowschema.Step(command=leaf.spec, timeout_minutes=timeout_minutes, params=_params_of(leaf),
-                               env=(*leaf_env(leaf.spec, leaf.words, where),
+                               advisory=leaf.spec.advisory, env=(*leaf_env(leaf.spec, leaf.words, where),
                                     *(workflowschema.RunnerEnv(env_name=name, env_value=value)
                                       for name, value in leaf.spec.ci.env.items())))
 
@@ -2440,6 +2440,37 @@ def _tolerated_step(words: str, ident: str) -> workflowgen.Step:
         "env": {"WORDS": words}, "run": TOLERATED_SCRIPT})
 
 
+#: si#1248: what an advisory leaf's step says, and the step after it that says how it went.
+ADVISORY_NOTE = ("si#1248: `{words}` is `advisory`: it runs here, and the run's verdict does not depend on it "
+                 "(`continue-on-error`). The next step says whether it passed, failed (tolerated) or did not run.")
+ADVISORY_NAME = "Say how {words} went (advisory)"
+ADVISORY_SCRIPT = r"""case "$OUTCOME" in
+  success) said="passed" ;;
+  failure) said="failed (tolerated)"
+    echo "::warning title=$WORDS failed (advisory)::$WORDS is advisory: it failed, and the run's verdict does not depend on it. Its own lines in the step above say what failed, or that it did not run." ;;
+  *) said="did not run (its step was ${OUTCOME:-never started})"
+    echo "::warning title=$WORDS did not run (advisory)::$WORDS is advisory and did not run: its step was ${OUTCOME:-never started}, so it has no verdict." ;;
+esac
+echo "$WORDS (advisory): $said"
+{
+  echo "### \`$WORDS\` (advisory): $said"
+  echo ""
+  echo "Advisory: its verdict is reported here, and the run's verdict does not depend on it."
+} >> "$GITHUB_STEP_SUMMARY"
+"""
+
+
+def advisory_step(words: str, ident: str) -> workflowgen.Step:
+    """si#1248: the step after an advisory leaf's step, `always()`: passed, failed (tolerated) or did not run, as a run
+    annotation for the two that are not green and in the job summary for all three. Three answers, because "did not
+    run" told as nothing, or as green, is the recurring defect; `outcome` is the step's result before the tolerance
+    (`conclusion` would read `success`), and `skipped` or `cancelled` is a step that never ran. Shared with the
+    release's jobs (`releasepipeline`), so a host job says it in the same words."""
+    return workflowgen.Step(verbatim={
+        "name": ADVISORY_NAME.format(words=words), "if": "always()", "shell": "bash",
+        "env": {"WORDS": words, "OUTCOME": f"${{{{ steps.{ident}.outcome }}}}"}, "run": ADVISORY_SCRIPT})
+
+
 #: si#1013: what a job says where a `stop_on_failure` aggregate binds some of its leaves.
 STOP_NOTE = ("si#1013: {members} each wait for the success of the member before them in a `stop_on_failure: "
              "true` aggregate, so a red member skips the rest of its aggregate here as it does in a local run.")
@@ -2464,10 +2495,13 @@ def _stops(leaves: Sequence[Leaf], stopping: Sequence[Set[str]]) -> dict[str, li
     out: dict[str, list[str]] = {}
     # si#1113: nor is a `before_all` leaf - it runs first and its red is tolerated, so nothing waits for it.
     ordered = [leaf.words for leaf in leaves if not leaf.spec.after_all and not leaf.spec.before_all]
+    advisory = {leaf.words for leaf in leaves if leaf.spec.advisory}
     for at, words in enumerate(ordered):
         for members in stopping:
             if words in members:
-                before = next((w for w in reversed(ordered[:at]) if w in members), None)
+                # si#1248: an advisory member is waited for by none: its red is tolerated, so the nearest member
+                # before it that decides is the one to wait for. It waits itself, as any member does.
+                before = next((w for w in reversed(ordered[:at]) if w in members and w not in advisory), None)
                 if before is not None:
                     out.setdefault(words, [])
                     if before not in out[words]:
@@ -2628,6 +2662,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     # si#1113: a `before_all` leaf's first step carries an id, which the step saying its tolerated red reads; a
     # consumer of what it produces waits for that step, since it is the one that runs ahead of the consumer.
     leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.spec.before_all),
+                                             *(leaf.words for leaf in leaves if leaf.spec.advisory),
                                              *(leaf.words for leaf in leaves if leaf.words in deploys),
                                              *(maker for makers in producers.values() for maker in makers),
                                              *(member for members in stops.values() for member in members)])))
@@ -2709,10 +2744,16 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 # literals - all on its own step. `_parameters` reads them too, so a `{ env: }` param may name one.
                 modifiers["env"] = {env.env_name: env.env_value for env in step.env}
             first = False
+            if step.advisory:
+                # si#1248: where it stands, its red tolerated and its outcome said by the step after it.
+                modifiers = {"id": leaf_ids[line], **modifiers, "continue-on-error": True}
             # si#863: the model step's params go through a declared step's `params:` path, so `_parameters`
             # checks and renders them (positional or option, quoted, `{ env: }` against what the job sets) as it
             # would for a step the product wrote.
-            steps.append(workflowgen.Step(command=line, modifiers=modifiers, params=params))
+            steps.append(workflowgen.Step(command=line, modifiers=modifiers, params=params,
+                                          note=ADVISORY_NOTE.format(words=line) if step.advisory else ""))
+            if step.advisory:
+                steps.append(advisory_step(line, leaf_ids[line]))
     labels = job.runner.labels
     gated: dict[str, object] = {"if": job.condition} if job.condition else {}
     if job.needs:

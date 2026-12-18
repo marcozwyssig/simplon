@@ -1188,6 +1188,65 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#1248 (Marco, 2026-12-18, firn's si#686 work): a Gradle test task run ON THE HOST, with `build:compile`'s
+// preparation (the toolchain pinned or the host's, MSVC on Windows, `{tag}` in `args:`), so a macOS or Windows cell can
+// run firn's `acceptanceTest -PnativeStatic=false` against the binary built there. It says every test case of the
+// JUnit XML (`TEST-*.xml`) the run wrote into `results_from:`, with its verdict: on stdout, in the job summary and in
+// the record. No report, or none holding a case, is "did not run" and red, never green. Typically `advisory: true`
+// on its command, so a derived job reports it without being decided by it. Reopened as a free command line when a
+// reachable product needs a test runner other than Gradle.
+test_host_gradle typeOf simplon.pipeline.CatalogueTask {
+  key = "test:host-gradle"
+  body = "simplon.tasks.hostnative:gradle_test"
+  help = "Run a Gradle test task on this host and say every test case"
+  details = "Reads the JUnit XML it wrote; no report means it did not run, which is never green."
+  unattended = true
+  params p_tool typeOf simplon.pipeline.TaskParam {
+    key = "tool"
+    required = true
+    help = "the toolchain that runs the tests: `gradle` (the build's own ./gradlew when there is one, else gradle on the PATH)"
+  }
+  params p_target typeOf simplon.pipeline.TaskParam {
+    key = "target"
+    required = true
+    help = "the test task, e.g. `acceptanceTest`"
+  }
+  params p_args typeOf simplon.pipeline.TaskParam {
+    key = "args"
+    help = "further arguments for the toolchain, after the target, e.g. [-PnativeStatic=false, --no-daemon]"
+  }
+  params p_toolchains typeOf simplon.pipeline.TaskParam {
+    key = "toolchains"
+    help = "the `kind: file` archives (url and sha256 each) to fetch, unpack and put first on PATH; absent means the host's toolchain"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root the tests run in (a plain relative path); absent means the root"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the run may take (default 3600); a run past it is stopped and did not run"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives"
+  }
+  params p_results_from typeOf simplon.pipeline.TaskParam {
+    key = "results_from"
+    required = true
+    help = "the directory under the root the test task writes its JUnit XML to; its TEST-*.xml are removed before the run"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write every case's verdict to (normally bound with `produces:`)"
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 // si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
 // checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
 // runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".

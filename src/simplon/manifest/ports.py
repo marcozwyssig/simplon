@@ -220,6 +220,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
             if isinstance(spec, AggregateCommand) or (isinstance(spec, TaskCommand) and spec.depends_on):
                 _check_plan(manifest, f"{group} {name}", manifest.plan_tree_for(name, group=group))
     _check_bundles(manifest, declared, kinds)
+    _check_advisory_consumed(manifest)
     _check_plan_order(manifest)
     _check_release_first(manifest, release_commands or {})
     about = _check_results(manifest, declared, kinds)
@@ -415,6 +416,28 @@ def _check_release_first(manifest: "Manifest", release_commands: Mapping[str, st
                 f"the release aggregate '{words}' (it produces '{bundle}' and derives release.yml) starts its plan "
                 f"with '{plan[0] if plan else '(nothing)'}' - a dispatch release is checked before anything is cut; "
                 f'add `check: {{ task: "release:check" }}` and put it first in `depends_on`')
+
+
+def _check_advisory_consumed(manifest: "Manifest") -> None:
+    """si#1248 (Marco, 2026-12-18): no command that is not `advisory` consumes what an `advisory` one produces. A derived
+    job tolerates the advisory leaf's red, so its consumer would run on a missing or stale file, and whatever that
+    consumer decides - a release attaching it, a gate reading it - would rest on a verdict the run said it does not
+    depend on. An EXPRESSION RULE: such a consumer would have run, differently. An advisory consumer is fine: its own
+    red is tolerated too."""
+    made = {artifact: f"{group} {name}" for group, members in manifest.commands.items()
+            for name, spec in members.items() if isinstance(spec, TaskCommand) and spec.advisory
+            for artifact in (a for names in spec.produces.values() for a in names)}
+    for group, members in manifest.commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, TaskCommand) or spec.advisory:
+                continue
+            for artifact in (a for names in spec.consumes.values() for a in names):
+                if artifact in made:
+                    raise ValueError(
+                        f"command '{group} {name}' consumes '{artifact}', which '{made[artifact]}' produces, and "
+                        f"'{made[artifact]}' is `advisory`: a derived job does not depend on its verdict, so "
+                        f"'{group} {name}' would run on what a red or skipped run left. Take `advisory` off "
+                        f"'{made[artifact]}', or make '{group} {name}' advisory too")
 
 
 def _bound(spec: Command | None, side: str) -> Mapping[str, tuple[str, ...]]:

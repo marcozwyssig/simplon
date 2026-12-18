@@ -1265,7 +1265,7 @@ def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
     params = ((workflowschema.StepParam(param_name="tag", param_env=workflowgen.RELEASE_ENV),)
               if "tag" in takes and "tag" not in leaf.with_ else ())
     return workflowschema.Step(command=leaf, command_words=line, condition=_NOT_DRY_RUN if leaf.publishes else "",
-                               env=env, params=params)
+                               env=env, params=params, advisory=leaf.advisory)
 
 
 def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, before: Sequence[TaskCommand],
@@ -2349,6 +2349,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     cell = workflowgen.host_cell(runners.TABLE[kind])
     bash: dict[str, object] = {"shell": "bash"} if cell is not None else {}
     steps: list[workflowgen.Step] = []
+    # si#1248: the ids of the advisory leaves' steps, unique in the job (`cipipeline._leaf_ids`), by step index; two
+    # steps of one leaf (a rehearsal and the real run) each get one.
+    advisory_at = [at for at, step in enumerate(job.step) if step.advisory and not step.step_id]
+    advisory_ids = dict(zip(advisory_at, cipipeline._leaf_ids(
+        [job.step[at].command_words + "#" * n for n, at in enumerate(advisory_at)]).values()))
     for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
@@ -2460,14 +2465,22 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                         if any(p.param_name == TAG_TOKEN_PARAM for p in step.params) else "github"},
                 "run": _commit_script()}, note=COMMIT_NOTE))
         else:
-            modifiers: dict[str, object] = {"id": step.step_id} if step.step_id else {}
+            # si#1248: an advisory leaf's step carries an id the step after it reads, and its red is tolerated.
+            ident = step.step_id or (advisory_ids[at] if step.advisory else "")
+            modifiers: dict[str, object] = {"id": ident} if ident else {}
             if step.condition:
                 modifiers["if"] = step.condition
             if step.env:
                 modifiers["env"] = {env.env_name: env.env_value for env in step.env}
+            if step.advisory:
+                modifiers["continue-on-error"] = True
             params = {param.param_name: EnvValue(param.param_env) if param.param_env else param.param_value
                       for param in step.params}
-            steps.append(workflowgen.Step(command=step.command_words, modifiers=modifiers, params=params))
+            steps.append(workflowgen.Step(command=step.command_words, modifiers=modifiers, params=params,
+                                          note=cipipeline.ADVISORY_NOTE.format(words=step.command_words)
+                                          if step.advisory else ""))
+            if step.advisory:
+                steps.append(cipipeline.advisory_step(step.command_words, ident))
     runner = runners.TABLE[kind]
     labels = job.runner.labels
     extras: dict[str, object] = {}

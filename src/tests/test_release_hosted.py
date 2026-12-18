@@ -343,3 +343,51 @@ def test_a_scheduled_aggregate_on_the_windows_kind_configures_git_before_its_che
     assert steps[at + 1]["uses"] == workflowgen.CHECKOUT_ACTION
     assert not any(step.get("name") == workflowgen.WINDOWS_GIT_NAME
                    for step in files["ci-test-native-macos.yml"]["jobs"]["test-native-macos"]["steps"])
+
+
+# --- si#1248: an advisory member of a hosted aggregate --------------------------------------------------------
+
+_ADVISORY = (_PRODUCT
+             .replace("  app-windows-version: { kind: test-result",
+                      "  app-windows-acceptance: { kind: test-result, path: build/test/app-windows-acceptance.json }\n"
+                      "  app-windows-version: { kind: test-result", 1)
+             .replace("      native-windows:\n        depends_on: [native-windows-bin, native-windows-version]\n",
+                      "      native-windows-acceptance:\n"
+                      "        task: \"test:host-gradle\"\n"
+                      "        advisory: true\n"
+                      "        produces: { test-result: app-windows-acceptance }\n"
+                      "        with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false],\n"
+                      "                results_from: build/test-results/acceptanceTest, timeout: 3600 }\n"
+                      "      native-windows:\n"
+                      "        depends_on: [native-windows-bin, native-windows-acceptance, native-windows-version]\n"
+                      "        stop_on_failure: true\n", 1))
+
+
+def _advisory_steps(job: dict) -> tuple[dict, dict, list[dict]]:
+    """The advisory member's step, the step after it, and the steps after that."""
+    steps = job["steps"]
+    at = next(i for i, step in enumerate(steps) if "native-windows-acceptance" in str(step.get("run", "")))
+    return steps[at], steps[at + 1], steps[at + 2:]
+
+
+@pytest.mark.parametrize("workflow", ["release.yml", "ci-test-native-windows.yml"])
+def test_an_advisory_member_on_a_host_is_tolerated_and_said_in_the_release_and_on_its_cadence(tmp_path, workflow):
+    rendered = _rendered(_ADVISORY, tmp_path)[workflow]
+    job = rendered["jobs"]["test-native-windows"] if workflow == "release.yml" else next(iter(rendered["jobs"].values()))
+
+    leaf, said, later = _advisory_steps(job)
+
+    assert leaf["continue-on-error"] is True and leaf["id"].startswith("leaf_test_native_windows_acceptance")
+    assert said["if"] == "always()" and said["shell"] == "bash"  # bash on the Windows cell, whose default is cmd
+    assert said["env"]["OUTCOME"] == f"${{{{ steps.{leaf['id']}.outcome }}}}"
+    version = next(step for step in later if "native-windows-version" in str(step.get("run", "")))
+    assert leaf["id"] not in str(version.get("if", ""))  # the smoke after it never waits for it
+    assert "continue-on-error" not in version
+
+
+def test_without_advisory_the_hosted_workflows_are_as_they_were(tmp_path):
+    plain = _rendered(_PRODUCT, tmp_path / "a")
+    unwritten = _rendered(_ADVISORY.replace("        advisory: true\n", "", 1), tmp_path / "b")
+    leaf, after, _ = _advisory_steps(unwritten["release.yml"]["jobs"]["test-native-windows"])
+    assert "continue-on-error" not in leaf and "id" not in leaf and "OUTCOME" not in str(after)
+    assert plain["release.yml"]["jobs"]["test-native-macos"] == unwritten["release.yml"]["jobs"]["test-native-macos"]
