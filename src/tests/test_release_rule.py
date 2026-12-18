@@ -233,8 +233,8 @@ ci:
 
 
 # si#938 narrowed (Marco, 2026-12-07): only a task whose body holds what it publishes against the evidence
-# (`results.untested`) is held at load; release:artifact, nuget, conan and maven compare nothing and keep their
-# old behaviour.
+# (`results.untested`) is held at load; release:artifact, nuget and conan compare nothing and keep their old
+# behaviour. release:maven compares since si#1239.
 @pytest.mark.parametrize("task, kind", [("release:artifact", "directory"), ("release:conan", "conan")],
                          ids=["artifact", "conan"])
 def test_a_release_task_whose_body_compares_nothing_loads_without_evidence(task, kind):
@@ -292,4 +292,4 @@ def test_the_tasks_held_to_evidence_at_load_are_the_bodies_that_compare_it():
     # assert: the marker in the model is exactly the set of bodies that call `results.untested`
     assert {task for task, _ in artifactschema.COMPARES_EVIDENCE} == comparing
     assert comparing == {"release:image", "release:github-attach", "release:homebrew-tap", "release:open-vsx",
-                         "release:pypi"}   # si#916
+                         "release:pypi", "release:maven"}   # si#916, si#1239

@@ -727,8 +727,9 @@ PROMOTION_SKIPPED = "A rehearsal skips it: its task takes no `dry_run`."
 #: si#1251: the publishers whose `dry_run` asks GitHub or origin what the real run would meet, which a promotion
 #: rehearsal cannot: it runs with no token (si#916). A promotion job skips them on a rehearsal, as it skips a task
 #: with no `dry_run`, rather than run a rehearsal that can only be red; the CLI rehearses them with the caller's token.
+#: si#1239: `release:maven`'s asks GitHub Packages whether the version is already published.
 REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
-    {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish"})
+    {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish", "release:maven"})
 PROMOTION_SKIPPED_TOKEN = ("A rehearsal skips it: its task's `dry_run` asks GitHub what a real run would meet, and a "
                            "promotion rehearsal holds no token (si#1251).")
 

@@ -725,3 +725,68 @@ def test_a_release_whose_unregistered_artifacts_are_all_built_on_the_tag_leaves_
     # assert
     assert left == ()
     assert [step for step in _named(jobs["artifacts"]) if "builder" in str(step)]
+
+
+# --- si#1239: firn's maven shape - test:maven makes release:maven placeable, rehearsable, held to evidence -----
+
+_MAVEN = """
+product: app
+artifacts:
+  jars:
+    kind: maven
+    image: gradle:9.7.1-jdk21@sha256:{digest}
+    registry: maven.pkg.github.com/o/app
+    group: g.h
+    modules: [core]
+    gradle_plugins: [g.h.plugin]
+    path: build/maven/app
+  jars-check: {{ kind: test-result, path: build/test/jars.json }}
+  app-notes: {{ kind: release-notes, path: build/release/notes.md }}
+  app-tag: {{ kind: tag }}
+  app-release: {{ kind: release }}
+ci:
+  build:
+    commands:
+      maven-pack: {{ task: "build:maven-pack", produces: {{ maven: jars }} }}
+  test:
+    commands:
+      maven-jars: {{ task: "test:maven", consumes: {{ maven: jars }}, produces: {{ test-result: jars-check }} }}
+  release:
+    commands:
+      check: {{ task: "release:check" }}
+      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
+      maven: {{ task: "release:maven", consumes: {{ maven: jars{evidence} }} }}
+      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      all: {{ depends_on: [check, notes, maven-pack, maven-jars, maven, tag], passes: [tag],
+              produces: {{ release: app-release }}, stop_on_failure: true, help: 'The release.' }}
+"""
+
+
+def test_a_maven_release_with_its_test_loads_and_is_rehearsed_with_no_leaf_refused():
+    # arrange: firn's placement (#1595): `test maven-jars` -> `jars-check`, bound to `release maven`'s evidence
+    from simplon.tasks import taskgen
+    loaded = _load(_MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]"))
+
+    # act
+    planned = taskgen.rehearsal(loaded, "release", "all")
+
+    # assert: `release:maven` takes `dry_run` (si#1239), so `release all --dry-run` reaches it
+    assert planned.blocked == ()
+    assert planned.flags.get("maven") == "--dry-run", planned.flags
+
+
+def test_a_maven_release_bound_to_no_test_result_is_refused_at_load_even_consuming_nothing():
+    # arrange: the artifact named on the command line (`--name`) rather than bound, so rule 6 has no subject;
+    # `release:maven` compares what it uploads with the evidence now (si#1239, COMPARES_EVIDENCE), so the load says it
+    text = _MAVEN.format(digest=_DIGEST, evidence="").replace(
+        '{ task: "release:maven", consumes: { maven: jars } }', '{ task: "release:maven" }')
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"runs `release:maven`, which publishes only what a test ran, and binds no "
+                                         r"test result to its `evidence` port"):
+        _load(text)
+
+
+def test_a_maven_promotion_is_skipped_on_a_rehearsal_that_holds_no_token():
+    # arrange: its dry run asks GitHub Packages whether the version is taken, which needs the token
+    assert "release:maven" in releasepipeline.REHEARSED_WITH_A_TOKEN
