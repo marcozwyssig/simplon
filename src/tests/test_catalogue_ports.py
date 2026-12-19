@@ -84,6 +84,13 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                                   P("wheel", "input", "directory", "wheel", ("path",)),
                                   P("test-result", "output", "test-result", "results", ("path",))),
         "release:homebrew-tap": (P("formula", "input", "homebrew-formula", "formula", ("path",)), EVIDENCE),
+        # si#1268: the binary formula from the attach's record; the check binds the formula only for `where: image`
+        "build:homebrew-binary-formula": (P("binary", "input", "binary", "binary", ("path", "platform", "asset_name")),
+                                          P("assets", "input", "release-assets", "assets", ("path",)),
+                                          P("formula", "output", "homebrew-formula", "formula", ("path",))),
+        "test:homebrew-binary-formula": (P("binary", "input", "binary", "binary", ("path", "platform", "asset_name")),
+                                         P("formula", "input", "homebrew-formula", "formula", ("path",)),
+                                         P("test-result", "output", "test-result", "results", ("path",))),
         "release:maven": (P("maven", "input", "maven", "name", ("registry", "group", "modules", "path")),
                           EVIDENCE),
         "docs:site": (P("site", "output", "site", "", ()),),

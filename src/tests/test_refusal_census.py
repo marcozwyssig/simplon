@@ -2025,6 +2025,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("homebrewformula", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewtap", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    # si#1268: the bodies of build:homebrew-binary-formula and test:homebrew-binary-formula, binding no artifact or
+    # one the manifest does not declare
+    ("homebrewbinary", "_entry", "which artifact?"): DIAGNOSIS,
+    ("homebrewbinary", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
     # si#916 slice 2: the bodies of release:pypi, release:pin-pr and test:wheel, and release:image's record, each
     # naming an artifact the manifest does not declare or binding none.

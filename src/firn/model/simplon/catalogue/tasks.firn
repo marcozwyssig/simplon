@@ -2301,10 +2301,112 @@ test_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
   }
 }
+// si#1268 (Marco, 2026-12-19): a HOMEBREW FORMULA FOR A NATIVE BINARY, from the release asset `release:github-attach`
+// uploaded to the draft. The url is the asset's API URL (`api_url` in the `release-assets` record), which serves the
+// draft's asset to a token and keeps serving it once published; the sha256 is the asset's, which must be the binary's
+// here. The formula downloads through a strategy the kernel renders into the tap (`lib/`), because brew core has
+// none for a private release asset. The command is the binary's file name and the test runs it with `--version`;
+// desc, homepage and license come from the product's GitHub repository. DECLARED, NOT PLACED.
+build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
+  key = "build:homebrew-binary-formula"
+  body = "simplon.tasks.homebrewbinary:build"
+  help = "Render a Homebrew formula for a native binary"
+  details = "From its release asset on the draft, into the artifact's path."
+  unattended = true
+  token = "github"
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    required = true
+    help = "the binary artifact the formula installs (normally bound with `consumes:`)"
+  }
+  params p_assets typeOf simplon.pipeline.TaskParam {
+    key = "assets"
+    required = true
+    help = "the release-assets record release:github-attach wrote (normally bound with `consumes:`)"
+  }
+  params p_formula typeOf simplon.pipeline.TaskParam {
+    key = "formula"
+    required = true
+    help = "the homebrew-formula artifact to write (normally bound with `produces:`)"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.file.f_asset_name
+  }
+  input assets typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.release_assets
+    param = "assets"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output formula typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.homebrew_formula
+    param = "formula"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+// si#1268: the binary formula, checked in two places, because the asset exists only after the attach and the
+// macOS machine runs before it (Marco, 2026-12-19, topology A). `where: host` on the binary's own machine: a twin of
+// the formula with a `file://` url to the binary, installed and tested with the host's brew in a throwaway tap. The
+// download strategy does not run there. `where: image` in the release job: the formula `build:homebrew-binary-formula`
+// rendered, `brew audit --strict`, `brew style` and `brew fetch` in the pinned brew image, the fetch through the
+// strategy against the draft's asset with the run's GITHUB_TOKEN. Only the image run's record is evidence for
+// `release:homebrew-tap`: it names the formula's digest.
+test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
+  key = "test:homebrew-binary-formula"
+  body = "simplon.tasks.homebrewbinary:check"
+  help = "Check the Homebrew formula of a native binary"
+  details = "Installs a twin on the binary's machine, or audits and fetches the formula in the brew image."
+  unattended = true
+  token = "github"
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    required = true
+    help = "the binary artifact the formula installs (normally bound with `consumes:`)"
+  }
+  params p_formula typeOf simplon.pipeline.TaskParam {
+    key = "formula"
+    help = "the homebrew-formula artifact to check, for `where: image` (normally bound with `consumes:`)"
+  }
+  params p_where typeOf simplon.pipeline.TaskParam {
+    key = "where"
+    required = true
+    help = "host: install and test a twin with this machine's brew; image: audit, style and fetch the formula in the brew image"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag the twin's version is, for `where: host`, when it is not the version the checkout derives"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.file.f_asset_name
+  }
+  input formula typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.homebrew_formula
+    param = "formula"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
 // si#536 (part D of si#449): the checked formula committed to a tap repository as `Formula/<name>.rb`, with
 // a GitHub App token (`token: app`, si#534) because the tap is ANOTHER repository, which the workflow's
 // own token cannot write. Only the bytes the bound evidence tested are committed, and only when their url and
-// sha256 are what PyPI serves (asked right before the commit; never the dry-run placeholder). Three outcomes, from
+// sha256 are what PyPI serves (asked right before the commit; never the dry-run placeholder). A formula whose url is
+// a release asset's API URL (si#1268) asks no PyPI: its evidence fetched that asset and compared its sha256, and the
+// kernel's download strategy is committed as `lib/<file>.rb` before the formula. Three outcomes, from
 // `adapters.repofile` (si#535): written, already current, refused - and only refused is red.
 release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
   key = "release:homebrew-tap"

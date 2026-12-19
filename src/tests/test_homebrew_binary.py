@@ -1,0 +1,459 @@
+"""si#1268: `build:homebrew-binary-formula`, `test:homebrew-binary-formula` and the binary branch of
+`release:homebrew-tap`. GitHub is the real-HTTP stand-in of si#535 (never a mock of PyGithub); brew is a fake script on
+PATH for the host run and a stubbed `image_run` for the image run. The brew behaviour those stand for was measured in
+the pinned brew image against firn's private v0.28.1 asset (the module docstring and the PR say what): these tests
+check the kernel's own decisions around it."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+import githubstandin
+from simplon.kernel.run import Result
+from simplon.manifest import context, results
+from simplon.manifest.context import TaskRefused
+from simplon.tasks import homebrewbinary as hb
+from simplon.tasks import homebrewtap, hostnative
+
+BINARY = b"\x7fELF pretend firn v1.2.3\n"
+BIN_SHA = hashlib.sha256(BINARY).hexdigest()
+ASSET = "firn-v1.2.3-darwin-arm64"
+FORMULA = "build/homebrew/firn.rb"
+RECORD = "build/release/assets.json"
+CHECKED = "build/results/brew.json"
+MANIFEST = ("product: firn\nartifacts:\n"
+            "  firn-mac: { kind: binary, path: build/native/firn, platform: darwin/arm64, "
+            "asset_name: \"firn-{tag}-darwin-arm64\" }\n"
+            f"  assets: {{ kind: release-assets, path: {RECORD} }}\n"
+            f"  formula: {{ kind: homebrew-formula, path: {FORMULA} }}\n"
+            f"  checked: {{ kind: test-result, path: {CHECKED} }}\n")
+REPO = hb.Repo("Model-driven development kernel", "https://github.com/o/n", "MIT")
+
+
+def _api_url(asset_id: int = 7) -> str:
+    return f"https://api.github.com/repos/o/n/releases/assets/{asset_id}"
+
+
+@pytest.fixture
+def product(tmp_path, monkeypatch):
+    (tmp_path / "firn.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("firn", tmp_path, tmp_path / "firn.yaml"))
+    binary = tmp_path / "build" / "native" / "firn"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(BINARY)
+    return tmp_path
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """The stand-in as the product's repository, with a description, a homepage and a license."""
+    shared = githubstandin.state()
+    shared["repo"] = {"full_name": githubstandin.REPO, "description": "Model-driven development kernel",
+                      "html_url": "https://github.com/o/n", "license": {"key": "mit", "spdx_id": "MIT", "name": "MIT"}}
+    base, stop = githubstandin.serve(shared)
+    monkeypatch.setenv("GITHUB_API_URL", base)
+    monkeypatch.setenv("GITHUB_REPOSITORY", githubstandin.REPO)
+    monkeypatch.setenv("GITHUB_TOKEN", "run-token")
+    try:
+        yield shared
+    finally:
+        stop()
+
+
+def _attached(root: Path, *, sha: str = BIN_SHA, api_url: str | None = None, name: str = ASSET) -> None:
+    entry = {"name": name, "url_after_publish": f"https://github.com/o/n/releases/download/v1.2.3/{name}",
+             "sha256": sha}
+    if api_url != "":
+        entry["api_url"] = api_url or _api_url()
+    path = root / RECORD
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"tag": "v1.2.3", "assets": [entry]}), encoding="utf-8")
+
+
+def _said(capsys) -> str:
+    out = capsys.readouterr()
+    return out.out + out.err
+
+
+# --- render ---------------------------------------------------------------------------------------------------
+
+
+def test_the_formula_downloads_the_asset_through_the_kernels_strategy():
+    text = hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO)
+    lines = text.splitlines()
+    assert lines[0] == f'require_relative "../lib/{hb.STRATEGY_FILE[:-3]}"'
+    assert f'  url "{_api_url()}",' in lines and f"      using: {hb.STRATEGY_CLASS}" in lines
+    assert '  version "1.2.3"' in lines and f'  sha256 "{BIN_SHA}"' in lines and '  license "MIT"' in lines
+    assert ["  depends_on arch: :arm64", "  depends_on :macos"] == [ln for ln in lines if "depends_on" in ln]
+    assert f'    bin.install "{ASSET}" => "firn"' in lines
+    assert '    assert_match version.to_s, shell_output("#{bin}/firn --version")' in lines
+    assert f"class {hb.STRATEGY_CLASS} < CurlDownloadStrategy" in hb.STRATEGY
+
+
+def test_the_twin_is_the_formula_with_a_file_url_and_no_strategy():
+    real = hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO)
+    twin = hb.render("firn", "firn", "1.2.3", "file:///tmp/x/" + ASSET, BIN_SHA, ASSET, "darwin/arm64", REPO, twin=True)
+    assert "require_relative" not in twin and "using:" not in twin and '  url "file:///tmp/x/' + ASSET + '"' in twin
+    # the install and test blocks are the same lines: what the host proves is what the tap serves
+    assert real[real.index("  def install"):] == twin[twin.index("  def install"):]
+
+
+def test_a_repository_without_a_license_renders_no_license_line():
+    text = hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "linux/amd64", REPO._replace(license=""))
+    assert "license" not in text and "depends_on :linux" in text and "arch: :x86_64" in text
+
+
+def test_a_platform_homebrew_does_not_run_on_is_refused():
+    with pytest.raises(TaskRefused, match="windows/amd64"):
+        hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "windows/amd64", REPO)
+
+
+@pytest.mark.parametrize("text, said", [
+    ("A tool", "article"), ("Tool that works.", "full stop"), ("x" * 80, "80 characters"), ("", "empty")])
+def test_brews_desc_rules_are_said(text, said):
+    assert any(said in p for p in hb.desc_problems(text))
+
+
+def test_a_desc_brew_accepts_has_no_problem():
+    assert hb.desc_problems("Model-driven development kernel") == []
+
+
+def test_the_version_is_the_tag_without_its_v():
+    assert hb.version_of("v1.2.3") == "1.2.3" and hb.version_of("2026.12.1") == "2026.12.1"
+
+
+# --- build ----------------------------------------------------------------------------------------------------
+
+
+def _build() -> int:
+    return hb.build(binary="firn-mac", assets="assets", formula="formula")
+
+
+def test_build_renders_the_asset_url_and_the_repository_metadata(product, gh, capsys):
+    _attached(product)
+    assert _build() == 0
+    text = (product / FORMULA).read_text(encoding="utf-8")
+    assert text == hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO)
+
+
+def test_build_falls_back_to_a_derived_desc_when_brew_would_refuse_the_repositorys(product, gh, capsys):
+    gh["repo"]["description"] = "A standalone kernel."
+    _attached(product)
+    assert _build() == 0
+    assert '  desc "Firn command-line tool"' in (product / FORMULA).read_text(encoding="utf-8")
+    said = _said(capsys)
+    assert "article" in said and "full stop" in said and "shorten the description" in said
+
+
+def test_build_is_red_when_the_asset_is_another_build_and_writes_nothing(product, gh, capsys):
+    (product / FORMULA).parent.mkdir(parents=True)
+    (product / FORMULA).write_text("stale", encoding="utf-8")
+    _attached(product, sha="ab" * 32)
+    assert _build() == 1
+    assert not (product / FORMULA).exists()
+    assert "ab" * 32 in _said(capsys)
+
+
+def test_build_refuses_a_record_without_the_api_url(product, gh):
+    _attached(product, api_url="")
+    with pytest.raises(TaskRefused, match="older than si#1268"):
+        _build()
+
+
+def test_build_refuses_a_record_that_does_not_list_the_asset(product, gh):
+    _attached(product, name="firn-v1.2.3-linux-amd64")
+    with pytest.raises(TaskRefused, match=f"0 asset\\(s\\) named {ASSET}"):
+        _build()
+
+
+def test_build_refuses_when_the_attach_wrote_no_record(product, gh):
+    with pytest.raises(TaskRefused, match="release:github-attach writes it"):
+        _build()
+
+
+def test_build_refuses_when_the_repository_does_not_answer(product, gh):
+    gh["repo"] = None
+    _attached(product)
+    with pytest.raises(TaskRefused, match="did not answer"):
+        _build()
+    assert not (product / FORMULA).exists()
+
+
+# --- check, where: image -------------------------------------------------------------------------------------
+
+
+def _formula(root: Path, text: str) -> str:
+    path = root / FORMULA
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _check(where: str = "image", **kw) -> int:
+    return hb.check(binary="firn-mac", formula="formula", where=where, results="checked", **kw)
+
+
+def _verdict(root: Path) -> dict:
+    return json.loads((root / CHECKED).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def image(monkeypatch):
+    calls: list[tuple[str, str, str]] = []
+    answer = {"rcs": (0, 0, 0, False)}
+
+    def fake(text, name, token):
+        calls.append((text, name, token))
+        return answer["rcs"]
+    monkeypatch.setattr(hb, "image_run", fake)
+    monkeypatch.setenv("GITHUB_TOKEN", "run-token")
+    answer["calls"] = calls
+    return answer
+
+
+def test_image_green_records_the_formulas_digest(product, image):
+    digest = _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
+    assert _check() == 0
+    record = _verdict(product)
+    assert record["verdict"] == 0 and record["formula"] == "firn"
+    [run] = record["runs"]
+    assert run["reference"] == FORMULA and run["id"] == digest and run["where"] == "image"
+    assert image["calls"][0][1:] == ("firn", "run-token")
+
+
+def test_image_a_differing_fetch_checksum_is_red_with_a_record(product, image, capsys):
+    _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
+    image["rcs"] = (0, 0, 1, True)
+    assert _check() == 1
+    assert _verdict(product)["verdict"] == 1
+    assert "another file than the one rendered" in _said(capsys)
+
+
+def test_image_a_formula_for_another_binary_is_red(product, image, capsys):
+    _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), "cd" * 32, ASSET, "darwin/arm64", REPO))
+    assert _check() == 1
+    assert f"is not the binary's {BIN_SHA}" in _said(capsys)
+
+
+def test_image_a_wheel_formula_is_red(product, image, capsys):
+    _formula(product, 'class Firn < Formula\n  url "https://files.example/firn-1.whl"\n  sha256 "' + BIN_SHA + '"\nend\n')
+    assert _check() == 1
+    assert "no release asset's API URL" in _said(capsys)
+
+
+def test_image_red_audit_or_style_is_red(product, image):
+    _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
+    image["rcs"] = (1, 0, 0, False)
+    assert _check() == 1
+    image["rcs"] = (0, 1, 0, False)
+    assert _check() == 1
+
+
+def test_image_without_a_formula_bound_is_refused_and_leaves_no_record(product, image):
+    (product / CHECKED).parent.mkdir(parents=True)
+    (product / CHECKED).write_text("{}", encoding="utf-8")
+    with pytest.raises(TaskRefused, match="which artifact"):
+        hb.check(binary="firn-mac", formula="", where="image", results="checked")
+    assert not (product / CHECKED).exists()
+
+
+def test_a_where_that_is_neither_is_refused_and_leaves_no_record(product):
+    (product / CHECKED).parent.mkdir(parents=True)
+    (product / CHECKED).write_text("{}", encoding="utf-8")
+    with pytest.raises(TaskRefused, match="where must be 'host'"):
+        _check(where="macos")
+    assert not (product / CHECKED).exists()
+
+
+# --- image_run: what the container printed --------------------------------------------------------------------
+
+
+def _container(monkeypatch, out: str, err: str = "", rc: int = 0) -> list:
+    seen: list = []
+
+    def fake_run(argv, **kw):
+        seen.append((argv, kw))
+        return Result(rc=rc, out=out, err=err)
+    monkeypatch.setattr(hb, "run", fake_run)
+    return seen
+
+
+def _printed(text: str, audit: int = 0, style: int = 0, fetch: int = 0) -> str:
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return (f"--- simplon tapped sha256={sha} ---\n--- simplon audit rc={audit} ---\n"
+            f"--- simplon style rc={style} ---\n--- simplon fetch rc={fetch} ---\n")
+
+
+def test_image_run_hands_the_token_by_environment_never_on_the_command_line(monkeypatch):
+    seen = _container(monkeypatch, _printed("f"))
+    assert hb.image_run("f", "firn", "secret-token") == (0, 0, 0, False)
+    argv, kw = seen[0]
+    assert "secret-token" not in " ".join(argv) and "HOMEBREW_GITHUB_API_TOKEN" in argv
+    assert kw["env"] == {"HOMEBREW_GITHUB_API_TOKEN": "secret-token"}
+
+
+def test_image_run_a_fetch_that_could_not_download_is_no_verdict(monkeypatch):
+    _container(monkeypatch, _printed("f", fetch=1), err="curl: (22) The requested URL returned error: 401\n")
+    with pytest.raises(TaskRefused, match="(?s)no verdict.*401"):
+        hb.image_run("f", "firn", "t")
+
+
+def test_image_run_a_differing_checksum_is_a_verdict(monkeypatch):
+    _container(monkeypatch, _printed("f", fetch=1), err="Error: Formula reports different checksum: 00\n")
+    assert hb.image_run("f", "firn", "t") == (0, 0, 1, True)
+
+
+def test_image_run_a_container_that_did_not_get_to_fetch_is_no_verdict(monkeypatch):
+    _container(monkeypatch, _printed("f").replace("--- simplon fetch rc=0 ---\n", ""))
+    with pytest.raises(TaskRefused, match="no fetch result line"):
+        hb.image_run("f", "firn", "t")
+
+
+def test_image_run_other_bytes_tapped_is_no_verdict(monkeypatch):
+    _container(monkeypatch, _printed("other"))
+    with pytest.raises(TaskRefused, match="other bytes"):
+        hb.image_run("f", "firn", "t")
+
+
+def test_the_image_script_styles_the_strategy_with_the_formula():
+    script = hb.image_script("firn")
+    assert "brew audit --strict local/check/firn" in script
+    assert f'brew style "$tapped" "$tap/lib/"{hb.STRATEGY_FILE}' in script
+    assert "brew fetch --formula local/check/firn" in script and "--online" not in script
+
+
+# --- check, where: host --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def brew(tmp_path, monkeypatch):
+    """A fake `brew` on PATH: `--repository` names a scratch prefix, every call is logged, `install` and `test` exit
+    with the rc in a file beside it."""
+    prefix = tmp_path / "brew-prefix"
+    prefix.mkdir()
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    log_path = tmp_path / "brew.log"
+    script = bindir / "brew"
+    script.write_text(f"""#!/bin/sh
+echo "$*" >> {log_path}
+case "$1" in
+  --repository) echo {prefix} ;;
+  install) cp "{prefix}/Library/Taps/simplon/homebrew-binary-check/Formula/firn.rb" {tmp_path}/seen.rb; exit $(cat {tmp_path}/install.rc 2>/dev/null || echo 0) ;;
+  test) exit $(cat {tmp_path}/test.rc 2>/dev/null || echo 0) ;;
+esac
+exit 0
+""", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(hostnative, "host_platform", lambda: "darwin/arm64")
+    return {"log": log_path, "prefix": prefix, "dir": tmp_path}
+
+
+def test_host_installs_and_tests_the_twin_then_removes_it(product, brew):
+    assert _check(where="host", tag="v1.2.3") == 0
+    calls = brew["log"].read_text(encoding="utf-8").splitlines()
+    assert "install --formula simplon/binary-check/firn" in calls and "test simplon/binary-check/firn" in calls
+    assert calls[-1] == "uninstall --formula --force simplon/binary-check/firn"
+    assert not (brew["prefix"] / "Library" / "Taps" / "simplon" / "homebrew-binary-check").exists()
+    twin = (brew["dir"] / "seen.rb").read_text(encoding="utf-8")
+    assert "using:" not in twin and f"/{ASSET}\"" in twin and '  version "1.2.3"' in twin
+    [run] = _verdict(product)["runs"]
+    assert run["where"] == "host" and run["id"] == "sha256:" + BIN_SHA and run["install_rc"] == 0
+    assert run["test_rc"] == 0 and run["reference"] == "build/native/firn"
+
+
+def test_host_a_red_install_runs_no_test_and_records_red(product, brew):
+    (brew["dir"] / "install.rc").write_text("1", encoding="utf-8")
+    assert _check(where="host", tag="v1.2.3") == 1
+    calls = brew["log"].read_text(encoding="utf-8").splitlines()
+    assert not any(c.startswith("test ") for c in calls) and calls[-1].startswith("uninstall")
+    [run] = _verdict(product)["runs"]
+    assert run["install_rc"] == 1 and run["test_rc"] is None and run["verdict"] == 1
+
+
+def test_host_a_red_test_records_red(product, brew):
+    (brew["dir"] / "test.rc").write_text("1", encoding="utf-8")
+    assert _check(where="host", tag="v1.2.3") == 1
+    assert _verdict(product)["runs"][0]["test_rc"] == 1
+
+
+def test_host_on_another_platform_is_refused_before_brew(product, brew, monkeypatch):
+    monkeypatch.setattr(hostnative, "host_platform", lambda: "linux/amd64")
+    with pytest.raises(TaskRefused, match="binary's own machine"):
+        _check(where="host", tag="v1.2.3")
+    assert not brew["log"].exists() and not (product / CHECKED).exists()
+
+
+def test_host_without_brew_is_refused(product, monkeypatch):
+    monkeypatch.setattr(hostnative, "host_platform", lambda: "darwin/arm64")
+    monkeypatch.setattr(hb.shutil, "which", lambda name: None)
+    with pytest.raises(TaskRefused, match="no `brew`"):
+        _check(where="host", tag="v1.2.3")
+
+
+# --- release:homebrew-tap, the binary branch ------------------------------------------------------------------
+
+
+@pytest.fixture
+def tap(product, monkeypatch):
+    text = hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO)
+    digest = _formula(product, text)
+    path = product / CHECKED
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"formula": "firn", "verdict": 0,
+                                "runs": [{"reference": FORMULA, "id": digest, "verdict": 0}]}), encoding="utf-8")
+    shared = githubstandin.state()
+    base, stop = githubstandin.serve(shared)
+    monkeypatch.setenv("GITHUB_API_URL", base)
+    monkeypatch.setenv("GH_APP_TOKEN", "app-token")
+    shared["text"] = text
+    try:
+        yield shared
+    finally:
+        stop()
+
+
+def _tap() -> int:
+    return results.guarded(("checked",), lambda: homebrewtap.tap(
+        formula="formula", repository=githubstandin.REPO, branch="main"))
+
+
+def test_tap_commits_the_strategy_then_the_formula_and_asks_no_pypi(tap, monkeypatch, capsys):
+    def no_pypi(*a, **kw):
+        raise AssertionError("a binary formula asks no PyPI")
+    monkeypatch.setattr(homebrewtap.pypi, "files", no_pypi)
+    assert _tap() == 0
+    puts = [r for r in tap["requests"] if r[0] == "PUT"]
+    assert [p[1].rsplit("/contents/", 1)[1] for p in puts] == [f"lib/{hb.STRATEGY_FILE}", "Formula/firn.rb"]
+    assert all(p[2]["message"] == "firn 1.2.3" for p in puts)
+    assert tap["files"] == {("main", f"lib/{hb.STRATEGY_FILE}"): hb.STRATEGY.encode("utf-8"),
+                            ("main", "Formula/firn.rb"): tap["text"].encode("utf-8")}
+
+
+def test_tap_a_second_run_is_already_current_twice(tap, capsys):
+    assert _tap() == 0
+    capsys.readouterr()
+    assert _tap() == 0
+    assert _said(capsys).count("already current") == 2
+
+
+def test_tap_a_refused_strategy_write_commits_no_formula(tap, capsys):
+    # only the strategy's PUT is refused: the formula's would land, and must not be asked
+    tap["fail"][("PUT", f"/repos/{githubstandin.REPO}/contents/lib/")] = 403
+    assert _tap() == 1
+    assert ("main", "Formula/firn.rb") not in tap["files"]
+    assert not [r for r in tap["requests"] if r[0] == "PUT" and r[1].endswith("Formula/firn.rb")]
+    said = _said(capsys)
+    assert "refused" in said and "forced 403" in said
+
+
+def test_tap_an_untested_binary_formula_is_refused(tap, product, capsys):
+    (product / FORMULA).write_text(tap["text"] + "# changed\n", encoding="utf-8")
+    assert _tap() == 1
+    assert tap["files"] == {}

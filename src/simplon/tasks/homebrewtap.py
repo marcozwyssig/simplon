@@ -26,7 +26,8 @@ of a run the bound evidence names (`results.tested()`), so a formula changed aft
 evidence bound at all, is refused before GitHub is asked. AND ONLY WHAT PYPI SERVES: a formula with the
 dry-run placeholder url is refused, and right before the commit its url and sha256 are compared with PyPI's
 file for the wheel, because evidence from an `online: false` run never asked PyPI. A lookup that fails is a
-refusal too, never a commit.
+refusal too, never a commit. A FORMULA FOR A NATIVE BINARY (si#1268, url a release asset's API URL) asks no PyPI:
+its evidence fetched the asset; the kernel's download strategy is committed before it (`homebrewbinary`).
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context, results as results_mod
 from simplon.manifest.context import TaskRefused
 from simplon.model import artifactschema
-from simplon.tasks import homebrewformula
+from simplon.tasks import homebrewbinary, homebrewformula
 from simplon.tasks.homebrewformula import Resource
 
 COORDINATE = "test:homebrew-formula"
@@ -111,6 +112,11 @@ def _digests(text: str) -> Digests:
         raise TaskRefused("the formula has no top-level url or no top-level sha256; render it again with "
                           "build:homebrew-formula")
     return Digests(url, sha, resources)
+
+
+def digests(text: str) -> Digests:
+    """The formula's top-level url and sha256 and its resources, as `_digests` reads them (si#1268's reader too)."""
+    return _digests(text)
 
 
 def formula_digests(text: str) -> tuple[str, list[Resource]]:
@@ -322,6 +328,8 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
         log.error(f"refused: {formula_rel} carries the dry-run placeholder url; render it with source: pypi "
                   f"after the PyPI upload and test it with online: true")
         return 1
+    if homebrewbinary.ASSET_URL.match(found.url):
+        return _tap_binary(repository, branch, path, raw, token)
     name, version, wheel = _wheel_of(found.url, formula_rel)
     if unserved := _not_served(found, name, version, wheel):
         log.error(f"refused: {formula_rel}: {unserved}. Nothing was committed")
@@ -336,6 +344,28 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
         return 0
     log.error(f"refused: {outcome.reason}")
     return 1
+
+
+def _tap_binary(repository: str, branch: str, path: Path, raw: bytes, token: str) -> int:
+    """si#1268: a formula whose url is a release asset's API URL. NO PYPI: the evidence's run fetched that asset in the
+    brew image through the strategy and compared its sha256 (`where: image`), so the url and the digest were asked.
+    The kernel's strategy goes first, as `lib/<file>`, so the tap never holds a formula requiring a file it lacks;
+    each write has its own three outcomes, and either refused is red."""
+    version = homebrewbinary.version_line(raw.decode("utf-8")) or "(no version)"
+    message = f"{path.stem} {version}"
+    failed = False
+    for target, content in ((f"lib/{homebrewbinary.STRATEGY_FILE}", homebrewbinary.STRATEGY.encode("utf-8")),
+                            (f"Formula/{path.stem}.rb", raw)):
+        outcome = repofile.write(repository, branch, target, content, message, token)
+        if outcome.state is repofile.State.WRITTEN:
+            log.ok(f"written {outcome.commit}: {target} on {branch} of {repository} ({message})")
+        elif outcome.state is repofile.State.CURRENT:
+            log.ok(f"already current: {target} on {branch} of {repository} holds these bytes, nothing was committed")
+        else:
+            log.error(f"refused: {outcome.reason}")
+            failed = True
+            break
+    return 1 if failed else 0
 
 
 def _wheel_of(url: str, formula_rel: Path) -> tuple[str, str, str]:

@@ -274,6 +274,7 @@ def _attached(release: GitRelease, tag: str, plan: list[_Upload], owner: str, re
     doing = ""
     touched = False   # a delete or an upload was sent: until then the draft is as this run found it
     on_draft: list[str] = []   # what this run has put there, for every failure below
+    api_urls: dict[str, str] = {}   # si#1268: each uploaded asset's API URL, which serves it while still a draft
 
     def now() -> str:
         """What the draft holds, as GitHub lists it now; what this run put there when it cannot be asked."""
@@ -295,6 +296,7 @@ def _attached(release: GitRelease, tag: str, plan: list[_Upload], owner: str, re
             doing, touched = f"the upload of {name}", True
             made = github.upload(release, path, name)
             on_draft.append(name)
+            api_urls[name] = made.url
             if made.digest != "sha256:" + digest:
                 log.error(f"GitHub stored {name} with "
                           + (f"another digest, {made.digest}" if made.digest else "no digest")
@@ -316,7 +318,7 @@ def _attached(release: GitRelease, tag: str, plan: list[_Upload], owner: str, re
         return 1
     base = f"https://github.com/{owner}/releases/download/{tag}/"
     record = {"tag": tag, "assets": [
-        {"name": u.name, "url_after_publish": base + u.name, "sha256": u.sha256,
+        {"name": u.name, "url_after_publish": base + u.name, "api_url": api_urls[u.name], "sha256": u.sha256,
          "sidecar": {"name": f"{u.name}.sha256", "url_after_publish": base + f"{u.name}.sha256",
                      "sha256": hashlib.sha256(_sidecar(u)).hexdigest()}} for u in plan]}
     record_path.parent.mkdir(parents=True, exist_ok=True)

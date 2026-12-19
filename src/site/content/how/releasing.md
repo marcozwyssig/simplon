@@ -393,6 +393,32 @@ it because they consume that job's input, and they come after the upload because
 `published` record of `release:pypi`. They run in the release workflow, not from a checkout: the last one
 needs the App token.
 
+A product that ships a native binary through Homebrew (si#1268) uses `build:homebrew-binary-formula` and
+`test:homebrew-binary-formula` instead, with the same `release:homebrew-tap`. The manifest names the
+`binary` entry and the tap. The rest is derived: the command is the binary's file name and the formula's
+test runs it with `--version`. `desc`, `homepage` and `license` come from the product's GitHub repository.
+If brew's rules would refuse the repository description (80 characters or more, a leading article, a closing
+full stop), the desc reads `<Product> command-line tool` and a warning says why. The formula's url is the
+API URL of the asset `release:github-attach` put on the draft (`api_url` in its `release-assets` record),
+and its sha256 is that asset's, which must be the local binary's. The asset is downloaded through a
+strategy the kernel commits into the tap as `lib/github_private_release_asset_download_strategy.rb`, so the
+release asset may be private: whoever installs it sets `HOMEBREW_GITHUB_API_TOKEN`. The test runs in two
+places, because the binary's machine runs before the release job and the asset exists only after the attach:
+
+- `where: host`, on the binary's own machine (the macOS host job): a twin of the formula, the same text with
+  a `file://` url to the binary, installed with `brew install` and checked with `brew test` in a throwaway
+  tap. **The download strategy never runs on macOS**: the twin has none.
+- `where: image`, in the release job after the build: `brew audit --strict`, `brew style` (the formula and
+  the strategy) and `brew fetch` in the pinned brew image. The fetch goes through the strategy against the
+  draft's asset, with the run's `GITHUB_TOKEN`. This record names the formula's digest and is the evidence
+  `release:homebrew-tap` binds. `brew audit --online` is not run, because for a private repository it is
+  red by construction: the homepage and the asset both answer 404 to the audit's unauthenticated check.
+
+`release:homebrew-tap` asks PyPI nothing for such a formula, because its evidence already fetched the asset.
+It commits the strategy first and then `Formula/<name>.rb`, so the tap never holds a formula that requires
+a file it does not have. Writing to a private tap needs the GitHub App installed on that repository with
+contents read/write, exactly as for a public one.
+
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 
 ## The commit a release is cut from
