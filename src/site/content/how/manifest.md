@@ -1162,6 +1162,12 @@ ci:
   the container route the launcher creates the host's cache directory and mounts it at `/cache/dist`; a
   directory it cannot create, or a path with a colon, is one warning and the cache is off for that run.
   The Windows launcher mounts no cache and passes `off`.
+- **A derived job on a GitHub-hosted platform cell carries that cache across runs** (si#1265). Such a
+  machine starts with an empty `$RUNNER_TOOL_CACHE`, so for every `toolchains:` file its leaves name in
+  `with:`, the job restores `<cache>/<sha256>/` with `actions/cache/restore` right after its arch check,
+  keyed `simplon-dist-<sha256>`, and saves it last, whatever the verdict, when the restore missed. A
+  restored entry is checked like any hit. A cold cache still downloads, once: a download is not retried,
+  and a failed one says the url, the one attempt, the seconds it took and what the cache held.
 - **`build:image` consumes the file without a `consumes:`.** The loader derives the binding from
   `contexts:`, so an aggregate that plans the image before the fetch is refused. So is an image whose
   file no command fetches. Writing `consumes: { file: ... }` on the image command is refused, because

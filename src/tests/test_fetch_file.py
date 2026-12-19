@@ -245,6 +245,33 @@ def test_a_failed_download_is_red_and_names_the_file(product, monkeypatch, capsy
     assert "plain: could not download https://example.org/plain.bin" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("off", [False, True])
+def test_a_failed_download_says_its_one_attempt_the_time_it_took_and_what_the_cache_held(product, cache, monkeypatch,
+                                                                                       capsys, off):
+    """si#1265: a stall reads as a stall - the url, the attempts, the seconds - and says the cache had nothing."""
+    # arrange: a transfer that stalls for a measurable time, then times out
+    clock = iter([100.0, 131.5])
+    monkeypatch.setattr(fetchfile.time, "monotonic", lambda: next(clock))
+
+    def stalled(url, dest, **kwargs):
+        raise transfer.DownloadError(f"could not download {url}: TimeoutError: The read operation timed out")
+    monkeypatch.setattr(transfer, "download", stalled)
+    if off:
+        monkeypatch.setenv(fetchfile.CACHE_ENV, fetchfile.CACHE_OFF)
+
+    # act
+    rc = fetchfile.fetch(name="plain")
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "could not download https://example.org/plain.bin" in err
+    assert "1 attempt, 31.5 s;" in err and "is not retried" in err
+    held = ("the download cache is off" if off
+            else f"the download cache held no verified copy at {cache / SHA / 'plain.bin'}")
+    assert held in err
+
+
 def test_a_version_key_the_toml_file_does_not_hold_is_refused_by_name(product, served):
     # arrange
     (product / "gradle" / "libs.versions.toml").write_text('[versions]\nkotlin = "2.1"\n', encoding="utf-8")

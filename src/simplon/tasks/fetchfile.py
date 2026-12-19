@@ -51,11 +51,22 @@ four outcomes are four different lines - "from the download cache", "fetched ...
 cache", "fetched ...; cache not written: <reason>", "fetched ...; the download cache is off". The
 launcher mounts the host's cache into the kernel's container on the container route, at a fixed path
 it names through the same variable.
+
+A HOSTED RUNNER STARTS EMPTY, SO CI CARRIES THE CACHE ACROSS RUNS (si#1265). On a GitHub-hosted platform cell
+`$RUNNER_TOOL_CACHE` is empty on every run, so the cache above never hit there, and one stalled GraalVM transfer
+turned a host cell red (firn run 50295149501). Marco chose a cache keyed by the pinned sha256 over a retry:
+a derived host job restores `<cache>/<sha256>/` with actions/cache before its leaves and saves it after them
+(`workflowgen.dist_cache_steps`), and a restored entry is checked like any other hit, on the copy. A cold cache still
+downloads once, unretried, and a failure says the url, the attempt and the seconds it took. REJECTED: retry with
+backoff and a longer read timeout here (not in `fetch.download`, whose docstring keeps retries with whoever watches
+the transfer). Reopened by a host cell red on a cold-cache download stall after the cache shipped, or by the cache
+measured missing on runs where it should hit (eviction after seven days unused, or the repository's size limit).
 """
 from __future__ import annotations
 
 import os
 import shutil
+import time
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -307,10 +318,15 @@ def fetch(name: str = "") -> int:
 def _verified(name: str, spec: File, url: str, version: str, dest: Path, staged: Path,
               cached: Path | None) -> int:
     """Download into `staged`, and move it to `dest` only when its sha256 is the declared one."""
+    started = time.monotonic()
     try:
         transfer.download(url, staged, label=dest.name)
     except transfer.DownloadError as failure:
-        log.error(f"{name}: {failure}")
+        # si#1265: the attempts and the time as well as the url, so a stall reads as one and not as a broken pin.
+        held = (f"the download cache is off ({CACHE_ENV}={CACHE_OFF})" if cached is None
+                else f"the download cache held no verified copy at {cached}")
+        log.error(f"{name}: {failure}\n  1 attempt, {time.monotonic() - started:.1f} s; {held}. A download is not "
+                  f"retried (si#1265): run the command again, and a CI host job restores the cache by sha256")
         return 1
     found = checksum.sha256_of(staged)
     if found != spec.sha256:

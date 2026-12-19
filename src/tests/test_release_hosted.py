@@ -282,6 +282,71 @@ def test_a_weekly_hosted_aggregate_runs_once_in_a_release_never_also_as_a_called
     assert sum("native-macos-bin" in run for job in release["jobs"].values() for run in _runs(job)) == 1
 
 
+# --- si#1265: the toolchain download cache, carried across runs by its pinned sha256 ---------------------------
+
+_GRAALVM_MACOS = "0" * 64
+
+
+def _cache_steps(job: dict) -> list[int]:
+    return [at for at, step in enumerate(job["steps"]) if str(step.get("uses", "")).startswith("actions/cache/")]
+
+
+@pytest.mark.parametrize("workflow", ["release.yml", "ci-test-native-macos.yml"])
+def test_a_host_job_restores_its_toolchain_cache_by_sha256_before_its_leaves_and_saves_it_last(tmp_path, workflow):
+    rendered = _rendered(_PRODUCT, tmp_path)[workflow]
+    job = rendered["jobs"]["test-native-macos"]
+    steps = job["steps"]
+    names = [step.get("name") or step.get("run") or step.get("uses") for step in steps]
+
+    restore, save = _cache_steps(job)
+
+    cache = {"path": f"${{{{ runner.tool_cache }}}}/simplon/dist/{_GRAALVM_MACOS}", "key": f"simplon-dist-{_GRAALVM_MACOS}"}
+    assert steps[restore]["uses"] == workflowgen.CACHE_RESTORE_ACTION and steps[restore]["with"] == cache
+    assert restore == names.index(workflowgen.HOST_ARCH_CHECK_NAME) + 1
+    assert restore < next(at for at, name in enumerate(names) if "build native-macos-bin" in str(name))
+    assert save == len(steps) - 1
+    assert steps[save]["uses"] == workflowgen.CACHE_SAVE_ACTION and steps[save]["with"] == cache
+    assert steps[save]["if"] == f"${{{{ always() && steps.{steps[restore]['id']}.outputs.cache-hit != 'true' }}}}"
+
+
+def test_each_host_job_caches_the_toolchains_its_own_leaves_name_and_no_other_job_caches_any(tmp_path):
+    jobs = _rendered(_PRODUCT, tmp_path)["release.yml"]["jobs"]
+
+    keys = {key: [jobs[key]["steps"][at]["with"]["key"] for at in _cache_steps(jobs[key])] for key in jobs}
+
+    assert keys["test-native-macos"] == [f"simplon-dist-{_GRAALVM_MACOS}"] * 2
+    assert keys["test-native-windows"] == [f"simplon-dist-{'1' * 64}"] * 2
+    assert keys["commit"] == keys["release"] == []
+
+
+def test_a_toolchain_leaf_on_a_linux_kind_gets_no_cache_step(tmp_path):
+    """The runner's own disk keeps the cache on a self-hosted machine; only a platform cell starts empty."""
+    plain = _PRODUCT.replace("github-macos-arm64", "github-ubuntu").replace("github-windows-x64", "github-ubuntu")
+
+    rendered = _rendered(plain, tmp_path)
+
+    assert not any(_cache_steps(job) for workflow in rendered.values() for job in workflow["jobs"].values())
+
+
+def test_a_toolchain_name_that_is_no_pinned_file_gets_no_cache_and_one_sha256_gets_one():
+    artifacts = {"jdk": artifactsection.Declared("file", False, "build/dist/jdk.zip", (), "a" * 64),
+                 "jdk-again": artifactsection.Declared("file", False, "build/dist/jdk2.zip", (), "a" * 64),
+                 "bin": artifactsection.Declared("binary", False, "build/app", ())}
+
+    restores, saves = workflowgen.dist_cache_steps(["jdk", "bin", "undeclared", "jdk-again"], artifacts)
+
+    assert [step.verbatim["with"]["key"] for step in restores] == [f"simplon-dist-{'a' * 64}"]
+    assert restores[0].verbatim["name"] == "Restore the download cache for jdk, jdk-again"
+    assert len(saves) == 1
+    assert workflowgen.dist_cache_steps(["bin", "undeclared"], artifacts) == ([], [])
+
+
+def test_the_declared_sha256_is_read_lower_case_as_the_fetch_reads_it():
+    declared = artifactsection.declared({"artifacts": {"g": {"kind": "file", "sha256": " " + "AB" * 32 + " "}}})
+
+    assert declared["g"].sha256 == "ab" * 32
+
+
 # --- the CI cadence --------------------------------------------------------------------------------------
 
 def test_the_hosted_aggregate_runs_on_its_cadence_on_its_cell_and_never_per_push(tmp_path):

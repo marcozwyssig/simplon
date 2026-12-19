@@ -126,6 +126,9 @@ class Declared(NamedTuple):
     #: si#1016: the `platforms:` the entry declares, () for none - an image without them has no index to archive.
     #: si#1094: the list itself, so a build pinned to one platform can be told from one that covers them all.
     platforms: tuple[str, ...] = ()
+    #: si#1265: a `kind: file` entry's pinned `sha256:`, stripped and lower case, "" for none - the key a derived
+    #: host job caches the download under (`workflowgen.dist_cache_steps`), the one statement about the bytes.
+    sha256: str = ""
 
 
 def _platforms(kind: str, body: Mapping[str, object]) -> tuple[str, ...]:
@@ -144,7 +147,7 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     if not isinstance(section, Mapping):
         return {}
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
-                                _platforms(str(body["kind"]), body))
+                                _platforms(str(body["kind"]), body), str(body.get("sha256") or "").strip().lower())
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
