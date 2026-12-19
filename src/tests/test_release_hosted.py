@@ -10,6 +10,10 @@ first real release run must check).
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -19,7 +23,7 @@ from simplon.manifest import artifactsection, runners
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.model.command import EnvValue
-from simplon.tasks import taskgen, workflowgen, workflows
+from simplon.tasks import hostnative, taskgen, workflowgen, workflows
 
 _PRODUCT = """
 product: app
@@ -514,3 +518,127 @@ def test_an_advisory_publishing_leaf_is_refused_as_a_tolerated_publish_is_no_rel
                             '      publish: { task: "release:github-publish", advisory: true }')
     with pytest.raises(ValueError, match=r"command 'release publish' publishes, and `advisory` would tolerate its red"):
         manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+# --- si#1261: the advisory records compared across the host cells ----------------------------------------------------
+
+_ACROSS = (_ADVISORY
+           .replace("  app-darwin-version: { kind: test-result",
+                    "  app-darwin-acceptance: { kind: test-result, path: build/test/app-darwin-acceptance.json }\n"
+                    "  app-darwin-version: { kind: test-result", 1)
+           .replace("      native-macos:\n        depends_on: [native-macos-bin, native-macos-version]\n",
+                    "      native-macos-acceptance:\n"
+                    "        task: \"test:host-gradle\"\n"
+                    "        advisory: true\n"
+                    "        produces: { test-result: app-darwin-acceptance }\n"
+                    "        with: { tool: gradle, target: acceptanceTest,\n"
+                    "                results_from: build/test-results/acceptanceTest, timeout: 3600 }\n"
+                    "      native-macos:\n"
+                    "        depends_on: [native-macos-bin, native-macos-acceptance, native-macos-version]\n", 1))
+
+
+@pytest.fixture(scope="module")
+def across(tmp_path_factory) -> dict:
+    return _rendered(_ACROSS, tmp_path_factory.mktemp("across"))["release.yml"]
+
+
+def test_the_comparison_job_runs_after_every_host_job_whatever_they_did_and_nothing_waits_for_it(across):
+    job = across["jobs"]["advisory-across-cells"]
+
+    assert _needs(job) == ["test-native-macos", "test-native-windows"]
+    assert job["if"] == "always()"
+    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 10
+    assert job["permissions"] == {"contents": "read"}
+    # No checkout, no launcher, no container to reap: python reads the records and nothing else.
+    assert all("uses" not in step or "checkout" not in step["uses"] for step in job["steps"])
+    assert not _runs(job)[:-1]
+    assert all("advisory-across-cells" not in _needs(other) for key, other in across["jobs"].items())
+
+
+def test_each_advisory_record_is_handed_on_right_after_its_member_says_how_it_went(across):
+    for job, artifact in (("test-native-macos", "app-darwin-acceptance"),
+                          ("test-native-windows", "app-windows-acceptance")):
+        steps = across["jobs"][job]["steps"]
+        at = next(i for i, step in enumerate(steps) if step.get("name", "").startswith("Say how test native-"))
+        upload = steps[at + 1]
+        assert upload["if"] == "always()" and upload["uses"] == workflowgen.UPLOAD_ACTION
+        # A failed upload never turns the host job red: the release waits for that job.
+        assert upload["continue-on-error"] is True
+        assert upload["with"]["name"] == f"simplon-advisory-{job}-{artifact}"
+        assert upload["with"]["path"] == f"build/test/{artifact}.json"
+        # No record is said by the comparison, never an error in the host job.
+        assert upload["with"]["if-no-files-found"] == "ignore"
+
+
+def test_the_comparison_groups_the_cells_by_target_with_each_host_jobs_result(across):
+    steps = across["jobs"]["advisory-across-cells"]["steps"]
+    downloads = [step for step in steps if step.get("uses") == workflowgen.DOWNLOAD_ACTION]
+    compare = steps[-1]
+
+    assert [step["with"]["name"] for step in downloads] == ["simplon-advisory-test-native-macos-app-darwin-acceptance",
+                                                            "simplon-advisory-test-native-windows-app-windows-acceptance"]
+    assert [step["with"]["path"] for step in downloads] == ["simplon-advisory/test-native-macos/app-darwin-acceptance",
+                                                            "simplon-advisory/test-native-windows/app-windows-acceptance"]
+    assert all(step["continue-on-error"] is True for step in downloads)  # a cancelled job handed nothing on
+    assert compare["shell"] == "python" and compare["run"] == hostnative.ACROSS_CELLS_SCRIPT
+    assert json.loads(compare["env"]["COMPARE"]) == {"groups": [{"target": "acceptanceTest", "cells": [
+        {"cell": "test-native-macos", "words": "test native-macos-acceptance",
+         "result": "${{ needs.test-native-macos.result }}",
+         "dir": "simplon-advisory/test-native-macos/app-darwin-acceptance", "record": "app-darwin-acceptance.json"},
+        {"cell": "test-native-windows", "words": "test native-windows-acceptance",
+         "result": "${{ needs.test-native-windows.result }}",
+         "dir": "simplon-advisory/test-native-windows/app-windows-acceptance",
+         "record": "app-windows-acceptance.json"}]}]}
+
+
+def test_the_rendered_comparison_names_a_case_failing_on_one_cell_from_the_tasks_own_records(across, tmp_path):
+    """The job's last step as GitHub runs it - its `run:` under python, its `env:` with the needs results filled in -
+    over records the task's own writer wrote, as each download leaves them."""
+    compare = across["jobs"]["advisory-across-cells"]["steps"][-1]
+    for job, directory, platform, verdict in (
+            ("test-native-macos", "app-darwin-acceptance", "darwin/arm64", "failed"),
+            ("test-native-windows", "app-windows-acceptance", "windows/amd64", "passed")):
+        hostnative._record(tmp_path / "simplon-advisory" / job / directory / f"{directory}.json", "acceptanceTest",
+                           platform,
+                           int(verdict == "failed"), True, 0, "", [("S::09-symlink", verdict), ("S::03", "passed")])
+    env = {**os.environ, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+           "COMPARE": compare["env"]["COMPARE"].replace("${{ needs.test-native-macos.result }}", "success")
+           .replace("${{ needs.test-native-windows.result }}", "success")}
+
+    done = subprocess.run([sys.executable, "-I", "-c", compare["run"]], cwd=tmp_path, env=env, capture_output=True,
+                          text=True, timeout=60)
+
+    assert done.returncode == 0
+    assert "| `S::09-symlink` | test-native-macos | test-native-windows |" in done.stdout
+
+
+def test_one_advisory_cell_or_two_targets_derive_no_comparison_and_no_upload(tmp_path):
+    lone = _rendered(_ADVISORY, tmp_path / "a")["release.yml"]
+    apart = _rendered(_ACROSS.replace("        with: { tool: gradle, target: acceptanceTest,\n",
+                                      "        with: { tool: gradle, target: otherTest,\n", 1),
+                      tmp_path / "b")["release.yml"]
+
+    for rendered in (lone, apart):
+        assert "advisory-across-cells" not in rendered["jobs"]
+        assert "simplon-advisory-" not in json.dumps(rendered)
+
+
+def test_one_advisory_leaf_in_two_host_aggregates_crosses_as_two_records_compared_as_two_cells(tmp_path):
+    """si#1261 review I1: one leaf placed in two host aggregates writes one artifact in two jobs. Under the artifact's
+    name alone the second upload would replace the first, and the comparison would read one record twice and report no
+    difference; keyed by the host job, each cell's record crosses on its own."""
+    text = (_ADVISORY
+            .replace("      native-macos:\n        depends_on: [native-macos-bin, native-macos-version]\n",
+                     "      native-macos:\n"
+                     "        depends_on: [native-macos-bin, native-windows-acceptance, native-macos-version]\n"
+                     "        stop_on_failure: true\n", 1))
+    rendered = _rendered(text, tmp_path)["release.yml"]
+
+    uploads = {job: [step["with"]["name"] for step in rendered["jobs"][job]["steps"]
+                     if str(step.get("with", {}).get("name", "")).startswith("simplon-advisory-")]
+               for job in ("test-native-macos", "test-native-windows")}
+    assert uploads == {"test-native-macos": ["simplon-advisory-test-native-macos-app-windows-acceptance"],
+                       "test-native-windows": ["simplon-advisory-test-native-windows-app-windows-acceptance"]}
+    cells = json.loads(rendered["jobs"]["advisory-across-cells"]["steps"][-1]["env"]["COMPARE"])["groups"][0]["cells"]
+    assert [cell["cell"] for cell in cells] == ["test-native-macos", "test-native-windows"]
+    assert len({cell["dir"] for cell in cells}) == 2

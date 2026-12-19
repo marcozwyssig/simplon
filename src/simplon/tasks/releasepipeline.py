@@ -37,6 +37,7 @@ with no Pages, and biz-cockpit's, served from another repository.
 """
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import textwrap
@@ -51,7 +52,7 @@ from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiRelease, EnvValue, ReleaseCommand, TaskCommand
-from simplon.tasks import cipipeline, site, vsix, workflowgen
+from simplon.tasks import cipipeline, hostnative, site, vsix, workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
 
@@ -83,6 +84,35 @@ HOST_JOB_NOTE = """si#686: `{words}`'s members, on {kind}: GitHub-hosted, billed
 commit is the `commit` job's, the tag is cut and the version stamped in this checkout as the release job does,
 and what the members produce is handed to the `release` job, which attaches it: nothing here publishes. The release
 job needs this one, so a release whose job here does not succeed, or never gets a machine, publishes nothing."""
+
+#: si#1261 (Marco, 2026-12-19): the job after the host jobs that compares their advisory `test:host-gradle` records, the
+#: kernel step in each host job that hands a record on to it, and the one in the job that compares. The record crosses
+#: under a prefix, its host job and its artifact's name (`_advisory_name`), so it never meets a hand-off of the same
+#: artifact (`handoff.plan`) nor the same record of another host job.
+ACROSS_CELLS_JOB = "advisory-across-cells"
+ADVISORY_UPLOAD = "advisory-upload"
+ADVISORY_COMPARE = "advisory-compare"
+ADVISORY_PREFIX = "simplon-advisory-"
+#: Where the comparison job downloads each record, under its workspace (it takes no checkout).
+ADVISORY_DIR = "simplon-advisory"
+#: The upload's parameters: the record's path, and the `target:` it is compared under.
+RECORD_PARAM = "path"
+TARGET_PARAM = "target"
+#: A download and a short python script; a comparison that hangs is no verdict.
+ACROSS_CELLS_TIMEOUT_MINUTES = 10
+ACROSS_CELLS_RUNNER = "github-ubuntu"
+
+ACROSS_CELLS_NOTE = """si#1261: the advisory `test:host-gradle` members of the host jobs, compared per `target:` across
+their cells: every test case that fails on some cells and passes on others, every case one record holds and another
+does not, and every cell whose record is missing or did not run, said as such and never as passed. It runs after the
+host jobs whatever they did (`always()`), on ubuntu-latest with no checkout: python reads the records the host jobs
+handed on, and nothing else. Nothing needs this job and it never fails: like the members it reads, it reports and
+decides nothing. Only release.yml holds every cell in one run; each host aggregate's own CI file holds one, so CI
+compares nothing (reopened when an advisory member sits in a `ci: platforms:` matrix)."""
+ADVISORY_UPLOAD_NOTE = """si#1261: what `{words}` recorded, handed on whatever it did (`always()`) to the
+`{job}` job, which compares it with the other cells' records. No record is no file here and said there, never an
+error here, and a failed upload (`continue-on-error`) never turns this job red: the member is advisory, and the release
+waits for this job."""
 
 #: si#789: the job that runs the release's producers once more, on the tag (design 4.3).
 ARTIFACTS_JOB = "artifacts"
@@ -981,13 +1011,52 @@ def hosted(manifest: Manifest, spec: ReleaseCommand, where: str) -> tuple[Hosted
     return tuple(found)
 
 
-def _host_job(host: Hosted, commit: workflowschema.Job, where: str) -> workflowschema.Job:
+class Compared(NamedTuple):
+    """si#1261: one advisory `test:host-gradle` record of a host job that is compared with the others of its
+    `target:`: the host job's key, the leaf's command words, the test result's name and its path."""
+
+    job: str
+    words: str
+    artifact: str
+    path: str
+
+
+def across_cells(hosts: Sequence[Hosted], artifacts: Mapping[str, artifactsection.Declared]
+                 ) -> dict[str, tuple[Compared, ...]]:
+    """si#1261 (Marco, 2026-12-19, Q2 = P1): the advisory `test:host-gradle` members of the host jobs that write a
+    record, grouped by their `target:`, the groups of two or more: a case fails on one system only beside another
+    system that ran it. Derived, with no manifest key: the same test task run on two cells is the same suite. A
+    member with no test result writes no record and is in no group; a group of one compares nothing and derives
+    nothing."""
+    groups: dict[str, list[Compared]] = {}
+    for host in hosts:
+        for line, leaf in host.leaves:
+            if not (leaf.advisory and leaf.task == hostnative.TEST):
+                continue
+            for names in leaf.produces.values():
+                for name in names:
+                    declared = artifacts.get(name)
+                    if declared is not None and artifactsection.is_a(declared.kind, "test-result") and declared.path:
+                        groups.setdefault(str(leaf.with_.get("target", "")).strip(), []).append(
+                            Compared(host.key, line, name, declared.path))
+    return {target: tuple(each) for target, each in groups.items() if len(each) > 1}
+
+
+def _host_job(host: Hosted, commit: workflowschema.Job, where: str,
+              compared: Sequence[tuple[str, Compared]] = ()) -> workflowschema.Job:
     """si#686: one host job: the launcher provisioned, the tag cut in its checkout and the version stamped as the
     release job does (firn#1133 item 4: otherwise `--version` names a describe), then the aggregate's leaves. On the
-    commit the `commit` job fixed; no token beyond `contents: read`, since nothing here publishes."""
+    commit the `commit` job fixed; no token beyond `contents: read`, since nothing here publishes. si#1261: each
+    member in `compared` (target, record) hands its record on to `ACROSS_CELLS_JOB` right after it."""
     steps = [workflowschema.Step(kernel_step=PROVISION), workflowschema.Step(kernel_step=RELEASE_CUT),
-             workflowschema.Step(kernel_step=RELEASE_STAMP),
-             *(_leaf_step(leaf, line, where) for line, leaf in host.leaves)]
+             workflowschema.Step(kernel_step=RELEASE_STAMP)]
+    for line, leaf in host.leaves:
+        steps.append(_leaf_step(leaf, line, where))
+        steps += [workflowschema.Step(kernel_step=ADVISORY_UPLOAD, artifact=record.artifact, command_words=line,
+                                      condition="always()", params=(
+                                          workflowschema.StepParam(param_name=RECORD_PARAM, param_value=record.path),
+                                          workflowschema.StepParam(param_name=TARGET_PARAM, param_value=target)))
+                  for target, record in compared if record.job == host.key and record.words == line]
     return workflowschema.Job(
         key=host.key, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[host.runner.kind],
                                                    labels=host.labels),
@@ -1128,10 +1197,23 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                       (workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ()))),
             timeout_minutes=COMMIT_TIMEOUT_MINUTES, env=(_VERSION_ENV,),
             permission=_permissions({"contents": "read", "actions": "read"}))
-        early = (commit, *(_host_job(host, commit, where) for host in hosts))
+        compared = [(target, record) for target, records in across_cells(hosts, artifacts).items()
+                    for record in records]
+        host_jobs = tuple(_host_job(host, commit, where, compared) for host in hosts)
+        early = (commit, *host_jobs)
         # Every host job, not only those whose output the release consumes (the hand-off adds those): a smoke-only
         # host job that failed, or never got a machine, must stop the release, or a smoke nobody ran reads green.
         job = replace(job, needs=(*early, *job.needs))
+        if compared:
+            # si#1261: after the host jobs and needed by nothing, so it never holds the release.
+            labels_of = runners.resolve(ACROSS_CELLS_RUNNER, "si#1261")[1]
+            early = (*early, workflowschema.Job(
+                key=ACROSS_CELLS_JOB,
+                runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[ACROSS_CELLS_RUNNER], labels=labels_of),
+                step=(workflowschema.Step(kernel_step=ADVISORY_COMPARE),),
+                needs=tuple(each for each in host_jobs if any(record.job == each.key for _, record in compared)),
+                condition="always()", no_checkout=True, starts_no_container=True,
+                timeout_minutes=ACROSS_CELLS_TIMEOUT_MINUTES, permission=_permissions({"contents": "read"})))
     path = entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml"
     title = entry.name if entry is not None else workflowgen.RELEASE_KEY
     built = _artifacts(manifest, data, (words, spec), job)
@@ -2260,7 +2342,8 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     # si#686: the `commit` job and the host jobs run before `release`, and are written before it.
     hosts = {host.key for host in hosted(manifest, spec, f"release aggregate '{words}'")}
     early = tuple(job for job in fixed if job.name == COMMIT_JOB and hosts) + tuple(
-        job for job in fixed if job.name in hosts)
+        job for job in fixed if job.name in hosts) + tuple(
+        job for job in fixed if job.name == ACROSS_CELLS_JOB and hosts)
     website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB))
     rollout = tuple(job for job in fixed if job.name == ROLLOUT_JOB)
     # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
@@ -2460,6 +2543,17 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), MOVERS_ENV: "; ".join(movers)},
                 "run": _newest_script()},
                 note=NEWEST_NOTE.format(movers="\n".join(f"- {mover}" for mover in movers))))
+        elif step.kernel_step == ADVISORY_UPLOAD:
+            steps.append(workflowgen.Step(verbatim={
+                "name": f"Hand on what {step.command_words} recorded (advisory)", "if": step.condition,
+                "continue-on-error": True, "uses": workflowgen.UPLOAD_ACTION,
+                "with": {"name": _advisory_name(job.key, step.artifact),
+                         "path": next(p.param_value for p in step.params if p.param_name == RECORD_PARAM),
+                         "if-no-files-found": "ignore", "retention-days": workflowgen.HANDOFF_RETENTION_DAYS,
+                         "overwrite": True}},
+                note=ADVISORY_UPLOAD_NOTE.format(words=step.command_words, job=ACROSS_CELLS_JOB)))
+        elif step.kernel_step == ADVISORY_COMPARE:
+            steps.extend(_across_cells_steps(job))
         elif step.kernel_step == RELEASE_COMMIT:
             steps.append(workflowgen.Step(verbatim={
                 "name": "Fix the commit the release is cut from, and check it out", "id": step.step_id,
@@ -2523,6 +2617,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     if job_env:
         extras["env"] = job_env
     note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, COMMIT_JOB: COMMIT_JOB_NOTE,
+            ACROSS_CELLS_JOB: ACROSS_CELLS_NOTE,
             DOCS_JOB: _docs_note(job) if job.key == DOCS_JOB else "",
             PAGES_JOB: PAGES_NOTE if spec is not None else PAGES_NOTE.replace("the release's machine",
                                                                               "the docs job's machine"),
@@ -2533,6 +2628,41 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
         python="" if job.no_checkout else job.runner.python, runner=runner, note=said, checkout=not job.no_checkout,
         extras=extras, reap=not job.starts_no_container, checkout_ref=job.checkout_ref), product)
+
+
+def _advisory_name(job: str, artifact: str) -> str:
+    """si#1261 review: the name a record crosses under, keyed by its host job as well: one leaf placed in two host
+    aggregates writes one artifact in two jobs, and under the artifact's name alone the second upload would replace
+    the first (`overwrite`), so the comparison would read one record twice and report no difference."""
+    return f"{ADVISORY_PREFIX}{job}-{artifact}"
+
+
+def _across_cells_steps(job: workflowschema.Job) -> list[workflowgen.Step]:
+    """si#1261: the comparison job's steps, read off the host jobs it needs: each record downloaded where its host job
+    handed one on (`continue-on-error`: a cancelled job handed on nothing, and the script says so), then
+    `hostnative.ACROSS_CELLS_SCRIPT` over them, grouped by the `target:` each upload carries, with each host job's
+    result beside its record. Every value reaches the script through `env:`, never through `run:` (si#488)."""
+    steps: list[workflowgen.Step] = []
+    groups: dict[str, list[dict[str, str]]] = {}
+    for host in job.needs:
+        for step in host.step:
+            if step.kernel_step != ADVISORY_UPLOAD:
+                continue
+            where = f"{ADVISORY_DIR}/{host.key}/{step.artifact}"
+            steps.append(workflowgen.Step(verbatim={
+                "name": f"Fetch what {step.command_words} recorded, if {host.key} handed it on",
+                "continue-on-error": True, "uses": workflowgen.DOWNLOAD_ACTION,
+                "with": {"name": _advisory_name(host.key, step.artifact), "path": where}}))
+            target = next(p.param_value for p in step.params if p.param_name == TARGET_PARAM)
+            record = PurePosixPath(next(p.param_value for p in step.params if p.param_name == RECORD_PARAM)).name
+            groups.setdefault(target, []).append({"cell": host.key, "words": step.command_words,
+                                                  "result": f"${{{{ needs.{host.key}.result }}}}", "dir": where,
+                                                  "record": record})
+    document = {"groups": [{"target": target, "cells": cells} for target, cells in groups.items()]}
+    steps.append(workflowgen.Step(verbatim={
+        "name": "Name the test cases that fail on some cells only (advisory)", "shell": "python",
+        "env": {"COMPARE": json.dumps(document)}, "run": hostnative.ACROSS_CELLS_SCRIPT}))
+    return steps
 
 
 def _dispatch_step(workflow: str) -> workflowgen.Step:

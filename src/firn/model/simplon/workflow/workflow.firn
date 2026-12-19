@@ -263,7 +263,9 @@ Step typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   // The manifest artifact a kernel step acts on (si#862, #789): ci.yml's promotion upload names the `path:`
-  // artifact a release consumes, uploaded under that name. Read by `cipipeline.to_workflow`.
+  // artifact a release consumes, uploaded under that name. Read by `cipipeline.to_workflow`. si#1261: a release host
+  // job's advisory upload names the test result it hands on to the comparison across cells, which reads it off the
+  // host jobs it needs. Read by `releasepipeline.to_workflow`.
   property artifact typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1

@@ -932,3 +932,110 @@ def _summarise(where: str, here: str, cases: Sequence[tuple[str, str]], counts: 
                   "| test case | verdict |", "|---|---|", *(f"| `{case}` | {verdict} |" for case, verdict in cases)]
     with open(target, "a", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n\n")
+
+
+#: si#1261 (Marco, 2026-12-19, Q4 = R3): the comparison of the advisory `test:host-gradle` records across host cells,
+#: as release.yml's job after the host jobs runs it: `shell: python` on ubuntu-latest, with no checkout, so no kernel
+#: to import; it reads the records `_record` writes and nothing else. `COMPARE` is a JSON document,
+#: `{"groups": [{"target": ..., "cells": [{"cell": <job>, "words": <command words>, "result": <the job's result>,
+#: "dir": <where the record was downloaded>, "record": <its file name>}]}]}`, one group per `target:`. THREE THINGS ARE SAID, per group, on stdout
+#: and in `$GITHUB_STEP_SUMMARY`: every cell whose record is missing, unreadable or `ran: false`, as such and never as
+#: passed (the recurring defect); every case failed on some cells and passed on others; every case one record holds
+#: and another does not. It always exits 0, its own failure included, which it says: like the advisory step it
+#: reads, it never decides (si#1248); what it found is in its warnings and the summary.
+ACROSS_CELLS_SCRIPT = r'''import json, os
+
+
+def escape(text):
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def warn(title, text):
+    # A property's value ends at `,` and the properties at `:`, so the title escapes both.
+    print(f"::warning title={escape(title).replace(':', '%3A').replace(',', '%2C')}::{escape(text)}")
+
+
+def cases_word(count, verb, plural_verb):
+    return f"{count} case {verb}" if count == 1 else f"{count} cases {plural_verb}"
+
+
+def cell_of(cell):
+    """The cell's cases by id where its record ran, else None, and what is said about it."""
+    path = os.path.join(cell["dir"], cell["record"])
+    if not os.path.isfile(path):
+        return None, f"no record (its job's result: {cell['result'] or 'none, it never started'})"
+    try:
+        with open(path, encoding="utf-8") as stream:
+            record = json.load(stream)
+        if record.get("ran") is not True:
+            return None, f"did not run: {record.get('why') or 'its record says ran: false'}"
+        cases = {case["id"]: case["verdict"] for case in record["cases"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return None, f"its record cannot be read ({type(exc).__name__}: {exc})"
+    return cases, f"{len(cases)} cases on {record.get('platform') or 'an unnamed platform'}"
+
+
+def group_lines(group):
+    target, cells = group["target"], group["cells"]
+    lines = [f"### `{target}` across {len(cells)} cells (advisory)", ""]
+    read = {}
+    for cell in cells:
+        cases, said = cell_of(cell)
+        lines.append(f"- `{cell['cell']}` (`{cell['words']}`): {said}")
+        if cases is None:
+            warn(f"{cell['words']}: no record to compare (advisory)",
+                 f"{cell['words']} in {cell['cell']}: {said}. Its cases are compared with no other cell's, and none "
+                 f"of them reads as passed.")
+        else:
+            read[cell["cell"]] = cases
+    lines.append("")
+    if len(read) < 2:
+        lines.append(f"**Not compared**: {len(read)} of {len(cells)} cells hold a record that ran, and a case can "
+                     f"fail on one system only beside another system that ran it.")
+        return lines
+    ids = sorted(set().union(*read.values()))
+    differ = []
+    for case in ids:
+        failed = [cell for cell, cases in read.items() if cases.get(case) == "failed"]
+        passed = [cell for cell, cases in read.items() if cases.get(case) == "passed"]
+        if failed and passed:
+            differ.append((case, failed, passed))
+    absent = [(case, [cell for cell, cases in read.items() if case not in cases])
+              for case in ids if any(case not in cases for cases in read.values())]
+    scope = (f"all {len(cells)} cells" if len(read) == len(cells) else
+             f"the {len(read)} of {len(cells)} cells that hold a record; the others are not compared, so a case may "
+             f"fail there unseen")
+    if differ:
+        said = cases_word(len(differ), "fails on some cells and passes on others",
+                          "fail on some cells and pass on others")
+        lines += [f"**{said}**, across {scope}:", "",
+                  "| test case | failed on | passed on |", "|---|---|---|",
+                  *(f"| `{case}` | {', '.join(failed)} | {', '.join(passed)} |" for case, failed, passed in differ),
+                  ""]
+        warn(f"{target}: {cases_word(len(differ), 'fails', 'fail')} on some cells only (advisory)",
+             "; ".join(f"{case} failed on {', '.join(failed)}" for case, failed, _ in differ[:10])
+             + ("; and more, in the job summary" if len(differ) > 10 else ""))
+    else:
+        lines += [f"No case fails on some cells and passes on others, across {scope}.", ""]
+    if absent:
+        lines += [f"**{cases_word(len(absent), 'is', 'are')} not in every record**, each compared only where a "
+                  f"record holds it:", "",
+                  "| test case | not in the record of |", "|---|---|",
+                  *(f"| `{case}` | {', '.join(missing)} |" for case, missing in absent), ""]
+    return lines
+
+
+lines = []
+try:
+    for group in json.loads(os.environ["COMPARE"])["groups"]:
+        lines += group_lines(group)
+except Exception as exc:  # it reports; it never decides, its own failure included
+    warn("The comparison across cells failed (advisory)", f"{type(exc).__name__}: {exc}")
+    lines.append(f"**The comparison itself failed** ({type(exc).__name__}: {exc}), so nothing above is complete.")
+lines += ["", "Advisory: this comparison reports, and the run's verdict does not depend on it."]
+print("\n".join(lines))
+summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+if summary:
+    with open(summary, "a", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+'''
