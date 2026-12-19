@@ -353,19 +353,22 @@ def _tap_binary(repository: str, branch: str, path: Path, raw: bytes, token: str
     each write has its own three outcomes, and either refused is red."""
     version = homebrewbinary.version_line(raw.decode("utf-8")) or "(no version)"
     message = f"{path.stem} {version}"
-    failed = False
+    landed = ""   # what the strategy's write did, for a refusal of the formula's after it
     for target, content in ((f"lib/{homebrewbinary.STRATEGY_FILE}", homebrewbinary.STRATEGY.encode("utf-8")),
                             (f"Formula/{path.stem}.rb", raw)):
         outcome = repofile.write(repository, branch, target, content, message, token)
         if outcome.state is repofile.State.WRITTEN:
             log.ok(f"written {outcome.commit}: {target} on {branch} of {repository} ({message})")
+            landed = landed or f"{target} landed in commit {outcome.commit}"
         elif outcome.state is repofile.State.CURRENT:
             log.ok(f"already current: {target} on {branch} of {repository} holds these bytes, nothing was committed")
+            landed = landed or f"{target} was already current"
         else:
-            log.error(f"refused: {outcome.reason}")
-            failed = True
-            break
-    return 1 if failed else 0
+            after = (f"; {landed}, so the tap holds the new strategy and the formula it had before. "
+                     f"A re-run commits the formula" if landed else "")
+            log.error(f"refused: {outcome.reason}{after}")
+            return 1
+    return 0
 
 
 def _wheel_of(url: str, formula_rel: Path) -> tuple[str, str, str]:

@@ -108,19 +108,40 @@ def test_a_repository_without_a_license_renders_no_license_line():
     assert "license" not in text and "depends_on :linux" in text and "arch: :x86_64" in text
 
 
-def test_a_platform_homebrew_does_not_run_on_is_refused():
-    with pytest.raises(TaskRefused, match="windows/amd64"):
-        hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "windows/amd64", REPO)
+#: Each class of brew 7.0.9's DescHelper, for the formula `firn`; `test_homebrew_binary_e2e` runs the real audit on
+#: the same texts, so the two lists cannot drift apart.
+DESC_CASES = [
+    ("Command-line tool for firn", ""),
+    ("Model-driven development kernel", ""),
+    ("macOS helper for models", ""),
+    ("Kernel for models, rules, etc.", ""),
+    ("K" + "x" * 79, ""),
+    ("Firn command-line tool", "formula's name"),
+    ("F-irn kernel", "formula's name"),
+    ("FIRN kernel", "formula's name"),
+    ("model kernel", "lower case"),
+    ("Command line kernel", "command-line"),
+    ("A model kernel", "article"),
+    ("Model kernel.", "full stop"),
+    ("Model kernel \u2605", "symbol or emoji"),
+    ("K" + "x" * 80, "at most 80"),
+    (" Model kernel", "leading spaces"),
+    ("Model kernel ", "trailing spaces"),
+]
 
 
-@pytest.mark.parametrize("text, said", [
-    ("A tool", "article"), ("Tool that works.", "full stop"), ("x" * 80, "80 characters"), ("", "empty")])
+@pytest.mark.parametrize("text, said", DESC_CASES)
 def test_brews_desc_rules_are_said(text, said):
-    assert any(said in p for p in hb.desc_problems(text))
+    problems = hb.desc_problems(text, "firn")
+    if said:
+        assert any(said in p for p in problems), problems
+    else:
+        assert problems == []
 
 
-def test_a_desc_brew_accepts_has_no_problem():
-    assert hb.desc_problems("Model-driven development kernel") == []
+def test_the_fallback_desc_passes_brews_rules_for_any_formula_name():
+    for name in ("firn", "netctl", "cleon-firn", "smcctl"):
+        assert hb.desc_problems(f"Command-line tool for {name}", name) == [], name
 
 
 def test_the_version_is_the_tag_without_its_v():
@@ -145,9 +166,23 @@ def test_build_falls_back_to_a_derived_desc_when_brew_would_refuse_the_repositor
     gh["repo"]["description"] = "A standalone kernel."
     _attached(product)
     assert _build() == 0
-    assert '  desc "Firn command-line tool"' in (product / FORMULA).read_text(encoding="utf-8")
+    assert '  desc "Command-line tool for firn"' in (product / FORMULA).read_text(encoding="utf-8")
     said = _said(capsys)
-    assert "article" in said and "full stop" in said and "shorten the description" in said
+    assert "article" in said and "full stop" in said and "change the description" in said
+
+
+def test_build_refuses_a_binary_for_a_platform_homebrew_does_not_run_on(product, gh):
+    (product / "firn.yaml").write_text(MANIFEST.replace("darwin/arm64", "windows/amd64"), encoding="utf-8")
+    _attached(product)
+    with pytest.raises(TaskRefused, match="Homebrew does not run there"):
+        _build()
+
+
+def test_build_refuses_a_formula_path_that_is_no_formula_file_name(product, gh):
+    (product / "firn.yaml").write_text(MANIFEST.replace(FORMULA, "build/homebrew/Firn.txt"), encoding="utf-8")
+    _attached(product)
+    with pytest.raises(TaskRefused, match="no formula file name"):
+        _build()
 
 
 def test_build_is_red_when_the_asset_is_another_build_and_writes_nothing(product, gh, capsys):
@@ -344,8 +379,10 @@ def brew(tmp_path, monkeypatch):
 echo "$*" >> {log_path}
 case "$1" in
   --repository) echo {prefix} ;;
-  install) cp "{prefix}/Library/Taps/simplon/homebrew-binary-check/Formula/firn.rb" {tmp_path}/seen.rb; exit $(cat {tmp_path}/install.rc 2>/dev/null || echo 0) ;;
+  install) echo "==> Downloading from https://h.example/a?sig=HOSTLEAK"; cp "{prefix}/Library/Taps/simplon/homebrew-binary-check/Formula/firn.rb" {tmp_path}/seen.rb; exit $(cat {tmp_path}/install.rc 2>/dev/null || echo 0) ;;
   test) exit $(cat {tmp_path}/test.rc 2>/dev/null || echo 0) ;;
+  list) cat {tmp_path}/installed 2>/dev/null ;;
+  developer) [ "$2" = off ] || echo "Developer mode is disabled." ;;
 esac
 exit 0
 """, encoding="utf-8")
@@ -358,8 +395,13 @@ exit 0
 def test_host_installs_and_tests_the_twin_then_removes_it(product, brew):
     assert _check(where="host", tag="v1.2.3") == 0
     calls = brew["log"].read_text(encoding="utf-8").splitlines()
-    assert "install --formula simplon/binary-check/firn" in calls and "test simplon/binary-check/firn" in calls
-    assert calls[-1] == "uninstall --formula --force simplon/binary-check/firn"
+    install = calls.index("install --formula simplon/binary-check/firn")
+    # a twin an interrupted run left is removed BEFORE the install, which would otherwise answer "already installed"
+    assert calls[install - 1] == "uninstall --formula --force simplon/binary-check/firn"
+    assert calls[install + 1] == "test simplon/binary-check/firn"
+    # afterwards: the twin, its trust entry and the developer mode `brew test` switched on
+    assert calls[install + 2:] == ["uninstall --formula --force simplon/binary-check/firn",
+                                   "untrust --formula simplon/binary-check/firn", "developer off"]
     assert not (brew["prefix"] / "Library" / "Taps" / "simplon" / "homebrew-binary-check").exists()
     twin = (brew["dir"] / "seen.rb").read_text(encoding="utf-8")
     assert "using:" not in twin and f"/{ASSET}\"" in twin and '  version "1.2.3"' in twin
@@ -368,11 +410,17 @@ def test_host_installs_and_tests_the_twin_then_removes_it(product, brew):
     assert run["test_rc"] == 0 and run["reference"] == "build/native/firn"
 
 
+def test_host_logs_no_signed_link(product, brew, capsys):
+    assert _check(where="host", tag="v1.2.3") == 0
+    said = _said(capsys)
+    assert "https://h.example/a?<signed query removed>" in said and "HOSTLEAK" not in said
+
+
 def test_host_a_red_install_runs_no_test_and_records_red(product, brew):
     (brew["dir"] / "install.rc").write_text("1", encoding="utf-8")
     assert _check(where="host", tag="v1.2.3") == 1
     calls = brew["log"].read_text(encoding="utf-8").splitlines()
-    assert not any(c.startswith("test ") for c in calls) and calls[-1].startswith("uninstall")
+    assert not any(c.startswith("test ") for c in calls) and "untrust --formula simplon/binary-check/firn" in calls
     [run] = _verdict(product)["runs"]
     assert run["install_rc"] == 1 and run["test_rc"] is None and run["verdict"] == 1
 
@@ -388,6 +436,43 @@ def test_host_on_another_platform_is_refused_before_brew(product, brew, monkeypa
     with pytest.raises(TaskRefused, match="binary's own machine"):
         _check(where="host", tag="v1.2.3")
     assert not brew["log"].exists() and not (product / CHECKED).exists()
+
+
+def test_host_leaves_developer_mode_on_when_it_was_on(product, brew):
+    script = brew["dir"] / "fakebin" / "brew"
+    script.write_text(script.read_text(encoding="utf-8").replace("Developer mode is disabled.",
+                                                                 "Developer mode is enabled."), encoding="utf-8")
+    assert _check(where="host", tag="v1.2.3") == 0
+    assert "developer off" not in brew["log"].read_text(encoding="utf-8").splitlines()
+
+
+def test_host_another_taps_formula_of_that_name_is_cannot_test_here_not_red(product, brew):
+    (brew["dir"] / "installed").write_text("jq\nsomeone/tools/firn\n", encoding="utf-8")
+    with pytest.raises(TaskRefused, match="cannot test on this machine: someone/tools/firn"):
+        _check(where="host", tag="v1.2.3")
+    calls = brew["log"].read_text(encoding="utf-8").splitlines()
+    assert not any(c.startswith("install") for c in calls) and not (product / CHECKED).exists()
+    assert not (brew["prefix"] / "Library" / "Taps" / "simplon" / "homebrew-binary-check").exists()
+
+
+def test_host_its_own_leftover_twin_is_no_collision(product, brew):
+    (brew["dir"] / "installed").write_text("simplon/binary-check/firn\n", encoding="utf-8")
+    assert _check(where="host", tag="v1.2.3") == 0
+
+
+def test_signed_download_links_are_masked_in_what_is_logged():
+    line = ("==> Downloading from https://release-assets.githubusercontent.com/github-production-release-asset/1/x"
+            "?sp=r&sv=2018-11-09&sr=b&sig=SECRETSIG%3D&se=2026 and https://s3.example/o?X-Amz-Signature=abc&x=1")
+    out = hb.masked(line)
+    assert "SECRETSIG" not in out and "abc" not in out
+    assert "https://release-assets.githubusercontent.com/github-production-release-asset/1/x?<signed query removed>" in out
+    assert hb.masked("https://api.github.com/repos/o/n/releases/assets/7") == "https://api.github.com/repos/o/n/releases/assets/7"
+
+
+def test_image_run_logs_no_signed_link(monkeypatch, capsys):
+    _container(monkeypatch, _printed("f") + "==> Downloading from https://h.example/a?sig=LEAK\n")
+    hb.image_run("f", "firn", "t")
+    assert "LEAK" not in _said(capsys)
 
 
 def test_host_without_brew_is_refused(product, monkeypatch):
@@ -451,6 +536,13 @@ def test_tap_a_refused_strategy_write_commits_no_formula(tap, capsys):
     assert not [r for r in tap["requests"] if r[0] == "PUT" and r[1].endswith("Formula/firn.rb")]
     said = _said(capsys)
     assert "refused" in said and "forced 403" in said
+
+
+def test_tap_a_refused_formula_write_says_the_strategy_landed(tap, capsys):
+    tap["fail"][("PUT", f"/repos/{githubstandin.REPO}/contents/Formula/")] = 403
+    assert _tap() == 1
+    said = _said(capsys)
+    assert f"lib/{hb.STRATEGY_FILE} landed in commit" in said and "the formula it had before" in said
 
 
 def test_tap_an_untested_binary_formula_is_refused(tap, product, capsys):

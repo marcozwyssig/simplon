@@ -18,15 +18,20 @@ Measured in the pinned brew image (7.0.9): `brew audit --strict` and `brew style
 audit's unauthenticated reachability check), so it is never run.
 
 The formula's `desc`, `homepage` and `license` come from the product's GitHub repository, so the manifest names
-only the binary and the tap. A repository description brew's desc rules refuse (`desc_problems`) is replaced by
-`<product> command-line tool`, said as a warning.
+only the binary and the tap. A repository description brew's desc rules refuse (`desc_problems`, every rule of brew
+7.0.9's DescHelper, held against the real audit by `test_homebrew_binary_e2e`) is replaced by `Command-line tool for
+<product>`, said as a warning. Not "<Product> command-line tool": brew refuses a desc that starts with the formula's
+name (the review of si#1268 found the first fallback red).
 
 `check` is the body of `test:homebrew-binary-formula`, run in one of two places (Marco, 2026-12-19, topology A):
 
   `where: host`   on the binary's own machine (the macOS host job, before the release job): a TWIN of the formula,
                   the same text with a `file://` url to a copy of the binary named as its asset, installed and
                   tested with the host's brew in a throwaway tap. It proves the install and the test blocks on the
-                  binary's own system. THE DOWNLOAD STRATEGY NEVER RUNS ON macOS: the twin has no `using:`.
+                  binary's own system. THE DOWNLOAD STRATEGY NEVER RUNS ON macOS: the twin has no `using:`. A twin
+                  left installed is removed first; the twin, its tap-trust entry and the developer mode `brew test`
+                  turns on are put back afterwards; another tap's formula of that name installed here is "cannot
+                  test on this machine", a refusal.
   `where: image`  in the release job, after the build: the formula itself, `brew audit --strict`, `brew style` (the
                   formula and the strategy) and `brew fetch` in the pinned brew image, the fetch through the
                   strategy against the draft's asset with the run's GITHUB_TOKEN. Its record names the formula's
@@ -46,6 +51,7 @@ import re
 import shlex
 import shutil
 import tempfile
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -129,18 +135,39 @@ def command_of(entry: artifactschema.FileEntry) -> str:
     return Path(str(entry.path)).name
 
 
-def desc_problems(text: str) -> list[str]:
-    """What brew's FormulaAudit/Desc and line-length rules refuse in `text` (measured on 7.0.9: too long, an
-    article first, a full stop last), so a description is never rendered into a red audit."""
+#: brew's own exceptions to "starts with a capital letter" (DescHelper::VALID_LOWERCASE_WORDS).
+VALID_LOWERCASE_WORDS = ("iOS", "iPhone", "macOS")
+#: brew's DescHelper::MAX_DESC_LENGTH: a desc of exactly this many characters is accepted.
+MAX_DESC_LENGTH = 80
+
+
+def desc_problems(text: str, name: str) -> list[str]:
+    """What `brew audit --strict` refuses in `text` as the desc of the formula `name`: every rule of brew 7.0.9's
+    `rubocops/shared/desc_helper.rb` that applies to a formula, in its order, so a description is never rendered into
+    a red audit. `test_homebrew_binary_e2e` holds this list against the real audit in the pinned image."""
     out = []
-    if not text.strip():
-        out.append("it is empty")
-    if len(text) >= 80:
-        out.append(f"it is {len(text)} characters, and brew wants fewer than 80")
-    if re.match(r"^(a|an|the)\s", text, re.IGNORECASE):
+    if not text:
+        return ["it is empty"]
+    if re.search(r"^\s+", text, re.MULTILINE):
+        out.append("it has leading spaces")
+    if re.search(r"\s+$", text, re.MULTILINE):
+        out.append("it has trailing spaces")
+    if found := re.search(r"command ?line", text, re.IGNORECASE):
+        out.append(f"it writes {found.group(0)!r}, and brew wants \"command-line\"")
+    if re.search(r"^(?:the|an?)(?=\s)", text, re.IGNORECASE | re.MULTILINE):
         out.append("it starts with an article")
-    if text.rstrip().endswith("."):
+    words = text.split()
+    if (words[0] if words else "") not in VALID_LOWERCASE_WORDS and re.search(r"^[a-z]", text, re.MULTILINE):
+        out.append("it starts with a lower case letter")
+    pattern = r"[\s\-]?".join(re.escape(c) for c in name.replace("-", ""))
+    if name and re.search(rf"^{pattern}\b", text, re.IGNORECASE | re.MULTILINE):
+        out.append(f"it starts with the formula's name {name!r}")
+    if re.search(r"\.$", text, re.MULTILINE) and not text.endswith("etc."):
         out.append("it ends with a full stop")
+    if any(unicodedata.category(c) == "So" for c in text):
+        out.append("it contains a Unicode symbol or emoji")
+    if len(text) > MAX_DESC_LENGTH:
+        out.append(f"it is {len(text)} characters, and brew accepts at most {MAX_DESC_LENGTH}")
     return out
 
 
@@ -148,9 +175,6 @@ def render(name: str, command: str, version: str, url: str, sha256: str, asset: 
            *, twin: bool = False) -> str:
     """The formula's text. A `twin` downloads from a `file://` url with brew's own strategy; the real one through
     the kernel's strategy in the tap's `lib/`."""
-    if platform not in REQUIREMENTS:
-        raise TaskRefused(f"a Homebrew formula is rendered for {', '.join(REQUIREMENTS)}, and the binary is for "
-                          f"{platform!r}; Homebrew does not run there")
     lines = [] if twin else [f'require_relative "../lib/{STRATEGY_FILE.removesuffix(".rb")}"', ""]
     lines += [f"class {class_name(name)} < Formula",
               f'  desc "{_ruby(repo.desc)}"',
@@ -173,13 +197,12 @@ def build(binary: str = "", assets: str = "", formula: str = "") -> int:
     """Render the formula for the binary's asset on the draft into the `formula` artifact's path."""
     ctx = context.current()
     document = ctx.manifest_data()
-    out_rel = Path(str(_entry(document, formula, "formula", artifactschema.Homebrew_formulaEntry, BUILD).path))
+    out_rel, name = _formula(document, formula, BUILD)
     out = ctx.root / out_rel
     # An earlier run's formula goes before any refusal below, so the test and the tap never read it as this run's.
     out.unlink(missing_ok=True)
     entry = _binary(document, binary, BUILD)
     record_rel = Path(str(_entry(document, assets, "assets", artifactschema.Release_assetsEntry, BUILD).path))
-    name = _formula_name(out_rel)
     local = ctx.root / str(entry.path)
     if not local.is_file():
         raise TaskRefused(f"binary '{binary}' has nothing at {entry.path}; build it first")
@@ -200,7 +223,7 @@ def build(binary: str = "", assets: str = "", formula: str = "") -> int:
         log.error(f"no formula was written: the asset {asset_name} on the draft has sha256 {sha256 or '(none)'}, and "
                   f"the binary at {entry.path} is {have}; they are not the same build. Attach this binary again")
         return 1
-    repo = _repo()
+    repo = _repo(name)
     text = render(name, command_of(entry), version_of(tag), api_url, sha256, asset_name, str(entry.platform), repo)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
@@ -208,7 +231,7 @@ def build(binary: str = "", assets: str = "", formula: str = "") -> int:
     return 0
 
 
-def _repo() -> Repo:
+def _repo(name: str) -> Repo:
     """desc, homepage and license from the product's GitHub repository. No answer is a refusal, never a guess."""
     gitops.configure(context.current().root)
     try:
@@ -218,11 +241,16 @@ def _repo() -> Repo:
                           f"repository, which did not answer: {unanswered}") from None
     description = (repo.description or "").strip()
     product = context.current().name
-    fallback = f"{product[:1].upper()}{product[1:]} command-line tool"
-    problems = desc_problems(description)
+    # not "<Product> command-line tool": brew refuses a desc that starts with the formula's name (si#1268 review)
+    fallback = f"Command-line tool for {product}"
+    problems = desc_problems(description, name)
+    if problems and desc_problems(fallback, name):
+        raise TaskRefused(f"neither the repository description of {repo.full_name} ({'; '.join(problems)}) nor the "
+                          f"fallback {fallback!r} ({'; '.join(desc_problems(fallback, name))}) passes brew's desc "
+                          f"rules; change the repository description")
     if problems:
         log.warn(f"the repository description of {repo.full_name} is not used as the formula's desc: "
-                 f"{'; '.join(problems)}. It reads {fallback!r}; shorten the description to use it")
+                 f"{'; '.join(problems)}. It reads {fallback!r}; change the description to use it")
         description = fallback
     licence = repo.license.spdx_id if repo.license is not None else ""
     return Repo(description, repo.html_url, "" if licence in ("", None, "NOASSERTION") else str(licence))
@@ -247,8 +275,8 @@ def check(binary: str = "", formula: str = "", where: str = "", tag: str = "", r
     if where == "host":
         run_record = _host(entry, binary, local, tag)
     else:
-        formula_rel = Path(str(_entry(document, formula, "formula", artifactschema.Homebrew_formulaEntry, CHECK).path))
-        run_record = _image(formula_rel, local)
+        formula_rel, name = _formula(document, formula, CHECK)
+        run_record = _image(formula_rel, name, local)
     verdict = run_record["verdict"]
     if record is not None:
         record.parent.mkdir(parents=True, exist_ok=True)
@@ -285,16 +313,26 @@ def _host(entry: artifactschema.FileEntry, binary: str, local: Path, tag: str) -
         repository = run([brew, "--repository"], timeout=60, env=env)
         if repository.rc != 0 or not repository.out.strip():
             raise TaskRefused(f"`brew --repository` answered rc {repository.rc}: {repository.err.strip()}")
+        _refuse_a_collision(brew, env, name, qualified)
+        developer_was_off = "disabled" in run([brew, "developer"], timeout=60, env=env).out
         # A tap is a directory under Library/Taps; made by hand, so `brew tap-new` does not turn developer mode on.
         tap_dir = Path(repository.out.strip()) / "Library" / "Taps" / HOST_TAP.replace("/", "/homebrew-")
         shutil.rmtree(tap_dir, ignore_errors=True)
         (tap_dir / "Formula").mkdir(parents=True)
         (tap_dir / "Formula" / f"{name}.rb").write_text(twin, encoding="utf-8")
         try:
+            # a twin an interrupted run left installed would make `brew install` answer "already installed", rc 0, and
+            # the test would run the OLD binary (measured in the brew image): it goes first
+            run([brew, "uninstall", "--formula", "--force", qualified], timeout=BREW_TIMEOUT_S, env=env)
             install = _brew(brew, ["install", "--formula", qualified], env, "the twin's install")
             tested = _brew(brew, ["test", qualified], env, "the twin's test") if install == 0 else None
         finally:
             run([brew, "uninstall", "--formula", "--force", qualified], timeout=BREW_TIMEOUT_S, env=env)
+            # installing by the qualified name trusts the formula (brew 7's tap trust), and `brew test` is a developer
+            # command that turns developer mode on for good (both measured): a persistent mac gets both back as it was
+            run([brew, "untrust", "--formula", qualified], timeout=60, env=env)
+            if developer_was_off:
+                run([brew, "developer", "off"], timeout=60, env=env)
             shutil.rmtree(tap_dir, ignore_errors=True)
     verdict = 0 if install == 0 and tested == 0 else 1
     if verdict == 0:
@@ -308,6 +346,33 @@ def _host(entry: artifactschema.FileEntry, binary: str, local: Path, tag: str) -
             "install_rc": install, "test_rc": tested, "verdict": verdict}
 
 
+def _refuse_a_collision(brew: str, env: Mapping[str, str], name: str, qualified: str) -> None:
+    """A formula named `name` from another tap installed here (the user's own) would stand in the twin's way: that
+    is "cannot test on this machine", a refusal, never a red verdict on the formula."""
+    listed = run([brew, "list", "--formula", "--full-name"], timeout=120, env=env)
+    if listed.rc != 0:
+        raise TaskRefused(f"`brew list --formula --full-name` answered rc {listed.rc}, so whether another {name} is "
+                          f"installed here is unknown and the twin was not installed: {listed.err.strip()}")
+    others = [line.strip() for line in listed.out.splitlines()
+              if line.strip().rsplit("/", 1)[-1] == name and line.strip() != qualified]
+    if others:
+        raise TaskRefused(f"cannot test on this machine: {', '.join(others)} is installed here under the twin's name "
+                          f"{name}, and installing the twin would collide with it. Run it on a machine without it "
+                          f"(a GitHub runner), or uninstall it first")
+
+
+#: A URL's query string, and the keys that make it a pre-signed link to the storage host.
+_QUERY = re.compile(r"(https?://[^\s?\"']+)\?([^\s\"']*)")
+_SIGNATURE = re.compile(r"(?:^|&)(?:x-amz-signature|x-amz-credential|sig|token|jwt)=", re.IGNORECASE)
+
+
+def masked(text: str) -> str:
+    """`text` with the query string of every signed URL replaced: brew prints the storage host's pre-signed link it
+    was redirected to, which reads the asset without a token until it expires."""
+    return _QUERY.sub(lambda m: f"{m.group(1)}?<signed query removed>" if _SIGNATURE.search(m.group(2))
+                      else m.group(0), text)
+
+
 def _brew(brew: str, args: list[str], env: Mapping[str, str], what: str) -> int:
     """One host brew run's rc, its output logged. A run past `BREW_TIMEOUT_S` or one that did not start is no
     verdict."""
@@ -316,11 +381,11 @@ def _brew(brew: str, args: list[str], env: Mapping[str, str], what: str) -> int:
         raise TaskRefused(f"{what} took longer than BREW_TIMEOUT_S ({BREW_TIMEOUT_S} s) and was stopped; rerun it")
     for stream in (result.out, result.err):
         if stream.strip():
-            log.info(stream.rstrip("\n"))
+            log.info(masked(stream.rstrip("\n")))
     return result.rc
 
 
-def _image(formula_rel: Path, local: Path) -> dict[str, Any]:
+def _image(formula_rel: Path, name: str, local: Path) -> dict[str, Any]:
     """The formula at `formula_rel`, audited, styled and fetched in the pinned brew image."""
     path = context.current().root / formula_rel
     if not path.is_file():
@@ -329,7 +394,6 @@ def _image(formula_rel: Path, local: Path) -> dict[str, Any]:
     text = raw.decode("utf-8")
     from simplon.tasks import homebrewtap   # lazy: it imports this module for the tap's branch
     found = homebrewtap.digests(text)
-    name = _formula_name(formula_rel)
     problems = []
     if not ASSET_URL.match(found.url):
         problems.append(f"the formula's url {found.url} is no release asset's API URL; render it with {BUILD}")
@@ -399,26 +463,27 @@ def image_run(text: str, name: str, token: str) -> tuple[int, int, int, bool]:
         docker.remove(container)
         raise TaskRefused(f"checking {name} in {BREW_IMAGE} took longer than BREW_TIMEOUT_S ({BREW_TIMEOUT_S} s) and "
                           f"was stopped; rerun it")
-    if result.out:
-        log.info(result.out.rstrip("\n"))
+    out, err = masked(result.out), masked(result.err)
+    if out:
+        log.info(out.rstrip("\n"))
     rcs: dict[str, int] = {}
-    for line in result.out.splitlines():
+    for line in out.splitlines():
         if m := _RC.match(line):
             rcs[m.group(1)] = int(m.group(2))
     # stdout first: brew writes the fetch's own failure to stderr, and the tail must end with it
-    tail = "\n".join((result.out.rstrip("\n") + "\n" + result.err).rstrip("\n").splitlines()[-TAIL_LINES:])
+    tail = "\n".join((out.rstrip("\n") + "\n" + err).rstrip("\n").splitlines()[-TAIL_LINES:])
     missing = [step for step in ("audit", "style", "fetch") if step not in rcs]
     if missing:
         raise TaskRefused(f"the brew run printed no {' and no '.join(missing)} result line, so it did not get to "
                           f"check the formula and there is no verdict. Last lines:\n{tail}")
     sent = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    tapped = [m.group(1) for line in result.out.splitlines() if (m := _TAPPED.match(line))]
+    tapped = [m.group(1) for line in out.splitlines() if (m := _TAPPED.match(line))]
     if tapped != [sent]:
         raise TaskRefused(f"the container tapped {tapped[0] if tapped else 'no file it reported'} as sha256, and the "
                           f"formula sent was {sent}: the verdict would be about other bytes, so there is none. Rerun it")
-    if any(rcs.values()) and result.err.strip():
-        log.info(result.err.rstrip("\n"))
-    differs = _CHECKSUM_DIFFERS in result.out + result.err
+    if any(rcs.values()) and err.strip():
+        log.info(err.rstrip("\n"))
+    differs = _CHECKSUM_DIFFERS in out + err
     if rcs["fetch"] and not differs:
         raise TaskRefused(f"brew fetch could not download the asset, so there is no verdict on the formula (a token "
                           f"that cannot read the draft, an asset that is gone, or the network). Last lines:\n{tail}")
@@ -431,12 +496,14 @@ def version_line(text: str) -> str:
     return found.group(1) if found else ""
 
 
-def _formula_name(rel: Path) -> str:
-    """The formula's name: its file's stem, which brew requires to be the class's name in lower kebab case."""
+def _formula(document: Mapping[str, Any], formula: str, coordinate: str) -> tuple[Path, str]:
+    """The formula artifact's path and the formula's name: its file's stem, which brew requires to be the class's name
+    in lower kebab case. Handed the DOCUMENT, so the refusal census walks it."""
+    rel = Path(str(_entry(document, formula, "formula", artifactschema.Homebrew_formulaEntry, coordinate).path))
     if rel.suffix != ".rb" or not _NAME.match(rel.stem):
         raise TaskRefused(f"the formula artifact's path {rel} is no formula file name (<name>.rb, lower case letters, "
                           f"digits and + _ . -); name it for the command, e.g. firn.rb")
-    return rel.stem
+    return rel, rel.stem
 
 
 def _record(path: Path, rel: Path) -> dict[str, Any]:
@@ -454,8 +521,12 @@ def _record(path: Path, rel: Path) -> dict[str, Any]:
 
 
 def _binary(document: Mapping[str, Any], name: str, coordinate: str) -> artifactschema.FileEntry:
+    """The `binary` entry, for a platform Homebrew runs on. Handed the DOCUMENT, so the refusal census walks it."""
     entry = _entry(document, name, "binary", artifactschema.BinaryEntry, coordinate)
     assert isinstance(entry, artifactschema.FileEntry)
+    if entry.platform not in REQUIREMENTS:
+        raise TaskRefused(f"binary '{name}' is for {entry.platform!r}, and a Homebrew formula is rendered for "
+                          f"{', '.join(REQUIREMENTS)} only: Homebrew does not run there")
     return entry
 
 

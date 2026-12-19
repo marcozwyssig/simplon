@@ -2029,6 +2029,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # one the manifest does not declare
     ("homebrewbinary", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewbinary", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    # si#1268 review (L2): a binary for a platform Homebrew does not run on, and a formula path brew cannot load as a
+    # formula - neither could produce a working formula
+    ("homebrewbinary", "_binary", "Homebrew does not run there"): DIAGNOSIS,
+    ("homebrewbinary", "_formula", "is no formula file name"): DIAGNOSIS,
     ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
     # si#916 slice 2: the bodies of release:pypi, release:pin-pr and test:wheel, and release:image's record, each
     # naming an artifact the manifest does not declare or binding none.

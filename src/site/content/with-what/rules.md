@@ -71,15 +71,16 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 607 | nothing - the declaration had no working meaning |
+| diagnosis | 609 | nothing - the declaration had no working meaning |
 | expression rule | 83 | something it could otherwise have said |
-| **all load-time refusals** | **690** | |
+| **all load-time refusals** | **692** | |
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
 
-si#1268 added two diagnoses: `build:homebrew-binary-formula` and `test:homebrew-binary-formula` binding no
-artifact, or one the manifest does not declare.
+si#1268 added four diagnoses. `build:homebrew-binary-formula` and `test:homebrew-binary-formula` refuse when
+they bind no artifact, or one the manifest does not declare; when the binary's `platform:` is one Homebrew does
+not run on; and when the formula artifact's path is not a formula file name.
 
 si#1248 added two diagnoses and four expression rules around `advisory: true`, the command key that has a derived
 job run a leaf where it stands, report its verdict and not depend on it. The diagnoses: an `advisory` that is not
