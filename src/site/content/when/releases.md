@@ -23,6 +23,47 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.73.0
+
+This release closes M1.1 (tested Maven releases, Gradle plugins included).
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change.
+- **A product that copies a file out of its own private image** (`build:image-file --source registry`, as cleon-firn's
+  editor file) should re-render its workflows with `support github workflows` after the bump: the derived step now
+  carries the run's token (si#1276).
+- **A product with a Gradle plugin in an included build** lists the plugin under `modules:` and its id under
+  `gradle_plugins:`. The build must take the version the kernel passes (`-Pversion`) rather than a default of its own
+  (si#1269).
+
+**What changed in every release:**
+
+- **`build:maven-pack` stages every build of the composite** (si#1269, requested by firn; Marco's option A).
+  - The kernel's init script already reached included builds; only the task selection was missing, because a bare
+    task name on the command line runs in the root build only. The init script now registers `simplonStage` in
+    every build, depending on that build's staging publications and on each included build's `simplonStage`, and
+    the pack runs `gradle simplonStage`. No manifest key.
+  - Measured with a real Gradle on a root module, an included plugin build with its marker, an included
+    multi-project build and an included build without maven-publish, with and without `--configuration-cache`.
+  - A build-logic build that applies maven-publish is staged too; `test:maven` and `release:maven` read only the
+    declared coordinates. A cyclic composite now fails loudly with Gradle's own message instead of staging part of
+    it. Rejected alternatives (a manifest key naming the included builds, parsing the settings script) and what
+    reopens them are in how/manifest.md.
+- **`build:image-file --source registry` reads a private package** (si#1276, reported by cleon-firn's release
+  v0.2.0).
+  - The task declared no `token: github`, so the derived release step got no token, the copy's own scoped login had
+    nothing to log in with, and a private package answered 401. It now declares the token and `packages: read`,
+    as `build:image` has since si#1235.
+  - The copy's login and its advice ask for read access (`read:packages`, `permissions: packages: read`, role Read),
+    not write. A refused login still reads anonymously with a warning, so a public package keeps working.
+  - Other tasks that may read GitHub Packages without declaring the token are si#1278.
+
+**Still open:** si#1278, si#1268, si#547, si#530, si#1261, si#1265, si#1273, si#686 and si#447.
+
+**Also in this release:** the kernel pins its own 0.72.0 image (#1277). The changes land through the batch #1281.
+These notes came through #1282.
+
 ## 0.72.0
 
 **What a product has to do:**
