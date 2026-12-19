@@ -190,6 +190,13 @@ maven typeOf simplon.pipeline.ArtifactKind {
     key = "modules"
     shape = "untyped"
   }
+  // si#1239 (Marco, 2026-12-18, option B'): the ids of the Gradle plugins the entry publishes. Each one's
+  // marker `<id>:<id>.gradle.plugin:<version>` is a POM with no jar, staged, tested and uploaded beside the
+  // modules; a module keeps its jar.
+  field f_gradle_plugins typeOf simplon.pipeline.ArtifactField {
+    key = "gradle_plugins"
+    shape = "texts"
+  }
   field f_tag typeOf simplon.pipeline.ArtifactField {
     key = "tag"
     shape = "text"

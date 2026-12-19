@@ -22,8 +22,9 @@ build with no `maven-publish` plugin configured has no `publish` task work to do
 WHY THE TWO HALVES ARE TWO TASKS (si#344 C.3). `gradle publish` builds and uploads in one run, so the jar
 first existed inside its own release and no test could consume it - and the release rule asks for a test
 result about every artifact a release publishes. `build:maven-pack` now runs the same `publish`, aimed at
-a file repository the kernel's init script adds under the entry's `path:`; `release:maven` uploads exactly
-those files, artefacts before metadata, and then runs the read-back it always ran. Gradle's own
+a file repository the kernel's init script adds under the entry's `path:`; `test:maven` checks every file of
+each version directory, and `release:maven` uploads the bytes it read once and held against that test's record,
+each with checksums derived from them, metadata last, and then runs the read-back it always ran (si#1239). Gradle's own
 `publishToMavenLocal` was the cheaper route and was not taken: Maven's local repository writes
 `maven-metadata-local.xml` and no checksums, which is not the layout a remote repository holds.
 MEASURED AGAINST GITHUB (si#436, 2026-10-15): GitHub's Maven registry accepts a plain PUT per file, and a
@@ -53,17 +54,23 @@ machine and stays in `docker inspect` for as long as the container exists.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ElementTree
+import zipfile
+from fnmatch import fnmatchcase
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from simplon.manifest import artifactsection, context, outputs
+from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
 from simplon.adapters import docker, githubpackages
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import stream
 # The CREDENTIAL helper and the container line are imported and not copied, deliberately. `_env_file`
 # writes a 0600 file and removes it in a `finally`; two copies of that is how one of them loses the
@@ -223,6 +230,31 @@ def pom_url(registry: str, group: str, module: str, version: str) -> str:
     return f"{repository_url(registry)}/{path}/{module}/{version}/{module}-{version}.pom"
 
 
+#: Gradle's suffix for a plugin marker's artifactId (si#1239). The marker's GROUP is the plugin id, not the
+#: entry's `group:`, which is why a plugin is declared by its id in `gradle_plugins:` and not as a module.
+MARKER_SUFFIX = ".gradle.plugin"
+
+
+def marker(plugin_id: str) -> tuple[str, str]:
+    """The `(group, artifactId)` of the Gradle plugin marker for `plugin_id`: `<id>:<id>.gradle.plugin`. Pure."""
+    return plugin_id, plugin_id + MARKER_SUFFIX
+
+
+def pairs(group: str, modules: Sequence[str], markers: Sequence[str] = ()) -> list[tuple[str, str]]:
+    """Every `(group, artifactId)` an entry stages: its modules under `group`, then each plugin's marker. Pure."""
+    return [(group, module) for module in modules] + [marker(plugin) for plugin in markers]
+
+
+def _shown(group: str, coordinate: tuple[str, str]) -> str:
+    """A coordinate as `verify` and `staged` name it: the artifactId alone under the entry's group, else both."""
+    return coordinate[1] if coordinate[0] == group else ":".join(coordinate)
+
+
+def _with_group(group: str, shown: str) -> str:
+    """`_shown`'s name as `group:artifactId` again."""
+    return shown if ":" in shown else f"{group}:{shown}"
+
+
 def is_snapshot(version: str) -> bool:
     """Whether `version` is a MUTABLE Maven coordinate. Pure.
 
@@ -247,7 +279,7 @@ def refuse_withdrawn(spec: Mapping[str, object], name: str) -> None:
 
 
 def may_publish(registry: str, group: str, modules: "Sequence[str]", version: str,
-                token: str) -> "tuple[bool, str]":
+                token: str, markers: "Sequence[str]" = ()) -> "tuple[bool, str]":
     """`(may we, what to say about it)` BEFORE anything is uploaded.
 
     THIS IS THE HALF THAT HAS TO RUN FIRST, and the reason is what a second publish of a RELEASE
@@ -255,23 +287,18 @@ def may_publish(registry: str, group: str, modules: "Sequence[str]", version: st
     modules uploaded and some not, which is worse than either outcome - or changes nothing while reporting
     success. Asking first turns both into one sentence naming the version.
 
-    A SNAPSHOT IS NEVER PROBED. Republishing is its purpose, so an existence check there would refuse the
-    normal case.
+    A SNAPSHOT NEVER GETS HERE: `release:maven` refuses one in its manifest half (`_not_a_snapshot`, si#1239).
 
     AN UNASKABLE REGISTRY DOES NOT BLOCK. `401` means "we may not look", which is neither "the version is
     free" nor "it is taken" - blocking on it would make a token scope look like a version collision. It
     proceeds and says it could not check, which is the half that would otherwise be missing.
     """
-    if is_snapshot(version):
-        return True, (f"{version} is a snapshot: it republishes under one coordinate, so anything already "
-                      f"built against it changes underneath")
-    state, _ = verify(registry, group, modules, version, token)
+    state, _ = verify(registry, group, modules, version, token, markers)
     if state == PRESENT:
         return False, (
             f"{group}:*:{version} is already in {repository_url(registry)}, and a release version is "
             f"immutable there. Publishing again would either fail part-way - some modules replaced, some "
-            f"not - or change nothing while reporting success. Cut a new version, or publish "
-            f"{version}{SNAPSHOT_SUFFIX} while the shape is still moving")
+            f"not - or change nothing while reporting success. Cut a new version")
     if state == UNKNOWN:
         return True, ("could not check whether this version is already published - the registry answered "
                       "neither 200 nor 404. Proceeding, because that is a token that may not read rather "
@@ -301,7 +328,7 @@ def _status(url: str, token: str) -> int:
 
 
 def verify(registry: str, group: str, modules: Sequence[str], version: str,
-           token: str) -> "tuple[str, list[str]]":
+           token: str, markers: Sequence[str] = ()) -> "tuple[str, list[str]]":
     """`(state, the modules that are not there)` after a publish.
 
     `PRESENT` when every module answers 2xx. `ABSENT` when the registry says 404 for at least one, and
@@ -322,36 +349,22 @@ def verify(registry: str, group: str, modules: Sequence[str], version: str,
             f"checked nothing. This is a caller's fault, not the registry's: `_modules` refuses an empty "
             f"`modules:` before any caller should get here")
     missing: list[str] = []
-    for module in modules:
-        status = _status(pom_url(registry, group, module, version), token)
+    for coordinate in pairs(group, modules, markers):
+        status = _status(pom_url(registry, *coordinate, version), token)
         if 200 <= status < 300:
             continue
         if status == 404:
-            missing.append(module)
+            missing.append(_shown(group, coordinate))
             continue
         return UNKNOWN, []
     return (ABSENT, missing) if missing else (PRESENT, [])
 
 
-def staged(staging: Path, group: str, modules: Sequence[str], version: str) -> tuple[list[Path], list[str]]:
-    """The files to upload for `modules` at `version`, in upload order - each module's version directory
-    with its own metadata last, then the module's `maven-metadata.xml*` - and the modules with nothing staged.
-
-    METADATA LAST, because a reader who sees the metadata first may resolve a version whose jar is not there yet.
-    """
-    files: list[Path] = []
-    missing: list[str] = []
-    for module in modules:
-        base = staging.joinpath(*group.split("."), module)
-        here = base / version
-        if not here.is_dir() or not any(here.glob("*.pom")):
-            missing.append(module)
-            continue
-        inner = sorted(p for p in here.iterdir() if p.is_file())
-        files += [p for p in inner if not p.name.startswith("maven-metadata")]
-        files += [p for p in inner if p.name.startswith("maven-metadata")]
-        files += sorted(p for p in base.glob("maven-metadata.xml*") if p.is_file())
-    return files, missing
+def unstaged(staging: Path, group: str, modules: Sequence[str], version: str,
+             markers: Sequence[str] = ()) -> list[str]:
+    """The `modules` and plugin `markers` with no POM staged at `version` under `staging`, as `_shown` names them."""
+    return [_shown(group, coordinate) for coordinate in pairs(group, modules, markers)
+            if not any(staging.joinpath(*coordinate[0].split("."), coordinate[1], version).glob("*.pom"))]
 
 
 def _put(url: str, data: bytes, token: str) -> int:
@@ -368,12 +381,15 @@ def _put(url: str, data: bytes, token: str) -> int:
         return 0
 
 
-def upload(registry: str, staging: Path, files: Sequence[Path], token: str) -> tuple[int, str]:
-    """PUT each file at its path relative to `staging`; `(0, "")`, or the first refusal and its path."""
+def upload(registry: str, bodies: Sequence[tuple[str, bytes]], token: str) -> tuple[int, str]:
+    """PUT each body at its path relative to the repository; `(0, "")`, or the first refusal and its path.
+
+    THE BODIES ARE BYTES ALREADY READ (si#1239), never paths: `release:maven` hands it the one reading it held
+    against the evidence, and the checksums it derived from that reading, so nothing on disk is read again
+    and nothing staged after the comparison can be sent."""
     base = repository_url(registry)
-    for path in files:
-        relative = path.relative_to(staging).as_posix()
-        status = _put(f"{base}/{relative}", path.read_bytes(), token)
+    for relative, data in bodies:
+        status = _put(f"{base}/{relative}", data, token)
         if not 200 <= status < 300:
             return status or 1, relative
     return 0, ""
@@ -462,7 +478,7 @@ def pack(name: str = "", tag: str = "") -> int:
     if rc != 0:
         log.error(f"`gradle {STAGE_TASK}` failed (rc={rc}; see output above)")
         return rc
-    _, missing = staged(target, group, modules, resolved)
+    missing = unstaged(target, group, modules, resolved, spec.gradle_plugins or ())
     if missing:
         log.error(f"`gradle {STAGE_TASK}` exited 0 and staged nothing for {', '.join(missing)} at {resolved} "
                   f"under {relative}. A module without a `maven-publish` publication has nothing to publish "
@@ -478,44 +494,88 @@ def _to_push(document: Mapping[str, Any], name: str,
     refused unless it is GitHub's, its modules and the version."""
     spec = _declared(document, name, "release:maven")
     repository_url(spec.registry or "", checked=True)
-    return spec, _modules(spec, name), _resolved(spec, name, tag)
+    return spec, _modules(spec, name), _not_a_snapshot(_resolved(spec, name, tag), name, PUSH_COORDINATE)
 
 
-def push(name: str = "", tag: str = "") -> int:
-    """Upload what `build:maven-pack` staged for this version and read it back (si#344 C.3)."""
+def _not_a_snapshot(version: str, name: str, coordinate: str) -> str:
+    """`version`, unless it is a snapshot: then a refusal saying neither `test:maven` nor `release:maven` takes one
+    (si#1239, Marco 2026-12-19). Gradle stages a snapshot under timestamped names (`core-1.0-20261218.213359-1.jar`,
+    measured by the review), so the test would call every jar missing, and a release publishes only what a test
+    ran. `build:maven-pack` still stages one; uploading it is the product's own command. Reopen if a product
+    wants to publish snapshots through `release:maven`."""
+    if is_snapshot(version):
+        raise ValueError(
+            f"artifact '{name}': {version} is a snapshot, and test:maven and release:maven publish no snapshot - "
+            f"Gradle stages it under timestamped file names, and {coordinate} publishes only what a test ran. Place "
+            f"release:maven for a tagged version (`--tag vX.Y.Z`); a snapshot upload is your own command")
+    return version
+
+
+def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
+    """Upload what `build:maven-pack` staged for this version and read it back (si#344 C.3).
+
+    ONLY TESTED BYTES (si#1239, si#938's one rule, Marco: "check the whole file set"): before the token is asked
+    for, every file in each coordinate's version directory but the checksums must be what the bound `test:maven`
+    record ran, by `group:module:version` and the id over the whole set (`staged_id`, `results.untested`); a file
+    added, removed or changed after the test is refused, and so is a coordinate no test ran. Each file is read
+    once, and what is uploaded is that reading: the set's bytes and, beside each, the four checksums derived from
+    them (`bodies`). No staged checksum byte reaches the registry, and nothing changed on disk since is sent.
+
+    `dry_run` (si#1239, si#1251's shape): every check and the registry's answer to "is this version taken?",
+    then each file it would upload; nothing is uploaded. That question needs the token, as a real run does.
+    """
     spec, modules, resolved = _to_push(context.current().manifest_data(), name, tag)
     (registry, group) = (spec.registry or "", spec.group or "")
     root = context.current().root
     relative = spec.path or ""
     staging = (root / relative).resolve()
-    files, missing = staged(staging, group, modules, resolved)
+    markers = spec.gradle_plugins or ()
+    missing = unstaged(staging, group, modules, resolved, markers)
     if missing:
         raise ValueError(f"nothing staged for {resolved} under {relative}: run `build:maven-pack` first "
                          f"(missing: {', '.join(missing)})")
+    # Each file is read ONCE: the ids compared with the evidence and the bytes uploaded are one reading, so
+    # nothing re-staged in between slips through.
+    read = [(g, a, jar, _version_dir(staging, g, a, resolved), read_set(_version_dir(staging, g, a, resolved)))
+            for g, a, jar in staged_coordinates(group, modules, markers)]
+    if results_mod.refused_untested(
+            PUSH_COORDINATE,
+            [(reference(g, a, resolved), {id_} if (id_ := id_of(found, a, resolved, jar)) else set())
+             for g, a, jar, _, found in read],
+            "run test:maven on these modules with its result bound to `evidence`, then release"):
+        return 1
+    sent = [body for _, _, _, here, found in read
+            for body in bodies(here.relative_to(staging).as_posix(), found)]
 
     token = githubpackages.token()
     # si#330: a release version that is already published is refused BEFORE anything is uploaded, because
     # the alternative is a half-replaced coordinate.
-    allowed, said = may_publish(registry, group, modules, resolved, token)
+    allowed, said = may_publish(registry, group, modules, resolved, token, markers)
     if not allowed:
         log.error(said)
         return 1
     if said:
         log.warn(said)
 
-    log.info(f"uploading {len(files)} file(s) of {group}:{{{','.join(modules)}}}:{resolved} to "
+    counted = f"{len(modules)} module(s)" + (f" and {len(markers)} plugin marker(s)" if markers else "")
+    if dry_run:
+        log.ok(f"dry run: would upload {len(sent)} file(s) of {counted} at {resolved} to "
+               f"{repository_url(registry)}, each tested or derived from a tested file, and upload nothing:\n  "
+               + "\n  ".join(relative for relative, _ in sent))
+        return 0
+    log.info(f"uploading {len(sent)} file(s) of {counted} at {resolved} to "
              f"{repository_url(registry)}")
-    status, refused = upload(registry, staging, files, token)
+    status, refused = upload(registry, sent, token)
     if status != 0:
         log.error(f"the registry refused {refused} (HTTP {status})\n"
                   f"if it refused rather than the network, the usual cause is a token without the package "
                   f"scopes:\n" + githubpackages.scope_advice())
         return 1
 
-    state, missing_back = verify(registry, group, modules, resolved, token)
+    state, missing_back = verify(registry, group, modules, resolved, token, markers)
     if state == ABSENT:
         log.error(f"every upload was accepted and {repository_url(registry)} does not carry "
-                  f"{', '.join(f'{group}:{m}:{resolved}' for m in missing_back)}")
+                  f"{', '.join(_with_group(group, m) + f':{resolved}' for m in missing_back)}")
         return 1
     if state == UNKNOWN:
         log.warn(
@@ -524,13 +584,312 @@ def push(name: str = "", tag: str = "") -> int:
             f"request that never arrived - not evidence that the jars are missing.\n"
             + githubpackages.scope_advice())
         return 0
-    # WHAT THE OK LINE MAY CLAIM DIFFERS BY KIND (si#330): for a release the read-back proves this run put
-    # the artefact there, because `may_publish` established it was absent beforehand; for a snapshot only
-    # presence.
-    if is_snapshot(resolved):
-        log.ok(f"{len(modules)} module(s) present as {group}:*:{resolved} at {repository_url(registry)} - a "
-               f"snapshot, so this confirms they are THERE and not that this run put them there")
-    else:
-        log.ok(f"uploaded and read back {len(modules)} module(s) as {group}:*:{resolved} at "
-               f"{repository_url(registry)}")
+    # WHAT THE OK LINE MAY CLAIM (si#330): the read-back proves this run put the artefact there, because
+    # `may_publish` established it was absent beforehand - a release version, since no snapshot reaches here.
+    log.ok(f"uploaded and read back {counted} at {resolved} at {repository_url(registry)}")
     return 0
+
+
+# --- test:maven (si#1239) ---------------------------------------------------------------------------------
+#
+# Rule 6 asks for a test result about every artifact a release publishes, and a staged maven artifact had none:
+# firn (#1595) could stage its jars and not place `release:maven`. This is that test, over what
+# `build:maven-pack` staged, and its record is what `release:maven` holds the upload against.
+
+TEST_COORDINATE = "test:maven"
+PUSH_COORDINATE = "release:maven"
+
+#: The classifiers no staged jar may carry when `with:` names none: a sources or javadoc jar publishes the
+#: source, which firn's private registry must not (firn #1594). `[]` forbids none.
+FORBIDDEN_CLASSIFIERS = ("sources", "javadoc")
+
+#: The globs no entry of a staged jar may match when `with:` names none; `**` is any number of directories,
+#: none included. `[]` forbids none.
+FORBIDDEN_ENTRIES = ("**/*.java",)
+
+
+def reference(group: str, module: str, version: str) -> str:
+    """The name a `test:maven` run records a module under, and `release:maven` looks it up by. Pure."""
+    return f"{group}:{module}:{version}"
+
+
+def _version_dir(staging: Path, group: str, module: str, version: str) -> Path:
+    """Where `module` at `version` sits in a Maven layout under `staging`. Pure."""
+    return staging.joinpath(*group.split("."), module, version)
+
+
+def _sha256_of(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+#: The checksum files Gradle writes beside each staged file, by suffix, with the algorithm each names. They are
+#: derived from the file they sit beside, so the set a test runs leaves them out (si#1239); `test:maven` holds
+#: each staged one to its file as a diagnosis, and `release:maven` uploads none of them, only the four it derives
+#: from the bytes it read (`bodies`). `.asc.sha1` is a checksum of a signature, and the `.asc` itself is in the set.
+CHECKSUMS = {".md5": "md5", ".sha1": "sha1", ".sha256": "sha256", ".sha512": "sha512"}
+
+
+def is_checksum(name: str) -> bool:
+    """Whether the file `name` is a checksum of another (`CHECKSUMS`). Pure."""
+    return any(name.endswith(suffix) for suffix in CHECKSUMS)
+
+
+class Read(NamedTuple):
+    """One version directory read once (si#1239): each file of the set by name with its hex digest per
+    algorithm, the checksum files with their bytes, and the files that could not be read."""
+    files: dict[str, dict[str, str]]
+    checksums: dict[str, bytes]
+    unreadable: dict[str, str]
+    data: dict[str, bytes]
+
+
+def read_set(here: Path) -> Read:
+    """Every file in `here`, read ONCE: the set (all but checksums) hashed with every algorithm a checksum may
+    name, the checksums kept as bytes, and an unreadable file named with why. A missing directory is empty."""
+    files: dict[str, dict[str, str]] = {}
+    checksums: dict[str, bytes] = {}
+    unreadable: dict[str, str] = {}
+    held: dict[str, bytes] = {}
+    try:
+        listed = sorted(here.iterdir()) if here.is_dir() else []
+    except OSError as refused:   # gone, or not listable, between the question and the listing
+        return Read({}, {}, {here.name + "/": str(refused)}, {})
+    for path in listed:
+        if not path.is_file():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError as refused:
+            unreadable[path.name] = str(refused)
+            continue
+        if is_checksum(path.name):
+            checksums[path.name] = data
+        else:
+            held[path.name] = data
+            files[path.name] = {algorithm: hashlib.new(algorithm, data).hexdigest()
+                                for algorithm in CHECKSUMS.values()}
+    return Read(files, checksums, unreadable, held)
+
+
+def bodies(directory: str, found: Read) -> list[tuple[str, bytes]]:
+    """What `release:maven` uploads for one version directory, in upload order: each file of the set as read,
+    followed by its four checksums as bare hex DERIVED from those bytes, the directory's own metadata last
+    (si#1239). A staged checksum file is never sent: only its first word is a digest anyone checked, and the
+    rest of the file would be published untested.
+
+    METADATA LAST, because a reader who sees the metadata first may resolve a version whose jar is not there yet.
+    The module's own `maven-metadata.xml*`, beside the version directories, is never read here, so never sent: no
+    test runs it, so it is no tested byte. si#436 measured that GitHub serves metadata of its own when one WAS
+    uploaded (the module head); that a release with none uploaded resolves is not measured, and the first real
+    upload shows it. Pure."""
+    ordered = sorted(found.data, key=lambda name: (name.startswith("maven-metadata"), name))
+    return [body for name in ordered
+            for body in [(f"{directory}/{name}", found.data[name])]
+            + [(f"{directory}/{name}{suffix}", found.files[name][algorithm].encode("ascii"))
+               for suffix, algorithm in CHECKSUMS.items()]]
+
+
+def staged_coordinates(group: str, modules: Sequence[str], markers: Sequence[str]) -> list[tuple[str, str, bool]]:
+    """`pairs`, each with whether it carries a jar: a module does, a plugin marker does not. Pure."""
+    return [(group, module, True) for module in modules] + [(*marker(plugin), False) for plugin in markers]
+
+
+def staged_id(here: Path, module: str, version: str, jar: bool = True) -> str:
+    """The id a run records for a coordinate: EVERY file of its version directory but the checksums - jars of
+    every classifier, the POM, the Gradle `.module`, anything else staged there - as `name:sha256:<hex>`,
+    sorted and comma-joined, so a refusal shows which file was added, removed or changed. "" when the POM is
+    missing, a module's (`jar=True`) jar is missing, or a file cannot be read: no comparison reads that as tested."""
+    return id_of(read_set(here), module, version, jar)
+
+
+def id_of(found: Read, module: str, version: str, jar: bool = True) -> str:
+    """`staged_id` over a directory already read by `read_set`, so a caller that read once compares that reading."""
+    needed = [f"{module}-{version}.pom"] + ([f"{module}-{version}.jar"] if jar else [])
+    if found.unreadable or any(name not in found.files for name in needed):
+        return ""
+    return ",".join(f"{name}:sha256:{digests['sha256']}" for name, digests in sorted(found.files.items()))
+
+
+def checksum_problems(found: Read) -> list[str]:
+    """Why a staged checksum file in `found` shows a broken staging: its file is not in the set, or it is not
+    exactly that file's digest as bare hex, which is what Gradle writes. [] when every one holds. A diagnosis for
+    `test:maven` only: `release:maven` uploads checksums it derives itself (`bodies`). Pure."""
+    problems = []
+    for name, data in sorted(found.checksums.items()):
+        suffix = next(suffix for suffix in CHECKSUMS if name.endswith(suffix))
+        base = found.files.get(name[:-len(suffix)])
+        said = data.decode("ascii", "replace").strip().lower()
+        if base is None:
+            problems.append(f"{name} is the checksum of {name[:-len(suffix)]}, which is not staged")
+        elif said != base[CHECKSUMS[suffix]]:
+            problems.append(f"{name} does not name the {CHECKSUMS[suffix]} of {name[:-len(suffix)]}")
+    return problems
+
+
+def glob_matches(name: str, pattern: str) -> bool:
+    """Whether the jar entry `name` matches `pattern`, segment by segment; `**` is zero or more segments and
+    every other segment an `fnmatch` pattern that does not cross a `/`. Pure. (`PurePath.full_match` is 3.13;
+    the wheel promises 3.11.)"""
+    def match(parts: list[str], pats: list[str]) -> bool:
+        if not pats:
+            return not parts
+        if pats[0] == "**":
+            return any(match(parts[i:], pats[1:]) for i in range(len(parts) + 1))
+        return bool(parts) and fnmatchcase(parts[0], pats[0]) and match(parts[1:], pats[1:])
+    return match([p for p in name.split("/") if p], [p for p in pattern.split("/") if p])
+
+
+def _local(tag: str) -> str:
+    """An XML tag without its namespace: a POM is `{http://maven.apache.org/POM/4.0.0}project` or bare. Pure."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _children(element: ElementTree.Element) -> dict[str, str]:
+    """An element's direct children by local name, each with its stripped text. Pure."""
+    return {_local(child.tag): (child.text or "").strip() for child in element}
+
+
+def _pom_problems(pom: Path, module: str, version: str) -> tuple[list[str], list[dict[str, str]]]:
+    """What is wrong with the POM's own coordinate - it must name `module` as its artifactId and `version` -
+    and the dependencies it declares, each as its children by local name."""
+    try:
+        root = ElementTree.parse(pom).getroot()
+    except (ElementTree.ParseError, OSError) as unreadable:
+        return [f"{pom.name} is not readable XML: {unreadable}"], []
+    own = _children(root)
+    dependencies = [_children(dependency) for section in root if _local(section.tag) == "dependencies"
+                    for dependency in section if _local(dependency.tag) == "dependency"]
+    return [f"{pom.name} names {key} {own.get(key)!r}, not {want!r}"
+            for key, want in (("artifactId", module), ("version", version)) if own.get(key) != want], dependencies
+
+
+def module_problems(here: Path, module: str, version: str, classifiers: Sequence[str],
+                    entries: Sequence[str]) -> list[str]:
+    """Why `module` at `version`, staged in `here`, is not fit to upload; [] when it is."""
+    if not here.is_dir():
+        return [f"nothing is staged for it ({here.name}/ does not exist)"]
+    jar, pom = here / f"{module}-{version}.jar", here / f"{module}-{version}.pom"
+    problems = [f"{path.name} is missing" for path in (jar, pom) if not path.is_file()]
+    problems += [f"{module}-{version}-{classifier}.jar is staged, and `{classifier}` is a forbidden classifier"
+                 for classifier in classifiers if (here / f"{module}-{version}-{classifier}.jar").exists()]
+    for each in sorted(here.glob("*.jar")):
+        try:
+            with zipfile.ZipFile(each) as archive:
+                names = archive.namelist()
+        except (zipfile.BadZipFile, OSError) as unreadable:
+            problems.append(f"{each.name} is not a readable jar: {unreadable}")
+            continue
+        hits = [name for name in names if any(glob_matches(name, pattern) for pattern in entries)]
+        if hits:
+            problems.append(f"{each.name} holds {len(hits)} forbidden entr{'y' if len(hits) == 1 else 'ies'} "
+                            f"({', '.join(hits[:5])}{', ...' if len(hits) > 5 else ''})")
+    if pom.is_file():
+        problems += _pom_problems(pom, module, version)[0]
+    return problems + _set_problems(here)
+
+
+def _set_problems(here: Path) -> list[str]:
+    """What else in `here` keeps the whole set from being uploaded (si#1239): a file that is neither a jar nor a
+    POM and cannot be read (those two say so themselves), and a checksum that does not hold."""
+    found = read_set(here)
+    return [f"{name} cannot be read: {why}" for name, why in found.unreadable.items()
+            if not name.endswith((".jar", ".pom"))] + checksum_problems(found)
+
+
+def marker_problems(here: Path, plugin: str, version: str, group: str, with_jar: Sequence[str]) -> list[str]:
+    """Why the marker of Gradle plugin `plugin` at `version`, staged in `here`, is not fit to upload; [] when it
+    is (si#1239, Marco's option B'). A marker is a POM with no jar: a jar staged beside it is red, because the
+    POM tells every consumer there is none. Its POM must name its own coordinate and depend on one of
+    `with_jar`, the modules of this entry staged with a jar at `version` under `group` - a marker pointing at
+    an implementation nobody stages resolves to nothing."""
+    artifact = marker(plugin)[1]
+    if not here.is_dir():
+        return [f"nothing is staged for it ({here.name}/ does not exist)"]
+    pom = here / f"{artifact}-{version}.pom"
+    problems = [f"{each.name} is staged, and a plugin marker is a POM with no jar" for each in sorted(here.glob("*.jar"))]
+    if not pom.is_file():
+        return [*problems, f"{pom.name} is missing"]
+    own, dependencies = _pom_problems(pom, artifact, version)
+    problems += own + _set_problems(here)
+    if not any(d.get("groupId") == group and d.get("artifactId") in with_jar and d.get("version") == version
+               for d in dependencies):
+        named = ", ".join(f"{d.get('groupId')}:{d.get('artifactId')}:{d.get('version')}" for d in dependencies)
+        problems.append(f"{pom.name} depends on no module this entry stages with a jar at {version} "
+                        f"({', '.join(f'{group}:{m}' for m in with_jar) or 'none is'}); it names "
+                        f"{named or 'no dependency'}")
+    return problems
+
+
+def _listed(value: object, default: Sequence[str], key: str) -> tuple[str, ...]:
+    """`value` as the list of strings it must be, or `default` when it is None. A string is refused rather than
+    read: `tuple("sources")` is seven one-letter classifiers, and the default would be gone without a word.
+    `with:` hands a body what the manifest wrote, and a list parameter's type is not checked on the way."""
+    if value is None:
+        return tuple(default)
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) and item for item in value):
+        raise ValueError(f"`{key}` is a list of non-empty strings, e.g. `{key}: [{', '.join(default)}]`, "
+                         f"and {value!r} is not one; `[]` forbids nothing, and leaving it out keeps the default")
+    return tuple(value)
+
+
+def _to_check(document: Mapping[str, Any], name: str,
+              tag: str) -> tuple[artifactschema.MavenEntry, list[str], str]:
+    """`test:maven`'s manifest half, decided with nothing running (si#928): the entry, its modules and the
+    version, by the same readers `build:maven-pack` and `release:maven` use, so all three name one version."""
+    spec = _declared(document, name, TEST_COORDINATE)
+    return spec, _modules(spec, name), _not_a_snapshot(_resolved(spec, name, tag), name, TEST_COORDINATE)
+
+
+def check(name: str = "", tag: str = "", results: str = "", forbid_classifiers: "list[str] | None" = None,
+          forbid_entries: "list[str] | None" = None) -> int:
+    """Check every module the maven artifact `name` declares, and the marker of every plugin in its
+    `gradle_plugins:`, as staged at the version, and write the verdict to `results` (si#1239). 0 when each is fit
+    to upload; 1 after naming each that is not and why.
+
+    THE RECORD is the one every evidence reader takes (`results`): an integer `verdict` and one run per
+    coordinate, naming it `group:module:version` with the id of every file in its version directory but the
+    checksums (`staged_id`), so `release:maven` holds what it uploads against what ran here. Written red too, so a red run says why. An earlier run's record is
+    removed first, so a refused setup leaves none. NO MODULE IS RED, never green: there would be nothing the
+    verdict is about."""
+    ctx = context.current()
+    record = results_mod.path_of(results) if results else None
+    if record is not None:
+        record.unlink(missing_ok=True)
+    spec, modules, version = _to_check(ctx.manifest_data(), name, tag)
+    group, relative = spec.group or "", spec.path or ""
+    staging = (ctx.root / relative).resolve()
+    classifiers = _listed(forbid_classifiers, FORBIDDEN_CLASSIFIERS, "forbid_classifiers")
+    entries = _listed(forbid_entries, FORBIDDEN_ENTRIES, "forbid_entries")
+    plugins = spec.gradle_plugins or ()
+    runs = []
+    for module in modules:
+        here = _version_dir(staging, group, module, version)
+        problems = module_problems(here, module, version, classifiers, entries)
+        runs.append({"reference": reference(group, module, version), "id": staged_id(here, module, version),
+                     "verdict": 1 if problems else 0, "problem": "; ".join(problems)})
+    with_jar = [module for module in modules
+                if (_version_dir(staging, group, module, version) / f"{module}-{version}.jar").is_file()]
+    for plugin in plugins:
+        here = _version_dir(staging, *marker(plugin), version)
+        problems = marker_problems(here, plugin, version, group, with_jar)
+        runs.append({"reference": reference(*marker(plugin), version),
+                     "id": staged_id(here, marker(plugin)[1], version, jar=False),
+                     "verdict": 1 if problems else 0, "problem": "; ".join(problems)})
+    verdict = 0 if modules and all(run["verdict"] == 0 for run in runs) else 1
+    if record is not None:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        # Redacted: `problem` carries file and entry names from the product's staging, which no rule keeps free
+        # of a secret.
+        record.write_text(secrets.redact(json.dumps({
+            "maven": name, "verdict": verdict, "forbid_classifiers": list(classifiers),
+            "forbid_entries": list(entries), "runs": runs}, indent=2) + "\n"), encoding="utf-8")
+    if not modules:
+        log.error(f"artifact '{name}' declares no module, so nothing was checked and nothing is green")
+    elif verdict == 0:
+        log.ok(f"{len(modules)} module(s) of {group}:*:{version} staged under {relative}: jar and POM each, no "
+               f"forbidden classifier or entry, each POM naming its own coordinate"
+               + (f"; {len(plugins)} plugin marker(s), each a POM depending on one of them" if plugins else ""))
+    else:
+        log.error(f"{group}:*:{version} under {relative} is not fit to upload:\n  "
+                  + "\n  ".join(f"{run['reference']}: {run['problem']}" for run in runs if run["verdict"]))
+    return verdict

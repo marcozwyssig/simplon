@@ -2093,6 +2093,53 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
   }
 }
+// si#1239 (firn #1595): the test result about what `build:maven-pack` staged, so `release:maven` can be placed
+// (rule 6). Green when every declared module has its jar and POM at the version, no forbidden classifier jar
+// (sources, javadoc), no jar entry a forbidden glob matches (`**/*.java`), and each POM names its own
+// artifactId and version. An empty module list, a missing file, an unreadable file or a checksum that does not
+// hold is red. Its record names each coordinate as `group:module:version` with the sha256 of every file in its
+// version directory but the checksums (Marco: "check the whole file set"), which `release:maven` holds against
+// what it uploads. DECLARED, NOT PLACED: a product that publishes no jar has nothing for it.
+test_maven typeOf simplon.pipeline.CatalogueTask {
+  key = "test:maven"
+  body = "simplon.tasks.maven:check"
+  help = "Check the staged Maven modules before they are uploaded"
+  details = "Each declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Records every staged file."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the maven artifact to check (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to check; without it, the entry's `tag:` as written"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  params p_forbid_classifiers typeOf simplon.pipeline.TaskParam {
+    key = "forbid_classifiers"
+    help = "classifiers no staged jar may carry (`<module>-<version>-<classifier>.jar`); default sources and javadoc, `[]` for none"
+  }
+  params p_forbid_entries typeOf simplon.pipeline.TaskParam {
+    key = "forbid_entries"
+    help = "globs no entry of a staged jar may match; default `**/*.java`, `[]` for none"
+  }
+  input maven typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.maven
+    param = "name"
+    needs = simplon.vocabulary.maven.f_group
+    needs = simplon.vocabulary.maven.f_modules
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
 release_maven typeOf simplon.pipeline.CatalogueTask {
   key = "release:maven"
   body = "simplon.tasks.maven:push"
@@ -2114,6 +2161,11 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the release tag vX.Y.Z whose version X.Y.Z to upload; without it, the entry's `tag:` as written"
   }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the upload needs, ask the registry whether the version is taken, and say each file it would upload; upload nothing."
+    short = "-n"
+  }
   input maven typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.maven
     param = "name"
@@ -2124,6 +2176,10 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    // si#1239: the `test:maven` record about the staged modules. The body holds every staged file but the checksums
+    // against what the record ran (`results.untested`) before anything is uploaded, so a file added, removed or
+    // changed after the test is refused.
+    compares_evidence = true
   }
 }
 // si#536 (part D of si#449): a HOMEBREW FORMULA, rendered whole from the wheel's own metadata and a few

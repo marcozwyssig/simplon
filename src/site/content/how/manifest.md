@@ -800,6 +800,62 @@ what the release finds. Any other `--tag` - `1.2.3`, `sha-1a2b3c4`, `v1.2.3-rc1`
 taken back (si#1216). Without `--tag` the entry's `tag:` is the version, verbatim: a snapshot or a number you
 keep yourself is not a release tag and is not mapped.
 
+**`test:maven` is the test result `release:maven` needs** (si#1239). The release rule asks for a test result
+about every artifact a release publishes, so `release:maven` is placed with one bound to its `evidence` port:
+
+```yaml
+ci:
+  test:
+    commands:
+      jars: { task: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
+  release:
+    commands:
+      maven: { task: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
+```
+
+It reads what `build:maven-pack` staged at the version `--tag` names (the same mapping), and is green when every
+module has `<module>-<version>.jar` and `<module>-<version>.pom`, no jar has a forbidden classifier
+(`forbid_classifiers`, default `sources` and `javadoc`), no jar entry matches a forbidden glob
+(`forbid_entries`, default `**/*.java`, where `**` is any number of directories), and each POM names its own
+artifactId and version. `[]` forbids nothing; leaving the key out keeps the default. A missing file, an
+unreadable jar or POM, and nothing staged at the version are red; so is a module list that is empty, because
+a verdict about nothing is not green.
+
+**The test and the release cover the whole file set** (si#1239, Marco). The set is every file in a coordinate's
+version directory except the checksums (`.md5`, `.sha1`, `.sha256`, `.sha512`, also over an `.asc`): jars of
+every classifier, the POM, Gradle's `.module`, and anything else staged there. The forbid rules apply to every
+jar in it, so a forbidden classifier staged at all is red; an unreadable file is red with its reason, and so
+is a staged checksum that is not exactly the bare-hex digest of a file in the set (a diagnosis of the staging). The record has one run per coordinate, named
+`group:module:version`, whose id is `<file>:sha256:<hex>` for every file of the set, sorted and comma-joined.
+`release:maven` reads each directory once, holds the set against that record before it asks for the token,
+and uploads exactly the bytes of that reading, each followed by its `.md5`, `.sha1`, `.sha256` and `.sha512` as
+bare hex computed from those bytes. No staged checksum file is uploaded: only its digest could be checked, and
+anything after it would be published untested. Measured on a real `gradle:9.7.1-jdk21` staging: the derived
+checksums are byte for byte the ones Gradle wrote. A file added, removed or changed after the test, or a
+coordinate the test did not run, is refused before the token, and nothing on disk is read again for the upload. The module's own `maven-metadata.xml`, beside the version directories, is
+not uploaded: no test runs it. si#436 measured that GitHub serves metadata of its own when one was uploaded;
+that a release with none uploaded resolves is not measured, and the first real upload shows it.
+
+**A snapshot is refused** by `test:maven` and `release:maven` (Marco, 2026-12-19). Gradle stages a snapshot under
+timestamped file names (`core-1.0-20261218.213359-1.jar`), and a release publishes only what a test ran, so
+`release:maven` is placed for a tagged version: `--tag vX.Y.Z`. `build:maven-pack` still stages a snapshot; its
+upload is your own command. Reopen if a product wants to publish snapshots through `release:maven`.
+
+**A Gradle plugin is declared by its id** (si#1239, Marco's option B'). A plugin's marker
+`<id>:<id>.gradle.plugin:<version>` sits in the plugin id's group, not in `group:`, and is a POM with no jar,
+so it is no module:
+
+```yaml
+    gradle_plugins: [com.example.myctl.gradle]
+```
+
+Each marker is staged, tested, uploaded and read back beside the modules. Measured with `gradle:9.7.1-jdk21`
+(`java-gradle-plugin` and `maven-publish`): a marker's version directory holds its POM and the POM's four
+checksums, and no `.module`. `test:maven` holds it to a POM with no jar (a jar staged beside it is red: the POM says there is none) that names its own coordinate and depends on
+a module of this entry staged with a jar at the version. A module keeps its jar rule, so a marker never
+excuses a missing jar. The staging itself is `build:maven-pack`'s, which runs the root build's publications:
+firn found that a plugin in an included build does not reach the staging path through it (firn #1595).
+
 ### `kind: image` - the container image
 
 `build:image`, `test:image` and `release:image` read one `artifacts:` entry of

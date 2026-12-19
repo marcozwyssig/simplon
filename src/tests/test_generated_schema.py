@@ -90,7 +90,7 @@ def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind
              for c, needs in artifactschema.NEEDS.items()}
 
     # assert
-    assert len(artifactschema.READERS) == 19
+    assert len(artifactschema.READERS) == 20
     assert unknown == []
     assert set(artifactschema.READERS.values()) <= set(artifactschema.REFINES)
     assert set(artifactschema.NEEDS) == set(artifactschema.READERS)
@@ -119,6 +119,7 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
         "release:notes": ("path",),
         "release:github-draft": ("path",),
         "build:maven-pack": ("image", "group", "modules", "path"),
+        "test:maven": ("group", "modules", "path"),   # si#1239
         "release:maven": ("registry", "group", "modules", "path"),
     }
 
