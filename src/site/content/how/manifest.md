@@ -1424,8 +1424,10 @@ ci:
     "manual and weekly".
   - **The cases that fail on one system only are named in release.yml** (si#1261, Marco 2026-12-19). Where two or
     more host jobs of a release hold an advisory `test:host-gradle` member with the same `target:` and a test result,
-    each such member's record is uploaded right after the step that says how it went (`always()`, and no record is
-    no file rather than an error). A job `advisory-across-cells` then runs after those host jobs, whatever they did
+    each such member's record is uploaded right after the step that says how it went. The upload runs `always()`,
+    a missing record is no file rather than an error, and a failed upload (`continue-on-error`) never turns the host
+    job red, since the release waits for that job. The upload is named by its host job and its artifact, so one
+    member placed in two host aggregates crosses as two records. A job `advisory-across-cells` then runs after those host jobs, whatever they did
     (`always()`), on ubuntu-latest with no checkout. A python script there reads the records and says three things
     in the log and the job summary, per `target:`. First, every case that failed on some cells and passed on
     others, also as a warning. Second, every case one record holds and another does not. Third, every cell whose
@@ -1434,6 +1436,12 @@ ci:
     own failure included (which it says): it reports, as the members it reads do, and decides nothing. The case is
     the record's `classname::name`; grouping cases into a product's fixtures is the product's reading. No manifest
     key: the same test target on two cells is the same suite.
+  - **Not measured, or not said** (si#1261 review):
+    - A rerun of one host job alone: whether the comparison then reads a record an earlier attempt uploaded, and
+      which one, is not measured. The upload overwrites under the same name, so a rerun that writes a record replaces
+      it; a rerun that writes none may leave the earlier one in place.
+    - A case that failed on one cell and was skipped on another is not named as failing on one system only. The
+      ticket asks for failed beside passed. Reopens if firn asks for failed beside skipped.
   - **Rejected, with what reopens each.**
     - `ci: { advisory: true }`. Every other `ci:` key moves a leaf between files or cells, and this one moves
       nothing. The release host job also does not read a leaf's `ci:` variant. Reopens if `advisory` should ever

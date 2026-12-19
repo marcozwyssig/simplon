@@ -1092,16 +1092,17 @@ def test_a_gradle_test_past_its_timeout_has_no_verdict(tmp_path, monkeypatch, ca
 
 # --- si#1261: the advisory records compared across host cells ------------------------------------------------------
 
-def _cell_record(root: Path, cell: str, cases: dict[str, str] | None, platform: str, why: str = "") -> dict:
+def _cell_record(root: Path, cell: str, cases: dict[str, str] | None, platform: str, why: str = "",
+                 name: str = "") -> dict:
     """A cell of the comparison: its record written by the task's own writer, `hostnative._record`, into the directory
     its download lands in; `cases` None writes no record (the job handed nothing on)."""
     where = root / "simplon-advisory" / cell
     where.mkdir(parents=True)
     if cases is not None:
-        hostnative._record(where / f"{cell}.json", "acceptanceTest", platform, int(bool(why) or "failed" in
+        hostnative._record(where / (name or f"{cell}.json"), "acceptanceTest", platform, int(bool(why) or "failed" in
                            cases.values()), not why, None if why else 0, why, list(cases.items()))
     return {"cell": f"test-{cell}", "words": f"test {cell}-acceptance", "result": "success" if cases is not None
-            else "cancelled", "dir": f"simplon-advisory/{cell}"}
+            else "cancelled", "dir": f"simplon-advisory/{cell}", "record": name or f"{cell}.json"}
 
 
 def _compared(root: Path, *cells: dict, compare: str | None = None) -> tuple[int, str, str]:
@@ -1124,10 +1125,12 @@ def test_a_case_that_fails_on_one_cell_and_passes_on_another_is_named_and_the_jo
                                            "S::14-only-here": "failed"}, "windows/amd64"))
 
     assert rc == 0
-    assert "**1 cases fail on some cells and pass on others**, across all 2 cells" in summary
+    assert "**1 case fails on some cells and passes on others**, across all 2 cells" in summary
     assert "| `S::09-symlink` | test-macos | test-windows |" in summary
-    assert "::warning title=acceptanceTest: 1 cases fail on some cells only (advisory)::S::09-symlink failed on " \
+    # `:` and `,` end a workflow command's property, so the title escapes them.
+    assert "::warning title=acceptanceTest%3A 1 case fails on some cells only (advisory)::S::09-symlink failed on " \
            "test-macos" in out
+    assert "**2 cases are not in every record**" in summary
     # A case one record holds and the other does not is its own category, never a pass or a one-OS failure.
     assert "| `S::12-fn` | test-windows |" in summary and "| `S::14-only-here` | test-macos |" in summary
     assert "S::03-hello" not in summary
@@ -1144,7 +1147,7 @@ def test_a_cell_with_no_record_is_said_and_never_read_as_passed(tmp_path):
     assert "`test-windows` (`test windows-acceptance`): no record (its job's result: cancelled)" in summary
     assert "**Not compared**: 1 of 2 cells hold a record that ran" in summary
     assert "No case fails" not in summary and "pass on others" not in summary
-    assert "::warning title=test windows-acceptance: no record to compare (advisory)::" in out
+    assert "::warning title=test windows-acceptance%3A no record to compare (advisory)::" in out
 
 
 def test_a_record_that_did_not_run_is_said_with_its_reason_and_compares_nothing(tmp_path):
@@ -1188,3 +1191,15 @@ def test_a_comparison_that_fails_itself_says_so_and_still_decides_nothing(tmp_pa
     assert rc == 0
     assert "**The comparison itself failed** (KeyError: 'groups')" in summary
     assert "::warning title=The comparison across cells failed (advisory)::KeyError: 'groups'" in out
+
+
+def test_a_record_whose_name_does_not_end_in_json_is_read_where_the_upload_put_it(tmp_path):
+    """si#1261 review M1: the record is opened by the name its declared path ends in, never looked for by a pattern,
+    so a record named otherwise is read and never said to be missing under the wrong cause."""
+    rc, _, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::a": "failed"}, "darwin/arm64", name="acceptance.record"),
+        _cell_record(tmp_path, "windows", {"S::a": "passed"}, "windows/amd64", name="acceptance"))
+
+    assert rc == 0
+    assert "| `S::a` | test-macos | test-windows |" in summary and "no record" not in summary

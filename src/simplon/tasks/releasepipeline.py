@@ -87,7 +87,8 @@ job needs this one, so a release whose job here does not succeed, or never gets 
 
 #: si#1261 (Marco, 2026-12-19): the job after the host jobs that compares their advisory `test:host-gradle` records, the
 #: kernel step in each host job that hands a record on to it, and the one in the job that compares. The record crosses
-#: under its artifact's name with a prefix, so it never meets a hand-off of the same artifact (`handoff.plan`).
+#: under a prefix, its host job and its artifact's name (`_advisory_name`), so it never meets a hand-off of the same
+#: artifact (`handoff.plan`) nor the same record of another host job.
 ACROSS_CELLS_JOB = "advisory-across-cells"
 ADVISORY_UPLOAD = "advisory-upload"
 ADVISORY_COMPARE = "advisory-compare"
@@ -110,7 +111,8 @@ decides nothing. Only release.yml holds every cell in one run; each host aggrega
 compares nothing (reopened when an advisory member sits in a `ci: platforms:` matrix)."""
 ADVISORY_UPLOAD_NOTE = """si#1261: what `{words}` recorded, handed on whatever it did (`always()`) to the
 `{job}` job, which compares it with the other cells' records. No record is no file here and said there, never an
-error here: the member is advisory."""
+error here, and a failed upload (`continue-on-error`) never turns this job red: the member is advisory, and the release
+waits for this job."""
 
 #: si#789: the job that runs the release's producers once more, on the tag (design 4.3).
 ARTIFACTS_JOB = "artifacts"
@@ -2544,8 +2546,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         elif step.kernel_step == ADVISORY_UPLOAD:
             steps.append(workflowgen.Step(verbatim={
                 "name": f"Hand on what {step.command_words} recorded (advisory)", "if": step.condition,
-                "uses": workflowgen.UPLOAD_ACTION,
-                "with": {"name": ADVISORY_PREFIX + step.artifact,
+                "continue-on-error": True, "uses": workflowgen.UPLOAD_ACTION,
+                "with": {"name": _advisory_name(job.key, step.artifact),
                          "path": next(p.param_value for p in step.params if p.param_name == RECORD_PARAM),
                          "if-no-files-found": "ignore", "retention-days": workflowgen.HANDOFF_RETENTION_DAYS,
                          "overwrite": True}},
@@ -2628,6 +2630,13 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras=extras, reap=not job.starts_no_container, checkout_ref=job.checkout_ref), product)
 
 
+def _advisory_name(job: str, artifact: str) -> str:
+    """si#1261 review: the name a record crosses under, keyed by its host job as well: one leaf placed in two host
+    aggregates writes one artifact in two jobs, and under the artifact's name alone the second upload would replace
+    the first (`overwrite`), so the comparison would read one record twice and report no difference."""
+    return f"{ADVISORY_PREFIX}{job}-{artifact}"
+
+
 def _across_cells_steps(job: workflowschema.Job) -> list[workflowgen.Step]:
     """si#1261: the comparison job's steps, read off the host jobs it needs: each record downloaded where its host job
     handed one on (`continue-on-error`: a cancelled job handed on nothing, and the script says so), then
@@ -2639,14 +2648,16 @@ def _across_cells_steps(job: workflowschema.Job) -> list[workflowgen.Step]:
         for step in host.step:
             if step.kernel_step != ADVISORY_UPLOAD:
                 continue
-            where = f"{ADVISORY_DIR}/{step.artifact}"
+            where = f"{ADVISORY_DIR}/{host.key}/{step.artifact}"
             steps.append(workflowgen.Step(verbatim={
                 "name": f"Fetch what {step.command_words} recorded, if {host.key} handed it on",
                 "continue-on-error": True, "uses": workflowgen.DOWNLOAD_ACTION,
-                "with": {"name": ADVISORY_PREFIX + step.artifact, "path": where}}))
+                "with": {"name": _advisory_name(host.key, step.artifact), "path": where}}))
             target = next(p.param_value for p in step.params if p.param_name == TARGET_PARAM)
+            record = PurePosixPath(next(p.param_value for p in step.params if p.param_name == RECORD_PARAM)).name
             groups.setdefault(target, []).append({"cell": host.key, "words": step.command_words,
-                                                  "result": f"${{{{ needs.{host.key}.result }}}}", "dir": where})
+                                                  "result": f"${{{{ needs.{host.key}.result }}}}", "dir": where,
+                                                  "record": record})
     document = {"groups": [{"target": target, "cells": cells} for target, cells in groups.items()]}
     steps.append(workflowgen.Step(verbatim={
         "name": "Name the test cases that fail on some cells only (advisory)", "shell": "python",

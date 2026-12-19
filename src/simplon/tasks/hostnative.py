@@ -913,12 +913,12 @@ def _summarise(where: str, here: str, cases: Sequence[tuple[str, str]], counts: 
 #: as release.yml's job after the host jobs runs it: `shell: python` on ubuntu-latest, with no checkout, so no kernel
 #: to import; it reads the records `_record` writes and nothing else. `COMPARE` is a JSON document,
 #: `{"groups": [{"target": ..., "cells": [{"cell": <job>, "words": <command words>, "result": <the job's result>,
-#: "dir": <where the record was downloaded>}]}]}`, one group per `target:`. THREE THINGS ARE SAID, per group, on stdout
+#: "dir": <where the record was downloaded>, "record": <its file name>}]}]}`, one group per `target:`. THREE THINGS ARE SAID, per group, on stdout
 #: and in `$GITHUB_STEP_SUMMARY`: every cell whose record is missing, unreadable or `ran: false`, as such and never as
 #: passed (the recurring defect); every case failed on some cells and passed on others; every case one record holds
 #: and another does not. It always exits 0, its own failure included, which it says: like the advisory step it
 #: reads, it never decides (si#1248); what it found is in its warnings and the summary.
-ACROSS_CELLS_SCRIPT = r'''import glob, json, os
+ACROSS_CELLS_SCRIPT = r'''import json, os
 
 
 def escape(text):
@@ -926,17 +926,21 @@ def escape(text):
 
 
 def warn(title, text):
-    print(f"::warning title={escape(title)}::{escape(text)}")
+    # A property's value ends at `,` and the properties at `:`, so the title escapes both.
+    print(f"::warning title={escape(title).replace(':', '%3A').replace(',', '%2C')}::{escape(text)}")
+
+
+def cases_word(count, verb, plural_verb):
+    return f"{count} case {verb}" if count == 1 else f"{count} cases {plural_verb}"
 
 
 def cell_of(cell):
     """The cell's cases by id where its record ran, else None, and what is said about it."""
-    found = sorted(glob.glob(os.path.join(cell["dir"], "*.json")))
-    if len(found) != 1:
-        return None, (f"no record (its job's result: {cell['result'] or 'none, it never started'})" if not found
-                      else f"{len(found)} records where one was handed on")
+    path = os.path.join(cell["dir"], cell["record"])
+    if not os.path.isfile(path):
+        return None, f"no record (its job's result: {cell['result'] or 'none, it never started'})"
     try:
-        with open(found[0], encoding="utf-8") as stream:
+        with open(path, encoding="utf-8") as stream:
             record = json.load(stream)
         if record.get("ran") is not True:
             return None, f"did not run: {record.get('why') or 'its record says ran: false'}"
@@ -977,17 +981,20 @@ def group_lines(group):
              f"the {len(read)} of {len(cells)} cells that hold a record; the others are not compared, so a case may "
              f"fail there unseen")
     if differ:
-        lines += [f"**{len(differ)} cases fail on some cells and pass on others**, across {scope}:", "",
+        said = cases_word(len(differ), "fails on some cells and passes on others",
+                          "fail on some cells and pass on others")
+        lines += [f"**{said}**, across {scope}:", "",
                   "| test case | failed on | passed on |", "|---|---|---|",
                   *(f"| `{case}` | {', '.join(failed)} | {', '.join(passed)} |" for case, failed, passed in differ),
                   ""]
-        warn(f"{target}: {len(differ)} cases fail on some cells only (advisory)",
+        warn(f"{target}: {cases_word(len(differ), 'fails', 'fail')} on some cells only (advisory)",
              "; ".join(f"{case} failed on {', '.join(failed)}" for case, failed, _ in differ[:10])
              + ("; and more, in the job summary" if len(differ) > 10 else ""))
     else:
         lines += [f"No case fails on some cells and passes on others, across {scope}.", ""]
     if absent:
-        lines += [f"**{len(absent)} cases are not in every record**, so they are compared only where they are:", "",
+        lines += [f"**{cases_word(len(absent), 'is', 'are')} not in every record**, each compared only where a "
+                  f"record holds it:", "",
                   "| test case | not in the record of |", "|---|---|",
                   *(f"| `{case}` | {', '.join(missing)} |" for case, missing in absent), ""]
     return lines
