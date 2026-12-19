@@ -1259,7 +1259,8 @@ test_host_gradle typeOf simplon.pipeline.CatalogueTask {
 // `msiexec /i /qn`; a fresh PowerShell that reads PATH as the registry holds it (Machine and User) must find the
 // command in the install directory, and its `--version` must say the tag; `msiexec /x /qn`; afterwards the installed
 // file and the PATH entry must be gone. An install directory that is already there is refused before anything is
-// installed, because the uninstall would take someone's own install with it. A product left installed by a red step
+// installed, because the uninstall would take someone's own install with it; so is any installed product with the same
+// upgrade code, and a system PATH already holding the install directory (review of si#547). A product left installed by a red step
 // is uninstalled before the verdict. Writes `test:file`'s record (the msi's path and sha256), which
 // `release:github-attach` compares before it uploads.
 test_host_msi typeOf simplon.pipeline.CatalogueTask {

@@ -121,6 +121,11 @@ class Machine:
         self.uninstall_leaves: list[str] = []
         self.uninstall_keeps_path = False
         self.on_path = False
+        self.related = ""
+        self.related_rc = 0
+        self.path_before = False
+        self.empty_path_reads: set[int] = set()
+        self.path_reads = 0
 
     def __call__(self, argv, **kwargs):
         self.ran.append(list(argv))
@@ -153,7 +158,14 @@ class Machine:
                     (self.target / name).write_text("left")
             self.on_path = self.uninstall_keeps_path
             return Result(0, "", "")
+        if list(argv) == msi.related_products_argv(msi.upgrade_code("demo")):
+            return Result(self.related_rc, self.related, "")
         if list(argv) == msi.machine_path_argv():
+            self.path_reads += 1
+            if self.path_reads in self.empty_path_reads:
+                return Result(0, "\r\n", "")
+            if self.path_reads == 1 and self.path_before:
+                return Result(0, f"C:\\Windows;{self.target}", "")
             listing = r"C:\Windows\system32;C:\Windows" + (f";{self.target}\\" if self.on_path else "")
             return Result(0, listing + "\r\n", "")
         if argv[0] == "powershell":
@@ -247,9 +259,10 @@ def test_the_wxs_installs_the_exe_per_machine_on_the_system_path_with_the_derive
 
 
 def test_the_wxs_escapes_what_it_is_handed():
-    text = msi.wxs('a&b"c', "1.0.0", "v1.0.0", "x.exe", r"C:\it's & <here>\x.exe")
+    """`--` may not stand in an XML comment, so neither the product nor the tag is written into one."""
+    text = msi.wxs('a&b"c--d', "1.0.0", "v1.0.0--x", "x.exe", r"C:\it's & <here>\x.exe")
     product = ElementTree.fromstring(text).find(f"{NS}Product")
-    assert product is not None and product.get("Name") == 'a&b"c'
+    assert product is not None and product.get("Name") == 'a&b"c--d'
     file = ElementTree.fromstring(text).find(f".//{NS}File")
     assert file is not None and file.get("Source") == r"C:\it's & <here>\x.exe"
 
@@ -422,7 +435,8 @@ def test_the_installer_is_installed_found_on_a_fresh_path_and_removed(monkeypatc
     assert _check() == 0
 
     work = root / "build" / msi.WORK / "demo-msi"
-    assert machine.ran == [msi.install_argv(root / OUT, work / "install.log"), msi.machine_path_argv(),
+    assert machine.ran == [msi.related_products_argv(msi.upgrade_code("demo")), msi.machine_path_argv(),
+                           msi.install_argv(root / OUT, work / "install.log"), msi.machine_path_argv(),
                            msi.fresh_shell_argv("demo"), msi.uninstall_argv(root / OUT, work / "uninstall.log"),
                            msi.machine_path_argv()]
     record = _record(root)
@@ -483,7 +497,7 @@ def test_a_failed_install_is_red_with_its_log_and_nothing_is_uninstalled(monkeyp
 
     assert _check() == 1
 
-    assert len(machine.ran) == 1
+    assert [argv[:2] for argv in machine.ran][2:] == [["msiexec", "/i"]]
     assert _record(root)["runs"][0]["steps"] == [{"step": "install", "verdict": 1, "said": "rc 1603"}]
     said = _said(capsys)
     assert "msiexec /i failed with rc 1603" in said and "Return value 3." in said
@@ -505,7 +519,7 @@ def test_a_red_install_that_left_the_product_behind_is_still_uninstalled(monkeyp
 
     assert _check() == 1
 
-    assert [argv[:2] for argv in machine.ran][:2] == [["msiexec", "/i"], ["msiexec", "/x"]]
+    assert [argv[:2] for argv in machine.ran][2:4] == [["msiexec", "/i"], ["msiexec", "/x"]]
     assert not machine.target.exists()
     assert [s["step"] for s in _record(root)["runs"][0]["steps"]][:2] == ["install", "uninstall"]
 
@@ -585,7 +599,7 @@ def test_no_installer_and_no_timeout_are_refused(monkeypatch, machine, capsys):
 
 @pytest.mark.parametrize(("tag", "derived", "version", "release"), [
     ("v1.2.3", "v9.9.9-1-gabc1234", "1.2.3", True),
-    ("", "v1.2.3", "1.2.3", True),
+    ("", "v1.2.3", "1.2.3", False),
     ("", "v1.2.3-4-gabc1234", "1.2.3", False),
     ("", "v1.2.3-4-gabc1234-dirty", "1.2.3", False),
     ("", "v1.2.3-dirty", "1.2.3", False)])
@@ -595,9 +609,9 @@ def test_without_a_tag_the_describes_release_prefix_is_the_version(tag, derived,
 
 @pytest.mark.parametrize(("tag", "derived", "said"), [
     ("v1.2.3-4-gabc1234", "", "is no release tag vX.Y.Z"),
-    ("", "abc1234", "starts with no release tag"),
-    ("", "v1.2.3-rc.1-2-gabc1234", "starts with no release tag"),
-    ("", "v1.2-4-gabc1234", "starts with no release tag"),
+    ("", "abc1234", "is no release tag or describe of one"),
+    ("", "v1.2.3-rc.1-2-gabc1234", "is no release tag or describe of one"),
+    ("", "v1.2-4-gabc1234", "is no release tag or describe of one"),
     ("", "v256.0.0-1-gabc1234", "major 256 > 255")])
 def test_an_explicit_near_miss_and_a_describe_without_a_release_tag_are_refused(tag, derived, said):
     with pytest.raises(ValueError, match=said):
@@ -636,3 +650,102 @@ def test_without_a_tag_the_install_test_expects_the_describe(monkeypatch, machin
     assert _record(root)["runs"][0]["tag"] == "v1.2.3-4-gabc1234"
     machine.version_out = "demo v1.2.3"
     assert _check(tag="") == 1
+
+
+# --- review of si#547: what the install could take away, and readings that said nothing -------------------------
+
+def test_a_related_product_installed_elsewhere_is_refused_before_anything_installs(monkeypatch, machine, capsys):
+    """MajorUpgrade would replace a product with the same upgrade code wherever it is installed, and the uninstall
+    would then remove it: the test refuses before it installs anything, and writes no record."""
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    machine.related = "{11111111-2222-3333-4444-555555555555}\r\n"
+
+    assert _check() == 1
+
+    assert machine.ran == [msi.related_products_argv(msi.upgrade_code("demo"))]
+    assert not (root / "build/test/demo-msi.json").exists()
+    assert "{11111111-2222-3333-4444-555555555555}" in _said(capsys)
+
+
+def test_a_failed_related_products_question_is_refused_not_taken_as_none(monkeypatch, machine, capsys):
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    machine.related_rc = 1
+
+    assert _check() == 1
+
+    assert len(machine.ran) == 1
+    assert "nothing was installed" in _said(capsys)
+
+
+def test_a_path_that_already_holds_the_target_is_refused_before_anything_installs(monkeypatch, machine, capsys):
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    machine.path_before = True
+
+    assert _check() == 1
+
+    assert not any(argv[:2] == ["msiexec", "/i"] for argv in machine.ran)
+    assert "already holds" in _said(capsys)
+
+
+@pytest.mark.parametrize(("read", "steps", "said"), [
+    (1, [], "before the install answered nothing"),
+    (2, [("install", 0), ("installed-file", 0), ("path-entry", 1), ("uninstall", 0), ("removed-file", 0),
+         ("removed-path-entry", 0)], "after the install answered nothing"),
+    (3, [("install", 0), ("installed-file", 0), ("path-entry", 0), ("version", 0), ("uninstall", 0),
+         ("removed-file", 0), ("removed-path-entry", 1)], "after the uninstall answered nothing")])
+def test_an_empty_path_read_is_no_reading_and_red(monkeypatch, machine, capsys, read, steps, said):
+    """The recurring defect: an empty answer would read as "not on PATH", which after the uninstall is "removed"."""
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    machine.empty_path_reads = {read}
+
+    assert _check() == 1
+
+    if steps:
+        assert [(s["step"], s["verdict"]) for s in _record(root)["runs"][0]["steps"]] == steps
+    else:
+        assert not (root / "build/test/demo-msi.json").exists()
+    assert said in _said(capsys)
+
+
+@pytest.mark.parametrize("rc", [3010, 1641])
+def test_a_restart_pending_install_and_uninstall_are_success_and_said(monkeypatch, machine, capsys, rc):
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    real = machine.__call__
+
+    def pending(argv, **kwargs):
+        done = real(argv, **kwargs)
+        return Result(rc, done.out, done.err) if argv[0] == "msiexec" else done
+
+    monkeypatch.setattr(msi, "run", pending)
+
+    assert _check() == 0
+
+    steps = {s["step"]: s for s in _record(root)["runs"][0]["steps"]}
+    assert steps["install"] == {"step": "install", "verdict": 0, "said": f"rc {rc} (restart pending)"}
+    assert steps["uninstall"]["said"] == f"rc {rc} (restart pending)"
+    assert "asks for a restart" in _said(capsys)
+
+
+def test_a_timed_out_install_says_the_product_may_still_be_installed(monkeypatch, machine, capsys):
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    real = machine.__call__
+
+    def stalled(argv, **kwargs):
+        if argv[:2] == ["msiexec", "/i"]:
+            machine.ran.append(list(argv))
+            return Result(-1, "", "", timed_out=True)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(msi, "run", stalled)
+
+    assert _check() == 1
+
+    assert _record(root)["runs"][0]["steps"] == [{"step": "install", "verdict": 1, "said": "timed out"}]
+    said = _said(capsys)
+    assert "may still be installed" in said and "may appear after this run" in said

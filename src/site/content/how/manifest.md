@@ -1535,7 +1535,8 @@ ci:
   (`MajorUpgrade`). The binary's file name must end in `.exe`, since Windows finds a command on `PATH` by its
   extension. `tag:` is the release's (`release all --tag` and the host job hand it on). Without one, as in the
   aggregate's cadence smoke, the checkout's describe is used: its `vX.Y.Z` prefix becomes the version
-  (`v1.2.3-4-gabc1234` installs as 1.2.3), the log says it is not a release, the Description carries the full
+  (`v1.2.3-4-gabc1234` installs as 1.2.3), the log says it is not a release (every time no tag was handed on, a
+  tagged commit's bare `v1.2.3` too), the Description carries the full
   describe, and `test:host-msi` expects that describe from `--version` (Marco, 2026-12-19). A describe with no
   release tag in front is refused.
 - **`build:msi` is red** for a candle or light that fails, does not finish within `timeout:` (600 s each by
@@ -1546,15 +1547,24 @@ ci:
   (Machine and User, not the job's own environment, which predates the install). The command must resolve to the
   one `.exe` in the install directory, and its `--version` must say the tag. Then `msiexec /x /qn`, and afterwards
   the install directory and the `PATH` entry must be gone. Each step is in the record with its verdict, and a red
-  step after the install still uninstalls, and so does a red install that left the directory behind. An install directory that is already there is refused before anything
-  runs, because the uninstall would remove someone's own install. The record names the msi's path and sha256, so
-  `release:github-attach` takes it as the installer's evidence.
+  step after the install still uninstalls, and so does a red install that left the directory behind. An install
+  stopped by its timeout is said as possibly still installed, since the Windows Installer service goes on with it.
+  msiexec's 3010 and 1641 count as success with a restart pending, and are said as such. Before anything installs,
+  three things are refused, each without a record:
+  - an install directory that is already there;
+  - any installed product with this product's upgrade code, asked of Windows Installer (`RelatedProducts`), since the
+    install would upgrade it away and the uninstall then remove it;
+  - a system `PATH` that already holds the install directory, so the `PATH` check after the install proves that the
+    installer wrote the entry.
+  A reading of the `PATH` that answers nothing is no reading, and is red, never "not on PATH". The record names the
+  msi's path and sha256, so `release:github-attach` takes it as the installer's evidence.
 - **Unsigned in this version.** SmartScreen or an organisation's policy may warn about or refuse it; signing is
   si#687.
 - **Measured only on Windows.** The kernel's tests check the `.wxs`, the command lines and their order, and the
   record for every way a run goes, with candle, light, msiexec and PowerShell played by a stand-in. Whether WiX
   3.14 starts on the runner's .NET Framework, whether light's ICE validation passes there and whether msiexec
-  behaves as assumed is measured by the first run on `github-windows-x64`.
+  behaves as assumed is measured by the first run on `github-windows-x64`, as is whether PowerShell reaches
+  `RelatedProducts` on the Windows Installer COM object the way the test asks.
 - **Rejected, with what reopens each.**
   - A `command:` parameter naming the installed command. The test takes it from the one `.exe` the install wrote.
     Reopens if a product installs more than one file.
