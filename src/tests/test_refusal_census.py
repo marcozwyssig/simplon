@@ -2118,6 +2118,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # the derived release never hits it. Would deleting be cheaper? No: the rule is the reason, a Maven
     # release version is immutable on the registry and a near miss published cannot be taken back. What the
     # fix costs: pass the release tag, or declare a constant `tag:` on the entry, which stays verbatim.
+    # si#530 (Marco, 2026-12-19) extends it to `build:nuget-pack` and `release:nuget` through `nuget._version`: a
+    # release's `--tag v0.74.0` had asked dotnet for the version `v0.74.0` and looked for `*.v0.74.0.nupkg`. Measured
+    # 2026-12-19 over the ten reachable manifests: none uses a nuget task (two name the kind in a template comment),
+    # so it refuses a zero over an empty set again.
     ("vsix", "release_version", "is no release tag vX.Y.Z"): EXPRESSION,
     ("maven", "repository_url", "carries a scheme"): DIAGNOSIS,
     # THE EXPRESSION RULES the fronts carry, each weighed against CLAUDE.md's three questions. The
