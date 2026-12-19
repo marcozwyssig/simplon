@@ -342,12 +342,12 @@ def _as_tested(tmp_path, body, version="1.0"):
         results._tested.reset(token)
 
 
-def test_pack_argv_runs_the_staging_task_with_the_kernels_init_script():
+def test_pack_argv_runs_the_aggregate_with_the_kernels_init_script():
     # act
     argv = maven.pack_argv("1.4.0")
 
-    # assert
-    assert argv == ["gradle", "publishAllPublicationsToSimplonStagingRepository", "-Pversion=1.4.0",
+    # assert: the aggregate, not the bare publish task, which selects in the root build only (si#1269)
+    assert argv == ["gradle", "simplonStage", "-Pversion=1.4.0",
                     "--init-script", "/work/build/gradle-home/simplon-staging.gradle", "--no-daemon"]
 
 
@@ -359,6 +359,19 @@ def test_the_init_script_adds_one_file_repository_and_nothing_else():
     assert 'name = "simplonStaging"' in text
     assert 'url = uri("/work/build/maven")' in text
     assert 'plugins.withId("maven-publish")' in text
+
+
+def test_the_init_script_registers_the_aggregate_in_every_build_and_reaches_the_included_ones():
+    """si#1269: the aggregate is what reaches an included build; `test_maven_pack_e2e` runs it in Gradle."""
+    # act
+    text = maven.init_script_text("/work/build/maven")
+
+    # assert
+    assert 'gradle.rootProject { root ->' in text
+    assert 'root.tasks.register("simplonStage")' in text
+    assert 'it.name == "publishAllPublicationsToSimplonStagingRepository"' in text
+    assert 'root.gradle.includedBuilds.collect {' in text
+    assert 'it.task(":simplonStage")' in text
 
 
 def test_the_bodies_put_a_version_directorys_metadata_last_and_never_the_modules_own(tmp_path):

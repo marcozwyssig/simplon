@@ -441,7 +441,8 @@ there, because an earlier run may have left it. One sentence covering both claim
 two.
 
 The gradle task is fixed and not the product's to name: the pack runs
-`publishAllPublicationsToSimplonStagingRepository` into a file repository, and `release:maven` uploads what was
+`publishAllPublicationsToSimplonStagingRepository` into a file repository, in every build of the composite
+through the init script's `simplonStage` (si#1269), and `release:maven` uploads what was
 staged and reads it back. The read-back always runs (si#337). 0.24.0 let the entry name
 another one with `task:`, and si#334 measured the cost: `task: publishToMavenLocal` reaches no registry, so
 the read-back found nothing and reported a green local publish as a failed release, with a wrong diagnosis.
