@@ -16,6 +16,7 @@ import re
 import pytest
 import yaml
 
+from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.model import workflowschema
@@ -1726,6 +1727,44 @@ def test_a_rehearsal_copies_the_file_out_of_the_build_and_the_real_run_out_of_th
     # the file's test runs on both branches, after the copy each made
     assert ("", 'exec ./app.sh test bin --tag "$RELEASE_VERSION"') in runs
     assert runs.index(copies[-1]) < runs.index(("", 'exec ./app.sh test bin --tag "$RELEASE_VERSION"'))
+
+
+def test_the_copy_that_reads_the_registry_carries_the_runs_token():
+    # si#1276: cleon-firn's v0.2.0 copy out of its private package read anonymously and answered 401, because
+    # `build:image-file` declared no `token: github` and the derived step was handed no GITHUB_TOKEN.
+
+    # act
+    doc = _rendered(IMAGE_FILE.replace("__PIN__", ""))
+
+    # assert
+    (step,) = [s for s in doc["jobs"]["release"]["steps"]
+               if str(s.get("run", "")).endswith("build bin --tag \"$RELEASE_VERSION\" --source registry")]
+    assert step.get("env", {}).get("GITHUB_TOKEN") == "${{ secrets.GITHUB_TOKEN }}"
+
+
+def test_a_job_whose_only_reader_of_packages_is_the_copy_may_read_them():
+    # arrange: si#1276 - a copy of a published image (bound by `with:`) and nothing else that reads packages, so
+    # no `build:image` or `release:image` in the job lends it the scope
+    text = """
+product: app
+artifacts:
+  app: { kind: image, registry: ghcr.io, repository: o/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64] }
+  app-bin: { kind: file, path: build/release/app, platform: linux/amd64 }
+ci:
+  build:
+    commands:
+      bin: { task: "build:image-file", with: { name: app, file: app-bin, inside: /app, tag: v1.0.0 }, unattended: true }
+"""
+    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+    # act
+    doc = yaml.safe_load(workflowgen.render(_workflows(text)["ci"], manifest=loaded, product="app", source="app.yaml",
+                                            artifacts=artifactsection.declared(yaml.safe_load(text))))
+
+    # assert: a read, never more, and the step that reads carries the token
+    assert doc["jobs"]["ci"]["permissions"] == {"contents": "read", "packages": "read"}
+    (step,) = [s for s in doc["jobs"]["ci"]["steps"] if s.get("run") == "exec ./app.sh build bin"]
+    assert step["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
 
 
 @pytest.mark.parametrize("pin", [", source: local", ", tag: v1.0.0"], ids=["source-local", "tag-pinned"])

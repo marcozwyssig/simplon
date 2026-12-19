@@ -789,7 +789,7 @@ _GITHUB_REFERENCE = re.compile(r"(?<![\w.:/-])" + re.escape(GITHUB_CONTAINER_HOS
 _SYNTAX_DIRECTIVE = re.compile(r"\s*#\s*syntax\s*=", re.IGNORECASE)
 
 #: The package scopes a build's login reads with: it pulls, never pushes.
-_READ_SCOPES = ("read:packages",)
+_READ_SCOPES = githubpackages.READ_SCOPES
 
 
 def github_references(images: Iterable[Image], root: Path, args: Mapping[str, str]) -> list[str]:
