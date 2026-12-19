@@ -23,6 +23,58 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.72.0
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change. A product that places `build:editor-binary` needs a
+  `firn-builder` image tagged v0.27.1 or later (si#1262); the only reachable placement, cleon-firn, is on a later one.
+- **To publish a Maven artifact with `release:maven`, place a `test:maven` leaf on it and bind its result as
+  `evidence:`** (si#1239). Rule 6 refused `release maven` until now, because no test produced a result about a
+  `maven` artifact.
+- **A Gradle plugin's marker is declared with `gradle_plugins: [<plugin id>]`** on the `kind: maven` entry.
+
+**What changed in every release:**
+
+- **`test:maven`: a test result about a staged Maven artifact** (si#1239, requested by firn for firn#1595).
+  - It checks every file in each coordinate's version directory, checksums excepted: jars of every classifier,
+    the POM and `.module`. Green when each module has its jar and POM, no jar carries a forbidden classifier
+    (`forbid_classifiers`, default sources and javadoc) or a forbidden entry (`forbid_entries`, default
+    `**/*.java`), each POM names its own coordinate, and every staged checksum names exactly the digest of its
+    file.
+  - Red for a missing or unreadable file, nothing staged at the version, or an empty module list. The record has
+    one run per coordinate, its id naming every file with its sha256, and is written on red too.
+  - A snapshot version is refused by `test:maven` and `release:maven` with a diagnosis (Marco's decision): Gradle
+    stages snapshots under timestamped names, and these tasks publish only what a test ran. A product that wants
+    snapshots through `release:maven` reopens it.
+- **`release:maven` publishes only what `test:maven` ran** (si#1239; it joins `COMPARES_EVIDENCE`).
+  - It reads each version directory once, holds the whole file set against the bound record before asking for
+    the token, and uploads exactly those bytes. A re-staged, added or missing file is refused before the first
+    upload. Checksums are computed from the uploaded bytes; no staged checksum file is sent.
+  - The module-level `maven-metadata.xml` is no longer uploaded. si#436 measured GitHub serving its own when one
+    was uploaded; a release with none uploaded is unmeasured, and the first real upload will show it.
+  - `release:maven` takes `dry_run` (`-n`), in si#1251's shape: every check and the registry's "is this version
+    taken?" with the real token, the file list, and no upload. A promotion rehearsal, which has no token, skips it.
+- **`gradle_plugins:` on `kind: maven`** (si#1239, Marco's option B'). The kernel derives each marker
+  `<id>:<id>.gradle.plugin:<version>`, expects a POM and no jar there, and `test:maven` checks that the marker POM
+  depends on a module of the entry staged with a jar. Modules keep the strict jar plus POM rule, so a marker never
+  excuses a missing jar. Staging an included build's publications is si#1269.
+- **`build:editor-binary` builds only the editor natively** (si#1262, requested by cleon-firn). It runs `firn
+  projects run binary --only editor`; the editor's dependencies are built as jars. cleon-firn measured 4571 s
+  before and 920 s with `--only`.
+  - An image older than firn v0.27.1, read from the image tag (Marco's option A), is refused by name with the way
+    out. A tag with no readable version is refused as "cannot tell": an expression rule with no reachable
+    violation, recorded on with-what/rules.md with what reopens it. `support firn editor` checks a placed builder
+    against the same floor.
+  - An editor folder firn does not know is firn's own E535, named with the line to add.
+  - native-image is not byte-reproducible (measured on si#1262), so a binary sha256 says nothing about whether
+    two builds are the same.
+
+**Still open:** si#1269, si#1268, si#547, si#530, si#1261, si#1265, si#1273, si#686 and si#447.
+
+**Also in this release:** the kernel pins its own 0.71.0 image (#1271). The changes land through the batch #1274.
+These notes came through #1275.
+
 ## 0.71.0
 
 **What a product has to do:**
