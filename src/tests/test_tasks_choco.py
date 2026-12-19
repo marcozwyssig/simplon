@@ -514,7 +514,8 @@ def test_a_restart_pending_install_is_success_and_said(monkeypatch, machine, cap
 
 # --- the real choco, where docker can run it -----------------------------------------------------------------
 
-CHOCO_IMAGE = "chocolatey/choco:latest"
+#: The chocolatey/choco image the pack was measured with on 2026-12-19 (Chocolatey 2.8.0), pinned by digest.
+CHOCO_IMAGE = "chocolatey/choco@sha256:311cec48ebfbee122be655d6ea5ecf2ce9f2cc0910842febe9720f75a9cab654"
 
 
 def _image_present() -> bool:

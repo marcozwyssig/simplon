@@ -2350,7 +2350,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_workflow", "is retired (si#864)"): REACH_MERGED,
     ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,
     ("maven", "repository_url", "is not GitHub's"): REACH_MERGED,
-    # si#1216: no exemption - a vsix or a jar the kernel's own manifest declared would take its version the same way.
+    # si#1216: no exemption - a vsix or a jar the kernel's own manifest declared would take its version the same way;
+    # since si#530 a nuget package too (`nuget._version`, for `build:nuget-pack` and `release:nuget`).
     ("vsix", "release_version", "is no release tag vX.Y.Z"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,

@@ -38,9 +38,18 @@ their order, and the record logic are tested against a stand-in, and the nuspec 
 `choco pack` 2.8.0 on Linux. The first run on `github-windows-x64` measures whether choco installs from the local
 directory as written, whether the scripts run as assumed under choco's PowerShell host, whether choco's automatic
 uninstaller stays out of the way once the script removed the product, and whether `choco list` names Chocolatey
-itself there. That last one is an assumption: Chocolatey installed on Windows carries its own `chocolatey` package,
-while the Linux chocolatey/choco image lists nothing (measured 2026-12-19). Should Windows list nothing too,
-`test:choco` is red with "no reading" on every run, never green.
+itself there.
+
+`choco list` NAMING CHOCOLATEY IS AN ASSUMPTION, read from source and not run: the runner image's
+Install-Chocolatey.ps1 (actions/runner-images) runs the official install.ps1, which copies chocolatey.nupkg into
+`lib\chocolatey`, so Chocolatey is an installed package of itself there. The Linux chocolatey/choco image lists
+nothing (measured 2026-12-19). Only the first Windows run measures it; should Windows list nothing too, `test:choco`
+is red with "no reading" on every run, never green.
+
+THE AUTOMATIC UNINSTALLER, read from Chocolatey 2.8's source: it runs after a successful `chocolateyuninstall.ps1`
+too, but `AutomaticUninstallerService.Remove` skips an uninstall registry key that is already gone, so once the
+script's `msiexec /x` has removed the product it has nothing left to run. Measured likewise only by the first Windows
+run.
 """
 from __future__ import annotations
 

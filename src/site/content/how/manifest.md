@@ -1614,6 +1614,9 @@ ci:
         consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
 ```
 
+Place `release:nuget` in the release aggregate **before `release:tag`**, so a red push cuts no tag. `dry_run`
+skips the push step, so a dry run does not exercise it: the first real release is the push's first measurement.
+
 - **The msi is inside the package.** It goes into the package's `tools/`, so nothing is downloaded at install and
   the checksum is inherent. The kernel writes the nuspec and both scripts under `build/choco-work/<entry>/`: the
   package id, title and authors are the product name, and the version is the msi's (`vX.Y.Z` becomes `X.Y.Z`;
@@ -1639,9 +1642,13 @@ ci:
   attempt. Before anything installs, the package already installed by Chocolatey, an existing install directory,
   any installed product with the msi's upgrade code and a system `PATH` already holding the install directory are
   refused, each without a record. `choco list` always names Chocolatey itself, so an answer without it is no reading,
-  never "not installed" or "gone" (that Chocolatey on Windows lists its own package is an assumption the first
-  Windows run measures; the Linux chocolatey/choco image lists nothing; if Windows does too, the test is red, never
-  green). The record names the package's path and sha256.
+  never "not installed" or "gone". That Chocolatey on Windows lists its own package is read from source, not run:
+  the runner image's Install-Chocolatey.ps1 runs the official install.ps1, which copies chocolatey.nupkg into
+  `lib\chocolatey`. The Linux chocolatey/choco image lists nothing; only the first Windows run measures it, and if
+  Windows lists nothing too the test is red, never green. The record names the package's path and sha256.
+- **Chocolatey's automatic uninstaller** still runs after a successful `chocolateyuninstall.ps1` (Chocolatey 2.8),
+  but `AutomaticUninstallerService.Remove` skips an uninstall registry key that is already gone, so after the
+  script's `msiexec /x` it finds nothing to remove. Read from source; the first Windows run measures it.
 - **Unsigned**, like the msi (si#687).
 - **Measured, and not.** `choco pack` 2.8.0 (the chocolatey/choco image) packs the kernel's nuspec and scripts, and
   the kernel's tests repeat that where the image is pulled. A choco-packed nupkg went through `dotnet nuget push` to
