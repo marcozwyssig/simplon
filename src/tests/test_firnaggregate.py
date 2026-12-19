@@ -300,23 +300,30 @@ def test_an_image_without_only_is_refused_by_name_before_anything_runs(builder, 
     assert said in err and f"{ONLY} or later" in err
 
 
-@pytest.mark.parametrize("text", ['projects = ["src/a"]\n', None])
-def test_a_workspace_that_does_not_list_the_editor_is_named_as_e535_before_anything_runs(builder, capsys, text):
-    if text is None:
-        (builder.root / "firn-workspace.toml").unlink()
-    else:
-        (builder.root / "firn-workspace.toml").write_text(text)
-    assert firnaggregate.build(BUILD, image=ONLY) == 1
-    err = "".join(capsys.readouterr())
-    assert builder.argv is None
-    assert "`--only editor` names no project firn-workspace.toml lists (firn's E535" in err
-    assert '"editor",' in err
-
-
-def test_a_usage_rc_after_the_run_names_e535_and_the_editor_folder(builder, capsys):
+def test_a_workspace_that_does_not_list_the_editor_reaches_firn_and_its_e535_is_named(builder, capsys):
+    # arrange: firn's own E535 names the folder before anything builds (measured on firn v0.27.1: "E535: --only
+    # 'nope' names no project firn-workspace.toml lists; its projects are a, editor", rc 2); the kernel does not
+    # compare folders itself, it names the rc
+    (builder.root / "firn-workspace.toml").write_text('projects = ["src/a"]\n')
     builder.result = Result(2, "", "")
-    assert firnaggregate.build(BUILD, image=ONLY) == 2
-    assert "E535 above if `--only editor` names no project firn-workspace.toml lists" in "".join(capsys.readouterr())
+
+    # act
+    rc = firnaggregate.build(BUILD, image=ONLY)
+
+    # assert
+    err = "".join(capsys.readouterr())
+    assert rc == 2 and builder.argv[4:6] == ["--only", "editor"]
+    assert "E535 above if `--only editor` names no project firn-workspace.toml lists" in err
+    assert 'add the line "editor", to its `projects`' in err
+
+
+def test_no_workspace_file_is_firns_io_rc_never_labelled_e535(builder, capsys):
+    # firn answers a missing firn-workspace.toml with E529, rc 3 - not an unknown project
+    (builder.root / "firn-workspace.toml").unlink()
+    builder.result = Result(3, "", "")
+    assert firnaggregate.build(BUILD, image=ONLY) == 3
+    err = "".join(capsys.readouterr())
+    assert "IO" in err and "E535" not in err
 
 
 def test_build_without_an_aggregate_is_red_and_runs_nothing(builder, capsys):

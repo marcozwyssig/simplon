@@ -98,14 +98,16 @@ signature: then these are load-time refusals and belong in CENSUS.
 ONE CLASS B EXPRESSION RULE IS WEIGHED HERE BY DECISION (si#1262, Marco 2026-12-19). `build:editor-binary`
 runs `firn projects run binary --only editor`, and a firn older than v0.27.1 rejects `--only` with rc 2, the
 rc of E535 too, so `tasks.firnaggregate.only_refusal` decides on the `image:` tag before a run, the way
-`pin_refusal` decides the editor gate's: older than v0.27.1 is a diagnosis (the build would fail), and an
-image that is not `ghcr.io/marcozwyssig/firn-builder:vX.Y.Z` (only a digest, another repository, a tag
-such as `latest`) is refused as "cannot tell" - an EXPRESSION RULE, since such an image may carry `--only`
-and would have built. Its reach, measured over the ten reachable manifests on 2026-12-19: zero violations;
-cleon-firn is the only placement, at `firn-builder:v0.28.1` (firn runs its own `--only editor` step, not
-this task). It is not in the printed class B set: its `if why:` reads a helper's answer, which
-`_reads_only_handed` does not vouch for. Reopens when a product places `build:editor-binary` with a
-digest-only or non-firn-builder image.
+`pin_refusal` decides the editor gate's (which holds a placed builder to the same floor): older than v0.27.1
+is a diagnosis (the build would fail), and an image that is not `ghcr.io/marcozwyssig/firn-builder:vX.Y.Z`
+(only a digest, another repository, a tag such as `latest`) is refused as "cannot tell" - an EXPRESSION
+RULE, since such an image may carry `--only` and would have built. Its reach, measured over every reachable
+manifest on 2026-12-19: zero violations; cleon-firn's manifest is the only one that places the task, at
+`firn-builder:v0.28.1` (firn's own manifest builds its editor with its own `--only editor` step and does
+not place the task). It is not in the printed class B set: its `if why:` reads a helper's answer, which
+`_reads_only_handed` does not vouch for. `WEIGHED_OUTSIDE` holds the record and
+`test_the_with_value_expression_rules_weighed_outside_the_walk_still_refuse` holds it to the code. Reopens
+when a product places `build:editor-binary` with a digest-only or non-firn-builder image.
 
 THE THREE KINDS, AND WHY ONLY TWO OF THEM PARTITION. `CLAUDE.md` names diagnosis, self-binding and
 expression rule. Those are not three buckets of refusal sites, and its own examples say so: si#34 is
@@ -4414,6 +4416,41 @@ def test_the_chapters_existing_anchors_still_resolve():
     # assert
     assert linked, "no page links into this chapter any more - the assertion below would hold vacuously"
     assert linked <= available, f"a link into this chapter no longer resolves: {sorted(linked - available)}"
+
+
+#: Expression rules decided on a `with:` value that the walk cannot see (class B by rule, and outside even the
+#: printed set), weighed in the module docstring by decision: (module, function, needle) -> (kind, the reach as
+#: measured, with its date and population, and what reopens it). The reach is a datum, not a computation: it
+#: was measured through the GitHub API over every reachable manifest, which a test run cannot reach.
+WEIGHED_OUTSIDE: dict[tuple[str, str, str], tuple[str, str, str]] = {
+    ("firnaggregate", "only_refusal", "cannot tell whether"): (
+        EXPRESSION,
+        "2026-12-19, every reachable manifest: zero violations; cleon-firn the only placement, firn-builder:v0.28.1",
+        "a product places build:editor-binary with a digest-only or non-firn-builder image"),
+}
+
+
+@pytest.mark.parametrize("image", ["ghcr.io/marcozwyssig/firn-builder@sha256:ab",
+                                   "ghcr.io/marcozwyssig/firn-builder:latest", "ghcr.io/other/firn-builder:v0.28.1"])
+def test_the_with_value_expression_rules_weighed_outside_the_walk_still_refuse(image):
+    """si#1262: the record in `WEIGHED_OUTSIDE` is held to the code. Red when the rule stops refusing a shape it
+    claims (or its message changes), when the measured placement (cleon-firn's v0.28.1) would now be refused -
+    its reach would no longer be zero - and when the walk starts to see the site: then it belongs in CENSUS or
+    the printed class B set, and this entry goes."""
+    from simplon.tasks import firnaggregate
+
+    # arrange
+    (module, function, needle), (kind, reach, reopens) = next(iter(WEIGHED_OUTSIDE.items()))
+
+    # act
+    refused = getattr(firnaggregate, function)(image)
+
+    # assert
+    assert kind == EXPRESSION and reach and reopens
+    assert refused.startswith(needle), refused
+    assert firnaggregate.only_refusal("ghcr.io/marcozwyssig/firn-builder:v0.28.1") == ""
+    walked = {(m, f) for m, f, _ in _all_refusals()} | {(m, f) for m, f, _ in _decided_on_a_with_value()}
+    assert (module, function) not in walked, "the walk sees it now: count it there and drop this entry"
 
 
 def test_refusals_decided_on_a_with_value_are_excluded_by_rule():

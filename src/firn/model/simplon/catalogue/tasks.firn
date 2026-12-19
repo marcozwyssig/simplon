@@ -1648,7 +1648,8 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
 // no other project's binary (firn docs/05 section 7; si#1262, firn#1598). As `build:model-binary`: the caller's
 // uid, the root at its own host path, no network by default. A tree with no editor/firn.toml is red: a placed
 // build that built nothing is not green. An image older than firn-builder v0.27.1, whose firn has no `--only`,
-// and a firn-workspace.toml that does not list editor (firn's E535) are refused by name before anything runs.
+// or whose tag does not read as vX.Y.Z, is refused by name before anything runs; a firn-workspace.toml that
+// does not list editor is firn's own E535, and the build names its rc 2.
 build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"
@@ -1658,7 +1659,7 @@ build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
     required = true
-    help = "the pinned firn-builder image, v0.27.1 or later (`firn projects run --only`)"
+    help = "the pinned firn-builder image, v0.27.1 or later (`firn projects run --only`); a tag that does not read as vX.Y.Z is refused"
   }
   params p_network typeOf simplon.pipeline.TaskParam {
     key = "network"

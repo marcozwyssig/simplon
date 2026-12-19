@@ -946,12 +946,15 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
     `firn-workspace.toml`, and `--check` (or a `generated:` entry) reports drift. `build:editor-binary`
     (`support toolchain firn-binary` places it as `build editor`) runs `firn projects run binary --only
     editor` in firn-builder: the aggregate natively, the projects it depends on only as jars (si#1262). An
-    image older than firn-builder v0.27.1 has no `--only` and is refused by name, and so is a
-    `firn-workspace.toml` that does not list `editor` (firn's E535), each before anything runs. The runtime gate is then skipped, `--firn-runtime` is ignored with a line saying so, and
-    the workspace names `editor/build/firn/firn` and its `lsp.args` at once; it stays failed, naming the
-    build, until the binary is there. It also fails, each naming the way out, for a `firn.toml` that cannot
-    be read, no `firn-workspace.toml`, a firn or firn-builder pin older than v0.21.0, a workspace that does
-    not list `editor`, a registry project without a `build.gradle.kts`, and a project folder whose
+    image older than firn-builder v0.27.1 has no `--only` and is refused by name before anything runs, and
+    so is an image whose tag does not read as `firn-builder:vX.Y.Z` (a digest alone, another repository,
+    `latest`), since whether it carries `--only` cannot be told; a workspace that does not list `editor`
+    is firn's own E535, which the build names. The runtime gate is then skipped, `--firn-runtime` is
+    ignored with a line saying so, and the workspace names `editor/build/firn/firn` and its `lsp.args` at
+    once; it stays failed, naming the build, until the binary is there. It also fails, each naming the way
+    out, for a `firn.toml` that cannot be read, no `firn-workspace.toml`, a firn pin older than v0.21.0, a
+    firn-builder pin older than v0.27.1 (the floor the build holds it to), a workspace that does not list
+    `editor`, a registry project without a `build.gradle.kts`, and a project folder whose
     `.vscode/settings.json` sets `firn.binary` or `firn.argumentFile`. On a host other than Linux it says
     there is no way to build the binary there yet.
   The release is read once per run; without a token, without access, or without the asset, the gate
