@@ -1022,8 +1022,14 @@ build_image_file typeOf simplon.pipeline.CatalogueTask {
   key = "build:image-file"
   body = "simplon.tasks.imagefile:extract"
   help = "Copy one file out of an image"
-  details = "For the platform its file entry names."
+  details = "For the platform its file entry names. A copy out of a published image on ghcr.io reads logged in with the GitHub token, and the login ends with the copy."
   unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it reads a published image on GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true

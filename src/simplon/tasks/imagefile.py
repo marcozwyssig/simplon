@@ -221,7 +221,7 @@ def _copy_published(cfg: image.Image, tag: str, platform: str, inside: str, path
         return _pull_and_copy(cfg, tag, platform, inside, path, root)
     with githubpackages.scoped_credentials():
         try:
-            githubpackages.docker_login(cfg.registry)
+            githubpackages.docker_login(cfg.registry, scopes=githubpackages.READ_SCOPES)
         except githubpackages.PackageError as failure:
             log.warn(f"reading {image.reference(cfg, tag)} without a login, which a public package allows: "
                      f"{failure}")
@@ -233,7 +233,7 @@ def _login_advice(cfg: image.Image) -> str:
     stored `docker login` is not read inside the scope), the operator's `docker login` for any other."""
     if githubpackages.is_github_packages(cfg.registry):
         return (f"a GitHub token that may read the package - set GITHUB_TOKEN or run `gh auth login`; "
-                f"{githubpackages.scope_advice()}")
+                f"{githubpackages.scope_advice(githubpackages.READ_SCOPES)}")
     return f"`docker login {githubpackages.registry_host(cfg.registry)}`"
 
 

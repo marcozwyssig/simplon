@@ -853,8 +853,31 @@ Each marker is staged, tested, uploaded and read back beside the modules. Measur
 (`java-gradle-plugin` and `maven-publish`): a marker's version directory holds its POM and the POM's four
 checksums, and no `.module`. `test:maven` holds it to a POM with no jar (a jar staged beside it is red: the POM says there is none) that names its own coordinate and depends on
 a module of this entry staged with a jar at the version. A module keeps its jar rule, so a marker never
-excuses a missing jar. The staging itself is `build:maven-pack`'s, which runs the root build's publications:
-firn found that a plugin in an included build does not reach the staging path through it (firn #1595).
+excuses a missing jar. The staging itself is `build:maven-pack`'s.
+
+**Every build of the composite is staged** (si#1269). firn found that a plugin in an included build never
+reached the staging path (firn #1595): a bare `publishAllPublicationsToSimplonStagingRepository` on the command
+line selects in the root build only. The kernel's init script runs in every build of a composite, so it
+registers a task `simplonStage` in each build's root project, depending on that build's publish tasks and on
+`simplonStage` in each build it includes, and the pack runs `gradle simplonStage`. Nothing is declared for it:
+a plain, multi-project, nested or `pluginManagement` included build is reached alike, and one without
+`maven-publish` contributes nothing (measured with `gradle:9.7.1-jdk21`, with and without
+`--configuration-cache`). An included build stages at the version the tag names only if its build script
+leaves `-Pversion` alone; one that sets `version` from a property of its own stages at that, and the pack goes
+red naming the declared module it did not find.
+
+A measured limit: a cyclic composite (root includes `a`, `a` includes `../b`, `b` includes `../a`) fails with
+Gradle's "Circular dependency between the following tasks: :a:simplonStage", rc 1, and stages nothing. The
+bare task used to exit 0 there with the included builds unstaged, so failing loudly is kept. Reopen if a
+product with a cyclic composite appears.
+
+The cost, accepted: a build-logic build that applies `maven-publish` is staged too, as an undeclared root
+module always was. `test:maven` and `release:maven` read only the declared coordinates. Rejected: a manifest
+key naming the included builds, run as `:<build>:<task>` - Gradle reads that as an exact path, so it misses a
+multi-project included build's subprojects and fails on a build without `maven-publish` (both measured), and
+the build's name would be a second source beside `settings.gradle`. Reopen it if a product needs an included
+build's publications kept OUT of the staging path. Reading `settings.gradle(.kts)` in the kernel is rejected
+too: a Kotlin settings script computes its includes (firn's does), and Gradle answers the question itself.
 
 ### `kind: image` - the container image
 
@@ -1026,6 +1049,20 @@ access, role Read).
 - With no token the build runs as before, on this host's own docker config, and says so. A login that ghcr.io
   refuses, or that does not finish, is red before anything is built. A build that names no GitHub host asks for
   no token and says that no login was attempted.
+
+**A file copied out of a published image** (si#1276). `build:image-file` handed a `tag` reads the image published
+under it (`source: registry`), the release's copy after `release:image` included. On ghcr.io it logs in with the
+GitHub token for the copy alone, in a docker config of its own that is deleted when the copy ends. The derived
+workflows hand its step the run's `GITHUB_TOKEN` (`token: github`) and its job `packages: read`; the package has to
+grant the repository Actions access with role Read.
+
+- With no token, and also with a login ghcr.io refuses (a wrong token, a token without `read:packages`) or that
+  does not finish, the copy warns with the login's own words and reads anonymously. `build:image` is red on a
+  refused login instead. The copy goes on because a public package reads without any login, so a refusal does
+  not mean the copy will fail.
+- A private package then answers `unauthorized`, and the copy is red. The message names both causes (the tag is
+  not published, or this host may not read it) and the way to read it: `gh auth refresh -h github.com -s
+  read:packages` on a host, or in a workflow `permissions: packages: read` and Actions access with role Read.
 
 **`contexts:`** names other `kind: image` entries of `artifacts:` that the Dockerfile starts `FROM`. The name the
 `FROM` line uses is not typed again: it is the named image's own `registry/repository:tag` (its `tag:`,
