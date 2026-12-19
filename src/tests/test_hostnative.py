@@ -711,6 +711,24 @@ def test_a_written_tree_that_cannot_be_removed_after_a_green_compare_is_red(tmp_
 
 
 @posix
+def test_a_removal_that_returns_and_leaves_the_tree_is_red_never_removed(tmp_path, monkeypatch, capsys):
+    """`removed: true` is observed after the removal, not assumed from it returning."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree", lambda path, *args, **kwargs: None)
+        assert _compare(root) == 1
+    assert (root / "case/gen/a.txt").exists()
+    said = _said(capsys)
+    assert "is still there after it was removed after the green compare" in said
+    assert "a later step would pick it up as its own" in said
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 1 and record["tree"]["removed"] is False
+
+
+@posix
 def test_a_differing_tree_names_every_file_that_differs_is_missing_or_is_extra(tmp_path, monkeypatch, capsys):
     root = _checkout(_product(tmp_path / "p", monkeypatch))
     _gen(root)

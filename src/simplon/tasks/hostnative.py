@@ -47,7 +47,8 @@ said. A smoke that does not run writes no record, and `release:github-attach` re
 A WRITTEN TREE, COMPARED BYTE FOR BYTE (si#1249). With `written:` and `expected:` (both or neither) `test:host-file`
 removes the written directory before the run and, after a green run, compares it with the checked-in expected one
 (si#1273: a green compare removes the tree again, so no later step picks up its output as its own input; a tree that
-cannot be removed then is red; a red compare or a red run keeps it, as the evidence):
+cannot be removed then, or is still there after the removal, is red; a red compare or a red run keeps it, as the
+evidence; two Windows limits of that removal are unmeasured, see `_cleared`):
 every file that differs, is missing or is extra is named, an entry that is not a regular file is a difference, and an
 empty or missing tree on either side is red, never "no differences". A written directory that would take anything
 else with it (the expected tree, the file to run, its stdin, a file git tracks, a path out of the root through a
@@ -684,7 +685,12 @@ def _holds(tree: Path, path: Path) -> bool:
 
 
 def _cleared(out: Path, when: str, harm: str) -> str:
-    """Remove what is at `out`, "" when nothing is left there, else why not and the `harm` a tree that stayed does."""
+    """Remove what is at `out`, "" when nothing is left there, else why not and the `harm` a tree that stayed does.
+
+    Nothing left is observed after the removal, not assumed from it returning. Two Windows limits are UNMEASURED
+    (si#1273): a handle another process holds on a fresh file (Defender, the indexer) fails the removal with
+    WinError 32, so a green compare turns red; and `shutil.rmtree` does not remove a read-only file. No retry and
+    no `onexc` handler until a Windows host-cell run measures either."""
     try:
         if out.is_dir() and not out.is_symlink():
             shutil.rmtree(out)
@@ -692,6 +698,8 @@ def _cleared(out: Path, when: str, harm: str) -> str:
             out.unlink()
     except OSError as exc:
         return f"the written tree {out} could not be removed {when} ({exc}), and {harm}"
+    if out.exists() or out.is_symlink():
+        return f"the written tree {out} is still there after it was removed {when}, and {harm}"
     return ""
 
 

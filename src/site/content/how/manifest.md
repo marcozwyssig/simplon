@@ -1369,9 +1369,16 @@ ci:
   extra is named, and the run is red; so is a symlink, an empty directory or a special file in either
   tree, named with its kind, since it has no bytes to compare and no symlink is followed. A run that wrote
   no file is red, never "no differences", and an `expected` tree that holds no file is refused before
-  anything runs. A red run says the tree was not compared. The result record carries a `tree:` with both
-  paths, whether it was compared, its verdict and the counts of differing, missing, extra and irregular
-  entries. The bytes are compared as they are, on every system: a file that differs only in its line
+  anything runs. A red run says the tree was not compared. After a green compare the `written` tree is
+  removed again (si#1273), so no later step picks up its output as its own input (firn's acceptance level
+  copied a fixture whole and saw the `gen/` a compare had left); a red compare or a red run keeps it, as the
+  evidence. A removal that fails, or leaves anything at the path, makes the verdict red, with the reason. Two
+  Windows limits of that removal are **unmeasured**: a handle another process holds on a fresh file
+  (Defender, the indexer) fails it with WinError 32, so a green compare turns red; and read-only files are
+  not removed. Neither has a retry or a handler until a Windows host-cell run measures it. The result
+  record carries a `tree:` with both paths, whether it was compared, its verdict, the counts of differing,
+  missing, extra and irregular entries, and `removed:`, true only when nothing was left at the path after a
+  green compare. The bytes are compared as they are, on every system: a file that differs only in its line
   endings is red and said so. On Windows the checkout converts text files to CRLF
   ([below](../ci-hosts/#a-windows-checkout-crlf-and-long-paths-si1250)), so mark an expected tree `-text` in
   `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
