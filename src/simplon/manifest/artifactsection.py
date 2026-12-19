@@ -129,6 +129,9 @@ class Declared(NamedTuple):
     #: si#1265: a `kind: file` entry's pinned `sha256:`, stripped and lower case, "" for none - the key a derived
     #: host job caches the download under (`workflowgen.dist_cache_steps`), the one statement about the bytes.
     sha256: str = ""
+    #: si#1265: a `kind: file` entry's `url:` as written (a `{version}` left in), "" for none - with the file name, the
+    #: rest of what a download cache entry must match (`fetchfile._restore`), so it is part of the cache key too.
+    url: str = ""
 
 
 def _platforms(kind: str, body: Mapping[str, object]) -> tuple[str, ...]:
@@ -147,7 +150,8 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     if not isinstance(section, Mapping):
         return {}
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
-                                _platforms(str(body["kind"]), body), str(body.get("sha256") or "").strip().lower())
+                                _platforms(str(body["kind"]), body), str(body.get("sha256") or "").strip().lower(),
+                                str(body.get("url") or "").strip())
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 

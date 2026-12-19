@@ -58,6 +58,7 @@ TWO MEASURED TRAPS, both live in this file.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import re
 import shlex
 import textwrap
@@ -1920,15 +1921,16 @@ def host_cell(runner: "runners.Runner | None") -> "workflowschema.Platform | Non
 #: `$RUNNER_TOOL_CACHE/simplon/dist`, keyed `<sha256>/<file name>`).
 TOOLCHAINS_PARAM = "toolchains"
 DIST_CACHE_PATH = "${{{{ runner.tool_cache }}}}/simplon/dist/{sha256}"
-DIST_CACHE_KEY = "simplon-dist-{sha256}"
+DIST_CACHE_KEY = "simplon-dist-{sha256}-{source}"
 DIST_CACHE_RESTORE_NOTE = """si#1265: `{names}` is fetched in this job by url and pinned sha256, and a GitHub-hosted
 machine starts with an empty download cache, so every run downloaded it again and one stalled transfer turned the
 cell red (firn run 50295149501). The kernel's download cache directory for that sha256 is
-restored from the run's cache first, keyed by the sha256 alone. A hit is no verdict: `build:fetch`'s body copies
+restored from the run's cache first, keyed by the sha256 and a short hash of the url and the file name - what a cache
+entry must match to be used, so a key that hits is an entry the kernel takes. A hit is still no verdict: `build:fetch`'s body copies
 the file out and checks its sha256 on the copy before anything uses it, and a cold cache still downloads. Not
 retried: Marco chose the cache over a retry policy (si#1265); a stall on a cold cache is red with the url, the one
 attempt and the time it took."""
-DIST_CACHE_SAVE_NOTE = """si#1265: the download cache directory saved under the sha256 key when the restore above
+DIST_CACHE_SAVE_NOTE = """si#1265: the download cache directory saved under its key when the restore above
 missed, whatever the job's verdict: `build:fetch` writes an entry there only after the sha256 matched, so a
 download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) is a warning of
 the action's, never the job's verdict."""
@@ -1953,14 +1955,16 @@ def dist_cache_steps(names: "Sequence[str]",
     entry with a sha256 gets neither: `build:compile` refuses it when it runs, so no cache stands in for a verdict."""
     restores: list[Step] = []
     saves: list[Step] = []
-    pinned: dict[str, list[str]] = {}
+    pinned: dict[tuple[str, str], list[str]] = {}
     for name in names:
         entry = artifacts.get(name)
         if entry is not None and entry.kind == "file" and entry.sha256:
-            pinned.setdefault(entry.sha256, []).append(name)
-    for sha256, named in pinned.items():
-        step_id = f"dist_{sha256[:12]}"
-        cache = {"path": DIST_CACHE_PATH.format(sha256=sha256), "key": DIST_CACHE_KEY.format(sha256=sha256)}
+            # The url as declared: a `{version}` read at run time cannot move the bytes without moving the sha256.
+            source = hashlib.sha256(f"{entry.url}\n{entry.path.rsplit('/', 1)[-1]}".encode()).hexdigest()[:12]
+            pinned.setdefault((entry.sha256, source), []).append(name)
+    for (sha256, source), named in pinned.items():
+        step_id = f"dist_{sha256[:12]}_{source}"
+        cache = {"path": DIST_CACHE_PATH.format(sha256=sha256), "key": DIST_CACHE_KEY.format(sha256=sha256, source=source)}
         said = ", ".join(named)
         restores.append(Step(note=DIST_CACHE_RESTORE_NOTE.format(names=said),
                              verbatim={"name": f"Restore the download cache for {said}", "id": step_id,

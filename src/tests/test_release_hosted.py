@@ -9,6 +9,7 @@ first real release run must check).
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -287,6 +288,13 @@ def test_a_weekly_hosted_aggregate_runs_once_in_a_release_never_also_as_a_called
 _GRAALVM_MACOS = "0" * 64
 
 
+def _key(sha256: str, url: str, name: str) -> str:
+    return f"simplon-dist-{sha256}-{hashlib.sha256(f'{url}\n{name}'.encode()).hexdigest()[:12]}"
+
+
+_MACOS_KEY = _key(_GRAALVM_MACOS, "https://example.org/g.tar.gz", "graalvm-macos.tar.gz")
+
+
 def _cache_steps(job: dict) -> list[int]:
     return [at for at, step in enumerate(job["steps"]) if str(step.get("uses", "")).startswith("actions/cache/")]
 
@@ -300,7 +308,7 @@ def test_a_host_job_restores_its_toolchain_cache_by_sha256_before_its_leaves_and
 
     restore, save = _cache_steps(job)
 
-    cache = {"path": f"${{{{ runner.tool_cache }}}}/simplon/dist/{_GRAALVM_MACOS}", "key": f"simplon-dist-{_GRAALVM_MACOS}"}
+    cache = {"path": f"${{{{ runner.tool_cache }}}}/simplon/dist/{_GRAALVM_MACOS}", "key": _MACOS_KEY}
     assert steps[restore]["uses"] == workflowgen.CACHE_RESTORE_ACTION and steps[restore]["with"] == cache
     assert restore == names.index(workflowgen.HOST_ARCH_CHECK_NAME) + 1
     assert restore < next(at for at, name in enumerate(names) if "build native-macos-bin" in str(name))
@@ -314,13 +322,14 @@ def test_each_host_job_caches_the_toolchains_its_own_leaves_name_and_no_other_jo
 
     keys = {key: [jobs[key]["steps"][at]["with"]["key"] for at in _cache_steps(jobs[key])] for key in jobs}
 
-    assert keys["test-native-macos"] == [f"simplon-dist-{_GRAALVM_MACOS}"] * 2
-    assert keys["test-native-windows"] == [f"simplon-dist-{'1' * 64}"] * 2
+    assert keys["test-native-macos"] == [_MACOS_KEY] * 2
+    assert keys["test-native-windows"] == [_key("1" * 64, "https://example.org/g.zip", "graalvm-windows.zip")] * 2
     assert keys["commit"] == keys["release"] == []
 
 
 def test_a_toolchain_leaf_on_a_linux_kind_gets_no_cache_step(tmp_path):
-    """The runner's own disk keeps the cache on a self-hosted machine; only a platform cell starts empty."""
+    """si#1265's scope is the platform cells: a self-hosted kind keeps its disk, and `github-ubuntu`, which starts empty
+    too (`disk_persists=False`), stays uncached until a stalled download turns such a job red."""
     plain = _PRODUCT.replace("github-macos-arm64", "github-ubuntu").replace("github-windows-x64", "github-ubuntu")
 
     rendered = _rendered(plain, tmp_path)
@@ -329,16 +338,30 @@ def test_a_toolchain_leaf_on_a_linux_kind_gets_no_cache_step(tmp_path):
 
 
 def test_a_toolchain_name_that_is_no_pinned_file_gets_no_cache_and_one_sha256_gets_one():
-    artifacts = {"jdk": artifactsection.Declared("file", False, "build/dist/jdk.zip", (), "a" * 64),
-                 "jdk-again": artifactsection.Declared("file", False, "build/dist/jdk2.zip", (), "a" * 64),
+    artifacts = {"jdk": artifactsection.Declared("file", False, "build/dist/jdk.zip", (), "a" * 64, "https://x/j.zip"),
+                 "jdk-again": artifactsection.Declared("file", False, "build/dist/jdk.zip", (), "a" * 64,
+                                                       "https://x/j.zip"),
                  "bin": artifactsection.Declared("binary", False, "build/app", ())}
 
     restores, saves = workflowgen.dist_cache_steps(["jdk", "bin", "undeclared", "jdk-again"], artifacts)
 
-    assert [step.verbatim["with"]["key"] for step in restores] == [f"simplon-dist-{'a' * 64}"]
+    assert [step.verbatim["with"]["key"] for step in restores] == [_key("a" * 64, "https://x/j.zip", "jdk.zip")]
     assert restores[0].verbatim["name"] == "Restore the download cache for jdk, jdk-again"
     assert len(saves) == 1
     assert workflowgen.dist_cache_steps(["bin", "undeclared"], artifacts) == ([], [])
+
+
+@pytest.mark.parametrize("moved", [{"url": "https://mirror/j.zip"}, {"path": "build/dist/other.zip"}])
+def test_a_moved_url_or_file_name_with_the_same_sha256_is_another_key(moved):
+    """A key that hits must name an entry `fetchfile._restore` takes: it refuses one recorded for another url, and
+    looks under another file name, so a hit on the sha256 alone would restore a dead entry and skip the save forever."""
+    body = {"kind": "file", "path": "build/dist/j.zip", "url": "https://x/j.zip", "sha256": "a" * 64}
+    before = artifactsection.declared({"artifacts": {"j": body}})
+    after = artifactsection.declared({"artifacts": {"j": {**body, **moved}}})
+
+    keys = [workflowgen.dist_cache_steps(["j"], each)[0][0].verbatim["with"]["key"] for each in (before, after)]
+
+    assert keys[0] != keys[1] and all(key.startswith(f"simplon-dist-{'a' * 64}-") for key in keys)
 
 
 def test_the_declared_sha256_is_read_lower_case_as_the_fetch_reads_it():
