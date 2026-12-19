@@ -6,8 +6,9 @@ argv and the init script as strings, and a string cannot tell a task Gradle sele
 one that reaches every build of the composite. So this file hands the kernel's own init script and argv to the
 pinned Gradle image, through `pack`'s own body, and reads the staging directory back.
 
-WHAT IS REAL: the tree on disk, the image (`gradle:9.7.1-jdk21`, the one the docs pin), the container line and
-the init script (`pack` writes both), and the staged files. WHAT IS NOT: the token, which `pack` hands the
+WHAT IS REAL: the tree on disk, the image, the container line and
+the init script (`pack` writes both), and the staged files. The image is the kernel's own java profile pin
+(`profiles.profile("java", ...)`), read rather than typed, so a bump of the pin takes this suite with it. WHAT IS NOT: the token, which `pack` hands the
 container for a private dependency registry this tree has none of; a placeholder stands in.
 
 The composite is the four shapes measured for si#1269, in one build so Gradle runs once: a root module, an
@@ -23,7 +24,10 @@ import yaml
 from conftest import docker_is_usable
 from simplon.manifest import context
 from simplon.manifest.context import ProductContext
-from simplon.tasks import maven
+from simplon.tasks import maven, profiles
+
+#: The Gradle image, from the kernel's own pin: the JDK the how/manifest.md example names.
+IMAGE = profiles.profile("java", version="21").image
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Gradle in")
 
@@ -52,24 +56,39 @@ TREE = {
 }
 
 
-def _composite(monkeypatch, tmp_path):
-    for relative, text in TREE.items():
+def _product(monkeypatch, tmp_path, tree, modules, plugins=()):
+    for relative, text in tree.items():
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     manifest = {"product": "e2emaven", "artifacts": {"jars": {
-        "kind": "maven", "registry": "maven.pkg.github.com/o/r", "image": "gradle:9.7.1-jdk21",
-        "group": "g.h", "modules": ["core", "demo-plugin", "a"], "gradle_plugins": ["g.h.demo"],
+        "kind": "maven", "registry": "maven.pkg.github.com/o/r", "image": IMAGE,
+        "group": "g.h", "modules": list(modules), "gradle_plugins": list(plugins),
         "path": "build/maven"}}}
     (tmp_path / "e2emaven.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("e2emaven", tmp_path, tmp_path / "e2emaven.yaml"))
     monkeypatch.setenv("GITHUB_TOKEN", "placeholder-no-registry-is-read")
 
 
+#: A cyclic composite (si#1269 review): root -> a, a -> ../b, b -> ../a, and a root module.
+CYCLIC = {
+    "settings.gradle": "rootProject.name = 'root'\ninclude 'core'\nincludeBuild 'a'\n",
+    "build.gradle": "",
+    "core/build.gradle": PUBLISHED_LIBRARY,
+    "core/src/main/java/c/C.java": "package c; public class C {}\n",
+    "a/settings.gradle": "rootProject.name = 'a'\nincludeBuild '../b'\n",
+    "a/build.gradle": PUBLISHED_LIBRARY,
+    "a/src/main/java/a/A.java": "package a; public class A {}\n",
+    "b/settings.gradle": "rootProject.name = 'b'\nincludeBuild '../a'\n",
+    "b/build.gradle": PUBLISHED_LIBRARY,
+    "b/src/main/java/b/B.java": "package b; public class B {}\n",
+}
+
+
 @needs_docker
 def test_the_pack_stages_every_build_of_the_composite_into_one_path(monkeypatch, tmp_path):
     # arrange
-    _composite(monkeypatch, tmp_path)
+    _product(monkeypatch, tmp_path, TREE, ["core", "demo-plugin", "a"], ["g.h.demo"])
 
     # act
     rc = maven.pack("jars", tag="v1.2.3")
@@ -82,3 +101,22 @@ def test_the_pack_stages_every_build_of_the_composite_into_one_path(monkeypatch,
         assert (here / f"{module}-1.2.3.jar").is_file(), sorted(p.name for p in staged.rglob("*"))
         assert (here / f"{module}-1.2.3.pom").is_file()
     assert (staged / "demo" / "g.h.demo.gradle.plugin" / "1.2.3" / "g.h.demo.gradle.plugin-1.2.3.pom").is_file()
+
+
+@needs_docker
+def test_a_cyclic_composite_fails_loudly_rather_than_staging_part_of_it(monkeypatch, tmp_path, capfd):
+    """THE MEASURED LIMIT, pinned (si#1269 review). Each aggregate depends on the other's, and Gradle refuses
+    the cycle before anything runs. Kept: the bare task exited 0 here with the included builds unstaged. The
+    root module alone is declared, so a pack that skipped the included builds would be green - which is how
+    this test fails if the cycle stops being refused."""
+    # arrange
+    _product(monkeypatch, tmp_path, CYCLIC, ["core"])
+
+    # act
+    rc = maven.pack("jars", tag="v1.2.3")
+    said = capfd.readouterr()
+
+    # assert
+    assert rc != 0
+    assert "Circular dependency between the following tasks:" in said.out + said.err
+    assert ":a:simplonStage" in said.out + said.err

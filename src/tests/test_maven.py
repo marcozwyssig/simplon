@@ -216,6 +216,8 @@ def test_a_declared_task_is_refused_rather_than_ignored():
         said = str(caught.value)
         assert "`task:` was withdrawn" in said and "si#337" in said
         assert "toolchain:run" in said
+        # ... and the task the pack really runs (si#1269), not the one it ran before
+        assert "`gradle simplonStage`" in said
 
 
 def test_an_entry_without_the_withdrawn_key_passes():
@@ -351,7 +353,7 @@ def test_pack_argv_runs_the_aggregate_with_the_kernels_init_script():
                     "--init-script", "/work/build/gradle-home/simplon-staging.gradle", "--no-daemon"]
 
 
-def test_the_init_script_adds_one_file_repository_and_nothing_else():
+def test_the_init_script_adds_the_staging_repository_to_every_publishing_project():
     # act
     text = maven.init_script_text("/work/build/maven")
 

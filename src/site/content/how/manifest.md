@@ -866,6 +866,11 @@ a plain, multi-project, nested or `pluginManagement` included build is reached a
 leaves `-Pversion` alone; one that sets `version` from a property of its own stages at that, and the pack goes
 red naming the declared module it did not find.
 
+A measured limit: a cyclic composite (root includes `a`, `a` includes `../b`, `b` includes `../a`) fails with
+Gradle's "Circular dependency between the following tasks: :a:simplonStage", rc 1, and stages nothing. The
+bare task used to exit 0 there with the included builds unstaged, so failing loudly is kept. Reopen if a
+product with a cyclic composite appears.
+
 The cost, accepted: a build-logic build that applies `maven-publish` is staged too, as an undeclared root
 module always was. `test:maven` and `release:maven` read only the declared coordinates. Rejected: a manifest
 key naming the included builds, run as `:<build>:<task>` - Gradle reads that as an exact path, so it misses a

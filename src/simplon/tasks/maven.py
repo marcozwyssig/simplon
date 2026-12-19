@@ -144,6 +144,11 @@ def init_script_text(staging: str) -> str:
     cost, accepted: a build-logic build that applies `maven-publish` is staged too, as an undeclared root
     module already is; the test and the release read only the declared coordinates.
 
+    A MEASURED LIMIT: A CYCLIC COMPOSITE FAILS. Root -> a, a -> ../b, b -> ../a makes each aggregate depend on
+    the other, and Gradle refuses with "Circular dependency between the following tasks: :a:simplonStage",
+    rc 1, before anything is staged (`test_maven_pack_e2e` pins it). Left loud on purpose: the bare task
+    exited 0 there with the included builds unstaged. Reopen if a product with a cyclic composite appears.
+
     Rejected, with what reopens them: a manifest key naming the included builds, run as
     `:<build>:STAGE_TASK` - an exact path, so it misses a multi-project included build's subprojects and fails
     on a build without `maven-publish` (both measured), and the build name is a second source beside
@@ -306,7 +311,7 @@ def refuse_withdrawn(spec: Mapping[str, object], name: str) -> None:
         if key in spec:
             raise ValueError(
                 f"artifact '{name}': `{key}:` was withdrawn in 0.25.0 (si#337). `build:maven-pack` always runs "
-                f"`gradle {STAGE_TASK}` and `release:maven` reads every module back from the registry - a task "
+                f"`gradle {AGGREGATE_TASK}` (every build's `{STAGE_TASK}`) and `release:maven` reads every module back from the registry - a task "
                 f"that does not stage there cannot be held to that. Delete the key; a publish that is not a release "
                 f"(`publishToMavenLocal`, a task with another name) is your own command through "
                 f"`toolchain:run`")
