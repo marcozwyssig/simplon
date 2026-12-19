@@ -287,23 +287,18 @@ def may_publish(registry: str, group: str, modules: "Sequence[str]", version: st
     modules uploaded and some not, which is worse than either outcome - or changes nothing while reporting
     success. Asking first turns both into one sentence naming the version.
 
-    A SNAPSHOT IS NEVER PROBED. Republishing is its purpose, so an existence check there would refuse the
-    normal case.
+    A SNAPSHOT NEVER GETS HERE: `release:maven` refuses one in its manifest half (`_not_a_snapshot`, si#1239).
 
     AN UNASKABLE REGISTRY DOES NOT BLOCK. `401` means "we may not look", which is neither "the version is
     free" nor "it is taken" - blocking on it would make a token scope look like a version collision. It
     proceeds and says it could not check, which is the half that would otherwise be missing.
     """
-    if is_snapshot(version):
-        return True, (f"{version} is a snapshot: it republishes under one coordinate, so anything already "
-                      f"built against it changes underneath")
     state, _ = verify(registry, group, modules, version, token, markers)
     if state == PRESENT:
         return False, (
             f"{group}:*:{version} is already in {repository_url(registry)}, and a release version is "
             f"immutable there. Publishing again would either fail part-way - some modules replaced, some "
-            f"not - or change nothing while reporting success. Cut a new version, or publish "
-            f"{version}{SNAPSHOT_SUFFIX} while the shape is still moving")
+            f"not - or change nothing while reporting success. Cut a new version")
     if state == UNKNOWN:
         return True, ("could not check whether this version is already published - the registry answered "
                       "neither 200 nor 404. Proceeding, because that is a token that may not read rather "
@@ -365,29 +360,11 @@ def verify(registry: str, group: str, modules: Sequence[str], version: str,
     return (ABSENT, missing) if missing else (PRESENT, [])
 
 
-def staged(staging: Path, group: str, modules: Sequence[str], version: str,
-           markers: Sequence[str] = ()) -> tuple[list[Path], list[str]]:
-    """Every file in the version directory of `modules` and the plugin `markers` at `version`, in upload order -
-    each directory's own metadata last - and those with nothing staged.
-
-    METADATA LAST, because a reader who sees the metadata first may resolve a version whose jar is not there yet.
-    The module's own `maven-metadata.xml*`, beside the version directories, is NOT listed (si#1239): no test runs
-    it, so it is no tested byte. si#436 measured that GitHub serves metadata of its own when one WAS uploaded
-    (the module head); that a release with none uploaded resolves is not measured, and the first real upload
-    shows it.
-    """
-    files: list[Path] = []
-    missing: list[str] = []
-    for coordinate in pairs(group, modules, markers):
-        base = staging.joinpath(*coordinate[0].split("."), coordinate[1])
-        here = base / version
-        if not here.is_dir() or not any(here.glob("*.pom")):
-            missing.append(_shown(group, coordinate))
-            continue
-        inner = sorted(p for p in here.iterdir() if p.is_file())
-        files += [p for p in inner if not p.name.startswith("maven-metadata")]
-        files += [p for p in inner if p.name.startswith("maven-metadata")]
-    return files, missing
+def unstaged(staging: Path, group: str, modules: Sequence[str], version: str,
+             markers: Sequence[str] = ()) -> list[str]:
+    """The `modules` and plugin `markers` with no POM staged at `version` under `staging`, as `_shown` names them."""
+    return [_shown(group, coordinate) for coordinate in pairs(group, modules, markers)
+            if not any(staging.joinpath(*coordinate[0].split("."), coordinate[1], version).glob("*.pom"))]
 
 
 def _put(url: str, data: bytes, token: str) -> int:
@@ -501,7 +478,7 @@ def pack(name: str = "", tag: str = "") -> int:
     if rc != 0:
         log.error(f"`gradle {STAGE_TASK}` failed (rc={rc}; see output above)")
         return rc
-    _, missing = staged(target, group, modules, resolved, spec.gradle_plugins or ())
+    missing = unstaged(target, group, modules, resolved, spec.gradle_plugins or ())
     if missing:
         log.error(f"`gradle {STAGE_TASK}` exited 0 and staged nothing for {', '.join(missing)} at {resolved} "
                   f"under {relative}. A module without a `maven-publish` publication has nothing to publish "
@@ -553,7 +530,7 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     relative = spec.path or ""
     staging = (root / relative).resolve()
     markers = spec.gradle_plugins or ()
-    _, missing = staged(staging, group, modules, resolved, markers)
+    missing = unstaged(staging, group, modules, resolved, markers)
     if missing:
         raise ValueError(f"nothing staged for {resolved} under {relative}: run `build:maven-pack` first "
                          f"(missing: {', '.join(missing)})")
@@ -607,15 +584,9 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
             f"request that never arrived - not evidence that the jars are missing.\n"
             + githubpackages.scope_advice())
         return 0
-    # WHAT THE OK LINE MAY CLAIM DIFFERS BY KIND (si#330): for a release the read-back proves this run put
-    # the artefact there, because `may_publish` established it was absent beforehand; for a snapshot only
-    # presence.
-    if is_snapshot(resolved):
-        log.ok(f"{counted} present at {resolved} at {repository_url(registry)} - a "
-               f"snapshot, so this confirms they are THERE and not that this run put them there")
-    else:
-        log.ok(f"uploaded and read back {counted} at {resolved} at "
-               f"{repository_url(registry)}")
+    # WHAT THE OK LINE MAY CLAIM (si#330): the read-back proves this run put the artefact there, because
+    # `may_publish` established it was absent beforehand - a release version, since no snapshot reaches here.
+    log.ok(f"uploaded and read back {counted} at {resolved} at {repository_url(registry)}")
     return 0
 
 
@@ -704,7 +675,13 @@ def bodies(directory: str, found: Read) -> list[tuple[str, bytes]]:
     """What `release:maven` uploads for one version directory, in upload order: each file of the set as read,
     followed by its four checksums as bare hex DERIVED from those bytes, the directory's own metadata last
     (si#1239). A staged checksum file is never sent: only its first word is a digest anyone checked, and the
-    rest of the file would be published untested. Pure."""
+    rest of the file would be published untested.
+
+    METADATA LAST, because a reader who sees the metadata first may resolve a version whose jar is not there yet.
+    The module's own `maven-metadata.xml*`, beside the version directories, is never read here, so never sent: no
+    test runs it, so it is no tested byte. si#436 measured that GitHub serves metadata of its own when one WAS
+    uploaded (the module head); that a release with none uploaded resolves is not measured, and the first real
+    upload shows it. Pure."""
     ordered = sorted(found.data, key=lambda name: (name.startswith("maven-metadata"), name))
     return [body for name in ordered
             for body in [(f"{directory}/{name}", found.data[name])]

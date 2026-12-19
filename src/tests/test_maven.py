@@ -188,16 +188,6 @@ def test_a_release_version_that_is_not_there_yet_may_be_published(monkeypatch):
     assert maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t")[0] is True
 
 
-def test_a_snapshot_may_always_be_published_and_is_never_probed(monkeypatch):
-    # arrange: republishing IS what a snapshot is for, so the existence check would refuse the normal case
-    def boom(url, token):
-        raise AssertionError("a snapshot must not be probed for existence - republishing is its purpose")
-    monkeypatch.setattr(maven, "_status", boom)
-
-    # act / assert
-    assert maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "9.9-SNAPSHOT", "t")[0] is True
-
-
 def test_an_unaskable_registry_does_not_block_a_release_publish(monkeypatch):
     # arrange: 401 means "we may not look", which is not "the version is free" and not "it is taken"
     # either. Blocking here would make a token scope look like a version collision.
@@ -371,29 +361,30 @@ def test_the_init_script_adds_one_file_repository_and_nothing_else():
     assert 'plugins.withId("maven-publish")' in text
 
 
-def test_staged_lists_artefacts_before_each_modules_metadata(tmp_path):
-    # arrange
+def test_the_bodies_put_a_version_directorys_metadata_last_and_never_the_modules_own(tmp_path):
+    # arrange: `_stage` writes the module's own maven-metadata.xml beside the version directory
     _stage(tmp_path)
-    (tmp_path / "g" / "h" / "core" / "1.0" / "maven-metadata.xml").write_text("<metadata/>", encoding="utf-8")
+    here = tmp_path / "g" / "h" / "core" / "1.0"
+    (here / "maven-metadata.xml").write_text("<metadata/>", encoding="utf-8")
+    (here / "notes.txt").write_text("sorts after the metadata by name", encoding="utf-8")
 
     # act
-    files, missing = maven.staged(tmp_path, "g.h", ["core"], "1.0")
+    sent = [relative for relative, _ in maven.bodies("g/h/core/1.0", maven.read_set(here))]
 
     # assert
-    names = [f.name for f in files]
-    assert missing == []
-    assert names[-1] == "maven-metadata.xml"   # a version directory's own metadata, as a snapshot's is, last
-    assert names.index("core-1.0.pom") < names.index("maven-metadata.xml")
+    assert sent[-5:] == [f"g/h/core/1.0/maven-metadata.xml{suffix}"
+                         for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512")]
+    assert sent.index("g/h/core/1.0/core-1.0.pom") < sent.index("g/h/core/1.0/maven-metadata.xml")
     # si#1239: the module's own metadata beside the version directories is no tested byte and is not uploaded
-    assert all(f.parent.name == "1.0" for f in files)
+    assert all(relative.startswith("g/h/core/1.0/") for relative in sent)
 
 
-def test_staged_names_a_module_the_pack_did_not_stage(tmp_path):
+def test_unstaged_names_a_module_the_pack_did_not_stage(tmp_path):
     # arrange
     _stage(tmp_path, module="core")
 
     # act
-    _, missing = maven.staged(tmp_path, "g.h", ["core", "api"], "1.0")
+    missing = maven.unstaged(tmp_path, "g.h", ["core", "api"], "1.0")
 
     # assert
     assert missing == ["api"]
@@ -950,7 +941,7 @@ def test_verify_and_staged_reach_the_marker_under_its_own_group(tmp_path, monkey
 
     # act
     state, missing = maven.verify("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t", markers=("a.b",))
-    _, unstaged = maven.staged(tmp_path, "g.h", ["core"], "1.0", markers=("a.b",))
+    unstaged = maven.unstaged(tmp_path, "g.h", ["core"], "1.0", markers=("a.b",))
 
     # assert
     assert asked[1] == "https://maven.pkg.github.com/o/r/a/b/a.b.gradle.plugin/1.0/a.b.gradle.plugin-1.0.pom"
