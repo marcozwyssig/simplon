@@ -1088,3 +1088,103 @@ def test_a_gradle_test_past_its_timeout_has_no_verdict(tmp_path, monkeypatch, ca
 
     assert "did not finish within 1 s" in _said(capsys)
     assert _record(root)["ran"] is False
+
+
+# --- si#1261: the advisory records compared across host cells ------------------------------------------------------
+
+def _cell_record(root: Path, cell: str, cases: dict[str, str] | None, platform: str, why: str = "") -> dict:
+    """A cell of the comparison: its record written by the task's own writer, `hostnative._record`, into the directory
+    its download lands in; `cases` None writes no record (the job handed nothing on)."""
+    where = root / "simplon-advisory" / cell
+    where.mkdir(parents=True)
+    if cases is not None:
+        hostnative._record(where / f"{cell}.json", "acceptanceTest", platform, int(bool(why) or "failed" in
+                           cases.values()), not why, None if why else 0, why, list(cases.items()))
+    return {"cell": f"test-{cell}", "words": f"test {cell}-acceptance", "result": "success" if cases is not None
+            else "cancelled", "dir": f"simplon-advisory/{cell}"}
+
+
+def _compared(root: Path, *cells: dict, compare: str | None = None) -> tuple[int, str, str]:
+    """`ACROSS_CELLS_SCRIPT` run as the job runs it, a python of its own in the job's workspace: rc, stdout, summary."""
+    summary = root / "summary.md"
+    env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary),
+           "COMPARE": compare if compare is not None else json.dumps(
+               {"groups": [{"target": "acceptanceTest", "cells": list(cells)}]})}
+    done = subprocess.run([sys.executable, "-I", "-c", hostnative.ACROSS_CELLS_SCRIPT], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=60)
+    return done.returncode, done.stdout, summary.read_text(encoding="utf-8") if summary.exists() else ""
+
+
+def test_a_case_that_fails_on_one_cell_and_passes_on_another_is_named_and_the_job_stays_green(tmp_path):
+    rc, out, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed", "S::09-symlink": "failed", "S::12-fn": "passed"},
+                     "darwin/arm64"),
+        _cell_record(tmp_path, "windows", {"S::03-hello": "passed", "S::09-symlink": "passed",
+                                           "S::14-only-here": "failed"}, "windows/amd64"))
+
+    assert rc == 0
+    assert "**1 cases fail on some cells and pass on others**, across all 2 cells" in summary
+    assert "| `S::09-symlink` | test-macos | test-windows |" in summary
+    assert "::warning title=acceptanceTest: 1 cases fail on some cells only (advisory)::S::09-symlink failed on " \
+           "test-macos" in out
+    # A case one record holds and the other does not is its own category, never a pass or a one-OS failure.
+    assert "| `S::12-fn` | test-windows |" in summary and "| `S::14-only-here` | test-macos |" in summary
+    assert "S::03-hello" not in summary
+    assert "`test-macos` (`test macos-acceptance`): 3 cases on darwin/arm64" in summary
+
+
+def test_a_cell_with_no_record_is_said_and_never_read_as_passed(tmp_path):
+    rc, out, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed", "S::09-symlink": "failed"}, "darwin/arm64"),
+        _cell_record(tmp_path, "windows", None, "windows/amd64"))
+
+    assert rc == 0
+    assert "`test-windows` (`test windows-acceptance`): no record (its job's result: cancelled)" in summary
+    assert "**Not compared**: 1 of 2 cells hold a record that ran" in summary
+    assert "No case fails" not in summary and "pass on others" not in summary
+    assert "::warning title=test windows-acceptance: no record to compare (advisory)::" in out
+
+
+def test_a_record_that_did_not_run_is_said_with_its_reason_and_compares_nothing(tmp_path):
+    rc, _, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed"}, "darwin/arm64"),
+        _cell_record(tmp_path, "windows", {"S::03-hello": "skipped"}, "windows/amd64",
+                     why="every one of its 1 test cases was skipped"))
+
+    assert rc == 0
+    assert "`test-windows` (`test windows-acceptance`): did not run: every one of its 1 test cases was skipped" in summary
+    assert "**Not compared**" in summary
+
+
+def test_two_of_three_cells_compared_say_the_third_was_not(tmp_path):
+    rc, _, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed"}, "darwin/arm64"),
+        _cell_record(tmp_path, "windows", {"S::03-hello": "passed"}, "windows/amd64"),
+        _cell_record(tmp_path, "linux", None, "linux/amd64"))
+
+    assert rc == 0
+    assert ("No case fails on some cells and passes on others, across the 2 of 3 cells that hold a record; the "
+            "others are not compared, so a case may fail there unseen.") in summary
+    assert "across all" not in summary
+
+
+def test_an_unreadable_record_is_said_as_such(tmp_path):
+    cell = _cell_record(tmp_path, "windows", None, "windows/amd64")
+    (tmp_path / "simplon-advisory" / "windows" / "windows.json").write_text("{not json", encoding="utf-8")
+
+    rc, _, summary = _compared(tmp_path, _cell_record(tmp_path, "macos", {"S::a": "passed"}, "darwin/arm64"), cell)
+
+    assert rc == 0
+    assert "`test-windows` (`test windows-acceptance`): its record cannot be read (JSONDecodeError" in summary
+
+
+def test_a_comparison_that_fails_itself_says_so_and_still_decides_nothing(tmp_path):
+    rc, out, summary = _compared(tmp_path, compare="{}")
+
+    assert rc == 0
+    assert "**The comparison itself failed** (KeyError: 'groups')" in summary
+    assert "::warning title=The comparison across cells failed (advisory)::KeyError: 'groups'" in out

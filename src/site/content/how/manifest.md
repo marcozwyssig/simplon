@@ -1422,6 +1422,18 @@ ci:
     writes about what it releases, and it may not consume one.
   - **The cadence is the one above**, a weekly cron: it gives the schedule and a dispatch. Nothing new says
     "manual and weekly".
+  - **The cases that fail on one system only are named in release.yml** (si#1261, Marco 2026-12-19). Where two or
+    more host jobs of a release hold an advisory `test:host-gradle` member with the same `target:` and a test result,
+    each such member's record is uploaded right after the step that says how it went (`always()`, and no record is
+    no file rather than an error). A job `advisory-across-cells` then runs after those host jobs, whatever they did
+    (`always()`), on ubuntu-latest with no checkout. A python script there reads the records and says three things
+    in the log and the job summary, per `target:`. First, every case that failed on some cells and passed on
+    others, also as a warning. Second, every case one record holds and another does not. Third, every cell whose
+    record is missing (with its job's result), unreadable or `ran: false`. Such a cell is never read as passed, and
+    with fewer than two records that ran nothing is compared. Nothing needs the job, and it always ends green, its
+    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The case is
+    the record's `classname::name`; grouping cases into a product's fixtures is the product's reading. No manifest
+    key: the same test target on two cells is the same suite.
   - **Rejected, with what reopens each.**
     - `ci: { advisory: true }`. Every other `ci:` key moves a leaf between files or cells, and this one moves
       nothing. The release host job also does not read a leaf's `ci:` variant. Reopens if `advisory` should ever
@@ -1435,8 +1447,14 @@ ci:
       every declared gate (si#1052), so in a host job every gate that job never runs would be red. It also lists
       failures only, never the cases that passed. Reopens with `test:failures`' own trigger: a product measuring a
       run in which NO VERDICT is red for a gate that run was never meant to execute.
-    - Naming the cases that fail on one system only. macOS and Windows run in jobs of their own, so that needs a
-      job after both that reads both records. It is a follow-up ticket, not part of si#1248.
+    - The comparison in CI (si#1261). Each host aggregate runs on its cadence in a CI file of its own, so no CI run
+      holds two cells, and joining two files' runs would pair different commits. Reopens when an advisory member sits
+      in a `ci: platforms:` matrix, whose cells share one run.
+    - A manifest key naming which records are compared (si#1261). The product would write what the kernel derives
+      from `target:`. Reopens if a reachable product runs two different suites under one target on two cells.
+    - The comparison on the product's runner with the launcher (si#1261). No derived job calls a kernel task the
+      manifest does not name, and a self-hosted machine is not known to carry python. Reopens if the comparison needs
+      the kernel's own code beyond reading the records.
 - **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.
