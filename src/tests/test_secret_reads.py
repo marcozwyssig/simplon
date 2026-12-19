@@ -631,6 +631,11 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.asset", "_attached"): f"{_RECORD}: the `.sha256` sidecar, a file's digest and its asset name",
     ("simplon.tasks.homebrewformula", "build"): _GENERATED,
     ("simplon.tasks.homebrewtap", "check"): _RECORD,
+    # si#1268: the binary formula (from the release-assets record and the repository's public metadata), its twin in
+    # the host's throwaway tap, and the verdict record
+    ("simplon.tasks.homebrewbinary", "build"): _GENERATED,
+    ("simplon.tasks.homebrewbinary", "_host"): _GENERATED,
+    ("simplon.tasks.homebrewbinary", "check"): _RECORD,
     ("simplon.tasks.image", "_resolver_passed_through"): _HOST,
     ("simplon.tasks.image", "_write_archive_digests"): _RECORD,
     ("simplon.tasks.image", "_write_built"): _RECORD,

@@ -145,8 +145,8 @@ the number that says whether a rib is filled:
 
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
-| `build` | phase, agnostic | 19 |
-| `test` | phase, agnostic | 26 |
+| `build` | phase, agnostic | 20 |
+| `test` | phase, agnostic | 27 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and seven coordinates: ninety-three carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and nine coordinates: ninety-five carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -181,7 +181,7 @@ it - or **placed**, written into the tree for everybody. The bar a placed comman
 *Produce the artefacts.* Whatever a product ships: a wheel, a container image, a bundle, a generated
 site.
 
-**In the catalogue today: 19 tasks.**
+**In the catalogue today: 20 tasks.**
 
 - `build:choco-pack`
 - `build:cmake-files`
@@ -190,6 +190,7 @@ site.
 - `build:dotnet-solution`
 - `build:editor-binary`
 - `build:fetch`
+- `build:homebrew-binary-formula`
 - `build:homebrew-formula`
 - `build:image`
 - `build:image-file`
@@ -245,7 +246,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 26 tasks.**
+**In the catalogue today: 27 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -257,6 +258,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:host-gradle`
 - `test:host-msi`
 - `test:choco`
+- `test:homebrew-binary-formula`
 - `test:homebrew-formula`
 - `test:vsix`
 - `test:maven`

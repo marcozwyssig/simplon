@@ -222,6 +222,7 @@ def test_the_record_names_the_after_publish_urls(real):
     held = _draft_assets(repo, tag)
     for entry in record["assets"]:
         assert held[entry["name"]].digest == "sha256:" + entry["sha256"]
+        assert entry["api_url"] == held[entry["name"]].url   # si#1268: the asset's API URL, while a draft
         assert held[entry["sidecar"]["name"]].digest == "sha256:" + entry["sidecar"]["sha256"]
 
 
