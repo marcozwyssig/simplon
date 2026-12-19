@@ -18,6 +18,7 @@ import threading
 import pytest
 
 from simplon.manifest import context
+from simplon.manifest import results
 from simplon.manifest.context import ProductContext
 from simplon.tasks import maven
 
@@ -187,16 +188,6 @@ def test_a_release_version_that_is_not_there_yet_may_be_published(monkeypatch):
     assert maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t")[0] is True
 
 
-def test_a_snapshot_may_always_be_published_and_is_never_probed(monkeypatch):
-    # arrange: republishing IS what a snapshot is for, so the existence check would refuse the normal case
-    def boom(url, token):
-        raise AssertionError("a snapshot must not be probed for existence - republishing is its purpose")
-    monkeypatch.setattr(maven, "_status", boom)
-
-    # act / assert
-    assert maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "9.9-SNAPSHOT", "t")[0] is True
-
-
 def test_an_unaskable_registry_does_not_block_a_release_publish(monkeypatch):
     # arrange: 401 means "we may not look", which is not "the version is free" and not "it is taken"
     # either. Blocking here would make a token scope look like a version collision.
@@ -278,7 +269,8 @@ def _publishable(monkeypatch, tmp_path):
     """A complete jar entry and every outside call `pack` and `push` make, answered - so only the line is left."""
     path = tmp_path / "firn.yaml"
     path.write_text("artifacts:\n  firn:\n    kind: maven\n    registry: maven.pkg.github.com/o/r\n"
-                    "    image: gradle:9.7.1-jdk21\n    group: g.h\n    modules: [core]\n    tag: '1.0'\n    path: build/maven\n",
+                    "    image: gradle:9.7.1-jdk21\n    group: g.h\n    modules: [core]\n    tag: '1.0'\n    path: build/maven\n"
+                    "  firn-check: { kind: test-result, path: build/firn-check.json }\n",
                     encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("firn", tmp_path, path))
     monkeypatch.setattr(maven.docker, "ensure_docker", lambda: None)
@@ -327,12 +319,27 @@ def test_an_interrupted_pack_removes_the_container_it_named(_publishable, monkey
 def _stage(staging, group="g.h", module="core", version="1.0"):
     """The layout `gradle publish` writes into a file repository: artefacts and checksums per version,
     maven-metadata.xml per module."""
+    import hashlib
     base = staging.joinpath(*group.split("."), module)
     (base / version).mkdir(parents=True, exist_ok=True)
-    for suffix in (".jar", ".jar.sha1", ".pom", ".pom.sha1", ".module"):
+    for suffix in (".jar", ".pom", ".module"):
         (base / version / f"{module}-{version}{suffix}").write_text("x", encoding="utf-8")
+    for suffix in (".jar.sha1", ".pom.sha1"):
+        (base / version / f"{module}-{version}{suffix}").write_text(hashlib.sha1(b"x").hexdigest(), encoding="utf-8")
     (base / "maven-metadata.xml").write_text("<metadata/>", encoding="utf-8")
     (base / "maven-metadata.xml.sha1").write_text("x", encoding="utf-8")
+
+
+def _as_tested(tmp_path, body, version="1.0"):
+    """`body()` inside an evidence guard whose record ran `core` at `version` as staged now, the way
+    `results.guarded` hands a release body what a green `test:maven` record named."""
+    here = tmp_path / "build" / "maven" / "g" / "h" / "core" / version
+    token = results._tested.set((results.Subject("firn-check", f"g.h:core:{version}",
+                                                 maven.staged_id(here, "core", version)),))
+    try:
+        return body()
+    finally:
+        results._tested.reset(token)
 
 
 def test_pack_argv_runs_the_staging_task_with_the_kernels_init_script():
@@ -354,26 +361,30 @@ def test_the_init_script_adds_one_file_repository_and_nothing_else():
     assert 'plugins.withId("maven-publish")' in text
 
 
-def test_staged_lists_artefacts_before_each_modules_metadata(tmp_path):
-    # arrange
+def test_the_bodies_put_a_version_directorys_metadata_last_and_never_the_modules_own(tmp_path):
+    # arrange: `_stage` writes the module's own maven-metadata.xml beside the version directory
     _stage(tmp_path)
+    here = tmp_path / "g" / "h" / "core" / "1.0"
+    (here / "maven-metadata.xml").write_text("<metadata/>", encoding="utf-8")
+    (here / "notes.txt").write_text("sorts after the metadata by name", encoding="utf-8")
 
     # act
-    files, missing = maven.staged(tmp_path, "g.h", ["core"], "1.0")
+    sent = [relative for relative, _ in maven.bodies("g/h/core/1.0", maven.read_set(here))]
 
     # assert
-    names = [f.name for f in files]
-    assert missing == []
-    assert names.index("core-1.0.pom") < names.index("maven-metadata.xml")
-    assert names[-2:] == ["maven-metadata.xml", "maven-metadata.xml.sha1"]
+    assert sent[-5:] == [f"g/h/core/1.0/maven-metadata.xml{suffix}"
+                         for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512")]
+    assert sent.index("g/h/core/1.0/core-1.0.pom") < sent.index("g/h/core/1.0/maven-metadata.xml")
+    # si#1239: the module's own metadata beside the version directories is no tested byte and is not uploaded
+    assert all(relative.startswith("g/h/core/1.0/") for relative in sent)
 
 
-def test_staged_names_a_module_the_pack_did_not_stage(tmp_path):
+def test_unstaged_names_a_module_the_pack_did_not_stage(tmp_path):
     # arrange
     _stage(tmp_path, module="core")
 
     # act
-    _, missing = maven.staged(tmp_path, "g.h", ["core", "api"], "1.0")
+    missing = maven.unstaged(tmp_path, "g.h", ["core", "api"], "1.0")
 
     # assert
     assert missing == ["api"]
@@ -407,30 +418,26 @@ def _registry(monkeypatch):
     server.shutdown()
 
 
-def test_upload_puts_every_staged_file_at_its_relative_path_with_the_token(tmp_path, _registry):
+def test_upload_puts_every_body_at_its_relative_path_with_the_token(tmp_path, _registry):
     # arrange
-    _stage(tmp_path)
-    files, _ = maven.staged(tmp_path, "g.h", ["core"], "1.0")
+    bodies = [("g/h/core/1.0/core-1.0.jar", b"jar"), ("g/h/core/1.0/core-1.0.jar.sha1", b"abc")]
 
     # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t")
+    status, refused = maven.upload("maven.pkg.github.com/o/r", bodies, "t")
 
     # assert
     assert (status, refused) == (0, "")
-    paths = [p for p, _ in _registry.puts]
-    assert paths[0] == "/o/r/g/h/core/1.0/core-1.0.jar"
-    assert paths[-1] == "/o/r/g/h/core/maven-metadata.xml.sha1"
+    assert [p for p, _ in _registry.puts] == ["/o/r/g/h/core/1.0/core-1.0.jar", "/o/r/g/h/core/1.0/core-1.0.jar.sha1"]
     assert {auth for _, auth in _registry.puts} == {"Bearer t"}
 
 
 def test_upload_stops_at_the_first_refused_file_and_names_it(tmp_path, _registry):
     # arrange
-    _stage(tmp_path)
-    files, _ = maven.staged(tmp_path, "g.h", ["core"], "1.0")
+    bodies = [("g/h/core/1.0/core-1.0.jar", b"jar"), ("g/h/core/1.0/core-1.0.pom", b"pom")]
     _registry.status = 403
 
     # act
-    status, refused = maven.upload("maven.pkg.github.com/o/r", tmp_path, files, "t")
+    status, refused = maven.upload("maven.pkg.github.com/o/r", bodies, "t")
 
     # assert
     assert status == 403
@@ -448,11 +455,11 @@ def test_the_push_uploads_and_then_reads_back(_publishable, monkeypatch, tmp_pat
     # arrange
     _stage(tmp_path / "build" / "maven")
     calls: list = []
-    monkeypatch.setattr(maven, "upload", lambda *a: calls.append("upload") or (0, ""))
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: calls.append("upload") or (0, ""))
     monkeypatch.setattr(maven, "verify", lambda *a: calls.append("verify") or (maven.PRESENT, []))
 
     # act
-    rc = maven.push("firn")
+    rc = _as_tested(tmp_path, lambda: maven.push("firn"))
 
     # assert
     assert rc == 0
@@ -464,10 +471,10 @@ def test_a_release_version_already_published_is_refused_before_anything_is_uploa
     # arrange
     _stage(tmp_path / "build" / "maven")
     monkeypatch.setattr(maven, "may_publish", lambda *a: (False, "already in the registry"))
-    monkeypatch.setattr(maven, "upload", lambda *a: pytest.fail("uploaded although refused"))
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded although refused"))
 
     # act
-    rc = maven.push("firn")
+    rc = _as_tested(tmp_path, lambda: maven.push("firn"))
 
     # assert
     assert rc == 1
@@ -528,13 +535,12 @@ def test_a_release_tag_reaches_the_push_as_the_same_version(_publishable, monkey
     _stage(tmp_path / "build" / "maven", version="1.2.3")
     versions: list = []
     monkeypatch.setattr(maven, "may_publish", lambda *a: versions.append(a[3]) or (True, ""))
-    monkeypatch.setattr(maven, "upload", lambda registry, staging, files, token:
-                        versions.append({f.parent.name for f in files if f.suffix != ".xml"
-                                         and not f.name.startswith("maven-metadata")}) or (0, ""))
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token:
+                        versions.append({relative.split("/")[-2] for relative, _ in bodies}) or (0, ""))
     monkeypatch.setattr(maven, "verify", lambda *a: versions.append(a[3]) or (maven.PRESENT, []))
 
     # act
-    rc = maven.push("firn", tag="v1.2.3")
+    rc = _as_tested(tmp_path, lambda: maven.push("firn", tag="v1.2.3"), version="1.2.3")
 
     # assert: the probe, the files uploaded and the read-back all speak of 1.2.3
     assert rc == 0
@@ -546,7 +552,7 @@ def test_a_release_tag_reaches_the_push_as_the_same_version(_publishable, monkey
 def test_a_tag_that_is_no_release_is_refused_naming_the_form(_publishable, monkeypatch, task, tag):
     # arrange: a published Maven version cannot be taken back, so a near miss is refused, never mapped
     monkeypatch.setattr(maven, "stream", lambda *a, **k: pytest.fail("gradle ran on a refused tag"))
-    monkeypatch.setattr(maven, "upload", lambda *a: pytest.fail("uploaded on a refused tag"))
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded on a refused tag"))
 
     # act / assert
     with pytest.raises(ValueError, match=rf"'{tag}' is no release tag vX\.Y\.Z"):
@@ -567,3 +573,699 @@ def test_a_constant_tag_on_the_entry_stays_verbatim(_publishable, monkeypatch, t
     # assert
     assert rc == 0
     assert "-Pversion=1.0-SNAPSHOT" in seen[0]
+
+
+# --- si#1239: test:maven, the result release:maven holds its upload against ---------------------------------
+
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import zipfile  # noqa: E402
+
+_POM = ('<?xml version="1.0"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0">\n'
+        '  <groupId>{group}</groupId>\n  <artifactId>{artifact}</artifactId>\n  <version>{version}</version>\n'
+        '  <packaging>{packaging}</packaging>\n{dependencies}</project>\n')
+
+
+def _real(staging, group="g.h", module="core", version="1.0", entries=("g/h/Core.class",), pom_module=None,
+          pom_version=None, jar=True, packaging="jar", depends_on=()):
+    """What `gradle publish` stages for one module or marker: a real zip as the jar, a POM naming its coordinate."""
+    here = staging.joinpath(*group.split("."), module, version)
+    here.mkdir(parents=True, exist_ok=True)
+    if jar:
+        with zipfile.ZipFile(here / f"{module}-{version}.jar", "w") as archive:
+            for entry in entries:
+                archive.writestr(entry, "x")
+    dependencies = "".join(f"  <dependencies><dependency><groupId>{g}</groupId><artifactId>{a}</artifactId>"
+                           f"<version>{v}</version></dependency></dependencies>\n" for g, a, v in depends_on)
+    (here / f"{module}-{version}.pom").write_text(_POM.format(
+        group=group, artifact=pom_module or module, version=pom_version or version, packaging=packaging,
+        dependencies=dependencies), encoding="utf-8")
+    return here
+
+
+def _record(tmp_path):
+    return json.loads((tmp_path / "build" / "firn-check.json").read_text(encoding="utf-8"))
+
+
+def _with_plugins(tmp_path, *plugins):
+    path = tmp_path / "firn.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "    modules: [core]\n", f"    modules: [core]\n    gradle_plugins: [{', '.join(plugins)}]\n"), encoding="utf-8")
+
+
+def test_a_staged_module_with_its_jar_and_pom_is_green_and_named_with_both_digests(_publishable, tmp_path):
+    # arrange
+    here = _real(tmp_path / "build" / "maven")
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 0
+    record = _record(tmp_path)
+    assert record["verdict"] == 0
+    assert [(run["reference"], run["verdict"]) for run in record["runs"]] == [("g.h:core:1.0", 0)]
+    jar, pom = (here / "core-1.0.jar").read_bytes(), (here / "core-1.0.pom").read_bytes()
+    assert record["runs"][0]["id"] == f"core-1.0.jar:{maven._sha256_of(jar)},core-1.0.pom:{maven._sha256_of(pom)}"
+
+
+@pytest.mark.parametrize("breakage, said", [
+    (lambda here: (here / "core-1.0.jar").unlink(), "core-1.0.jar is missing"),
+    (lambda here: (here / "core-1.0.pom").unlink(), "core-1.0.pom is missing"),
+    (lambda here: (here / "core-1.0-sources.jar").write_bytes((here / "core-1.0.jar").read_bytes()),
+     "core-1.0-sources.jar is staged, and `sources` is a forbidden classifier"),
+    (lambda here: (here / "core-1.0-javadoc.jar").write_bytes((here / "core-1.0.jar").read_bytes()),
+     "`javadoc` is a forbidden classifier"),
+    (lambda here: (here / "core-1.0.jar").write_text("not a zip", encoding="utf-8"), "is not a readable jar"),
+    (lambda here: (here / "core-1.0.pom").write_text(
+        (here / "core-1.0.pom").read_text(encoding="utf-8").replace("<artifactId>core<", "<artifactId>other<"),
+        encoding="utf-8"), "names artifactId 'other', not 'core'"),
+    (lambda here: (here / "core-1.0.pom").write_text(
+        (here / "core-1.0.pom").read_text(encoding="utf-8").replace("<version>1.0<", "<version>2.0<"),
+        encoding="utf-8"), "names version '2.0', not '1.0'"),
+    (lambda here: (here / "core-1.0.pom").write_text("<project", encoding="utf-8"), "is not readable XML"),
+])
+def test_a_module_not_fit_to_upload_is_red_and_says_why(_publishable, tmp_path, capsys, breakage, said):
+    # arrange
+    breakage(_real(tmp_path / "build" / "maven"))
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    assert _record(tmp_path)["verdict"] == 1
+    assert said in _record(tmp_path)["runs"][0]["problem"]
+    assert said in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("entry", ["Core.java", "g/h/Core.java"])
+def test_a_java_source_in_a_jar_is_red_at_any_depth(_publishable, tmp_path, entry):
+    # arrange
+    _real(tmp_path / "build" / "maven", entries=("g/h/Core.class", entry))
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    assert f"core-1.0.jar holds 1 forbidden entry ({entry})" in _record(tmp_path)["runs"][0]["problem"]
+
+
+def test_nothing_staged_at_the_version_is_red(_publishable, tmp_path):
+    # arrange: staged at another version than the entry's
+    _real(tmp_path / "build" / "maven", version="0.9")
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    assert "nothing is staged for it" in _record(tmp_path)["runs"][0]["problem"]
+
+
+def test_an_empty_forbid_list_forbids_nothing_and_an_absent_one_the_defaults(_publishable, tmp_path):
+    # arrange
+    here = _real(tmp_path / "build" / "maven", entries=("Core.java",))
+    (here / "core-1.0-sources.jar").write_bytes((here / "core-1.0.jar").read_bytes())
+
+    # act
+    allowed = maven.check("firn", results="firn-check", forbid_classifiers=[], forbid_entries=[])
+    defaulted = maven.check("firn", results="firn-check")
+
+    # assert
+    assert (allowed, defaulted) == (0, 1)
+
+
+def test_a_release_tag_checks_the_version_the_pack_staged(_publishable, tmp_path):
+    # arrange
+    _real(tmp_path / "build" / "maven", version="1.2.3")
+
+    # act
+    rc = maven.check("firn", tag="v1.2.3", results="firn-check")
+
+    # assert
+    assert rc == 0
+    assert _record(tmp_path)["runs"][0]["reference"] == "g.h:core:1.2.3"
+
+
+def test_no_module_is_red_never_green(_publishable, tmp_path, monkeypatch):
+    # arrange: `_modules` refuses an empty declaration today; the verdict must not lean on that
+    monkeypatch.setattr(maven, "_modules", lambda spec, name: [])
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    assert (_record(tmp_path)["verdict"], _record(tmp_path)["runs"]) == (1, [])
+
+
+def test_a_refused_setup_leaves_no_record_from_an_earlier_run(_publishable, tmp_path):
+    # arrange
+    _real(tmp_path / "build" / "maven")
+    assert maven.check("firn", results="firn-check") == 0
+
+    # act / assert
+    with pytest.raises(ValueError, match="is no release tag"):
+        maven.check("firn", tag="1.0", results="firn-check")
+    assert not (tmp_path / "build" / "firn-check.json").exists()
+
+
+@pytest.mark.parametrize("name, pattern, matched", [
+    ("Core.java", "**/*.java", True), ("a/b/Core.java", "**/*.java", True), ("Core.javax", "**/*.java", False),
+    ("a/Core.java", "*.java", False), ("Core.java", "*.java", True), ("META-INF/", "**/*.java", False),
+])
+def test_glob_matches_reads_double_star_as_any_number_of_directories(name, pattern, matched):
+    # act / assert
+    assert maven.glob_matches(name, pattern) is matched
+
+
+# --- si#1239: release:maven publishes only what test:maven ran ---------------------------------------------
+
+def test_a_green_check_lets_the_push_upload_exactly_what_it_ran(_publishable, tmp_path, monkeypatch):
+    # arrange: the real record, read by the real guard
+    _real(tmp_path / "build" / "maven")
+    assert maven.check("firn", results="firn-check") == 0
+    uploaded: list = []
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token: uploaded.extend(bodies) or (0, ""))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert: the set as read, each followed by the four checksums derived from it
+    assert rc == 0
+    names = [relative.rsplit("/", 1)[1] for relative, _ in uploaded]
+    assert names == [f"{base}{suffix}" for base in ("core-1.0.jar", "core-1.0.pom")
+                     for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512")]
+
+
+def test_a_jar_restaged_after_the_test_is_refused_before_the_token_is_asked(_publishable, tmp_path, monkeypatch,
+                                                                           capsys):
+    # arrange
+    here = _real(tmp_path / "build" / "maven")
+    assert maven.check("firn", results="firn-check") == 0
+    _real(tmp_path / "build" / "maven", entries=("g/h/Core.class", "g/h/Other.class"))
+    monkeypatch.setattr(maven.githubpackages, "token", lambda: pytest.fail("asked for the token"))
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded a jar the test did not run"))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 1
+    assert "g.h:core:1.0 changed after it was tested" in capsys.readouterr().err
+    assert here.is_dir()
+
+
+def test_a_push_bound_to_no_evidence_is_refused(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange
+    _real(tmp_path / "build" / "maven")
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded untested"))
+
+    # act
+    rc = maven.push("firn")
+
+    # assert
+    assert rc == 1
+    assert "no evidence bound" in capsys.readouterr().err
+
+
+def test_a_dry_run_asks_the_registry_and_uploads_nothing(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange
+    _real(tmp_path / "build" / "maven")
+    asked: list = []
+    monkeypatch.setattr(maven, "may_publish", lambda *a: asked.append(a[3]) or (True, ""))
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("a dry run uploaded"))
+    monkeypatch.setattr(maven, "verify", lambda *a: pytest.fail("a dry run read back"))
+
+    # act
+    rc = _as_tested(tmp_path, lambda: maven.push("firn", dry_run=True))
+
+    # assert
+    assert rc == 0
+    assert asked == ["1.0"]
+    out = capsys.readouterr().out
+    assert "dry run: would upload 10 file(s)" in out and "g/h/core/1.0/core-1.0.jar.sha1" in out
+
+
+def test_a_dry_run_refuses_what_a_real_run_refuses(_publishable, tmp_path, monkeypatch):
+    # arrange: the version is taken, and the evidence is stale
+    _real(tmp_path / "build" / "maven")
+    monkeypatch.setattr(maven, "may_publish", lambda *a: (False, "already in the registry"))
+
+    # act / assert
+    assert _as_tested(tmp_path, lambda: maven.push("firn", dry_run=True)) == 1
+    assert maven.push("firn", dry_run=True) == 1
+
+
+# --- si#1239 (Marco, option B'): a Gradle plugin's marker, a POM with no jar ---------------------------------
+
+_PLUGIN = "info.zwyssig.firn.gradle"
+
+
+def _plugin_staged(tmp_path, **marker_kwargs):
+    staging = tmp_path / "build" / "maven"
+    _real(staging)
+    group, artifact = maven.marker(_PLUGIN)
+    kwargs = {"jar": False, "packaging": "pom", "depends_on": (("g.h", "core", "1.0"),)} | marker_kwargs
+    return _real(staging, group=group, module=artifact, **kwargs)
+
+
+def test_a_plugin_marker_is_a_pom_with_no_jar_depending_on_a_staged_module(_publishable, tmp_path):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    here = _plugin_staged(tmp_path)
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 0
+    runs = _record(tmp_path)["runs"]
+    assert [run["reference"] for run in runs] == ["g.h:core:1.0", f"{_PLUGIN}:{_PLUGIN}.gradle.plugin:1.0"]
+    pom = f"{_PLUGIN}.gradle.plugin-1.0.pom"
+    assert runs[1]["id"] == f"{pom}:{maven._sha256_of((here / pom).read_bytes())}"
+
+
+@pytest.mark.parametrize("kwargs, said", [
+    ({"jar": True}, "a plugin marker is a POM with no jar"),
+    ({"depends_on": ()}, "depends on no module this entry stages with a jar"),
+    ({"depends_on": (("g.h", "other", "1.0"),)}, "depends on no module this entry stages with a jar"),
+    ({"depends_on": (("g.h", "core", "0.9"),)}, "depends on no module this entry stages with a jar"),
+    ({"pom_module": "wrong"}, "names artifactId 'wrong'"),
+])
+def test_a_plugin_marker_not_fit_to_upload_is_red(_publishable, tmp_path, kwargs, said):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    _plugin_staged(tmp_path, **kwargs)
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    assert said in _record(tmp_path)["runs"][1]["problem"]
+
+
+def test_a_marker_never_excuses_a_modules_missing_jar(_publishable, tmp_path):
+    # arrange: the marker is fine, the module it depends on lost its jar
+    _with_plugins(tmp_path, _PLUGIN)
+    _plugin_staged(tmp_path)
+    (tmp_path / "build" / "maven" / "g" / "h" / "core" / "1.0" / "core-1.0.jar").unlink()
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert: the module is red, and the marker depends on no module staged WITH a jar
+    assert rc == 1
+    runs = _record(tmp_path)["runs"]
+    assert "core-1.0.jar is missing" in runs[0]["problem"]
+    assert runs[1]["verdict"] == 1
+
+
+def test_a_missing_marker_is_red(_publishable, tmp_path):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    _real(tmp_path / "build" / "maven")
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    assert "nothing is staged for it" in _record(tmp_path)["runs"][1]["problem"]
+
+
+def test_the_push_uploads_the_marker_and_asks_the_registry_for_it(_publishable, tmp_path, monkeypatch):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    _plugin_staged(tmp_path)
+    assert maven.check("firn", results="firn-check") == 0
+    seen: dict = {}
+    monkeypatch.setattr(maven, "may_publish", lambda *a: seen.setdefault("asked", a[5]) and (True, ""))
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token:
+                        seen.setdefault("files", [relative for relative, _ in bodies]) and (0, ""))
+    monkeypatch.setattr(maven, "verify", lambda *a: seen.setdefault("read", a[5]) and (maven.PRESENT, []))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 0
+    assert seen["asked"] == seen["read"] == (_PLUGIN,)
+    path = f"info/zwyssig/firn/gradle/{_PLUGIN}.gradle.plugin/1.0/{_PLUGIN}.gradle.plugin-1.0.pom"
+    assert path in seen["files"]
+
+
+def test_a_jar_staged_beside_a_marker_after_the_test_is_refused(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    here = _plugin_staged(tmp_path)
+    assert maven.check("firn", results="firn-check") == 0
+    (here / f"{_PLUGIN}.gradle.plugin-1.0.jar").write_bytes(b"late")
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded an untested jar"))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 1
+    assert f"{_PLUGIN}:{_PLUGIN}.gradle.plugin:1.0 changed after it was tested" in capsys.readouterr().err
+
+
+def test_verify_and_staged_reach_the_marker_under_its_own_group(tmp_path, monkeypatch):
+    # arrange
+    asked: list = []
+    monkeypatch.setattr(maven, "_status", lambda url, token: asked.append(url) or 404)
+
+    # act
+    state, missing = maven.verify("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t", markers=("a.b",))
+    unstaged = maven.unstaged(tmp_path, "g.h", ["core"], "1.0", markers=("a.b",))
+
+    # assert
+    assert asked[1] == "https://maven.pkg.github.com/o/r/a/b/a.b.gradle.plugin/1.0/a.b.gradle.plugin-1.0.pom"
+    assert (state, missing) == (maven.ABSENT, ["core", "a.b:a.b.gradle.plugin"])
+    assert unstaged == ["core", "a.b:a.b.gradle.plugin"]
+
+
+def test_a_module_missing_its_jar_has_no_id_so_no_comparison_reads_it_as_tested(_publishable, tmp_path, capsys):
+    # arrange: a POM alone, and evidence that names the module with what is there now
+    here = _real(tmp_path / "build" / "maven", jar=False)
+
+    # act
+    maven.check("firn", results="firn-check")
+    rc = _as_tested(tmp_path, lambda: maven.push("firn"))
+
+    # assert
+    assert _record(tmp_path)["runs"][0]["id"] == ""
+    assert maven.staged_id(here, "core", "1.0") == ""
+    assert rc == 1
+    assert "g.h:core:1.0: its id cannot be read" in capsys.readouterr().err
+
+
+def test_a_jar_swapped_after_the_evidence_check_is_never_what_is_uploaded(_publishable, tmp_path, monkeypatch,
+                                                                         _registry):
+    # arrange: the comparison passes on the tested jar; then the jar is re-staged before the upload
+    here = _real(tmp_path / "build" / "maven")
+    tested = (here / "core-1.0.jar").read_bytes()
+    assert maven.check("firn", results="firn-check") == 0
+    compared = maven.results_mod.refused_untested
+
+    def _then_swap(*a, **k):
+        verdict = compared(*a, **k)
+        (here / "core-1.0.jar").write_bytes(b"swapped after the comparison")
+        return verdict
+    monkeypatch.setattr(maven.results_mod, "refused_untested", _then_swap)
+    bodies: dict = {}
+    real_put = maven._put
+    monkeypatch.setattr(maven, "_put", lambda url, data, token: bodies.setdefault(url.split("/o/r/")[1], data)
+                        and real_put(url, data, token))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert: the bytes sent are the bytes compared, read once, never the file on disk afterwards
+    assert rc == 0
+    assert bodies["g/h/core/1.0/core-1.0.jar"] == tested
+    assert bodies["g/h/core/1.0/core-1.0.jar.sha256"] == hashlib.sha256(tested).hexdigest().encode()
+
+
+# --- si#1239 review: a scalar forbid list, a partial publish, an unreadable file, the plugin list, the counts -----
+
+@pytest.mark.parametrize("key, value", [("forbid_classifiers", "tests"), ("forbid_entries", "**/*.java"),
+                                        ("forbid_classifiers", [""]), ("forbid_entries", [1])])
+def test_a_forbid_list_that_is_no_list_of_strings_is_refused_not_split_into_characters(_publishable, tmp_path,
+                                                                                       key, value):
+    # arrange: `with:` hands the body what the manifest wrote; a list parameter's type is not checked on the way
+    _real(tmp_path / "build" / "maven")
+
+    # act / assert
+    with pytest.raises(ValueError, match=rf"`{key}` is a list of non-empty strings"):
+        maven.check("firn", results="firn-check", **{key: value})
+    assert not (tmp_path / "build" / "firn-check.json").exists()
+
+
+@pytest.mark.parametrize("unreadable", ["core-1.0.jar", "core-1.0.pom"])
+def test_an_unreadable_jar_or_pom_is_red_with_a_reason_not_a_crash(_publishable, tmp_path, monkeypatch, unreadable):
+    # arrange: as non-root a mode-000 file cannot be opened; root reads it, so the read is made to fail the same way
+    here = _real(tmp_path / "build" / "maven")
+    target = here / unreadable
+    real_read = maven.Path.read_bytes
+
+    def _read_bytes(self):
+        if self == target:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read(self)
+    monkeypatch.setattr(maven.Path, "read_bytes", _read_bytes)
+    monkeypatch.setattr(maven.zipfile, "ZipFile", _refusing(maven.zipfile.ZipFile, target))
+    monkeypatch.setattr(maven.ElementTree, "parse", _refusing(maven.ElementTree.parse, target))
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    run = _record(tmp_path)["runs"][0]
+    assert run["id"] == ""
+    assert "Permission denied" in run["problem"]
+
+
+def _refusing(real, target):
+    def _call(path, *a, **k):
+        if maven.Path(path) == target:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, *a, **k)
+    return _call
+
+
+def test_an_empty_plugin_id_is_refused_when_the_manifest_is_read(_publishable, tmp_path):
+    # arrange: the schema's `texts` shape refuses it, so every maven task says so before anything runs
+    path = tmp_path / "firn.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "    modules: [core]\n", "    modules: [core]\n    gradle_plugins: ['']\n"), encoding="utf-8")
+
+    # act / assert
+    with pytest.raises(ValueError, match="'gradle_plugins' must be a list of non-empty strings"):
+        maven.check("firn", results="firn-check")
+
+
+def test_the_push_counts_the_plugin_markers_it_uploaded(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange
+    _with_plugins(tmp_path, _PLUGIN)
+    _plugin_staged(tmp_path)
+    assert maven.check("firn", results="firn-check") == 0
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: (0, ""))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 0
+    assert "uploaded and read back 1 module(s) and 1 plugin marker(s) at 1.0" in capsys.readouterr().out
+
+
+# --- si#1239, Marco: "check the whole file set" -------------------------------------------------------------
+
+def _sums(here, name):
+    import hashlib
+    data = (here / name).read_bytes()
+    (here / f"{name}.sha1").write_text(hashlib.sha1(data).hexdigest(), encoding="utf-8")
+    (here / f"{name}.md5").write_text(hashlib.md5(data).hexdigest(), encoding="utf-8")
+
+
+def _whole(tmp_path):
+    """One module as Gradle stages it: jar, POM, `.module`, each with its checksums."""
+    here = _real(tmp_path / "build" / "maven")
+    (here / "core-1.0.module").write_text('{"formatVersion": "1.1"}', encoding="utf-8")
+    for name in ("core-1.0.jar", "core-1.0.pom", "core-1.0.module"):
+        _sums(here, name)
+    return here
+
+
+def _jar(path, *entries):
+    with zipfile.ZipFile(path, "w") as archive:
+        for entry in entries:
+            archive.writestr(entry, "x")
+
+
+def test_the_reviews_measurement_a_sources_jar_and_module_staged_after_a_green_test_upload_nothing(
+        _publishable, tmp_path, monkeypatch, _registry, capsys):
+    # arrange: green over jar and POM; then a sources jar holding a .java and a .module appear beside them.
+    # Measured on 447eb582: both were uploaded and the push returned 0.
+    here = _real(tmp_path / "build" / "maven")
+    assert maven.check("firn", results="firn-check") == 0
+    _jar(here / "core-1.0-sources.jar", "g/h/Core.java")
+    (here / "core-1.0.module").write_text("{}", encoding="utf-8")
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 1
+    assert _registry.puts == []
+    assert "g.h:core:1.0 changed after it was tested" in capsys.readouterr().err
+
+
+def test_the_record_covers_every_file_of_the_set_and_leaves_the_checksums_out(_publishable, tmp_path):
+    # arrange
+    here = _whole(tmp_path)
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 0
+    named = [part.split(":", 1)[0] for part in _record(tmp_path)["runs"][0]["id"].split(",")]
+    assert named == ["core-1.0.jar", "core-1.0.module", "core-1.0.pom"]
+    assert maven.staged_id(here, "core", "1.0") == _record(tmp_path)["runs"][0]["id"]
+
+
+@pytest.mark.parametrize("restage", [
+    lambda here: _jar(here / "core-1.0-sources.jar", "Core.java"),
+    lambda here: (here / "core-1.0.module").write_text('{"changed": true}', encoding="utf-8"),
+    lambda here: (here / "core-1.0.module").unlink(),
+    lambda here: (here / "notes.txt").write_text("added", encoding="utf-8"),
+], ids=["sources-jar-added", "module-changed", "module-removed", "other-file-added"])
+def test_a_file_added_changed_or_removed_after_the_test_is_refused_before_the_token(_publishable, tmp_path,
+                                                                                     monkeypatch, capsys, restage):
+    # arrange
+    here = _whole(tmp_path)
+    assert maven.check("firn", results="firn-check") == 0
+    restage(here)
+    monkeypatch.setattr(maven.githubpackages, "token", lambda: pytest.fail("asked for the token"))
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded a set the test did not run"))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert
+    assert rc == 1
+    assert "g.h:core:1.0 changed after it was tested" in capsys.readouterr().err
+
+
+def test_the_push_uploads_the_set_with_checksums_it_derives_and_no_staged_checksum(_publishable, tmp_path,
+                                                                                   monkeypatch):
+    # arrange: staged checksums that hold
+    here = _whole(tmp_path)
+    assert maven.check("firn", results="firn-check") == 0
+    sent: list = []
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token: sent.extend(bodies) or (0, ""))
+
+    # act
+    rc = results.guarded(("firn-check",), lambda: maven.push("firn"))
+
+    # assert: every file of the set, each with four checksums computed from the bytes sent beside it
+    assert rc == 0
+    by_name = {relative.rsplit("/", 1)[1]: data for relative, data in sent}
+    assert set(by_name) == {f"{base}{suffix}" for base in ("core-1.0.jar", "core-1.0.module", "core-1.0.pom")
+                            for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512")}
+    for base in ("core-1.0.jar", "core-1.0.module", "core-1.0.pom"):
+        for algorithm in ("md5", "sha1", "sha256", "sha512"):
+            assert by_name[f"{base}.{algorithm}"] == hashlib.new(algorithm, by_name[base]).hexdigest().encode()
+    assert by_name["core-1.0.jar"] == (here / "core-1.0.jar").read_bytes()
+
+
+@pytest.mark.parametrize("breakage, said", [
+    (lambda here: (here / "core-1.0.jar.sha1").write_text("0" * 40, encoding="utf-8"),
+     "core-1.0.jar.sha1 does not name the sha1 of core-1.0.jar"),
+    # the security review's case: the right digest first, anything after it
+    (lambda here: (here / "core-1.0.jar.sha1").write_text(
+        hashlib.sha1((here / "core-1.0.jar").read_bytes()).hexdigest() + "\n<script>untested</script>\n",
+        encoding="utf-8"), "core-1.0.jar.sha1 does not name the sha1 of core-1.0.jar"),
+    (lambda here: (here / "gone.jar.sha1").write_text("0" * 40, encoding="utf-8"),
+     "gone.jar.sha1 is the checksum of gone.jar, which is not staged"),
+], ids=["wrong-digest", "digest-and-trailing-bytes", "orphan"])
+def test_a_staged_checksum_that_does_not_hold_is_red_and_no_staged_checksum_byte_is_uploaded(
+        _publishable, tmp_path, monkeypatch, breakage, said):
+    # arrange
+    here = _whole(tmp_path)
+    breakage(here)
+    sent: list = []
+    monkeypatch.setattr(maven, "upload", lambda registry, bodies, token: sent.extend(bodies) or (0, ""))
+
+    # act: the test diagnoses the staging; a push past it (evidence forced) still sends only derived checksums
+    red = maven.check("firn", results="firn-check")
+    _as_tested(tmp_path, lambda: maven.push("firn"))
+
+    # assert
+    assert red == 1
+    assert said in _record(tmp_path)["runs"][0]["problem"]
+    by_name = {relative.rsplit("/", 1)[1]: data for relative, data in sent}
+    assert "gone.jar.sha1" not in by_name
+    assert by_name["core-1.0.jar.sha1"] == hashlib.sha1((here / "core-1.0.jar").read_bytes()).hexdigest().encode()
+
+
+def test_an_unreadable_file_of_the_set_is_red_with_its_reason(_publishable, tmp_path, monkeypatch):
+    # arrange
+    here = _whole(tmp_path)
+    target = here / "core-1.0.module"
+    real_read = maven.Path.read_bytes
+
+    def _read_bytes(self):
+        if self == target:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read(self)
+    monkeypatch.setattr(maven.Path, "read_bytes", _read_bytes)
+
+    # act
+    rc = maven.check("firn", results="firn-check")
+
+    # assert
+    assert rc == 1
+    run = _record(tmp_path)["runs"][0]
+    assert run["id"] == ""
+    assert "core-1.0.module cannot be read: [Errno 13] Permission denied" in run["problem"]
+
+
+# --- si#1239, last round: snapshots, a file that vanishes ---------------------------------------------------
+
+@pytest.mark.parametrize("task", ["check", "push"])
+def test_a_snapshot_version_is_refused_by_name_not_reported_as_a_missing_jar(_publishable, tmp_path, task):
+    # arrange: Gradle stages a snapshot under timestamped names (core-1.0-20261218.213359-1.jar, measured by the
+    # re-review), so `<module>-<version>.jar` is never there; Marco: refuse, place release:maven for a tag
+    path = tmp_path / "firn.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("tag: '1.0'", "tag: 1.0-SNAPSHOT"), encoding="utf-8")
+    _real(tmp_path / "build" / "maven", version="1.0-SNAPSHOT")
+    body = (lambda: maven.check("firn", results="firn-check")) if task == "check" else (lambda: maven.push("firn"))
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"1\.0-SNAPSHOT is a snapshot, and test:maven and release:maven publish "
+                                         r"no snapshot"):
+        body()
+
+
+def test_a_file_that_vanishes_before_it_is_read_is_red_not_a_crash(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange: listed, then gone when read
+    here = _whole(tmp_path)
+    target = here / "core-1.0.module"
+    real_read = maven.Path.read_bytes
+
+    def _read_bytes(self):
+        if self == target:
+            raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_read(self)
+    monkeypatch.setattr(maven.Path, "read_bytes", _read_bytes)
+
+    # act
+    red = maven.check("firn", results="firn-check")
+    pushed = _as_tested(tmp_path, lambda: maven.push("firn"))
+
+    # assert
+    assert (red, pushed) == (1, 1)
+    assert "core-1.0.module cannot be read: [Errno 2]" in _record(tmp_path)["runs"][0]["problem"]
+    assert "g.h:core:1.0: its id cannot be read" in capsys.readouterr().err
+
+
+def test_a_version_directory_that_vanishes_while_it_is_listed_is_red_not_a_crash(tmp_path, monkeypatch):
+    # arrange
+    here = tmp_path / "gone"
+    here.mkdir()
+    monkeypatch.setattr(maven.Path, "iterdir", lambda self: (_ for _ in ()).throw(
+        FileNotFoundError(2, "No such file or directory", str(self))))
+
+    # act
+    found = maven.read_set(here)
+
+    # assert
+    assert found.unreadable and maven.id_of(found, "core", "1.0") == ""

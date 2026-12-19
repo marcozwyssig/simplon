@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 17 |
-| `test` | phase, agnostic | 23 |
+| `test` | phase, agnostic | 24 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and two coordinates: eighty-eight carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and three coordinates: eighty-nine carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -243,7 +243,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 23 tasks.**
+**In the catalogue today: 24 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -255,6 +255,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:host-gradle`
 - `test:homebrew-formula`
 - `test:vsix`
+- `test:maven`
 - `test:image`
 - `test:manifest-model`
 - `test:model`
@@ -944,12 +945,17 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
     `settings.gradle.kts`, `.gitignore`), rendered by the product's pinned firn from
     `firn-workspace.toml` and each listed `firn.toml`; the product commits them and lists `"editor",` in
     `firn-workspace.toml`, and `--check` (or a `generated:` entry) reports drift. `build:editor-binary`
-    (`support toolchain firn-binary` places it as `build editor`) runs `firn projects run binary` in
-    firn-builder. The runtime gate is then skipped, `--firn-runtime` is ignored with a line saying so, and
-    the workspace names `editor/build/firn/firn` and its `lsp.args` at once; it stays failed, naming the
-    build, until the binary is there. It also fails, each naming the way out, for a `firn.toml` that cannot
-    be read, no `firn-workspace.toml`, a firn or firn-builder pin older than v0.21.0, a workspace that does
-    not list `editor`, a registry project without a `build.gradle.kts`, and a project folder whose
+    (`support toolchain firn-binary` places it as `build editor`) runs `firn projects run binary --only
+    editor` in firn-builder: the aggregate natively, the projects it depends on only as jars (si#1262). An
+    image older than firn-builder v0.27.1 has no `--only` and is refused by name before anything runs, and
+    so is an image whose tag does not read as `firn-builder:vX.Y.Z` (a digest alone, another repository,
+    `latest`), since whether it carries `--only` cannot be told; a workspace that does not list `editor`
+    is firn's own E535, which the build names. The runtime gate is then skipped, `--firn-runtime` is
+    ignored with a line saying so, and the workspace names `editor/build/firn/firn` and its `lsp.args` at
+    once; it stays failed, naming the build, until the binary is there. It also fails, each naming the way
+    out, for a `firn.toml` that cannot be read, no `firn-workspace.toml`, a firn pin older than v0.21.0, a
+    firn-builder pin older than v0.27.1 (the floor the build holds it to), a workspace that does not list
+    `editor`, a registry project without a `build.gradle.kts`, and a project folder whose
     `.vscode/settings.json` sets `firn.binary` or `firn.argumentFile`. On a host other than Linux it says
     there is no way to build the binary there yet.
   The release is read once per run; without a token, without access, or without the asset, the gate

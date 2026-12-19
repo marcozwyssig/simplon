@@ -74,6 +74,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "image", "path")), EVIDENCE),
         "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),
+        "test:maven": (P("maven", "input", "maven", "name", ("group", "modules", "path")),
+                       P("test-result", "output", "test-result", "results", ("path",))),   # si#1239
         # si#536: two artifact ports on one body, so each binds a parameter of its own name, not `name`
         "build:homebrew-formula": (P("wheel", "input", "directory", "wheel", ("path",)),
                                    P("published", "input", "published", "", ()),

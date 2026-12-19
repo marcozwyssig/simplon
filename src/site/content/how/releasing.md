@@ -637,6 +637,14 @@ nothing:
   already is a push that would change nothing;
 - `release:github-publish`: the draft it would publish, and whether it would mark it "Latest".
 
+**`release:maven` takes `dry_run` too** (si#1239). Its rehearsal runs every check the upload makes - the
+staged files, and every one of them but the checksums against the bound `test:maven` record - and asks GitHub
+Packages
+whether the version is already published, with the token a real run uses. Then it lists each file it would
+upload, the checksums it derives included, and uploads nothing. A taken release version is red, as in the real run. A registry that answers
+neither 200 nor 404 is the real run's warning and not red: the real run proceeds there too, because that
+answer is a token that may not read and not a version that is taken.
+
 **The tag's rehearsal also asks the release job's last commit-step question** (si#1251, Marco's option A).
 The question: does this commit's `.github/workflows` differ from the default branch's? GitHub refuses
 the run's token every tag and branch at such a commit. firn met that refusal only in a real run (its
@@ -672,7 +680,8 @@ The derived release.yml does not change. Its `release` job skips every publishin
 dry run, whether or not the task takes `dry_run`. A promotion job (a publishing command of `ci:
 release:` outside the release aggregate) rehearses with no token (si#916), and these four dry runs must
 ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task with no `dry_run`, and its
-note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four). si#916's
+note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four, and `release:maven`
+since si#1239, whose dry run asks GitHub Packages). si#916's
 "no token on a rehearsal" stands. Rejected: handing the rehearsal the run's token (P2), which reverses
 si#916 for a token that holds `contents: write` there; and letting the rehearsal go red (P3), which
 turns a green dispatch dry run red. Reopen if a product places one of the four in a promotion job

@@ -13,7 +13,8 @@ project, `editor/` at the product root, which depends on every project with a `[
   so the files are rendered in a throwaway project below the output root and compared with, or copied over,
   `editor/`. The product's current files are staged into it first, so firn's own rule keeps a file a person
   edited (W303/W304, rc 4) instead of overwriting it.
-- `build` (`build:editor-binary`): `firn projects run binary` at the product root, in `firn-builder`.
+- `build` (`build:editor-binary`): `firn projects run binary --only editor` at the product root, in
+  `firn-builder` (si#1262: the aggregate alone natively, the projects it depends on as jars).
 
 The workspace gate in `firneditor` points the editor at what `build` leaves (`BINARY`, `ARGUMENTS`).
 """
@@ -47,6 +48,10 @@ ARGUMENTS = f"{AGGREGATE}/build/firn/lsp.args"
 #: The task that builds it, and the firn release the aggregate behaviour needs (firn#1460, D4).
 TASK = "build:editor-binary"
 SINCE = (0, 21, 0)
+#: si#1262: the firn release whose `firn projects run --only <project>` builds the named project alone and its
+#: dependencies only as jars (firn#1598). `build` passes `--only editor`; an older firn answers it with
+#: "E500: Unknown option", rc 2, the same rc as E535 (an unknown project), so the tag decides before a run.
+ONLY_SINCE = (0, 27, 1)
 BUILDER_REPOSITORY = "ghcr.io/marcozwyssig/firn-builder"
 #: A project's own build script; firn's `binary` step applies to a project with either (docs/05 section 7).
 BUILD_SCRIPTS = ("build.gradle.kts", "build.gradle")
@@ -165,21 +170,24 @@ def _builder_tag(image: str) -> str:
 
 def pin_refusal(tag: str, pinned: list[str], builders: list[tuple[str, str]]) -> str:
     """Why the pins cannot give the editor the aggregate behaviour, or "" (D4 and O5, a diagnosis): the firn tag
-    the commands `pinned` run, and the firn-builder tag of each command in `builders`, each against v0.21.0. On
-    v0.19.0 and v0.20.0 the aggregate builds and the window still shows the false E181s it exists to remove."""
+    the commands `pinned` run against v0.21.0 - on v0.19.0 and v0.20.0 the aggregate builds and the window still
+    shows the false E181s it exists to remove - and the firn-builder tag of each command in `builders` against
+    v0.27.1, the floor `build` itself holds it to (`only_refusal`, si#1262): a gate that passed a builder the
+    build then refuses would point the editor at a binary nobody can build."""
     since = "v" + ".".join(map(str, SINCE))
-    checked = [(f"firn {tag}", tag, ", ".join(pinned))]
-    checked += [(f"{image or 'an image that is not firn-builder'}", _builder_tag(image), where)
-                for where, image in builders]
-    for what, at, commands in checked:
-        version = _version(at) if at else None
-        if version is None:
-            return (f"cannot tell whether {what} (in {commands}) carries the aggregate behaviour of firn {since} "
-                    f"(firn#1460): its tag does not read as vX.Y.Z; pin a release, {since} or later")
-        if version < SINCE:
-            return (f"{what} (in {commands}) is older than {since}, whose editor runs the product binary of an "
-                    f"aggregate project and labels E181 and W104 for it (firn#1460); raise the pin to {since} or "
-                    f"later")
+    version = _version(tag) if tag else None
+    commands = ", ".join(pinned)
+    if version is None:
+        return (f"cannot tell whether firn {tag} (in {commands}) carries the aggregate behaviour of firn {since} "
+                f"(firn#1460): its tag does not read as vX.Y.Z; pin a release, {since} or later")
+    if version < SINCE:
+        return (f"firn {tag} (in {commands}) is older than {since}, whose editor runs the product binary of an "
+                f"aggregate project and labels E181 and W104 for it (firn#1460); raise the pin to {since} or "
+                f"later")
+    for where, image in builders:
+        why = only_refusal(image, where)
+        if why:
+            return why
     return ""
 
 
@@ -388,15 +396,37 @@ def generate(ctx: typer.Context, check: bool = False, timeout: int = firngen.FIR
     return 1 if check and drift else 0
 
 
+def only_refusal(image: str, where: str = "") -> str:
+    """Why `image` cannot run `firn projects run binary --only`, or "" (si#1262, a diagnosis). Decided on the
+    tag, as `pin_refusal` decides the firn pin's: firn older than v0.27.1 rejects `--only` with rc 2, which is
+    also the rc of E535, so a failed run cannot say which it was. A tag that does not read as firn-builder's
+    vX.Y.Z cannot tell either, and is said so rather than run and read (the expression rule the census weighs).
+    `where`, when given, names the command that places the image."""
+    since = "v" + ".".join(map(str, ONLY_SINCE))
+    tag = _builder_tag(image)
+    version = _version(tag) if tag else None
+    what = (image or "an image that is not firn-builder") + (f" (in {where})" if where else "")
+    if version is None:
+        return (f"cannot tell whether {what} carries `firn projects run --only` (firn {since}, firn#1598): it is "
+                f"not {BUILDER_REPOSITORY}:vX.Y.Z; pin {BUILDER_REPOSITORY}:{since} or later")
+    if version < ONLY_SINCE:
+        return (f"{what} is older than firn {since}, whose `firn projects run --only {AGGREGATE}` builds the "
+                f"editor alone (firn#1598); without it every project would be built natively. Raise the "
+                f"pin to {BUILDER_REPOSITORY}:{since} or later")
+    return ""
+
+
 def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs: int = 0,
           timeout: int = firngen.FIRN_TIMEOUT) -> int:
-    """`build:editor-binary`: `firn projects run binary` at the product root in `firn-builder` (D2), which
-    builds every project with a build script and then the aggregate over their jars.
+    """`build:editor-binary`: `firn projects run binary --only editor` at the product root in `firn-builder`
+    (D2, si#1262): the aggregate is built natively, and each project it depends on only as its jar.
 
     As `build:model-binary`: the caller's uid, the root mounted at its own host path (`lsp.args` holds
     absolute paths), no network by default. firn's rc passes through, named; a green run that left no
     `editor/build/firn/firn` is red, and so is a tree with no aggregate: a placed build that built nothing
-    is not green.
+    is not green. An image older than firn v0.27.1, or whose tag does not read as vX.Y.Z, is refused before
+    anything runs. A `firn-workspace.toml` that does not list `editor` is firn's own E535, which names the
+    folder before anything builds; its rc 2 is named so (one source for firn's folder comparison: firn's).
     """
     where = ctx.command_path or TASK
     root = context.current().root
@@ -409,9 +439,14 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
         return 1
     if firngen.no_limit(where, timeout):
         return 1
+    why = only_refusal(image)
+    if why:
+        log.error(f"{where}: {why} (simplon's verdict, rc 1)")
+        return 1
     same = hostpath.translate(root)
     got = toolchain.invocation(where, image=image,
-                               argv=["firn", "projects", "run", "binary", *(["--jobs", str(jobs)] if jobs else [])],
+                               argv=["firn", "projects", "run", "binary", "--only", AGGREGATE,
+                                     *(["--jobs", str(jobs)] if jobs else [])],
                                workdir=same, env=None, caches=None, network=network or "none", cwd=None, extra=[])
     if got is None:
         return 1
@@ -419,7 +454,10 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     if firngen.past_limit(where, "firn projects run binary", result, timeout):
         return 1
     if result.rc != 0:
-        firngen.name_rc(result.rc, who=where)
+        firngen.name_rc(result.rc, who=where, meanings={
+            2: (f"USAGE - E535 above if `--only {AGGREGATE}` names no project {firneditor.WORKSPACE_TOML} "
+                f"lists (add the line {WORKSPACE_LINE} to its `projects`), else firn did not understand the "
+                f"command line")})
         return result.rc
     if not (root / BINARY).is_file():
         log.error(f"{where}: firn was green and left no {BINARY} (simplon's verdict, rc 1)")
