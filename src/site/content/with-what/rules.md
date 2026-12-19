@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 604 | nothing - the declaration had no working meaning |
+| diagnosis | 605 | nothing - the declaration had no working meaning |
 | expression rule | 83 | something it could otherwise have said |
-| **all load-time refusals** | **687** | |
+| **all load-time refusals** | **688** | |
+
+si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
+under timestamped names, so no test of it could be green and no release could publish it.
 
 si#1248 added two diagnoses and four expression rules around `advisory: true`, the command key that has a derived
 job run a leaf where it stands, report its verdict and not depend on it. The diagnoses: an `advisory` that is not

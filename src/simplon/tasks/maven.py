@@ -22,8 +22,9 @@ build with no `maven-publish` plugin configured has no `publish` task work to do
 WHY THE TWO HALVES ARE TWO TASKS (si#344 C.3). `gradle publish` builds and uploads in one run, so the jar
 first existed inside its own release and no test could consume it - and the release rule asks for a test
 result about every artifact a release publishes. `build:maven-pack` now runs the same `publish`, aimed at
-a file repository the kernel's init script adds under the entry's `path:`; `release:maven` uploads exactly
-those files, artefacts before metadata, and then runs the read-back it always ran. Gradle's own
+a file repository the kernel's init script adds under the entry's `path:`; `test:maven` checks every file of
+each version directory, and `release:maven` uploads the bytes it read once and held against that test's record,
+each with checksums derived from them, metadata last, and then runs the read-back it always ran (si#1239). Gradle's own
 `publishToMavenLocal` was the cheaper route and was not taken: Maven's local repository writes
 `maven-metadata-local.xml` and no checksums, which is not the layout a remote repository holds.
 MEASURED AGAINST GITHUB (si#436, 2026-10-15): GitHub's Maven registry accepts a plain PUT per file, and a
@@ -371,8 +372,9 @@ def staged(staging: Path, group: str, modules: Sequence[str], version: str,
 
     METADATA LAST, because a reader who sees the metadata first may resolve a version whose jar is not there yet.
     The module's own `maven-metadata.xml*`, beside the version directories, is NOT listed (si#1239): no test runs
-    it, so it is no tested byte, and GitHub builds that file itself rather than serving the one uploaded
-    (measured in si#436, the module head).
+    it, so it is no tested byte. si#436 measured that GitHub serves metadata of its own when one WAS uploaded
+    (the module head); that a release with none uploaded resolves is not measured, and the first real upload
+    shows it.
     """
     files: list[Path] = []
     missing: list[str] = []
@@ -515,7 +517,21 @@ def _to_push(document: Mapping[str, Any], name: str,
     refused unless it is GitHub's, its modules and the version."""
     spec = _declared(document, name, "release:maven")
     repository_url(spec.registry or "", checked=True)
-    return spec, _modules(spec, name), _resolved(spec, name, tag)
+    return spec, _modules(spec, name), _not_a_snapshot(_resolved(spec, name, tag), name, PUSH_COORDINATE)
+
+
+def _not_a_snapshot(version: str, name: str, coordinate: str) -> str:
+    """`version`, unless it is a snapshot: then a refusal saying neither `test:maven` nor `release:maven` takes one
+    (si#1239, Marco 2026-12-19). Gradle stages a snapshot under timestamped names (`core-1.0-20261218.213359-1.jar`,
+    measured by the review), so the test would call every jar missing, and a release publishes only what a test
+    ran. `build:maven-pack` still stages one; uploading it is the product's own command. Reopen if a product
+    wants to publish snapshots through `release:maven`."""
+    if is_snapshot(version):
+        raise ValueError(
+            f"artifact '{name}': {version} is a snapshot, and test:maven and release:maven publish no snapshot - "
+            f"Gradle stages it under timestamped file names, and {coordinate} publishes only what a test ran. Place "
+            f"release:maven for a tagged version (`--tag vX.Y.Z`); a snapshot upload is your own command")
+    return version
 
 
 def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
@@ -663,7 +679,11 @@ def read_set(here: Path) -> Read:
     checksums: dict[str, bytes] = {}
     unreadable: dict[str, str] = {}
     held: dict[str, bytes] = {}
-    for path in sorted(here.iterdir()) if here.is_dir() else ():
+    try:
+        listed = sorted(here.iterdir()) if here.is_dir() else []
+    except OSError as refused:   # gone, or not listable, between the question and the listing
+        return Read({}, {}, {here.name + "/": str(refused)}, {})
+    for path in listed:
         if not path.is_file():
             continue
         try:
@@ -840,7 +860,7 @@ def _to_check(document: Mapping[str, Any], name: str,
     """`test:maven`'s manifest half, decided with nothing running (si#928): the entry, its modules and the
     version, by the same readers `build:maven-pack` and `release:maven` use, so all three name one version."""
     spec = _declared(document, name, TEST_COORDINATE)
-    return spec, _modules(spec, name), _resolved(spec, name, tag)
+    return spec, _modules(spec, name), _not_a_snapshot(_resolved(spec, name, tag), name, TEST_COORDINATE)
 
 
 def check(name: str = "", tag: str = "", results: str = "", forbid_classifiers: "list[str] | None" = None,

@@ -1225,3 +1225,56 @@ def test_an_unreadable_file_of_the_set_is_red_with_its_reason(_publishable, tmp_
     run = _record(tmp_path)["runs"][0]
     assert run["id"] == ""
     assert "core-1.0.module cannot be read: [Errno 13] Permission denied" in run["problem"]
+
+
+# --- si#1239, last round: snapshots, a file that vanishes ---------------------------------------------------
+
+@pytest.mark.parametrize("task", ["check", "push"])
+def test_a_snapshot_version_is_refused_by_name_not_reported_as_a_missing_jar(_publishable, tmp_path, task):
+    # arrange: Gradle stages a snapshot under timestamped names (core-1.0-20261218.213359-1.jar, measured by the
+    # re-review), so `<module>-<version>.jar` is never there; Marco: refuse, place release:maven for a tag
+    path = tmp_path / "firn.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("tag: '1.0'", "tag: 1.0-SNAPSHOT"), encoding="utf-8")
+    _real(tmp_path / "build" / "maven", version="1.0-SNAPSHOT")
+    body = (lambda: maven.check("firn", results="firn-check")) if task == "check" else (lambda: maven.push("firn"))
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"1\.0-SNAPSHOT is a snapshot, and test:maven and release:maven publish "
+                                         r"no snapshot"):
+        body()
+
+
+def test_a_file_that_vanishes_before_it_is_read_is_red_not_a_crash(_publishable, tmp_path, monkeypatch, capsys):
+    # arrange: listed, then gone when read
+    here = _whole(tmp_path)
+    target = here / "core-1.0.module"
+    real_read = maven.Path.read_bytes
+
+    def _read_bytes(self):
+        if self == target:
+            raise FileNotFoundError(2, "No such file or directory", str(self))
+        return real_read(self)
+    monkeypatch.setattr(maven.Path, "read_bytes", _read_bytes)
+
+    # act
+    red = maven.check("firn", results="firn-check")
+    pushed = _as_tested(tmp_path, lambda: maven.push("firn"))
+
+    # assert
+    assert (red, pushed) == (1, 1)
+    assert "core-1.0.module cannot be read: [Errno 2]" in _record(tmp_path)["runs"][0]["problem"]
+    assert "g.h:core:1.0: its id cannot be read" in capsys.readouterr().err
+
+
+def test_a_version_directory_that_vanishes_while_it_is_listed_is_red_not_a_crash(tmp_path, monkeypatch):
+    # arrange
+    here = tmp_path / "gone"
+    here.mkdir()
+    monkeypatch.setattr(maven.Path, "iterdir", lambda self: (_ for _ in ()).throw(
+        FileNotFoundError(2, "No such file or directory", str(self))))
+
+    # act
+    found = maven.read_set(here)
+
+    # assert
+    assert found.unreadable and maven.id_of(found, "core", "1.0") == ""

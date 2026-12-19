@@ -833,7 +833,13 @@ bare hex computed from those bytes. No staged checksum file is uploaded: only it
 anything after it would be published untested. Measured on a real `gradle:9.7.1-jdk21` staging: the derived
 checksums are byte for byte the ones Gradle wrote. A file added, removed or changed after the test, or a
 coordinate the test did not run, is refused before the token, and nothing on disk is read again for the upload. The module's own `maven-metadata.xml`, beside the version directories, is
-not uploaded: no test runs it, and GitHub builds that file itself (si#436).
+not uploaded: no test runs it. si#436 measured that GitHub serves metadata of its own when one was uploaded;
+that a release with none uploaded resolves is not measured, and the first real upload shows it.
+
+**A snapshot is refused** by `test:maven` and `release:maven` (Marco, 2026-12-19). Gradle stages a snapshot under
+timestamped file names (`core-1.0-20261218.213359-1.jar`), and a release publishes only what a test ran, so
+`release:maven` is placed for a tagged version: `--tag vX.Y.Z`. `build:maven-pack` still stages a snapshot; its
+upload is your own command. Reopen if a product wants to publish snapshots through `release:maven`.
 
 **A Gradle plugin is declared by its id** (si#1239, Marco's option B'). A plugin's marker
 `<id>:<id>.gradle.plugin:<version>` sits in the plugin id's group, not in `group:`, and is a POM with no jar,

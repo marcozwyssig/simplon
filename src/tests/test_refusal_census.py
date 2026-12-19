@@ -2079,6 +2079,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("maven", "_modules", "declares no `modules:`"): DIAGNOSIS,
     ("maven", "_modules", "is a list of module NAMES"): DIAGNOSIS,
     ("maven", "_resolved", "has no tag"): DIAGNOSIS,
+    # si#1239 (Marco, 2026-12-19): a snapshot version handed to test:maven or release:maven. Gradle stages a snapshot
+    # under timestamped names (measured by the review), so the test could only call every jar missing, and
+    # release:maven publishes only what a green test ran: the refused manifest could not have published. Reopen if
+    # a product wants to publish snapshots through release:maven.
+    ("maven", "_not_a_snapshot", "is a snapshot, and test:maven and release:maven publish no snapshot"): DIAGNOSIS,
     # si#1216 (Marco, 2026-12-15): a `--tag` handed to `build:maven-pack` or `release:maven` is a release tag,
     # `vX.Y.Z` publishes `X.Y.Z`, and anything else is refused - by `vsix.release_version`, the one mapping the
     # vsix tasks use, so the walk reaches it through `maven._resolved`. AN EXPRESSION RULE: `--tag 1.2.3` staged
