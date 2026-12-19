@@ -1255,6 +1255,50 @@ test_host_gradle typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#547 (Marco, 2026-12-19): the installer `build:msi` wrote, installed and removed again on its own Windows host.
+// `msiexec /i /qn`; a fresh PowerShell that reads PATH as the registry holds it (Machine and User) must find the
+// command in the install directory, and its `--version` must say the tag; `msiexec /x /qn`; afterwards the installed
+// file and the PATH entry must be gone. An install directory that is already there is refused before anything is
+// installed, because the uninstall would take someone's own install with it. A product left installed by a red step
+// is uninstalled before the verdict. Writes `test:file`'s record (the msi's path and sha256), which
+// `release:github-attach` compares before it uploads.
+test_host_msi typeOf simplon.pipeline.CatalogueTask {
+  key = "test:host-msi"
+  body = "simplon.tasks.msi:check"
+  help = "Install a Windows installer on this host, run it, remove it"
+  details = "Silently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the msi artifact to install, whose `platform:` must be this host's (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `--version` must say, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    required = true
+    help = "seconds each step (install, run, uninstall) may take; a step past it is red"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input file typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.msi
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 // si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
 // checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
 // runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
@@ -1577,6 +1621,60 @@ build_compile typeOf simplon.pipeline.CatalogueTask {
   }
   output binary typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.binary
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+}
+
+// si#547 (Marco, 2026-12-19, firn#1620): the Windows installer, built on the Windows host job right after
+// `build:compile`, where the exe already is (this sets aside si#449's "not OS-dependent": the install test has to
+// run on Windows anyway). WiX 3.14's candle and light, pinned as a `toolchains:` `kind: file` entry (url and
+// sha256, cached by si#1265), never the runner image's preinstalled WiX, which drifts with the image; so
+// `toolchains:` is required. The kernel writes the .wxs: the product name, the version from the tag (`vX.Y.Z`, the
+// one mapping `vsix.release_version`; without a tag, as in the cadence smoke, the `vX.Y.Z` in front of the checkout's
+// describe, logged as not a release, Marco 2026-12-19), the binary installed under its own file name into Program Files\<product>,
+// that directory on the system PATH, and an UpgradeCode derived from the product name (UUIDv5), so a new version
+// replaces the old one and the product writes nothing. Unsigned in this version (signing is si#687). The output is
+// the `msi` kind, which refines `file`: `release:github-attach` takes it with its `.sha256`, and a later
+// `choco pack` (si#530) takes it as the file it is.
+build_msi typeOf simplon.pipeline.CatalogueTask {
+  key = "build:msi"
+  body = "simplon.tasks.msi:build"
+  help = "Build a Windows installer for one binary"
+  details = "With the pinned WiX 3.14 on a Windows host; the product name, the tag's version, a PATH entry and an upgrade code derived from the name."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the msi artifact to write, whose `path:` is where the installer goes and whose `platform:` is this host's (normally bound with `produces:`)"
+  }
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    required = true
+    help = "the binary artifact the installer carries, built for the same platform (normally bound with `consumes:`)"
+  }
+  params p_toolchains typeOf simplon.pipeline.TaskParam {
+    key = "toolchains"
+    required = true
+    help = "the `kind: file` archive of WiX 3.14's binaries (url and sha256), fetched, checked and unpacked; the runner's own WiX is never used"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version the installer carries, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds each of candle and light may take (default 600); a run past it is stopped and red"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output msi typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.msi
     param = "name"
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.file.f_platform

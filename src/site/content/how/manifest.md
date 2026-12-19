@@ -1483,6 +1483,87 @@ ci:
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.
 
+#### A Windows installer for a binary
+
+A **`kind: msi`** entry is a Windows installer (si#547). It refines `kind: file` and adds no key: `path:` is where
+the installer is written, `platform:` is `windows/amd64` or `windows/arm64`, and `asset_name:` is the name a
+release attaches it under, with its `.sha256`, as for any file. `build:msi` writes it from a `kind: binary` entry,
+and `test:host-msi` installs it, runs it and removes it again. Both run on the Windows host job, after
+`build:compile`, where the exe already is.
+
+```yaml
+artifacts:
+  wix:
+    kind: file
+    path: build/dist/wix314-binaries.zip
+    url: "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
+    sha256: 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31
+  firn-windows-amd64-msi:
+    kind: msi
+    path: build/release/files/firn-windows-amd64.msi
+    platform: windows/amd64
+    asset_name: "firn-{tag}-windows-amd64.msi"
+  firn-windows-amd64-msi-check: { kind: test-result, path: build/test/firn-windows-amd64-msi.json }
+
+ci:
+  build:
+    commands:
+      msi-windows:
+        task: "build:msi"
+        consumes: { binary: firn-windows-amd64 }
+        produces: { msi: firn-windows-amd64-msi }
+        with: { toolchains: [wix] }
+  test:
+    commands:
+      msi-windows:
+        task: "test:host-msi"
+        consumes: { file: firn-windows-amd64-msi }
+        produces: { test-result: firn-windows-amd64-msi-check }
+        with: { timeout: 300 }
+```
+
+- **WiX is pinned, never the runner's.** `toolchains:` is required and names the `kind: file` entry of WiX 3.14's
+  binaries zip (the sha256 above was measured on 2026-12-19 by downloading the official `wix3141rtm` asset twice).
+  It is fetched through `build:fetch`'s cache and checksum, which a hosted cell restores by its sha256 (si#1265),
+  and unpacked under `build/toolchains/`. The WiX the Windows runner image carries is not used, because it moves
+  with the image.
+- **The product writes nothing about the installer.** The kernel writes the `.wxs` under `build/msi/<entry>/`: the
+  product name as the MSI's name and manufacturer, the version from the tag (`vX.Y.Z` becomes `X.Y.Z`; anything
+  else given as `tag:`, or a field above 255.255.65535, is refused), the binary installed under its own file name into
+  `Program Files\<product>`, that directory appended to the system `PATH`, and an **UpgradeCode derived from the
+  product name** (UUIDv5), so every version of a product carries the same code and a new one replaces the old one
+  (`MajorUpgrade`). The binary's file name must end in `.exe`, since Windows finds a command on `PATH` by its
+  extension. `tag:` is the release's (`release all --tag` and the host job hand it on). Without one, as in the
+  aggregate's cadence smoke, the checkout's describe is used: its `vX.Y.Z` prefix becomes the version
+  (`v1.2.3-4-gabc1234` installs as 1.2.3), the log says it is not a release, the Description carries the full
+  describe, and `test:host-msi` expects that describe from `--version` (Marco, 2026-12-19). A describe with no
+  release tag in front is refused.
+- **`build:msi` is red** for a candle or light that fails, does not finish within `timeout:` (600 s each by
+  default) or cannot start, for a light that left no file at `path:` (removed before the build, so an old one never
+  passes for the new one), and for a file that is no MSI by its header. A binary or an installer declared for
+  another platform than the host's is refused before anything is fetched.
+- **`test:host-msi`** runs `msiexec /i /qn`, then a fresh PowerShell that reads `PATH` as the registry holds it
+  (Machine and User, not the job's own environment, which predates the install). The command must resolve to the
+  one `.exe` in the install directory, and its `--version` must say the tag. Then `msiexec /x /qn`, and afterwards
+  the install directory and the `PATH` entry must be gone. Each step is in the record with its verdict, and a red
+  step after the install still uninstalls. An install directory that is already there is refused before anything
+  runs, because the uninstall would remove someone's own install. The record names the msi's path and sha256, so
+  `release:github-attach` takes it as the installer's evidence.
+- **Unsigned in this version.** SmartScreen or an organisation's policy may warn about or refuse it; signing is
+  si#687.
+- **Measured only on Windows.** The kernel's tests check the `.wxs`, the command lines and their order, and the
+  record for every way a run goes, with candle, light, msiexec and PowerShell played by a stand-in. Whether WiX
+  3.14 starts on the runner's .NET Framework, whether light's ICE validation passes there and whether msiexec
+  behaves as assumed is measured by the first run on `github-windows-x64`.
+- **Rejected, with what reopens each.**
+  - A `command:` parameter naming the installed command. The test takes it from the one `.exe` the install wrote.
+    Reopens if a product installs more than one file.
+  - The runner image's WiX, or WiX 4/5/6 through dotnet. Marco pinned 3.14 as a zip (2026-12-19). Reopens if 3.14
+    stops running on the hosted image.
+  - A manifest key for the UpgradeCode or the manufacturer. The product would write what the kernel derives.
+    Reopens if a reachable product needs a manufacturer other than its name, or must keep an UpgradeCode an older
+    installer already shipped with.
+
 #### A built site or a directory attached as an archive
 
 A `kind: directory` entry, and so a `kind: site`, takes the same **`asset_name:`** (si#1195). Bound to

@@ -423,6 +423,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_hostnative typeOf simplon.architecture.Module {
     path = "tasks.hostnative"
   }
+  module m_tasks_msi typeOf simplon.architecture.Module {
+    path = "tasks.msi"
+  }
   module m_tasks_junitsummary typeOf simplon.architecture.Module {
     path = "tasks.junitsummary"
   }

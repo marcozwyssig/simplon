@@ -2080,6 +2080,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("binary", "declared", "which binary?"): DIAGNOSIS,
     ("binary", "declared", "no artifact '{name}'"): DIAGNOSIS,
     ("binary", "declared", "could not check this one"): DIAGNOSIS,
+    # si#547: `build:msi` and `test:host-msi` read the `msi` entry, `build:msi` the binary it carries too. Each is a
+    # diagnosis: an MSI for another system than Windows is no installer anything runs; an installer for one
+    # architecture carrying a binary of another installs a command that cannot start; and a binary whose file name has
+    # no .exe is installed on PATH under a name Windows does not run as a command (PATHEXT). Measured 2026-12-19: none
+    # of the reachable manifests declares `kind: msi` (it is new).
+    ("msi", "_msi_entry", "which msi?"): DIAGNOSIS,
+    ("msi", "_msi_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("msi", "_msi_entry", "an MSI is a Windows installer"): DIAGNOSIS,
+    ("msi", "_declared", "it carries is for"): DIAGNOSIS,
+    ("msi", "_declared", "a file name ending in .exe"): DIAGNOSIS,
     ("nuget", "_declared", "which artifact?"): DIAGNOSIS,
     ("nuget", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("nuget", "_version", "has no tag"): DIAGNOSIS,

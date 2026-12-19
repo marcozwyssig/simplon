@@ -384,6 +384,8 @@ PLAIN: dict[str, str] = {
     "RELEASE_NEWEST": "si#1193: the release job's decision whether the version is the newest release, `true` or "
                       "`false`; a word",
     "RUNNER_TOOL_CACHE": _PATH,
+    "ProgramW6432": _PATH + ": Windows' 64-bit Program Files, where `test:host-msi` expects the install (si#547)",
+    "ProgramFiles": _PATH + ": Windows' Program Files, `test:host-msi`'s fallback for ProgramW6432 (si#547)",
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",
     "SIMPLON_NO_TUI": _SWITCH,
@@ -619,6 +621,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#1248: test case ids and verdicts read out of the run's own JUnit XML, the host's platform and the run's rc
     ("simplon.tasks.hostnative", "_record"): _RECORD,
     ("simplon.tasks.hostnative", "_summarise"): _RECORD,
+    # si#547: the .wxs from the product name, the tag and the binary's path; the install test's record of its steps
+    ("simplon.tasks.msi", "build"): _GENERATED,
+    ("simplon.tasks.msi", "check"): _RECORD,
     ("simplon.tasks.githubrelease", "_attached"): f"{_FETCHED}, and {_RECORD}",
     ("simplon.tasks.asset", "_attached"): f"{_RECORD}: the `.sha256` sidecar, a file's digest and its asset name",
     ("simplon.tasks.homebrewformula", "build"): _GENERATED,

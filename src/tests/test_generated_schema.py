@@ -90,7 +90,7 @@ def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind
              for c, needs in artifactschema.NEEDS.items()}
 
     # assert
-    assert len(artifactschema.READERS) == 20
+    assert len(artifactschema.READERS) == 21
     assert unknown == []
     assert set(artifactschema.READERS.values()) <= set(artifactschema.REFINES)
     assert set(artifactschema.NEEDS) == set(artifactschema.READERS)
@@ -105,6 +105,7 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
         "build:image": ("registry", "repository", "dockerfile", "context"),
         "build:fetch": ("path", "url", "sha256"),
         "build:compile": ("path", "platform"),
+        "build:msi": ("path", "platform"),
         "release:image": ("registry", "repository", "dockerfile", "context"),
         "build:image-file": ("registry", "repository", "dockerfile", "context"),
         "release:artifact": ("registry", "repository", "media_type", "path"),
@@ -213,6 +214,8 @@ def test_every_reader_in_the_model_is_a_coordinate_whose_body_reads_that_kind():
             continue  # shares tasks.hostnative (ENTRY: the binary `build:compile` binds by `name`) and binds `file`, not `name`
         if coordinate == "test:host-gradle":
             continue  # shares tasks.hostnative (ENTRY: the binary `build:compile` binds by `name`) and reads no entry
+        if coordinate == "test:host-msi":
+            continue  # shares tasks.msi (ENTRY: the msi `build:msi` binds by `name`) and binds `file`, not `name`
         if coordinate == "test:vsix":
             continue  # tasks.vsix has ENTRY (the vsix `build:vsix-pack` binds by `name`) and `test:vsix` binds `file`, not `name`
         if section == "artifacts" and hasattr(module, "ENTRY"):

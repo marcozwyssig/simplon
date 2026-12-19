@@ -145,8 +145,8 @@ the number that says whether a rib is filled:
 
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
-| `build` | phase, agnostic | 17 |
-| `test` | phase, agnostic | 24 |
+| `build` | phase, agnostic | 18 |
+| `test` | phase, agnostic | 25 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and three coordinates: eighty-nine carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and five coordinates: ninety-one carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -181,7 +181,7 @@ it - or **placed**, written into the tree for everybody. The bar a placed comman
 *Produce the artefacts.* Whatever a product ships: a wheel, a container image, a bundle, a generated
 site.
 
-**In the catalogue today: 17 tasks.**
+**In the catalogue today: 18 tasks.**
 
 - `build:cmake-files`
 - `build:compile`
@@ -196,6 +196,7 @@ site.
 - `build:model`
 - `build:model-binary`
 - `build:model-decorate`
+- `build:msi`
 - `build:nuget-config`
 - `build:nuget-pack`
 - `build:nuget-restore`
@@ -243,7 +244,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 24 tasks.**
+**In the catalogue today: 25 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -253,6 +254,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:file`
 - `test:host-file`
 - `test:host-gradle`
+- `test:host-msi`
 - `test:homebrew-formula`
 - `test:vsix`
 - `test:maven`
