@@ -23,6 +23,51 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.74.0
+
+This release closes M1.2 (native host builds that hold).
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change.
+- **A product with host jobs on a GitHub-hosted platform cell** (firn's macOS and Windows jobs) should re-render its
+  workflows with `support github workflows` after the bump, to get the download cache and the comparison across
+  cells (si#1265, si#1261).
+
+**What changed in every release:**
+
+- **A host cell restores its toolchain downloads by pinned sha256** (si#1265, reported by firn; Marco chose the cache
+  over a retry).
+  - A derived job on a platform cell gets an `actions/cache/restore` step after the arch check and an
+    `actions/cache/save` step at the end, for each `toolchains:` file its leaves name. The key holds the sha256 and a
+    hash of the url and file name, so a hit is always an entry the kernel accepts. The save runs on a miss even when a
+    later leaf is red.
+  - A restored file is still checked by its sha256 and its recorded url before use.
+  - A failed download now says the attempt, the time, and what the cache held. A download is not retried; the
+    rejected retry and what reopens it are in how/manifest.md.
+  - Not yet measured on a real macOS or Windows runner.
+- **release.yml names the test cases that fail on some host cells only** (si#1261, requested by firn; Marco's
+  options A, P1, R3).
+  - Each host job uploads its advisory `test:host-gradle` record. It never turns the job red, so it cannot hold the
+    release.
+  - A derived job `advisory-across-cells` on ubuntu-latest compares the records by `target:`. It names the cases that
+    fail on some cells and pass on others, the cases that one record has and another lacks, and every cell with no
+    record. A missing record is never read as passed. The job always succeeds and nothing needs it.
+  - CI compares nothing, because no CI run holds two cells. The rejected alternatives and what reopens them are in
+    how/manifest.md.
+- **`test:host-file` removes its `written:` tree after a green compare** (si#1273, reported by firn).
+  - A red compare or a red run keeps the tree as evidence. A removal that fails or leaves anything behind makes the
+    verdict red. The record's `tree:` carries `removed:`.
+  - Two Windows limits are recorded as unmeasured: a handle held on a fresh file, and read-only files.
+
+**Closed by audit:** si#447 (cmake and dotnet split out as si#1285, M4) and si#686 (it reopens if firn's next release
+cut lacks a binary; the per-cell release split out as si#1286, M1.5).
+
+**Still open:** si#1278, si#1284, si#1268, si#547, si#530, si#1285 and si#1286.
+
+**Also in this release:** the kernel pins its own 0.73.0 image (#1283). The changes land through the batch #1287.
+These notes came through #1288.
+
 ## 0.73.0
 
 This release closes M1.1 (tested Maven releases, Gradle plugins included).
