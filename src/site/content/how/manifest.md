@@ -1639,7 +1639,9 @@ ci:
   attempt. Before anything installs, the package already installed by Chocolatey, an existing install directory,
   any installed product with the msi's upgrade code and a system `PATH` already holding the install directory are
   refused, each without a record. `choco list` always names Chocolatey itself, so an answer without it is no reading,
-  never "not installed" or "gone". The record names the package's path and sha256.
+  never "not installed" or "gone" (that Chocolatey on Windows lists its own package is an assumption the first
+  Windows run measures; the Linux chocolatey/choco image lists nothing; if Windows does too, the test is red, never
+  green). The record names the package's path and sha256.
 - **Unsigned**, like the msi (si#687).
 - **Measured, and not.** `choco pack` 2.8.0 (the chocolatey/choco image) packs the kernel's nuspec and scripts, and
   the kernel's tests repeat that where the image is pulled. A choco-packed nupkg went through `dotnet nuget push` to

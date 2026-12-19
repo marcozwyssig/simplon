@@ -36,8 +36,11 @@ reading, never "not installed" or "gone"; an empty PATH reading is no reading ei
 WHAT ONLY A WINDOWS RUN CAN MEASURE. Nothing here runs a Windows host: the nuspec, the scripts, the command lines and
 their order, and the record logic are tested against a stand-in, and the nuspec and the scripts were packed by the real
 `choco pack` 2.8.0 on Linux. The first run on `github-windows-x64` measures whether choco installs from the local
-directory as written, whether the scripts run as assumed under choco's PowerShell host, and whether choco's automatic
-uninstaller stays out of the way once the script removed the product.
+directory as written, whether the scripts run as assumed under choco's PowerShell host, whether choco's automatic
+uninstaller stays out of the way once the script removed the product, and whether `choco list` names Chocolatey
+itself there. That last one is an assumption: Chocolatey installed on Windows carries its own `chocolatey` package,
+while the Linux chocolatey/choco image lists nothing (measured 2026-12-19). Should Windows list nothing too,
+`test:choco` is red with "no reading" on every run, never green.
 """
 from __future__ import annotations
 
