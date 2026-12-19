@@ -23,6 +23,59 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.75.0
+
+This release closes M1.3 (native installers: MSI, Chocolatey, Homebrew). Every part was built for firn, which is
+private. Nothing in it has run on a real macOS or Windows runner yet: the first firn run on this version is the
+measurement, and the docs list what only that run can tell.
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change.
+- **A product that wants a native installer** declares it: an `msi` entry with `build:msi` and `test:host-msi` on its
+  Windows host job, a `nuget` entry with `build:choco-pack`, `test:choco` and `release:nuget`, or a formula with
+  `build:homebrew-binary-formula`, `test:homebrew-binary-formula` and `release:homebrew-tap`. Then it re-renders its
+  workflows with `support github workflows`.
+- **A product that uses `build:nuget-pack` or `release:nuget` with an explicit `--tag`** now has `vX.Y.Z` mapped to
+  `X.Y.Z`, and any other tag refused. No reachable manifest uses a nuget task.
+
+**What changed in every release:**
+
+- **`build:msi` and `test:host-msi`** (si#547, requested by firn; Marco's decisions of 2026-12-19).
+  - A new kind `msi` refines `file`, so `release:github-attach` takes it with its `.sha256`.
+  - The kernel writes the WiX source: a per-machine install into Program Files, the directory added to the system
+    PATH, and MajorUpgrade with an UpgradeCode derived from the product name. WiX 3.14 comes from a pinned
+    `toolchains:` zip, cached through si#1265.
+  - Without a release tag, the describe's `vX.Y.Z` prefix is the version, and the log says it is not a release.
+  - The test installs silently, then checks the PATH and `--version` in a fresh shell, uninstalls, and checks that
+    everything is gone. It refuses to run beside an existing install or a related product. An empty read is never
+    taken as "gone". The installer is unsigned (si#687).
+- **`build:choco-pack` and `test:choco`** (si#530, requested by firn).
+  - The MSI is embedded in a Chocolatey package, packed on the Windows host cell, and pushed by the existing
+    `release:nuget` with `dry_run`. No new kind.
+  - `release:nuget` and `build:nuget-pack` now map a release tag `vX.Y.Z` to `X.Y.Z` (the si#1216 fix, which nuget
+    never got).
+  - Chocolatey refuses `<repository>` in a nuspec (CHCU0002). Whether a push with the run's token can create such an
+    unlinked package is measured by the first release.
+- **`build:homebrew-binary-formula` and `test:homebrew-binary-formula`** (si#1268, requested by firn).
+  - The formula installs the native binary from its private release asset. Its url is the asset's API url, which
+    exists while the release is a draft. The kernel renders a download strategy into the tap beside the formula.
+  - `release:github-attach` records each asset's `api_url`.
+  - `release:homebrew-tap` skips the PyPI re-check for such a formula, and commits the strategy before the formula.
+  - The macOS host job installs and tests a `file://` twin; the release job runs audit, style and `brew fetch`
+    against the draft asset. The desc is the repository description when brew's rules accept it, otherwise
+    "Command-line tool for <product>", with a warning.
+  - Measured in the pinned brew image with firn's real private asset. Not measured: reading a draft with a workflow
+    token, the asset id after publish, a private tap, and a real macOS run.
+
+**Tickets:** winget split out as si#1290 and "simplon as a Chocolatey package" as si#1291 (both M5). si#835 closed
+under Marco's decision that firn publishes nothing. firn's `.firn-cache` request is si#1292 (M1.4).
+
+**Still open:** si#1278, si#1284, si#1292, si#1285, si#1286, si#1290 and si#1291.
+
+**Also in this release:** the kernel pins its own 0.74.0 image (#1289). The changes land through the batch #1293.
+These notes came through #1294.
+
 ## 0.74.0
 
 This release closes M1.2 (native host builds that hold).
