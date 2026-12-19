@@ -1483,6 +1483,188 @@ ci:
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.
 
+#### A Windows installer for a binary
+
+A **`kind: msi`** entry is a Windows installer (si#547). It refines `kind: file` and adds no key: `path:` is where
+the installer is written, `platform:` is `windows/amd64` or `windows/arm64`, and `asset_name:` is the name a
+release attaches it under, with its `.sha256`, as for any file. `build:msi` writes it from a `kind: binary` entry,
+and `test:host-msi` installs it, runs it and removes it again. Both run on the Windows host job, after
+`build:compile`, where the exe already is.
+
+```yaml
+artifacts:
+  wix:
+    kind: file
+    path: build/dist/wix314-binaries.zip
+    url: "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
+    sha256: 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31
+  firn-windows-amd64-msi:
+    kind: msi
+    path: build/release/files/firn-windows-amd64.msi
+    platform: windows/amd64
+    asset_name: "firn-{tag}-windows-amd64.msi"
+  firn-windows-amd64-msi-check: { kind: test-result, path: build/test/firn-windows-amd64-msi.json }
+
+ci:
+  build:
+    commands:
+      msi-windows:
+        task: "build:msi"
+        consumes: { binary: firn-windows-amd64 }
+        produces: { msi: firn-windows-amd64-msi }
+        with: { toolchains: [wix] }
+  test:
+    commands:
+      msi-windows:
+        task: "test:host-msi"
+        consumes: { file: firn-windows-amd64-msi }
+        produces: { test-result: firn-windows-amd64-msi-check }
+        with: { timeout: 300 }
+```
+
+- **WiX is pinned, never the runner's.** `toolchains:` is required and names the `kind: file` entry of WiX 3.14's
+  binaries zip (the sha256 above was measured on 2026-12-19 by downloading the official `wix3141rtm` asset twice).
+  It is fetched through `build:fetch`'s cache and checksum, which a hosted cell restores by its sha256 (si#1265),
+  and unpacked under `build/toolchains/`. The WiX the Windows runner image carries is not used, because it moves
+  with the image.
+- **The product writes nothing about the installer.** The kernel writes the `.wxs` under `build/msi/<entry>/`: the
+  product name as the MSI's name and manufacturer, the version from the tag (`vX.Y.Z` becomes `X.Y.Z`; anything
+  else given as `tag:`, or a field above 255.255.65535, is refused), the binary installed under its own file name into
+  `Program Files\<product>`, that directory appended to the system `PATH`, and an **UpgradeCode derived from the
+  product name** (UUIDv5), so every version of a product carries the same code and a new one replaces the old one
+  (`MajorUpgrade`). The binary's file name must end in `.exe`, since Windows finds a command on `PATH` by its
+  extension. `tag:` is the release's (`release all --tag` and the host job hand it on). Without one, as in the
+  aggregate's cadence smoke, the checkout's describe is used: its `vX.Y.Z` prefix becomes the version
+  (`v1.2.3-4-gabc1234` installs as 1.2.3), the log says it is not a release (every time no tag was handed on, a
+  tagged commit's bare `v1.2.3` too), the Description carries the full
+  describe, and `test:host-msi` expects that describe from `--version` (Marco, 2026-12-19). A describe with no
+  release tag in front is refused.
+- **`build:msi` is red** for a candle or light that fails, does not finish within `timeout:` (600 s each by
+  default) or cannot start, for a light that left no file at `path:` (removed before the build, so an old one never
+  passes for the new one), and for a file that is no MSI by its header. A binary or an installer declared for
+  another platform than the host's is refused before anything is fetched.
+- **`test:host-msi`** runs `msiexec /i /qn`, then a fresh PowerShell that reads `PATH` as the registry holds it
+  (Machine and User, not the job's own environment, which predates the install). The command must resolve to the
+  one `.exe` in the install directory, and its `--version` must say the tag. Then `msiexec /x /qn`, and afterwards
+  the install directory and the `PATH` entry must be gone. Each step is in the record with its verdict, and a red
+  step after the install still uninstalls, and so does a red install that left the directory behind. An install
+  stopped by its timeout is said as possibly still installed, since the Windows Installer service goes on with it.
+  msiexec's 3010 and 1641 count as success with a restart pending, and are said as such. Before anything installs,
+  three things are refused, each without a record:
+  - an install directory that is already there;
+  - any installed product with this product's upgrade code, asked of Windows Installer (`RelatedProducts`), since the
+    install would upgrade it away and the uninstall then remove it;
+  - a system `PATH` that already holds the install directory, so the `PATH` check after the install proves that the
+    installer wrote the entry.
+  A reading of the `PATH` that answers nothing is no reading, and is red, never "not on PATH". The record names the
+  msi's path and sha256, so `release:github-attach` takes it as the installer's evidence.
+- **Unsigned in this version.** SmartScreen or an organisation's policy may warn about or refuse it; signing is
+  si#687.
+- **Measured only on Windows.** The kernel's tests check the `.wxs`, the command lines and their order, and the
+  record for every way a run goes, with candle, light, msiexec and PowerShell played by a stand-in. Whether WiX
+  3.14 starts on the runner's .NET Framework, whether light's ICE validation passes there and whether msiexec
+  behaves as assumed is measured by the first run on `github-windows-x64`, as is whether PowerShell reaches
+  `RelatedProducts` on the Windows Installer COM object the way the test asks.
+- **Rejected, with what reopens each.**
+  - A `command:` parameter naming the installed command. The test takes it from the one `.exe` the install wrote.
+    Reopens if a product installs more than one file.
+  - The runner image's WiX, or WiX 4/5/6 through dotnet. Marco pinned 3.14 as a zip (2026-12-19). Reopens if 3.14
+    stops running on the hosted image.
+  - A manifest key for the UpgradeCode or the manufacturer. The product would write what the kernel derives.
+    Reopens if a reachable product needs a manufacturer other than its name, or must keep an UpgradeCode an older
+    installer already shipped with.
+
+#### A Chocolatey package around the installer
+
+`build:choco-pack` packs a private Chocolatey package around the `kind: msi` entry `build:msi` wrote (si#530), and
+`test:choco` installs it with choco, runs it and removes it again. Both run on the Windows host job after
+`build:msi` (Chocolatey 2.8 is on the windows-2025 runner). The package is a plain **`kind: nuget`** entry, so the
+existing `release:nuget` pushes it to GitHub Packages in the release job: the package directory and the install
+test's record cross to that job through the hand-off, and `dry_run` skips the push. `release:nuget` needs the
+entry's `registry:`, `image:` (the pinned .NET SDK image it pushes with) and `path:`, and the committed
+`nuget.config` that `build:nuget-config` writes.
+
+```yaml
+artifacts:
+  firn-choco:
+    kind: nuget
+    registry: nuget.pkg.github.com/marcozwyssig
+    image: "mcr.microsoft.com/dotnet/sdk:9.0@sha256:<digest>"
+    path: build/choco
+  firn-choco-check: { kind: test-result, path: build/test/firn-choco.json }
+
+ci:
+  build:
+    commands:
+      choco-windows:
+        task: "build:choco-pack"
+        consumes: { msi: firn-windows-amd64-msi }
+        produces: { nuget: firn-choco }
+  test:
+    commands:
+      choco-windows:
+        task: "test:choco"
+        consumes: { nuget: firn-choco }
+        produces: { test-result: firn-choco-check }
+        with: { timeout: 600 }
+  release:
+    commands:
+      choco:
+        task: "release:nuget"
+        consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
+```
+
+Place `release:nuget` in the release aggregate **before `release:tag`**, so a red push cuts no tag. `dry_run`
+skips the push step, so a dry run does not exercise it: the first real release is the push's first measurement.
+
+- **The msi is inside the package.** It goes into the package's `tools/`, so nothing is downloaded at install and
+  the checksum is inherent. The kernel writes the nuspec and both scripts under `build/choco-work/<entry>/`: the
+  package id, title and authors are the product name, and the version is the msi's (`vX.Y.Z` becomes `X.Y.Z`;
+  without a tag, the `vX.Y.Z` in front of the checkout's describe, said as not a release, as for `build:msi`).
+  `chocolateyinstall.ps1` runs `msiexec /i` on the embedded msi silently and `chocolateyuninstall.ps1` runs
+  `msiexec /x`; both accept 0, 3010 and 1641.
+- **No `<repository>` in the nuspec.** Chocolatey 2.8 refuses it ("CHCU0002: <repository> elements are not supported
+  in Chocolatey CLI, use <packageSourceUrl> instead", measured 2026-12-19). GitHub links a NuGet package to a
+  repository through that element, so the package is pushed unlinked. Whether a push with the workflow's
+  `GITHUB_TOKEN` may create an unlinked new package is **unmeasured**: the first real release measures it.
+- **The push takes the release tag.** `release:nuget` (and `build:nuget-pack`) map a `--tag vX.Y.Z` to the version
+  `X.Y.Z` and refuse any other `--tag`, as `release:maven` does since si#1216, so the release's tag finds
+  `<product>.X.Y.Z.nupkg`. A `tag:` declared on the entry is used as written.
+- **`build:choco-pack` is red** for a `choco pack` that fails, does not finish within `timeout:` (600 s by default)
+  or cannot start, for a green pack that left no `<product>.<version>.nupkg` in `path:` (packages there are removed
+  before the pack, so an old one never passes for the new one), and for a package that does not carry the msi and
+  both scripts under `tools/`. `path:` must lie inside the output root. An msi for another platform than the host's,
+  a missing msi and a file that is no MSI by its header are refused before choco runs.
+- **`test:choco`** runs `choco install <product> --source <path> --version <version>`, then the same checks as
+  `test:host-msi`: the one `.exe` in the install directory, the system `PATH` holding it, and a fresh PowerShell
+  whose `<command> --version` says the tag. Then `choco uninstall`, and afterwards choco must no longer list the
+  package and the install directory and the `PATH` entry must be gone. The uninstall runs after every install
+  attempt. Before anything installs, the package already installed by Chocolatey, an existing install directory,
+  any installed product with the msi's upgrade code and a system `PATH` already holding the install directory are
+  refused, each without a record. `choco list` always names Chocolatey itself, so an answer without it is no reading,
+  never "not installed" or "gone". That Chocolatey on Windows lists its own package is read from source, not run:
+  the runner image's Install-Chocolatey.ps1 runs the official install.ps1, which copies chocolatey.nupkg into
+  `lib\chocolatey`. The Linux chocolatey/choco image lists nothing; only the first Windows run measures it, and if
+  Windows lists nothing too the test is red, never green. The record names the package's path and sha256.
+- **Chocolatey's automatic uninstaller** still runs after a successful `chocolateyuninstall.ps1` (Chocolatey 2.8),
+  but `AutomaticUninstallerService.Remove` skips an uninstall registry key that is already gone, so after the
+  script's `msiexec /x` it finds nothing to remove. Read from source; the first Windows run measures it.
+- **Unsigned**, like the msi (si#687).
+- **Measured, and not.** `choco pack` 2.8.0 (the chocolatey/choco image) packs the kernel's nuspec and scripts, and
+  the kernel's tests repeat that where the image is pulled. A choco-packed nupkg went through `dotnet nuget push` to
+  a folder feed and to a NuGet v3 server (BaGet). GitHub's limit is far off: a `nupkg` "must be smaller than 2.147
+  GB". Whether choco installs from the local directory as written and the scripts run under choco's PowerShell host
+  is measured by the first run on `github-windows-x64`; the push to GitHub Packages itself by the first release.
+- **Rejected, with what reopens each.**
+  - A `choco` kind refining `nuget`. `release:nuget`'s port reads `registry`, `image` and `path`, which a `nuget`
+    entry carries, and `choco pack` names the file as `nuget.packed` looks for it. Reopens if a choco package needs a
+    key a `nuget` entry does not have.
+  - Downloading the msi from the release asset at install. Marco embedded it (2026-12-19): no download, an inherent
+    checksum. Reopens if the package outgrows a feed's limit.
+  - Chocolatey's `Install-ChocolateyInstallPackage` helper in the scripts. Plain `Start-Process msiexec` assumes
+    nothing about choco's helpers. Reopens if the first Windows run shows the plain script missing what the helper
+    does.
+
 #### A built site or a directory attached as an archive
 
 A `kind: directory` entry, and so a `kind: site`, takes the same **`asset_name:`** (si#1195). Bound to

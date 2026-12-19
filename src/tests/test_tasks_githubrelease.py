@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -522,6 +523,11 @@ def test_attach_writes_the_release_assets_record(built, api):
     assert _attach("v1.2.3") == 0
     base = "https://github.com/o/n/releases/download/v1.2.3/"
     record = json.loads((built / "build" / "release" / "assets.json").read_text(encoding="utf-8"))
+    # si#1268: the API URL of the asset as uploaded, which serves it while the release is still a draft
+    ids = {a["name"]: a["id"] for a in api["assets"] if a["release_id"] == DRAFT}
+    api_base = os.environ["GITHUB_API_URL"] + "/repos/o/n/releases/assets/"
+    assert [a.pop("api_url") for a in record["assets"]] == [api_base + str(ids[LINUX_NAME]),
+                                                            api_base + str(ids[MAC_NAME])]
     assert record == {"tag": "v1.2.3", "assets": [
         {"name": LINUX_NAME, "url_after_publish": base + LINUX_NAME, "sha256": _hex(LINUX),
          "sidecar": {"name": f"{LINUX_NAME}.sha256", "url_after_publish": base + f"{LINUX_NAME}.sha256",

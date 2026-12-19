@@ -387,7 +387,20 @@ def _inside_the_output_root(root: Path, relative: str, name: str) -> Path:
 
 
 def _version(spec: artifactschema.NugetEntry, name: str, tag: str) -> str:
-    resolved = tag or spec.tag or ""
+    """The version `build:nuget-pack` packs and `release:nuget` pushes, one answer for both (si#530).
+
+    A `--tag` IS A RELEASE TAG: `vX.Y.Z` packs and pushes `X.Y.Z`, by `vsix.release_version`, the mapping
+    `build:maven-pack` and `release:maven` use since si#1216. Before si#530 the tag went through verbatim, so a
+    release (`--tag "$RELEASE_VERSION"`, `vX.Y.Z`) asked dotnet for the package version `v1.2.3` and looked for
+    `*.v1.2.3.nupkg`, which no pack writes. Anything else given as a tag is refused rather than passed on: a
+    version pushed to a feed cannot be taken back. A `tag:` declared on the entry is the product's own constant
+    and stays as written.
+    """
+    if tag:
+        # Imported here: `tasks.vsix` imports this module's `_inside_the_output_root` at its top.
+        from simplon.tasks.vsix import release_version
+        return release_version(tag, f"artifact '{name}'")
+    resolved = spec.tag or ""
     if not resolved:
         raise ValueError(
             f"artifact '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant "

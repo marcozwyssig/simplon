@@ -1255,6 +1255,96 @@ test_host_gradle typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#547 (Marco, 2026-12-19): the installer `build:msi` wrote, installed and removed again on its own Windows host.
+// `msiexec /i /qn`; a fresh PowerShell that reads PATH as the registry holds it (Machine and User) must find the
+// command in the install directory, and its `--version` must say the tag; `msiexec /x /qn`; afterwards the installed
+// file and the PATH entry must be gone. An install directory that is already there is refused before anything is
+// installed, because the uninstall would take someone's own install with it; so is any installed product with the same
+// upgrade code, and a system PATH already holding the install directory (review of si#547). A product left installed by a red step
+// is uninstalled before the verdict. Writes `test:file`'s record (the msi's path and sha256), which
+// `release:github-attach` compares before it uploads.
+test_host_msi typeOf simplon.pipeline.CatalogueTask {
+  key = "test:host-msi"
+  body = "simplon.tasks.msi:check"
+  help = "Install a Windows installer on this host, run it, remove it"
+  details = "Silently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the msi artifact to install, whose `platform:` must be this host's (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `--version` must say, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    required = true
+    help = "seconds each step (install, run, uninstall) may take; a step past it is red"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input file typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.msi
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
+// si#530 (Marco, 2026-12-19, firn#1620): the Chocolatey package `build:choco-pack` wrote, installed and removed again
+// on its own Windows host. `choco install <product> --source <the entry's path> --version <the msi's version>`; a fresh
+// PowerShell that reads PATH as the registry holds it must find the command in the install directory, and its
+// `--version` must say the tag; `choco uninstall`; afterwards choco no longer lists the package and the installed file
+// and the PATH entry are gone. Refused before anything is installed, as `test:host-msi` is: the package already
+// installed, the install directory already there, any installed product with the msi's upgrade code, a system PATH
+// already holding the install directory. `choco list` always names Chocolatey itself, so an answer without it is no
+// reading. Writes a verdict record of every step (the package's path and sha256), which `release:nuget` consumes as
+// its evidence.
+test_choco typeOf simplon.pipeline.CatalogueTask {
+  key = "test:choco"
+  body = "simplon.tasks.choco:check"
+  help = "Install a Chocolatey package on this host, run it, remove it"
+  details = "From the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the nuget artifact `build:choco-pack` wrote, whose `path:` holds the package (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `--version` must say, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    required = true
+    help = "seconds each step (install, run, uninstall) may take; a step past it is red"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input nuget typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.nuget
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 // si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
 // checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
 // runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
@@ -1580,6 +1670,104 @@ build_compile typeOf simplon.pipeline.CatalogueTask {
     param = "name"
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.file.f_platform
+  }
+}
+
+// si#547 (Marco, 2026-12-19, firn#1620): the Windows installer, built on the Windows host job right after
+// `build:compile`, where the exe already is (this sets aside si#449's "not OS-dependent": the install test has to
+// run on Windows anyway). WiX 3.14's candle and light, pinned as a `toolchains:` `kind: file` entry (url and
+// sha256, cached by si#1265), never the runner image's preinstalled WiX, which drifts with the image; so
+// `toolchains:` is required. The kernel writes the .wxs: the product name, the version from the tag (`vX.Y.Z`, the
+// one mapping `vsix.release_version`; without a tag, as in the cadence smoke, the `vX.Y.Z` in front of the checkout's
+// describe, logged as not a release, Marco 2026-12-19), the binary installed under its own file name into Program Files\<product>,
+// that directory on the system PATH, and an UpgradeCode derived from the product name (UUIDv5), so a new version
+// replaces the old one and the product writes nothing. Unsigned in this version (signing is si#687). The output is
+// the `msi` kind, which refines `file`: `release:github-attach` takes it with its `.sha256`, and a later
+// `choco pack` (si#530) takes it as the file it is.
+build_msi typeOf simplon.pipeline.CatalogueTask {
+  key = "build:msi"
+  body = "simplon.tasks.msi:build"
+  help = "Build a Windows installer for one binary"
+  details = "With the pinned WiX 3.14 on a Windows host; the product name, the tag's version, a PATH entry and an upgrade code derived from the name."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the msi artifact to write, whose `path:` is where the installer goes and whose `platform:` is this host's (normally bound with `produces:`)"
+  }
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    required = true
+    help = "the binary artifact the installer carries, built for the same platform (normally bound with `consumes:`)"
+  }
+  params p_toolchains typeOf simplon.pipeline.TaskParam {
+    key = "toolchains"
+    required = true
+    help = "the `kind: file` archive of WiX 3.14's binaries (url and sha256), fetched, checked and unpacked; the runner's own WiX is never used"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version the installer carries, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds each of candle and light may take (default 600); a run past it is stopped and red"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output msi typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.msi
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+}
+
+// si#530 (Marco, 2026-12-19, firn#1620): a private Chocolatey package around the installer, packed on the Windows
+// host job right after `build:msi` (Chocolatey 2.8 is on windows-2025). The msi is embedded under `tools/`, so nothing
+// is downloaded at install and the checksum is inherent; the kernel writes the nuspec (id = the product name, the
+// msi's version) and the install and uninstall scripts (`msiexec /i` and `/x`, silent). The output is a plain `nuget`
+// entry: `choco pack` writes `<id>.<version>.nupkg` and the existing `release:nuget` pushes it to GitHub Packages
+// (measured 2026-12-19 through `dotnet nuget push` to a NuGet v3 server). No `<repository>` in the nuspec:
+// Chocolatey 2.8 refuses it (CHCU0002), so the package is pushed unlinked. Unsigned, like the msi (si#687).
+build_choco_pack typeOf simplon.pipeline.CatalogueTask {
+  key = "build:choco-pack"
+  body = "simplon.tasks.choco:build"
+  help = "Pack a Chocolatey package around a Windows installer"
+  details = "On a Windows host; the msi under tools/, the product name as id, the msi's version, silent install and uninstall scripts."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the nuget artifact to write, whose `path:` (under the output root) receives `<product>.<version>.nupkg` (normally bound with `produces:`)"
+  }
+  params p_installer typeOf simplon.pipeline.TaskParam {
+    key = "installer"
+    required = true
+    help = "the msi artifact the package carries, whose `platform:` must be this host's (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version the package carries, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds `choco pack` may take (default 600); a run past it is stopped and red"
+  }
+  input msi typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.msi
+    param = "installer"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output nuget typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.nuget
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 
@@ -2301,10 +2489,112 @@ test_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
   }
 }
+// si#1268 (Marco, 2026-12-19): a HOMEBREW FORMULA FOR A NATIVE BINARY, from the release asset `release:github-attach`
+// uploaded to the draft. The url is the asset's API URL (`api_url` in the `release-assets` record), which serves the
+// draft's asset to a token and keeps serving it once published; the sha256 is the asset's, which must be the binary's
+// here. The formula downloads through a strategy the kernel renders into the tap (`lib/`), because brew core has
+// none for a private release asset. The command is the binary's file name and the test runs it with `--version`;
+// desc, homepage and license come from the product's GitHub repository. DECLARED, NOT PLACED.
+build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
+  key = "build:homebrew-binary-formula"
+  body = "simplon.tasks.homebrewbinary:build"
+  help = "Render a Homebrew formula for a native binary"
+  details = "From its release asset on the draft, into the artifact's path."
+  unattended = true
+  token = "github"
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    required = true
+    help = "the binary artifact the formula installs (normally bound with `consumes:`)"
+  }
+  params p_assets typeOf simplon.pipeline.TaskParam {
+    key = "assets"
+    required = true
+    help = "the release-assets record release:github-attach wrote (normally bound with `consumes:`)"
+  }
+  params p_formula typeOf simplon.pipeline.TaskParam {
+    key = "formula"
+    required = true
+    help = "the homebrew-formula artifact to write (normally bound with `produces:`)"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.file.f_asset_name
+  }
+  input assets typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.release_assets
+    param = "assets"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output formula typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.homebrew_formula
+    param = "formula"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+// si#1268: the binary formula, checked in two places, because the asset exists only after the attach and the
+// macOS machine runs before it (Marco, 2026-12-19, topology A). `where: host` on the binary's own machine: a twin of
+// the formula with a `file://` url to the binary, installed and tested with the host's brew in a throwaway tap. The
+// download strategy does not run there. `where: image` in the release job: the formula `build:homebrew-binary-formula`
+// rendered, `brew audit --strict`, `brew style` and `brew fetch` in the pinned brew image, the fetch through the
+// strategy against the draft's asset with the run's GITHUB_TOKEN. Only the image run's record is evidence for
+// `release:homebrew-tap`: it names the formula's digest.
+test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
+  key = "test:homebrew-binary-formula"
+  body = "simplon.tasks.homebrewbinary:check"
+  help = "Check the Homebrew formula of a native binary"
+  details = "Installs a twin on the binary's machine, or audits and fetches the formula in the brew image."
+  unattended = true
+  token = "github"
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    required = true
+    help = "the binary artifact the formula installs (normally bound with `consumes:`)"
+  }
+  params p_formula typeOf simplon.pipeline.TaskParam {
+    key = "formula"
+    help = "the homebrew-formula artifact to check, for `where: image` (normally bound with `consumes:`)"
+  }
+  params p_where typeOf simplon.pipeline.TaskParam {
+    key = "where"
+    required = true
+    help = "host: install and test a twin with this machine's brew; image: audit, style and fetch the formula in the brew image"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag the twin's version is, for `where: host`, when it is not the version the checkout derives"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input binary typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.binary
+    param = "binary"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.file.f_asset_name
+  }
+  input formula typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.homebrew_formula
+    param = "formula"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
 // si#536 (part D of si#449): the checked formula committed to a tap repository as `Formula/<name>.rb`, with
 // a GitHub App token (`token: app`, si#534) because the tap is ANOTHER repository, which the workflow's
 // own token cannot write. Only the bytes the bound evidence tested are committed, and only when their url and
-// sha256 are what PyPI serves (asked right before the commit; never the dry-run placeholder). Three outcomes, from
+// sha256 are what PyPI serves (asked right before the commit; never the dry-run placeholder). A formula whose url is
+// a release asset's API URL (si#1268) asks no PyPI: its evidence fetched that asset and compared its sha256, and the
+// kernel's download strategy is committed as `lib/<file>.rb` before the formula. Three outcomes, from
 // `adapters.repofile` (si#535): written, already current, refused - and only refused is red.
 release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
   key = "release:homebrew-tap"

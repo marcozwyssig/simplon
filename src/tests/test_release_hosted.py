@@ -230,6 +230,105 @@ def test_the_binaries_and_their_smoke_records_cross_into_the_release_and_nothing
     assert attach
 
 
+#: si#547: the Windows host job builds the installer after the binary and installs it; attach takes both.
+_WITH_MSI = (_PRODUCT
+             .replace("  graalvm-windows:", "  app-windows-msi: { kind: msi, path: build/release/files/app.msi, "
+                      "platform: windows/amd64, asset_name: \"app-{tag}-windows-amd64.msi\" }\n"
+                      "  app-windows-msi-check: { kind: test-result, path: build/test/app-msi.json }\n"
+                      "  wix: { kind: file, path: build/dist/wix314-binaries.zip, url: \"https://example.org/wix.zip\", "
+                      "sha256: \"2222222222222222222222222222222222222222222222222222222222222222\" }\n"
+                      "  graalvm-windows:")
+             .replace("      native-macos-version:\n",
+                      "      msi-windows:\n"
+                      "        task: \"test:host-msi\"\n"
+                      "        consumes: { file: app-windows-msi }\n"
+                      "        produces: { test-result: app-windows-msi-check }\n"
+                      "        with: { timeout: 300 }\n"
+                      "      native-macos-version:\n")
+             .replace("      native-windows-bin:\n",
+                      "      msi-windows:\n"
+                      "        task: \"build:msi\"\n"
+                      "        consumes: { binary: app-windows-amd64 }\n"
+                      "        produces: { msi: app-windows-msi }\n"
+                      "        with: { toolchains: [wix] }\n"
+                      "      native-windows-bin:\n")
+             .replace("depends_on: [native-windows-bin, native-windows-version]",
+                      "depends_on: [native-windows-bin, native-windows-version, build msi-windows, test msi-windows]")
+             .replace("files: [app-darwin-arm64, app-windows-amd64], evidence: [app-darwin-version, app-windows-version]",
+                      "files: [app-darwin-arm64, app-windows-amd64, app-windows-msi], "
+                      "evidence: [app-darwin-version, app-windows-version, app-windows-msi-check]"))
+
+
+def test_the_installer_is_built_and_tested_on_the_windows_host_job_and_crosses_into_the_release(tmp_path):
+    """si#547: `build:msi` and `test:host-msi` are leaves of the Windows host aggregate like `build:compile`: they run
+    there with the tag, WiX is cached by its sha256 (si#1265, from `toolchains:`), and the installer and its record
+    reach the release job through the hand-off, which knows nothing about the kind."""
+    assert _WITH_MSI.count("msi-windows") == 4
+    jobs = _rendered(_WITH_MSI, tmp_path)["release.yml"]["jobs"]
+    host = jobs["test-native-windows"]
+
+    runs = _runs(host)
+    assert 'app.cmd build msi-windows --tag "%RELEASE_VERSION%"' in runs
+    assert 'app.cmd test msi-windows --tag "%RELEASE_VERSION%"' in runs
+    assert runs.index('app.cmd build msi-windows --tag "%RELEASE_VERSION%"') > next(
+        at for at, run in enumerate(runs) if "build native-windows-bin" in run)
+    keys = [host["steps"][at]["with"]["key"] for at in _cache_steps(host)]
+    assert keys == [_key("1" * 64, "https://example.org/g.zip", "graalvm-windows.zip"),
+                    _key("2" * 64, "https://example.org/wix.zip", "wix314-binaries.zip")] * 2
+    fetched = [step["with"]["name"] for step in jobs["release"]["steps"] if "download-artifact" in step.get("uses", "")]
+    assert {"app-windows-msi", "app-windows-msi-check"} <= set(fetched)
+
+
+#: si#530: the Windows host job packs the Chocolatey package around the msi and installs it; the release job pushes
+#: the package with `release:nuget`, consuming the install test's record as its evidence.
+_WITH_CHOCO = (_WITH_MSI
+               .replace("  graalvm-windows:",
+                        "  app-choco: { kind: nuget, registry: nuget.pkg.github.com/owner, "
+                        "image: \"mcr.microsoft.com/dotnet/sdk:9.0@sha256:" + "3" * 64 + "\", path: build/choco }\n"
+                        "  app-choco-check: { kind: test-result, path: build/test/app-choco.json }\n"
+                        "  graalvm-windows:", 1)
+               .replace("      native-macos-version:\n",
+                        "      choco-windows:\n"
+                        "        task: \"test:choco\"\n"
+                        "        consumes: { nuget: app-choco }\n"
+                        "        produces: { test-result: app-choco-check }\n"
+                        "        with: { timeout: 600 }\n"
+                        "      native-macos-version:\n", 1)
+               .replace("      native-windows-bin:\n",
+                        "      choco-windows:\n"
+                        "        task: \"build:choco-pack\"\n"
+                        "        consumes: { msi: app-windows-msi }\n"
+                        "        produces: { nuget: app-choco }\n"
+                        "      native-windows-bin:\n", 1)
+               .replace("build msi-windows, test msi-windows]",
+                        "build msi-windows, test msi-windows, build choco-windows, test choco-windows]")
+               .replace("      tag: { task: \"release:tag\" }\n",
+                        "      choco: { task: \"release:nuget\", consumes: { nuget: app-choco, evidence: [app-choco-check] } }\n"
+                        "      tag: { task: \"release:tag\" }\n")
+               .replace("native-windows, attach, tag, publish]", "native-windows, attach, tag, choco, publish]"))
+
+
+def test_the_choco_package_is_packed_and_tested_on_the_windows_host_job_and_pushed_by_the_release(tmp_path):
+    """si#530: `build:choco-pack` after `build:msi` and `test:choco` after it, on the Windows host job with the tag;
+    the package directory and the record cross to the release job through the hand-off, where `release:nuget`
+    pushes it (with the release's tag, which it maps to the package's version)."""
+    assert _WITH_CHOCO.count("choco-windows") == 4
+    jobs = _rendered(_WITH_CHOCO, tmp_path)["release.yml"]["jobs"]
+    runs = _runs(jobs["test-native-windows"])
+
+    built, tested = ('app.cmd build choco-windows --tag "%RELEASE_VERSION%"',
+                     'app.cmd test choco-windows --tag "%RELEASE_VERSION%"')
+    assert built in runs and tested in runs
+    assert runs.index('app.cmd build msi-windows --tag "%RELEASE_VERSION%"') < runs.index(built) < runs.index(tested)
+    fetched = [step["with"]["name"] for step in jobs["release"]["steps"] if "download-artifact" in step.get("uses", "")]
+    assert {"app-choco", "app-choco-check"} <= set(fetched)
+    pushed = [step for step in jobs["release"]["steps"] if "release choco" in step.get("run", "")]
+    assert [step["run"] for step in pushed] == ['exec ./app.sh release choco --tag "$RELEASE_VERSION"']
+    # dry_run skips the push, and the token is handed to that step alone
+    assert pushed[0]["if"] == "${{ !inputs.dry_run }}"
+    assert pushed[0]["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+
 def test_the_release_needs_a_host_job_whose_outputs_it_does_not_consume(tmp_path):
     """Review of #1228: `release` waited for a host job only where the hand-off added it, i.e. only where it consumes
     the job's output. A smoke-only host job (or a binary not in attach's `files:`) that failed or never got a machine

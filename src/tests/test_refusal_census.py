@@ -2025,6 +2025,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("homebrewformula", "_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("homebrewtap", "_entry", "which artifact?"): DIAGNOSIS,
     ("homebrewtap", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    # si#1268: the bodies of build:homebrew-binary-formula and test:homebrew-binary-formula, binding no artifact or
+    # one the manifest does not declare
+    ("homebrewbinary", "_entry", "which artifact?"): DIAGNOSIS,
+    ("homebrewbinary", "_entry", "no artifact '{name}'"): DIAGNOSIS,
+    # si#1268 review (L2): a binary for a platform Homebrew does not run on, and a formula path brew cannot load as a
+    # formula - neither could produce a working formula
+    ("homebrewbinary", "_binary", "Homebrew does not run there"): DIAGNOSIS,
+    ("homebrewbinary", "_formula", "is no formula file name"): DIAGNOSIS,
     ("image", "_archive_directory", "no artifact '{archive}'"): DIAGNOSIS,
     # si#916 slice 2: the bodies of release:pypi, release:pin-pr and test:wheel, and release:image's record, each
     # naming an artifact the manifest does not declare or binding none.
@@ -2080,6 +2088,21 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("binary", "declared", "which binary?"): DIAGNOSIS,
     ("binary", "declared", "no artifact '{name}'"): DIAGNOSIS,
     ("binary", "declared", "could not check this one"): DIAGNOSIS,
+    # si#547: `build:msi` and `test:host-msi` read the `msi` entry, `build:msi` the binary it carries too. Each is a
+    # diagnosis: an MSI for another system than Windows is no installer anything runs; an installer for one
+    # architecture carrying a binary of another installs a command that cannot start; and a binary whose file name has
+    # no .exe is installed on PATH under a name Windows does not run as a command (PATHEXT). Measured 2026-12-19: none
+    # of the reachable manifests declares `kind: msi` (it is new).
+    ("msi", "_msi_entry", "which msi?"): DIAGNOSIS,
+    ("msi", "_msi_entry", "no artifact '{name}'"): DIAGNOSIS,
+    ("msi", "_msi_entry", "an MSI is a Windows installer"): DIAGNOSIS,
+    ("msi", "_declared", "it carries is for"): DIAGNOSIS,
+    ("msi", "_declared", "a file name ending in .exe"): DIAGNOSIS,
+    # si#530: `build:choco-pack` and `test:choco` read the `nuget` entry the package is written to or read from; an
+    # unbound or undeclared one names no package at all. The msi `build:choco-pack` carries is read by
+    # `msi._msi_entry`, counted above.
+    ("choco", "_package_entry", "which package?"): DIAGNOSIS,
+    ("choco", "_package_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("nuget", "_declared", "which artifact?"): DIAGNOSIS,
     ("nuget", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("nuget", "_version", "has no tag"): DIAGNOSIS,
@@ -2108,6 +2131,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # the derived release never hits it. Would deleting be cheaper? No: the rule is the reason, a Maven
     # release version is immutable on the registry and a near miss published cannot be taken back. What the
     # fix costs: pass the release tag, or declare a constant `tag:` on the entry, which stays verbatim.
+    # si#530 (Marco, 2026-12-19) extends it to `build:nuget-pack` and `release:nuget` through `nuget._version`: a
+    # release's `--tag v0.74.0` had asked dotnet for the version `v0.74.0` and looked for `*.v0.74.0.nupkg`. Measured
+    # 2026-12-19 over the ten reachable manifests: none uses a nuget task (two name the kind in a template comment),
+    # so it refuses a zero over an empty set again.
     ("vsix", "release_version", "is no release tag vX.Y.Z"): EXPRESSION,
     ("maven", "repository_url", "carries a scheme"): DIAGNOSIS,
     # THE EXPRESSION RULES the fronts carry, each weighed against CLAUDE.md's three questions. The
@@ -2331,7 +2358,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_workflow", "is retired (si#864)"): REACH_MERGED,
     ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,
     ("maven", "repository_url", "is not GitHub's"): REACH_MERGED,
-    # si#1216: no exemption - a vsix or a jar the kernel's own manifest declared would take its version the same way.
+    # si#1216: no exemption - a vsix or a jar the kernel's own manifest declared would take its version the same way;
+    # since si#530 a nuget package too (`nuget._version`, for `build:nuget-pack` and `release:nuget`).
     ("vsix", "release_version", "is no release tag vX.Y.Z"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,

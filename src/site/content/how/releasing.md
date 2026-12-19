@@ -393,6 +393,53 @@ it because they consume that job's input, and they come after the upload because
 `published` record of `release:pypi`. They run in the release workflow, not from a checkout: the last one
 needs the App token.
 
+A product that ships a native binary through Homebrew (si#1268) uses `build:homebrew-binary-formula` and
+`test:homebrew-binary-formula` instead, with the same `release:homebrew-tap`. The manifest names the
+`binary` entry and the tap. The rest is derived: the command is the binary's file name and the formula's
+test runs it with `--version`. `desc`, `homepage` and `license` come from the product's GitHub repository.
+If brew's desc rules would refuse the repository description (`homebrewbinary.desc_problems` mirrors every one of
+brew 7.0.9's: longer than 80 characters, a leading article, a lower case start, the formula's own name first,
+"command line" without the hyphen, a closing full stop, a symbol or emoji, leading or trailing spaces), the desc
+reads `Command-line tool for <product>` and a warning says why. The fallback does not start with the product's
+name, because brew refuses that too. The formula's url is the
+API URL of the asset `release:github-attach` put on the draft (`api_url` in its `release-assets` record),
+and its sha256 is that asset's, which must be the local binary's. The asset is downloaded through a
+strategy the kernel commits into the tap as `lib/github_private_release_asset_download_strategy.rb`, so the
+release asset may be private: whoever installs it sets `HOMEBREW_GITHUB_API_TOKEN`. The test runs in two
+places, because the binary's machine runs before the release job and the asset exists only after the attach:
+
+- `where: host`, on the binary's own machine (the macOS host job): a twin of the formula, the same text with
+  a `file://` url to the binary, installed with `brew install` and checked with `brew test` in a throwaway
+  tap. **The download strategy never runs on macOS**: the twin has none. A twin an interrupted run left is
+  uninstalled first, because `brew install` would answer "already installed" and test the old binary.
+  Afterwards the twin, its tap-trust entry and the developer mode are put back as they were: `brew test` is
+  a developer command and turns developer mode on for good (measured). A formula of the same name from
+  another tap, installed on that machine, is refused as "cannot test on this machine", never a red verdict.
+- `where: image`, in the release job after the build: `brew audit --strict`, `brew style` (the formula and
+  the strategy) and `brew fetch` in the pinned brew image. The fetch goes through the strategy against the
+  draft's asset, with the run's `GITHUB_TOKEN`. This record names the formula's digest and is the evidence
+  `release:homebrew-tap` binds. `brew audit --online` is not run, because for a private repository it is
+  red by construction: the homepage and the asset both answer 404 to the audit's unauthenticated check.
+
+`release:homebrew-tap` asks PyPI nothing for such a formula, because its evidence already fetched the asset.
+It commits the strategy first and then `Formula/<name>.rb`, so the tap never holds a formula that requires
+a file it does not have. Writing to a private tap needs the GitHub App installed on that repository with
+contents read/write, exactly as for a public one.
+
+What this rests on, measured and assumed apart:
+
+- Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
+  equal) and refuses it without one (404). The token was the maintainer's own.
+- **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
+  If it cannot, the image check refuses for lack of an answer and is never green.
+- **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
+  documents the id as the asset's identity; nobody has watched it across a publish.
+- **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
+  (one repository, contents: write) and the contents API; it has not been measured on a private repository.
+- **The window:** the tap commit lands before `release:github-publish`. Until the publish, the formula's url
+  serves only members of the repository: everyone else gets a 404. A publish that fails leaves the tap
+  pointing at a draft, and that lasts until a re-run publishes it.
+
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 
 ## The commit a release is cut from

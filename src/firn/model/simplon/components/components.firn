@@ -423,6 +423,12 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_hostnative typeOf simplon.architecture.Module {
     path = "tasks.hostnative"
   }
+  module m_tasks_msi typeOf simplon.architecture.Module {
+    path = "tasks.msi"
+  }
+  module m_tasks_choco typeOf simplon.architecture.Module {
+    path = "tasks.choco"
+  }
   module m_tasks_junitsummary typeOf simplon.architecture.Module {
     path = "tasks.junitsummary"
   }
@@ -467,6 +473,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_homebrewtap typeOf simplon.architecture.Module {
     path = "tasks.homebrewtap"
+  }
+  module m_tasks_homebrewbinary typeOf simplon.architecture.Module {
+    path = "tasks.homebrewbinary"
   }
   module m_tasks_pypi typeOf simplon.architecture.Module {
     path = "tasks.pypi"

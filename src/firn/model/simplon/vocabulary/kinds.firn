@@ -127,6 +127,14 @@ homebrew_formula typeOf simplon.pipeline.ArtifactKind {
 binary typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
 }
+// si#547 (Marco, 2026-12-19, firn#1620): the Windows installer `build:msi` writes from a `binary` on the Windows host
+// job, with the product name, the version from the tag, a PATH entry and an UpgradeCode derived from the product
+// name (UUIDv5), so the product writes nothing about it. It refines `file`, so `release:github-attach` takes it with
+// its `.sha256`, and a later `choco pack` (si#530) takes it as the file it is. No key of its own: `path:`,
+// `platform:` (`windows/<arch>`) and `asset_name:` are file's.
+msi typeOf simplon.pipeline.ArtifactKind {
+  refines = simplon.vocabulary.file
+}
 vsix typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
   field f_image typeOf simplon.pipeline.ArtifactField {

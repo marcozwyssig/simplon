@@ -8,6 +8,7 @@ kinds:
   file: { refines: artifact }
   homebrew-formula: { refines: file }
   binary: { refines: file }
+  msi: { refines: file }
   vsix: { refines: file }
   site: { refines: directory }
   nuget: { refines: artifact }
@@ -405,6 +406,22 @@ tasks:
       tag: { help: "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives" }
       results_from: { help: "the directory under the root the test task writes its JUnit XML to; its TEST-*.xml are removed before the run" }
       results: { help: "the test result to write every case's verdict to (normally bound with `produces:`)" }
+  test:host-msi:
+    help: "Install a Windows installer on this host, run it, remove it\n\nSilently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
+    unattended: true
+    params:
+      file: { help: "the msi artifact to install, whose `platform:` must be this host's (normally bound with `consumes:`)" }
+      tag: { help: "the tag `--version` must say, when it is not the version the checkout derives" }
+      timeout: { help: "seconds each step (install, run, uninstall) may take; a step past it is red" }
+      results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
+  test:choco:
+    help: "Install a Chocolatey package on this host, run it, remove it\n\nFrom the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
+    unattended: true
+    params:
+      file: { help: "the nuget artifact `build:choco-pack` wrote, whose `path:` holds the package (normally bound with `consumes:`)" }
+      tag: { help: "the tag `--version` must say, when it is not the version the checkout derives" }
+      timeout: { help: "seconds each step (install, run, uninstall) may take; a step past it is red" }
+      results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
   build:vsix-pack:
     help: "Package the extension into a .vsix\n\nWrites it to the artifact's path, stamped with the version the tag names."
     unattended: true
@@ -471,6 +488,23 @@ tasks:
       cwd: { help: "the directory under the root the build runs in (a plain relative path); absent means the root" }
       timeout: { help: "seconds the compile may take (default 3600); a compile past it is stopped and red" }
       tag: { help: "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives" }
+  build:msi:
+    help: "Build a Windows installer for one binary\n\nWith the pinned WiX 3.14 on a Windows host; the product name, the tag's version, a PATH entry and an upgrade code derived from the name."
+    unattended: true
+    params:
+      name: { help: "the msi artifact to write, whose `path:` is where the installer goes and whose `platform:` is this host's (normally bound with `produces:`)" }
+      binary: { help: "the binary artifact the installer carries, built for the same platform (normally bound with `consumes:`)" }
+      toolchains: { help: "the `kind: file` archive of WiX 3.14's binaries (url and sha256), fetched, checked and unpacked; the runner's own WiX is never used" }
+      tag: { help: "the release tag vX.Y.Z whose version the installer carries, when it is not the version the checkout derives" }
+      timeout: { help: "seconds each of candle and light may take (default 600); a run past it is stopped and red" }
+  build:choco-pack:
+    help: "Pack a Chocolatey package around a Windows installer\n\nOn a Windows host; the msi under tools/, the product name as id, the msi's version, silent install and uninstall scripts."
+    unattended: true
+    params:
+      name: { help: "the nuget artifact to write, whose `path:` (under the output root) receives `<product>.<version>.nupkg` (normally bound with `produces:`)" }
+      installer: { help: "the msi artifact the package carries, whose `platform:` must be this host's (normally bound with `consumes:`)" }
+      tag: { help: "the release tag vX.Y.Z whose version the package carries, when it is not the version the checkout derives" }
+      timeout: { help: "seconds `choco pack` may take (default 600); a run past it is stopped and red" }
   build:model:
     help: "Generate from this product's firn model\n\nRefuses when firn kept or orphaned a protected region."
     unattended: true
@@ -635,6 +669,24 @@ tasks:
       wheel: { help: "the directory artifact holding the wheel the formula was rendered from (normally bound with `consumes:`)" }
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
       online: { help: "true on a real run, after the PyPI upload (audit --online --new, sha256 against PyPI); false on a dry run" }
+  build:homebrew-binary-formula:
+    help: "Render a Homebrew formula for a native binary\n\nFrom its release asset on the draft, into the artifact's path."
+    unattended: true
+    token: github
+    params:
+      binary: { help: "the binary artifact the formula installs (normally bound with `consumes:`)" }
+      assets: { help: "the release-assets record release:github-attach wrote (normally bound with `consumes:`)" }
+      formula: { help: "the homebrew-formula artifact to write (normally bound with `produces:`)" }
+  test:homebrew-binary-formula:
+    help: "Check the Homebrew formula of a native binary\n\nInstalls a twin on the binary's machine, or audits and fetches the formula in the brew image."
+    unattended: true
+    token: github
+    params:
+      binary: { help: "the binary artifact the formula installs (normally bound with `consumes:`)" }
+      formula: { help: "the homebrew-formula artifact to check, for `where: image` (normally bound with `consumes:`)" }
+      where: { help: "host: install and test a twin with this machine's brew; image: audit, style and fetch the formula in the brew image" }
+      tag: { help: "the release tag the twin's version is, for `where: host`, when it is not the version the checkout derives" }
+      results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
   release:homebrew-tap:
     help: "Commit the tested Homebrew formula to the tap\n\nAs Formula/<name>.rb in the tap repository."
     unattended: true
@@ -768,4 +820,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,9a963199c1607665]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,4adb1319e3b4a1c7]

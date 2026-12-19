@@ -24,6 +24,12 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                         P("archive", "output", "directory", "archive", ("path",))),
         "build:fetch": (P("file", "output", "file", "name", ("path", "url", "sha256")),),
         "build:compile": (P("binary", "output", "binary", "name", ("path", "platform")),),
+        # si#547: the installer takes the binary by `binary` and writes the msi by `name`
+        "build:msi": (P("binary", "input", "binary", "binary", ("path", "platform")),
+                      P("msi", "output", "msi", "name", ("path", "platform"))),
+        # si#530: the package takes the msi by `installer` and writes the nuget entry by `name`
+        "build:choco-pack": (P("msi", "input", "msi", "installer", ("path", "platform")),
+                             P("nuget", "output", "nuget", "name", ("path",))),
         "test:gate": (P("binary", "input", "binary", "binary", ("path", "platform")),),
         # si#1094: the directory the run mounts, an edge with no parameter
         "test:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
@@ -40,6 +46,12 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                            P("test-result", "output", "test-result", "results", ("path",))),
         # si#1248: a Gradle test task on the host; it reads no artifact, it records every case
         "test:host-gradle": (P("test-result", "output", "test-result", "results", ("path",)),),
+        # si#547: the installer's install test, on the msi's own platform
+        "test:host-msi": (P("file", "input", "msi", "file", ("path", "platform")),
+                          P("test-result", "output", "test-result", "results", ("path",))),
+        # si#530: the package's install test, on the Windows host
+        "test:choco": (P("nuget", "input", "nuget", "file", ("path",)),
+                       P("test-result", "output", "test-result", "results", ("path",))),
         "build:vsix-pack": (P("vsix", "output", "vsix", "name", ("path", "image", "extension")),),
         # si#549: the vsix port binds `file`, and nothing binds `name`
         "test:vsix": (P("vsix", "input", "vsix", "file", ("path", "extension")),
@@ -84,6 +96,13 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                                   P("wheel", "input", "directory", "wheel", ("path",)),
                                   P("test-result", "output", "test-result", "results", ("path",))),
         "release:homebrew-tap": (P("formula", "input", "homebrew-formula", "formula", ("path",)), EVIDENCE),
+        # si#1268: the binary formula from the attach's record; the check binds the formula only for `where: image`
+        "build:homebrew-binary-formula": (P("binary", "input", "binary", "binary", ("path", "platform", "asset_name")),
+                                          P("assets", "input", "release-assets", "assets", ("path",)),
+                                          P("formula", "output", "homebrew-formula", "formula", ("path",))),
+        "test:homebrew-binary-formula": (P("binary", "input", "binary", "binary", ("path", "platform", "asset_name")),
+                                         P("formula", "input", "homebrew-formula", "formula", ("path",)),
+                                         P("test-result", "output", "test-result", "results", ("path",))),
         "release:maven": (P("maven", "input", "maven", "name", ("registry", "group", "modules", "path")),
                           EVIDENCE),
         "docs:site": (P("site", "output", "site", "", ()),),

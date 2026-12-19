@@ -171,6 +171,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.homebrewformula": ("artifacts",),
     "tasks.imagefile": ("artifacts",),
     "tasks.homebrewtap": ("artifacts",),
+    "tasks.homebrewbinary": ("artifacts",),   # si#1268: its `binary`, `release-assets`, formula and result entries
     "tasks.pypi": ("artifacts",),       # si#916: its `wheel` and `published` entries
     "tasks.wheeltest": ("artifacts",),  # si#916: its `wheel` and `results` entries
     "tasks.directorytest": ("artifacts",),  # si#1195: its `directory` and `results` entries
@@ -194,6 +195,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.fetchfile": ("artifacts",),   # a `kind: file` entry (si#343)
     "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:gate (si#447)
     "tasks.hostnative": ("artifacts",),  # si#686, si#1233: the binary entry and its toolchains' `kind: file` entries
+    "tasks.msi": ("artifacts",),         # si#547: the msi entry, the binary it carries and the WiX `kind: file` entry
+    "tasks.choco": ("artifacts",),       # si#530: the nuget package entry and the msi entry it carries
     "tasks.docs": ("doctoolchain_version",),
     "tasks.env": ("cd", "env_var"),
     # its `kind: image` entries (si#344 B2); system_packages: si#935, through systempackages.declared in `declared`
