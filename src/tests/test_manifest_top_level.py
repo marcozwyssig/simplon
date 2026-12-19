@@ -195,6 +195,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:gate (si#447)
     "tasks.hostnative": ("artifacts",),  # si#686, si#1233: the binary entry and its toolchains' `kind: file` entries
     "tasks.msi": ("artifacts",),         # si#547: the msi entry, the binary it carries and the WiX `kind: file` entry
+    "tasks.choco": ("artifacts",),       # si#530: the nuget package entry and the msi entry it carries
     "tasks.docs": ("doctoolchain_version",),
     "tasks.env": ("cd", "env_var"),
     # its `kind: image` entries (si#344 B2); system_packages: si#935, through systempackages.declared in `declared`

@@ -1574,6 +1574,88 @@ ci:
     Reopens if a reachable product needs a manufacturer other than its name, or must keep an UpgradeCode an older
     installer already shipped with.
 
+#### A Chocolatey package around the installer
+
+`build:choco-pack` packs a private Chocolatey package around the `kind: msi` entry `build:msi` wrote (si#530), and
+`test:choco` installs it with choco, runs it and removes it again. Both run on the Windows host job after
+`build:msi` (Chocolatey 2.8 is on the windows-2025 runner). The package is a plain **`kind: nuget`** entry, so the
+existing `release:nuget` pushes it to GitHub Packages in the release job: the package directory and the install
+test's record cross to that job through the hand-off, and `dry_run` skips the push. `release:nuget` needs the
+entry's `registry:`, `image:` (the pinned .NET SDK image it pushes with) and `path:`, and the committed
+`nuget.config` that `build:nuget-config` writes.
+
+```yaml
+artifacts:
+  firn-choco:
+    kind: nuget
+    registry: nuget.pkg.github.com/marcozwyssig
+    image: "mcr.microsoft.com/dotnet/sdk:9.0@sha256:<digest>"
+    path: build/choco
+  firn-choco-check: { kind: test-result, path: build/test/firn-choco.json }
+
+ci:
+  build:
+    commands:
+      choco-windows:
+        task: "build:choco-pack"
+        consumes: { msi: firn-windows-amd64-msi }
+        produces: { nuget: firn-choco }
+  test:
+    commands:
+      choco-windows:
+        task: "test:choco"
+        consumes: { nuget: firn-choco }
+        produces: { test-result: firn-choco-check }
+        with: { timeout: 600 }
+  release:
+    commands:
+      choco:
+        task: "release:nuget"
+        consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
+```
+
+- **The msi is inside the package.** It goes into the package's `tools/`, so nothing is downloaded at install and
+  the checksum is inherent. The kernel writes the nuspec and both scripts under `build/choco-work/<entry>/`: the
+  package id, title and authors are the product name, and the version is the msi's (`vX.Y.Z` becomes `X.Y.Z`;
+  without a tag, the `vX.Y.Z` in front of the checkout's describe, said as not a release, as for `build:msi`).
+  `chocolateyinstall.ps1` runs `msiexec /i` on the embedded msi silently and `chocolateyuninstall.ps1` runs
+  `msiexec /x`; both accept 0, 3010 and 1641.
+- **No `<repository>` in the nuspec.** Chocolatey 2.8 refuses it ("CHCU0002: <repository> elements are not supported
+  in Chocolatey CLI, use <packageSourceUrl> instead", measured 2026-12-19). GitHub links a NuGet package to a
+  repository through that element, so the package is pushed unlinked. Whether a push with the workflow's
+  `GITHUB_TOKEN` may create an unlinked new package is **unmeasured**: the first real release measures it.
+- **The push takes the release tag.** `release:nuget` (and `build:nuget-pack`) map a `--tag vX.Y.Z` to the version
+  `X.Y.Z` and refuse any other `--tag`, as `release:maven` does since si#1216, so the release's tag finds
+  `<product>.X.Y.Z.nupkg`. A `tag:` declared on the entry is used as written.
+- **`build:choco-pack` is red** for a `choco pack` that fails, does not finish within `timeout:` (600 s by default)
+  or cannot start, for a green pack that left no `<product>.<version>.nupkg` in `path:` (packages there are removed
+  before the pack, so an old one never passes for the new one), and for a package that does not carry the msi and
+  both scripts under `tools/`. `path:` must lie inside the output root. An msi for another platform than the host's,
+  a missing msi and a file that is no MSI by its header are refused before choco runs.
+- **`test:choco`** runs `choco install <product> --source <path> --version <version>`, then the same checks as
+  `test:host-msi`: the one `.exe` in the install directory, the system `PATH` holding it, and a fresh PowerShell
+  whose `<command> --version` says the tag. Then `choco uninstall`, and afterwards choco must no longer list the
+  package and the install directory and the `PATH` entry must be gone. The uninstall runs after every install
+  attempt. Before anything installs, the package already installed by Chocolatey, an existing install directory,
+  any installed product with the msi's upgrade code and a system `PATH` already holding the install directory are
+  refused, each without a record. `choco list` always names Chocolatey itself, so an answer without it is no reading,
+  never "not installed" or "gone". The record names the package's path and sha256.
+- **Unsigned**, like the msi (si#687).
+- **Measured, and not.** `choco pack` 2.8.0 (the chocolatey/choco image) packs the kernel's nuspec and scripts, and
+  the kernel's tests repeat that where the image is pulled. A choco-packed nupkg went through `dotnet nuget push` to
+  a folder feed and to a NuGet v3 server (BaGet). GitHub's limit is far off: a `nupkg` "must be smaller than 2.147
+  GB". Whether choco installs from the local directory as written and the scripts run under choco's PowerShell host
+  is measured by the first run on `github-windows-x64`; the push to GitHub Packages itself by the first release.
+- **Rejected, with what reopens each.**
+  - A `choco` kind refining `nuget`. `release:nuget`'s port reads `registry`, `image` and `path`, which a `nuget`
+    entry carries, and `choco pack` names the file as `nuget.packed` looks for it. Reopens if a choco package needs a
+    key a `nuget` entry does not have.
+  - Downloading the msi from the release asset at install. Marco embedded it (2026-12-19): no download, an inherent
+    checksum. Reopens if the package outgrows a feed's limit.
+  - Chocolatey's `Install-ChocolateyInstallPackage` helper in the scripts. Plain `Start-Process msiexec` assumes
+    nothing about choco's helpers. Reopens if the first Windows run shows the plain script missing what the helper
+    does.
+
 #### A built site or a directory attached as an archive
 
 A `kind: directory` entry, and so a `kind: site`, takes the same **`asset_name:`** (si#1195). Bound to

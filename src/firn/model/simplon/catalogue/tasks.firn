@@ -1300,6 +1300,51 @@ test_host_msi typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#530 (Marco, 2026-12-19, firn#1620): the Chocolatey package `build:choco-pack` wrote, installed and removed again
+// on its own Windows host. `choco install <product> --source <the entry's path> --version <the msi's version>`; a fresh
+// PowerShell that reads PATH as the registry holds it must find the command in the install directory, and its
+// `--version` must say the tag; `choco uninstall`; afterwards choco no longer lists the package and the installed file
+// and the PATH entry are gone. Refused before anything is installed, as `test:host-msi` is: the package already
+// installed, the install directory already there, any installed product with the msi's upgrade code, a system PATH
+// already holding the install directory. `choco list` always names Chocolatey itself, so an answer without it is no
+// reading. Writes a verdict record of every step (the package's path and sha256), which `release:nuget` consumes as
+// its evidence.
+test_choco typeOf simplon.pipeline.CatalogueTask {
+  key = "test:choco"
+  body = "simplon.tasks.choco:check"
+  help = "Install a Chocolatey package on this host, run it, remove it"
+  details = "From the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
+  unattended = true
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    required = true
+    help = "the nuget artifact `build:choco-pack` wrote, whose `path:` holds the package (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag `--version` must say, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    required = true
+    help = "seconds each step (install, run, uninstall) may take; a step past it is red"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input nuget typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.nuget
+    param = "file"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 // si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
 // checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
 // runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
@@ -1679,6 +1724,50 @@ build_msi typeOf simplon.pipeline.CatalogueTask {
     param = "name"
     needs = simplon.vocabulary.artifact.f_path
     needs = simplon.vocabulary.file.f_platform
+  }
+}
+
+// si#530 (Marco, 2026-12-19, firn#1620): a private Chocolatey package around the installer, packed on the Windows
+// host job right after `build:msi` (Chocolatey 2.8 is on windows-2025). The msi is embedded under `tools/`, so nothing
+// is downloaded at install and the checksum is inherent; the kernel writes the nuspec (id = the product name, the
+// msi's version) and the install and uninstall scripts (`msiexec /i` and `/x`, silent). The output is a plain `nuget`
+// entry: `choco pack` writes `<id>.<version>.nupkg` and the existing `release:nuget` pushes it to GitHub Packages
+// (measured 2026-12-19 through `dotnet nuget push` to a NuGet v3 server). No `<repository>` in the nuspec:
+// Chocolatey 2.8 refuses it (CHCU0002), so the package is pushed unlinked. Unsigned, like the msi (si#687).
+build_choco_pack typeOf simplon.pipeline.CatalogueTask {
+  key = "build:choco-pack"
+  body = "simplon.tasks.choco:build"
+  help = "Pack a Chocolatey package around a Windows installer"
+  details = "On a Windows host; the msi under tools/, the product name as id, the msi's version, silent install and uninstall scripts."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the nuget artifact to write, whose `path:` (under the output root) receives `<product>.<version>.nupkg` (normally bound with `produces:`)"
+  }
+  params p_installer typeOf simplon.pipeline.TaskParam {
+    key = "installer"
+    required = true
+    help = "the msi artifact the package carries, whose `platform:` must be this host's (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version the package carries, when it is not the version the checkout derives"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds `choco pack` may take (default 600); a run past it is stopped and red"
+  }
+  input msi typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.msi
+    param = "installer"
+    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.file.f_platform
+  }
+  output nuget typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.nuget
+    param = "name"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 

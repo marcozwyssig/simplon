@@ -208,8 +208,9 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # Code extension in the pinned node image.
     # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project. `compile` (si#447)
     # takes the toolchains pinned by url and sha256 too since si#1233, which retired `native` (si#686). `msi` (si#547)
-    # builds a Windows installer for one binary with the pinned WiX 3.14.
-    assert sorted(cat.namespace("build")) == ["cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
+    # builds a Windows installer for one binary with the pinned WiX 3.14. `choco-pack` (si#530) packs a Chocolatey
+    # package around that installer.
+    assert sorted(cat.namespace("build")) == ["choco-pack", "cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
                                               "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate",
                                               "msi", "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`

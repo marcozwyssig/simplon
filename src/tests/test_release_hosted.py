@@ -279,6 +279,56 @@ def test_the_installer_is_built_and_tested_on_the_windows_host_job_and_crosses_i
     assert {"app-windows-msi", "app-windows-msi-check"} <= set(fetched)
 
 
+#: si#530: the Windows host job packs the Chocolatey package around the msi and installs it; the release job pushes
+#: the package with `release:nuget`, consuming the install test's record as its evidence.
+_WITH_CHOCO = (_WITH_MSI
+               .replace("  graalvm-windows:",
+                        "  app-choco: { kind: nuget, registry: nuget.pkg.github.com/owner, "
+                        "image: \"mcr.microsoft.com/dotnet/sdk:9.0@sha256:" + "3" * 64 + "\", path: build/choco }\n"
+                        "  app-choco-check: { kind: test-result, path: build/test/app-choco.json }\n"
+                        "  graalvm-windows:", 1)
+               .replace("      native-macos-version:\n",
+                        "      choco-windows:\n"
+                        "        task: \"test:choco\"\n"
+                        "        consumes: { nuget: app-choco }\n"
+                        "        produces: { test-result: app-choco-check }\n"
+                        "        with: { timeout: 600 }\n"
+                        "      native-macos-version:\n", 1)
+               .replace("      native-windows-bin:\n",
+                        "      choco-windows:\n"
+                        "        task: \"build:choco-pack\"\n"
+                        "        consumes: { msi: app-windows-msi }\n"
+                        "        produces: { nuget: app-choco }\n"
+                        "      native-windows-bin:\n", 1)
+               .replace("build msi-windows, test msi-windows]",
+                        "build msi-windows, test msi-windows, build choco-windows, test choco-windows]")
+               .replace("      tag: { task: \"release:tag\" }\n",
+                        "      choco: { task: \"release:nuget\", consumes: { nuget: app-choco, evidence: [app-choco-check] } }\n"
+                        "      tag: { task: \"release:tag\" }\n")
+               .replace("native-windows, attach, tag, publish]", "native-windows, attach, tag, choco, publish]"))
+
+
+def test_the_choco_package_is_packed_and_tested_on_the_windows_host_job_and_pushed_by_the_release(tmp_path):
+    """si#530: `build:choco-pack` after `build:msi` and `test:choco` after it, on the Windows host job with the tag;
+    the package directory and the record cross to the release job through the hand-off, where `release:nuget`
+    pushes it (with the release's tag, which it maps to the package's version)."""
+    assert _WITH_CHOCO.count("choco-windows") == 4
+    jobs = _rendered(_WITH_CHOCO, tmp_path)["release.yml"]["jobs"]
+    runs = _runs(jobs["test-native-windows"])
+
+    built, tested = ('app.cmd build choco-windows --tag "%RELEASE_VERSION%"',
+                     'app.cmd test choco-windows --tag "%RELEASE_VERSION%"')
+    assert built in runs and tested in runs
+    assert runs.index('app.cmd build msi-windows --tag "%RELEASE_VERSION%"') < runs.index(built) < runs.index(tested)
+    fetched = [step["with"]["name"] for step in jobs["release"]["steps"] if "download-artifact" in step.get("uses", "")]
+    assert {"app-choco", "app-choco-check"} <= set(fetched)
+    pushed = [step for step in jobs["release"]["steps"] if "release choco" in step.get("run", "")]
+    assert [step["run"] for step in pushed] == ['exec ./app.sh release choco --tag "$RELEASE_VERSION"']
+    # dry_run skips the push, and the token is handed to that step alone
+    assert pushed[0]["if"] == "${{ !inputs.dry_run }}"
+    assert pushed[0]["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+
 def test_the_release_needs_a_host_job_whose_outputs_it_does_not_consume(tmp_path):
     """Review of #1228: `release` waited for a host job only where the hand-off added it, i.e. only where it consumes
     the job's output. A smoke-only host job (or a binary not in attach's `files:`) that failed or never got a machine

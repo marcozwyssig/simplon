@@ -624,6 +624,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#547: the .wxs from the product name, the tag and the binary's path; the install test's record of its steps
     ("simplon.tasks.msi", "build"): _GENERATED,
     ("simplon.tasks.msi", "check"): _RECORD,
+    # si#530: the nuspec and the two scripts from the product name, the version and the describe; the install test's record
+    ("simplon.tasks.choco", "build"): _GENERATED,
+    ("simplon.tasks.choco", "check"): _RECORD,
     ("simplon.tasks.githubrelease", "_attached"): f"{_FETCHED}, and {_RECORD}",
     ("simplon.tasks.asset", "_attached"): f"{_RECORD}: the `.sha256` sidecar, a file's digest and its asset name",
     ("simplon.tasks.homebrewformula", "build"): _GENERATED,

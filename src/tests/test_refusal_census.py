@@ -2090,6 +2090,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("msi", "_msi_entry", "an MSI is a Windows installer"): DIAGNOSIS,
     ("msi", "_declared", "it carries is for"): DIAGNOSIS,
     ("msi", "_declared", "a file name ending in .exe"): DIAGNOSIS,
+    # si#530: `build:choco-pack` and `test:choco` read the `nuget` entry the package is written to or read from; an
+    # unbound or undeclared one names no package at all. The msi `build:choco-pack` carries is read by
+    # `msi._msi_entry`, counted above.
+    ("choco", "_package_entry", "which package?"): DIAGNOSIS,
+    ("choco", "_package_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("nuget", "_declared", "which artifact?"): DIAGNOSIS,
     ("nuget", "_declared", "no artifact '{name}'"): DIAGNOSIS,
     ("nuget", "_version", "has no tag"): DIAGNOSIS,
