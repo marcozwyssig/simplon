@@ -460,7 +460,9 @@ def check(file: str = "", tag: str = "", timeout: int = 0, results: str = "") ->
         step("install", 0)
         log.ok(f"{where}: installed {path} silently")
         verdict, command = _installed(where, target, wanted, timeout, step)
-    if installed:
+    # A red install that left the directory (msiexec stopped by the timeout half way) is removed too: the run never
+    # leaves the product behind on the machine.
+    if installed or target.exists():
         verdict = _uninstalled(where, msi, work, target, timeout, step) or verdict
     if record_path is not None:
         record_path.parent.mkdir(parents=True, exist_ok=True)

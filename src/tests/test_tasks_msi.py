@@ -489,6 +489,27 @@ def test_a_failed_install_is_red_with_its_log_and_nothing_is_uninstalled(monkeyp
     assert "msiexec /i failed with rc 1603" in said and "Return value 3." in said
 
 
+def test_a_red_install_that_left_the_product_behind_is_still_uninstalled(monkeypatch, machine, capsys):
+    root = _product(machine.root, monkeypatch)
+    _installer(root)
+    real = machine.__call__
+
+    def half_way(argv, **kwargs):
+        if argv[:2] == ["msiexec", "/i"]:
+            machine.ran.append(list(argv))
+            machine.target.mkdir(parents=True, exist_ok=True)
+            return Result(-1, "", "", timed_out=True)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(msi, "run", half_way)
+
+    assert _check() == 1
+
+    assert [argv[:2] for argv in machine.ran][:2] == [["msiexec", "/i"], ["msiexec", "/x"]]
+    assert not machine.target.exists()
+    assert [s["step"] for s in _record(root)["runs"][0]["steps"]][:2] == ["install", "uninstall"]
+
+
 def test_an_uninstall_that_leaves_the_file_is_red(monkeypatch, machine, capsys):
     root = _product(machine.root, monkeypatch)
     _installer(root)

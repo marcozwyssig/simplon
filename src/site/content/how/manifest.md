@@ -1546,7 +1546,7 @@ ci:
   (Machine and User, not the job's own environment, which predates the install). The command must resolve to the
   one `.exe` in the install directory, and its `--version` must say the tag. Then `msiexec /x /qn`, and afterwards
   the install directory and the `PATH` entry must be gone. Each step is in the record with its verdict, and a red
-  step after the install still uninstalls. An install directory that is already there is refused before anything
+  step after the install still uninstalls, and so does a red install that left the directory behind. An install directory that is already there is refused before anything
   runs, because the uninstall would remove someone's own install. The record names the msi's path and sha256, so
   `release:github-attach` takes it as the installer's evidence.
 - **Unsigned in this version.** SmartScreen or an organisation's policy may warn about or refuse it; signing is
