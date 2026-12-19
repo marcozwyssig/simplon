@@ -1162,6 +1162,15 @@ ci:
   the container route the launcher creates the host's cache directory and mounts it at `/cache/dist`; a
   directory it cannot create, or a path with a colon, is one warning and the cache is off for that run.
   The Windows launcher mounts no cache and passes `off`.
+- **A derived job on a GitHub-hosted platform cell carries that cache across runs** (si#1265). Such a
+  machine starts with an empty `$RUNNER_TOOL_CACHE`, so for every `toolchains:` file its leaves name in
+  `with:`, the job restores `<cache>/<sha256>/` with `actions/cache/restore` right after its arch check,
+  keyed `simplon-dist-<sha256>-<hash of url and file name>` (what an entry must match to be used), and
+  saves it last, whatever the verdict, when the restore missed. A restored entry is checked like any hit.
+  A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
+  attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another
+  GitHub-hosted kind (`github-ubuntu`) starts empty too and stays uncached, which a stalled download
+  turning such a job red would reopen.
 - **`build:image` consumes the file without a `consumes:`.** The loader derives the binding from
   `contexts:`, so an aggregate that plans the image before the fetch is refused. So is an image whose
   file no command fetches. Writing `consumes: { file: ... }` on the image command is refused, because
@@ -1369,9 +1378,16 @@ ci:
   extra is named, and the run is red; so is a symlink, an empty directory or a special file in either
   tree, named with its kind, since it has no bytes to compare and no symlink is followed. A run that wrote
   no file is red, never "no differences", and an `expected` tree that holds no file is refused before
-  anything runs. A red run says the tree was not compared. The result record carries a `tree:` with both
-  paths, whether it was compared, its verdict and the counts of differing, missing, extra and irregular
-  entries. The bytes are compared as they are, on every system: a file that differs only in its line
+  anything runs. A red run says the tree was not compared. After a green compare the `written` tree is
+  removed again (si#1273), so no later step picks up its output as its own input (firn's acceptance level
+  copied a fixture whole and saw the `gen/` a compare had left); a red compare or a red run keeps it, as the
+  evidence. A removal that fails, or leaves anything at the path, makes the verdict red, with the reason. Two
+  Windows limits of that removal are **unmeasured**: a handle another process holds on a fresh file
+  (Defender, the indexer) fails it with WinError 32, so a green compare turns red; and read-only files are
+  not removed. Neither has a retry or a handler until a Windows host-cell run measures it. The result
+  record carries a `tree:` with both paths, whether it was compared, its verdict, the counts of differing,
+  missing, extra and irregular entries, and `removed:`, true only when nothing was left at the path after a
+  green compare. The bytes are compared as they are, on every system: a file that differs only in its line
   endings is red and said so. On Windows the checkout converts text files to CRLF
   ([below](../ci-hosts/#a-windows-checkout-crlf-and-long-paths-si1250)), so mark an expected tree `-text` in
   `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
@@ -1422,6 +1438,26 @@ ci:
     writes about what it releases, and it may not consume one.
   - **The cadence is the one above**, a weekly cron: it gives the schedule and a dispatch. Nothing new says
     "manual and weekly".
+  - **The cases that fail on one system only are named in release.yml** (si#1261, Marco 2026-12-19). Where two or
+    more host jobs of a release hold an advisory `test:host-gradle` member with the same `target:` and a test result,
+    each such member's record is uploaded right after the step that says how it went. The upload runs `always()`,
+    a missing record is no file rather than an error, and a failed upload (`continue-on-error`) never turns the host
+    job red, since the release waits for that job. The upload is named by its host job and its artifact, so one
+    member placed in two host aggregates crosses as two records. A job `advisory-across-cells` then runs after those host jobs, whatever they did
+    (`always()`), on ubuntu-latest with no checkout. A python script there reads the records and says three things
+    in the log and the job summary, per `target:`. First, every case that failed on some cells and passed on
+    others, also as a warning. Second, every case one record holds and another does not. Third, every cell whose
+    record is missing (with its job's result), unreadable or `ran: false`. Such a cell is never read as passed, and
+    with fewer than two records that ran nothing is compared. Nothing needs the job, and it always ends green, its
+    own failure included (which it says): it reports, as the members it reads do, and decides nothing. The case is
+    the record's `classname::name`; grouping cases into a product's fixtures is the product's reading. No manifest
+    key: the same test target on two cells is the same suite.
+  - **Not measured, or not said** (si#1261 review):
+    - A rerun of one host job alone: whether the comparison then reads a record an earlier attempt uploaded, and
+      which one, is not measured. The upload overwrites under the same name, so a rerun that writes a record replaces
+      it; a rerun that writes none may leave the earlier one in place.
+    - A case that failed on one cell and was skipped on another is not named as failing on one system only. The
+      ticket asks for failed beside passed. Reopens if firn asks for failed beside skipped.
   - **Rejected, with what reopens each.**
     - `ci: { advisory: true }`. Every other `ci:` key moves a leaf between files or cells, and this one moves
       nothing. The release host job also does not read a leaf's `ci:` variant. Reopens if `advisory` should ever
@@ -1435,8 +1471,14 @@ ci:
       every declared gate (si#1052), so in a host job every gate that job never runs would be red. It also lists
       failures only, never the cases that passed. Reopens with `test:failures`' own trigger: a product measuring a
       run in which NO VERDICT is red for a gate that run was never meant to execute.
-    - Naming the cases that fail on one system only. macOS and Windows run in jobs of their own, so that needs a
-      job after both that reads both records. It is a follow-up ticket, not part of si#1248.
+    - The comparison in CI (si#1261). Each host aggregate runs on its cadence in a CI file of its own, so no CI run
+      holds two cells, and joining two files' runs would pair different commits. Reopens when an advisory member sits
+      in a `ci: platforms:` matrix, whose cells share one run.
+    - A manifest key naming which records are compared (si#1261). The product would write what the kernel derives
+      from `target:`. Reopens if a reachable product runs two different suites under one target on two cells.
+    - The comparison on the product's runner with the launcher (si#1261). No derived job calls a kernel task the
+      manifest does not name, and a self-hosted machine is not known to carry python. Reopens if the comparison needs
+      the kernel's own code beyond reading the records.
 - **The labels move.** Both cells are on `macos-latest` and `windows-latest`, so a new GitHub image can change
   what a release builds on without notice; [Preparing a CI host](../ci-hosts/#github-hosted-macos-and-windows-nothing-to-prepare-and-what-was-measured-instead-si686)
   says what that costs and what catches it.

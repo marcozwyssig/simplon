@@ -51,11 +51,25 @@ four outcomes are four different lines - "from the download cache", "fetched ...
 cache", "fetched ...; cache not written: <reason>", "fetched ...; the download cache is off". The
 launcher mounts the host's cache into the kernel's container on the container route, at a fixed path
 it names through the same variable.
+
+A HOSTED RUNNER STARTS EMPTY, SO CI CARRIES THE CACHE ACROSS RUNS (si#1265). On a GitHub-hosted platform cell
+`$RUNNER_TOOL_CACHE` is empty on every run, so the cache above never hit there, and one stalled GraalVM transfer
+turned a host cell red (firn run 50295149501). Marco chose a cache keyed by the pinned sha256 over a retry:
+a derived job on a platform cell restores `<cache>/<sha256>/` with actions/cache before its leaves and saves it
+after them (`workflowgen.dist_cache_steps`), keyed by the sha256 and a hash of the url and file name, so a key that
+hits names an entry `_restore` takes; a restored entry is still checked like any other hit, on the copy. A job on
+another GitHub-hosted kind (`github-ubuntu`) starts empty too and is not cached: reopened by a stalled download
+turning one red. A cold cache still
+downloads once, unretried, and a failure says the url, the attempt and the seconds it took. REJECTED: retry with
+backoff and a longer read timeout here (not in `fetch.download`, whose docstring keeps retries with whoever watches
+the transfer). Reopened by a host cell red on a cold-cache download stall after the cache shipped, or by the cache
+measured missing on runs where it should hit (eviction after seven days unused, or the repository's size limit).
 """
 from __future__ import annotations
 
 import os
 import shutil
+import time
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -204,16 +218,18 @@ def _record(path: Path, url: str) -> None:
     _source(path).write_text(f"{url}\n", encoding="utf-8")
 
 
-def _restore(cached: Path, spec: File, dest: Path, url: str) -> bool:
-    """Put the cached copy under `path` if it is the declared file; False, with a warning, if it is not.
-    A cache entry recorded for another url, or for none, is a miss and no fault (si#493)."""
+def _restore(cached: Path, spec: File, dest: Path, url: str) -> tuple[bool, str]:
+    """Put the cached copy under `path` if it is the declared file: (True, ""), or (False, what the cache held), with
+    a warning where that is a fault. A cache entry recorded for another url, or for none, is a miss and no fault
+    (si#493). si#1265: the second half is what a failed download says the cache held, so "empty" is never said of a
+    cache whose entry was refused."""
     if not cached.is_file():
-        return False
+        return False, f"the download cache held nothing at {cached}"
     recorded = _fetched_from(cached)
     if recorded != url:
         log.info(f"the download cache holds {cached} for {recorded or 'no recorded url'}, not {url}; the url "
                  f"is fetched so the checksum rules on what it serves now")
-        return False
+        return False, f"the download cache held {cached} for {recorded or 'no recorded url'}, not this url"
     copy: Path | None = None
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -231,16 +247,16 @@ def _restore(cached: Path, spec: File, dest: Path, url: str) -> bool:
             log.warn(f"the download cache holds {cached} with sha256 {found}, not the declared "
                      f"{spec.sha256}; it is removed and the file is fetched instead")
             cached.unlink(missing_ok=True)
-            return False
+            return False, f"the download cache held {cached} with sha256 {found}, not the declared one; it was removed"
         os.replace(copy, dest)
         _record(dest, url)
     except OSError as fault:
         if copy is not None:
             copy.unlink(missing_ok=True)
         log.warn(f"the download cache entry {cached} could not be read ({fault}); the file is fetched instead")
-        return False
+        return False, f"the download cache entry {cached} could not be read ({type(fault).__name__}: {fault})"
     log.ok(f"{spec.path} restored from the download cache {cached}; sha256 verified, nothing downloaded")
-    return True
+    return True, ""
 
 
 def _store(dest: Path, cached: Path, url: str) -> str:
@@ -292,25 +308,32 @@ def fetch(name: str = "") -> int:
                      f"what it serves now")
     cache = cache_dir()
     cached = cache / spec.sha256 / dest.name if cache is not None else None
-    if cached is not None and _restore(cached, spec, dest, url):
-        return 0
+    held = f"the download cache is off ({CACHE_ENV}={CACHE_OFF})"
+    if cached is not None:
+        restored, held = _restore(cached, spec, dest, url)
+        if restored:
+            return 0
     # si#670: a name of its own, so two runs fetching the same file never hash or rename each other's bytes.
     dest.parent.mkdir(parents=True, exist_ok=True)
     handle, staged = transfer.unique_file(dest.parent, f"{dest.name}.", STAGING)
     os.close(handle)
     try:
-        return _verified(name, spec, url, version, dest, staged, cached)
+        return _verified(name, spec, url, version, dest, staged, cached, held)
     finally:
         staged.unlink(missing_ok=True)
 
 
 def _verified(name: str, spec: File, url: str, version: str, dest: Path, staged: Path,
-              cached: Path | None) -> int:
-    """Download into `staged`, and move it to `dest` only when its sha256 is the declared one."""
+              cached: Path | None, held: str) -> int:
+    """Download into `staged`, and move it to `dest` only when its sha256 is the declared one. `held` is what the
+    download cache held instead (`_restore`), said when the download fails."""
+    started = time.monotonic()
     try:
         transfer.download(url, staged, label=dest.name)
     except transfer.DownloadError as failure:
-        log.error(f"{name}: {failure}")
+        # si#1265: the attempts, the time and what the cache held as well as the url, so a stall reads as one.
+        log.error(f"{name}: {failure}\n  1 attempt, {time.monotonic() - started:.1f} s; {held}. A download is not "
+                  f"retried (si#1265)")
         return 1
     found = checksum.sha256_of(staged)
     if found != spec.sha256:

@@ -1132,7 +1132,8 @@ test_file typeOf simplon.pipeline.CatalogueTask {
 // `platform:` must be this host's; a smoke that did not run writes no record, so the attach refuses the file.
 // si#1249: `written:` and `expected:` compare the tree the run writes with a checked-in one, byte for byte; a
 // parameter and not a sibling task, so the tree compared is this run's (reopened when a product wants a tree
-// compared that no run of this task writes).
+// compared that no run of this task writes). si#1273: a green compare removes the written tree again, so no later
+// step picks up its output; a red one keeps it as the evidence.
 test_host_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:host-file"
   body = "simplon.tasks.hostnative:check"
@@ -1175,7 +1176,7 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   }
   params p_written typeOf simplon.pipeline.TaskParam {
     key = "written"
-    help = "a directory under the product the run writes, removed before it and compared with `expected:` (both or neither)"
+    help = "a directory under the product the run writes, removed before it, compared with `expected:` (both or neither), and removed after a green compare; a red one keeps it"
   }
   params p_expected typeOf simplon.pipeline.TaskParam {
     key = "expected"

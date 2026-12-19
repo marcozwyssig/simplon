@@ -45,7 +45,10 @@ said. A smoke that does not run writes no record, and `release:github-attach` re
 (si#553).
 
 A WRITTEN TREE, COMPARED BYTE FOR BYTE (si#1249). With `written:` and `expected:` (both or neither) `test:host-file`
-removes the written directory before the run and, after a green run, compares it with the checked-in expected one:
+removes the written directory before the run and, after a green run, compares it with the checked-in expected one
+(si#1273: a green compare removes the tree again, so no later step picks up its output as its own input; a tree that
+cannot be removed then, or is still there after the removal, is red; a red compare or a red run keeps it, as the
+evidence; two Windows limits of that removal are unmeasured, see `_cleared`):
 every file that differs, is missing or is extra is named, an entry that is not a regular file is a difference, and an
 empty or missing tree on either side is red, never "no differences". A written directory that would take anything
 else with it (the expected tree, the file to run, its stdin, a file git tracks, a path out of the root through a
@@ -523,7 +526,7 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
     """Run the file `file` names on this host and check its answer, writing `test:file`'s record (si#553): an
     earlier record is removed before any refusal, a refused run writes none, a red run writes its verdict. With
     `written` and `expected` (si#1249) the tree the run writes is removed first and compared byte for byte with the
-    expected one after a green run (`compare_trees`)."""
+    expected one after a green run (`compare_trees`), and removed again after a green compare (si#1273)."""
     record_path = results_mod.path_of(results) if results else None
     if record_path is not None:
         record_path.unlink(missing_ok=True)
@@ -565,7 +568,8 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
         wanted = image.expand_tag(expect, resolved)
     if trees is not None:
         # si#1249: the run's own tree or none: a tree an earlier run left would compare green without this one.
-        cleared = _cleared(trees[0])
+        cleared = _cleared(trees[0], "before the run",
+                           "what an earlier run left there would be compared as this run's")
         if cleared:
             log.error(f"{CHECK}: {cleared}")
             return 1
@@ -575,9 +579,24 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
     if trees is not None and verdict == 0:
         tree = compare_trees(*trees, written=written, expected=expected)
         verdict = 0 if tree["verdict"] == 0 else 1
+        tree["removed"] = False
+        if verdict == 0:
+            # si#1273: a tree left after a green compare is picked up by a later step (firn's acceptance level copied
+            # a fixture whole and saw gen/). `_trees` already made it the run's own: no tracked file, not the file,
+            # its stdin or the expected tree. A red compare keeps it: it is the evidence of the difference.
+            left = _cleared(trees[0], "after the green compare",
+                            "a later step would pick it up as its own input")
+            if left:
+                log.error(f"{CHECK}: {left}")
+                verdict = 1
+            else:
+                tree["removed"] = True
+                log.ok(f"{CHECK}: removed `written: {written}` after the green compare")
+        else:
+            log.info(f"{CHECK}: kept `written: {written}` as the evidence of the difference")
     elif trees is not None:
         log.error(f"{CHECK}: the run was red, so `written: {written}` was not compared with `expected: {expected}`")
-        tree = {"written": written, "expected": expected, "compared": False, "verdict": None}
+        tree = {"written": written, "expected": expected, "compared": False, "verdict": None, "removed": False}
     if record_path is not None:
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps({
@@ -665,16 +684,22 @@ def _holds(tree: Path, path: Path) -> bool:
     return path == tree or tree in path.parents
 
 
-def _cleared(out: Path) -> str:
-    """Remove what is at `out`, "" when nothing is left there, else why not: a tree that stayed would be compared."""
+def _cleared(out: Path, when: str, harm: str) -> str:
+    """Remove what is at `out`, "" when nothing is left there, else why not and the `harm` a tree that stayed does.
+
+    Nothing left is observed after the removal, not assumed from it returning. Two Windows limits are UNMEASURED
+    (si#1273): a handle another process holds on a fresh file (Defender, the indexer) fails the removal with
+    WinError 32, so a green compare turns red; and `shutil.rmtree` does not remove a read-only file. No retry and
+    no `onexc` handler until a Windows host-cell run measures either."""
     try:
         if out.is_dir() and not out.is_symlink():
             shutil.rmtree(out)
         elif out.exists() or out.is_symlink():
             out.unlink()
     except OSError as exc:
-        return (f"the written tree {out} could not be removed before the run ({exc}), and what an earlier run left "
-                f"there would be compared as this run's")
+        return f"the written tree {out} could not be removed {when} ({exc}), and {harm}"
+    if out.exists() or out.is_symlink():
+        return f"the written tree {out} is still there after it was removed {when}, and {harm}"
     return ""
 
 
@@ -907,3 +932,110 @@ def _summarise(where: str, here: str, cases: Sequence[tuple[str, str]], counts: 
                   "| test case | verdict |", "|---|---|", *(f"| `{case}` | {verdict} |" for case, verdict in cases)]
     with open(target, "a", encoding="utf-8") as stream:
         stream.write("\n".join(lines) + "\n\n")
+
+
+#: si#1261 (Marco, 2026-12-19, Q4 = R3): the comparison of the advisory `test:host-gradle` records across host cells,
+#: as release.yml's job after the host jobs runs it: `shell: python` on ubuntu-latest, with no checkout, so no kernel
+#: to import; it reads the records `_record` writes and nothing else. `COMPARE` is a JSON document,
+#: `{"groups": [{"target": ..., "cells": [{"cell": <job>, "words": <command words>, "result": <the job's result>,
+#: "dir": <where the record was downloaded>, "record": <its file name>}]}]}`, one group per `target:`. THREE THINGS ARE SAID, per group, on stdout
+#: and in `$GITHUB_STEP_SUMMARY`: every cell whose record is missing, unreadable or `ran: false`, as such and never as
+#: passed (the recurring defect); every case failed on some cells and passed on others; every case one record holds
+#: and another does not. It always exits 0, its own failure included, which it says: like the advisory step it
+#: reads, it never decides (si#1248); what it found is in its warnings and the summary.
+ACROSS_CELLS_SCRIPT = r'''import json, os
+
+
+def escape(text):
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def warn(title, text):
+    # A property's value ends at `,` and the properties at `:`, so the title escapes both.
+    print(f"::warning title={escape(title).replace(':', '%3A').replace(',', '%2C')}::{escape(text)}")
+
+
+def cases_word(count, verb, plural_verb):
+    return f"{count} case {verb}" if count == 1 else f"{count} cases {plural_verb}"
+
+
+def cell_of(cell):
+    """The cell's cases by id where its record ran, else None, and what is said about it."""
+    path = os.path.join(cell["dir"], cell["record"])
+    if not os.path.isfile(path):
+        return None, f"no record (its job's result: {cell['result'] or 'none, it never started'})"
+    try:
+        with open(path, encoding="utf-8") as stream:
+            record = json.load(stream)
+        if record.get("ran") is not True:
+            return None, f"did not run: {record.get('why') or 'its record says ran: false'}"
+        cases = {case["id"]: case["verdict"] for case in record["cases"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return None, f"its record cannot be read ({type(exc).__name__}: {exc})"
+    return cases, f"{len(cases)} cases on {record.get('platform') or 'an unnamed platform'}"
+
+
+def group_lines(group):
+    target, cells = group["target"], group["cells"]
+    lines = [f"### `{target}` across {len(cells)} cells (advisory)", ""]
+    read = {}
+    for cell in cells:
+        cases, said = cell_of(cell)
+        lines.append(f"- `{cell['cell']}` (`{cell['words']}`): {said}")
+        if cases is None:
+            warn(f"{cell['words']}: no record to compare (advisory)",
+                 f"{cell['words']} in {cell['cell']}: {said}. Its cases are compared with no other cell's, and none "
+                 f"of them reads as passed.")
+        else:
+            read[cell["cell"]] = cases
+    lines.append("")
+    if len(read) < 2:
+        lines.append(f"**Not compared**: {len(read)} of {len(cells)} cells hold a record that ran, and a case can "
+                     f"fail on one system only beside another system that ran it.")
+        return lines
+    ids = sorted(set().union(*read.values()))
+    differ = []
+    for case in ids:
+        failed = [cell for cell, cases in read.items() if cases.get(case) == "failed"]
+        passed = [cell for cell, cases in read.items() if cases.get(case) == "passed"]
+        if failed and passed:
+            differ.append((case, failed, passed))
+    absent = [(case, [cell for cell, cases in read.items() if case not in cases])
+              for case in ids if any(case not in cases for cases in read.values())]
+    scope = (f"all {len(cells)} cells" if len(read) == len(cells) else
+             f"the {len(read)} of {len(cells)} cells that hold a record; the others are not compared, so a case may "
+             f"fail there unseen")
+    if differ:
+        said = cases_word(len(differ), "fails on some cells and passes on others",
+                          "fail on some cells and pass on others")
+        lines += [f"**{said}**, across {scope}:", "",
+                  "| test case | failed on | passed on |", "|---|---|---|",
+                  *(f"| `{case}` | {', '.join(failed)} | {', '.join(passed)} |" for case, failed, passed in differ),
+                  ""]
+        warn(f"{target}: {cases_word(len(differ), 'fails', 'fail')} on some cells only (advisory)",
+             "; ".join(f"{case} failed on {', '.join(failed)}" for case, failed, _ in differ[:10])
+             + ("; and more, in the job summary" if len(differ) > 10 else ""))
+    else:
+        lines += [f"No case fails on some cells and passes on others, across {scope}.", ""]
+    if absent:
+        lines += [f"**{cases_word(len(absent), 'is', 'are')} not in every record**, each compared only where a "
+                  f"record holds it:", "",
+                  "| test case | not in the record of |", "|---|---|",
+                  *(f"| `{case}` | {', '.join(missing)} |" for case, missing in absent), ""]
+    return lines
+
+
+lines = []
+try:
+    for group in json.loads(os.environ["COMPARE"])["groups"]:
+        lines += group_lines(group)
+except Exception as exc:  # it reports; it never decides, its own failure included
+    warn("The comparison across cells failed (advisory)", f"{type(exc).__name__}: {exc}")
+    lines.append(f"**The comparison itself failed** ({type(exc).__name__}: {exc}), so nothing above is complete.")
+lines += ["", "Advisory: this comparison reports, and the run's verdict does not depend on it."]
+print("\n".join(lines))
+summary = os.environ.get("GITHUB_STEP_SUMMARY", "")
+if summary:
+    with open(summary, "a", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
+'''

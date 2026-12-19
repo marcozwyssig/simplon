@@ -673,7 +673,59 @@ def test_a_written_tree_equal_to_the_expected_one_byte_for_byte_is_green(tmp_pat
     record = json.loads((root / "build/test/demo-version.json").read_text())
     assert record["verdict"] == 0
     assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": True, "verdict": 0,
-                              "differing": 0, "missing": 0, "extra": 0, "irregular": 0}
+                              "differing": 0, "missing": 0, "extra": 0, "irregular": 0, "removed": True}
+
+
+@posix
+def test_a_green_compare_removes_the_written_tree_so_no_later_step_picks_it_up(tmp_path, monkeypatch, capsys):
+    """si#1273: firn's acceptance level copied a fixture whole and saw the gen/ a green compare had left."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root) == 0
+    assert not (root / "case/gen").exists()
+    assert (root / "case/expected/a.txt").read_bytes() == b"one\n"
+    assert "removed `written: case/gen` after the green compare" in _said(capsys)
+
+
+@posix
+def test_a_written_tree_that_cannot_be_removed_after_a_green_compare_is_red(tmp_path, monkeypatch, capsys):
+    """A leftover tree is what a later step would pick up, so a failed removal is no green."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    def refused(path, *args, **kwargs):  # nothing is there before the run, so this is the removal after the compare
+        raise PermissionError(13, "Permission denied", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree", refused)
+        assert _compare(root) == 1
+    said = _said(capsys)
+    assert "could not be removed after the green compare" in said
+    assert "a later step would pick it up as its own" in said
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 1
+    assert record["tree"]["verdict"] == 0 and record["tree"]["removed"] is False
+
+
+@posix
+def test_a_removal_that_returns_and_leaves_the_tree_is_red_never_removed(tmp_path, monkeypatch, capsys):
+    """`removed: true` is observed after the removal, not assumed from it returning."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree", lambda path, *args, **kwargs: None)
+        assert _compare(root) == 1
+    assert (root / "case/gen/a.txt").exists()
+    said = _said(capsys)
+    assert "is still there after it was removed after the green compare" in said
+    assert "a later step would pick it up as its own" in said
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 1 and record["tree"]["removed"] is False
 
 
 @posix
@@ -693,7 +745,9 @@ def test_a_differing_tree_names_every_file_that_differs_is_missing_or_is_extra(t
     record = json.loads((root / "build/test/demo-version.json").read_text())
     assert record["verdict"] == 1
     assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": True, "verdict": 1,
-                              "differing": 1, "missing": 2, "extra": 1, "irregular": 0}
+                              "differing": 1, "missing": 2, "extra": 1, "irregular": 0, "removed": False}
+    assert (root / "case/gen/a.txt").read_bytes() == b"one\n", "a red compare keeps the tree: it is the evidence"
+    assert "kept `written: case/gen` as the evidence" in said
 
 
 @posix
@@ -765,13 +819,15 @@ def test_trees_named_half_or_overlapping_or_outside_are_refused(tmp_path, monkey
 @posix
 def test_a_red_run_says_the_tree_was_not_compared_and_records_so(tmp_path, monkeypatch, capsys):
     root = _checkout(_product(tmp_path / "p", monkeypatch))
-    _smoke(root, "#!/bin/sh\nexit 3\n")
+    _smoke(root, '#!/bin/sh\nmkdir -p "$1"\nprintf "half\\n" > "$1/a.txt"\nexit 3\n')
     _expected(root, {"a.txt": b"one\n"})
 
     assert _compare(root) == 3
+    assert (root / "case/gen/a.txt").read_bytes() == b"half\n", "a red run keeps what it wrote"
     assert "the run was red, so `written: case/gen` was not compared with `expected: case/expected`" in _said(capsys)
     record = json.loads((root / "build/test/demo-version.json").read_text())
-    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": False, "verdict": None}
+    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": False, "verdict": None,
+                              "removed": False}
 
 
 @pytest.mark.parametrize("written, word", [("build/release", "file"), ("build/release/files", "file"),
@@ -1088,3 +1144,118 @@ def test_a_gradle_test_past_its_timeout_has_no_verdict(tmp_path, monkeypatch, ca
 
     assert "did not finish within 1 s" in _said(capsys)
     assert _record(root)["ran"] is False
+
+
+# --- si#1261: the advisory records compared across host cells ------------------------------------------------------
+
+def _cell_record(root: Path, cell: str, cases: dict[str, str] | None, platform: str, why: str = "",
+                 name: str = "") -> dict:
+    """A cell of the comparison: its record written by the task's own writer, `hostnative._record`, into the directory
+    its download lands in; `cases` None writes no record (the job handed nothing on)."""
+    where = root / "simplon-advisory" / cell
+    where.mkdir(parents=True)
+    if cases is not None:
+        hostnative._record(where / (name or f"{cell}.json"), "acceptanceTest", platform, int(bool(why) or "failed" in
+                           cases.values()), not why, None if why else 0, why, list(cases.items()))
+    return {"cell": f"test-{cell}", "words": f"test {cell}-acceptance", "result": "success" if cases is not None
+            else "cancelled", "dir": f"simplon-advisory/{cell}", "record": name or f"{cell}.json"}
+
+
+def _compared(root: Path, *cells: dict, compare: str | None = None) -> tuple[int, str, str]:
+    """`ACROSS_CELLS_SCRIPT` run as the job runs it, a python of its own in the job's workspace: rc, stdout, summary."""
+    summary = root / "summary.md"
+    env = {**os.environ, "GITHUB_STEP_SUMMARY": str(summary),
+           "COMPARE": compare if compare is not None else json.dumps(
+               {"groups": [{"target": "acceptanceTest", "cells": list(cells)}]})}
+    done = subprocess.run([sys.executable, "-I", "-c", hostnative.ACROSS_CELLS_SCRIPT], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=60)
+    return done.returncode, done.stdout, summary.read_text(encoding="utf-8") if summary.exists() else ""
+
+
+def test_a_case_that_fails_on_one_cell_and_passes_on_another_is_named_and_the_job_stays_green(tmp_path):
+    rc, out, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed", "S::09-symlink": "failed", "S::12-fn": "passed"},
+                     "darwin/arm64"),
+        _cell_record(tmp_path, "windows", {"S::03-hello": "passed", "S::09-symlink": "passed",
+                                           "S::14-only-here": "failed"}, "windows/amd64"))
+
+    assert rc == 0
+    assert "**1 case fails on some cells and passes on others**, across all 2 cells" in summary
+    assert "| `S::09-symlink` | test-macos | test-windows |" in summary
+    # `:` and `,` end a workflow command's property, so the title escapes them.
+    assert "::warning title=acceptanceTest%3A 1 case fails on some cells only (advisory)::S::09-symlink failed on " \
+           "test-macos" in out
+    assert "**2 cases are not in every record**" in summary
+    # A case one record holds and the other does not is its own category, never a pass or a one-OS failure.
+    assert "| `S::12-fn` | test-windows |" in summary and "| `S::14-only-here` | test-macos |" in summary
+    assert "S::03-hello" not in summary
+    assert "`test-macos` (`test macos-acceptance`): 3 cases on darwin/arm64" in summary
+
+
+def test_a_cell_with_no_record_is_said_and_never_read_as_passed(tmp_path):
+    rc, out, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed", "S::09-symlink": "failed"}, "darwin/arm64"),
+        _cell_record(tmp_path, "windows", None, "windows/amd64"))
+
+    assert rc == 0
+    assert "`test-windows` (`test windows-acceptance`): no record (its job's result: cancelled)" in summary
+    assert "**Not compared**: 1 of 2 cells hold a record that ran" in summary
+    assert "No case fails" not in summary and "pass on others" not in summary
+    assert "::warning title=test windows-acceptance%3A no record to compare (advisory)::" in out
+
+
+def test_a_record_that_did_not_run_is_said_with_its_reason_and_compares_nothing(tmp_path):
+    rc, _, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed"}, "darwin/arm64"),
+        _cell_record(tmp_path, "windows", {"S::03-hello": "skipped"}, "windows/amd64",
+                     why="every one of its 1 test cases was skipped"))
+
+    assert rc == 0
+    assert "`test-windows` (`test windows-acceptance`): did not run: every one of its 1 test cases was skipped" in summary
+    assert "**Not compared**" in summary
+
+
+def test_two_of_three_cells_compared_say_the_third_was_not(tmp_path):
+    rc, _, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::03-hello": "passed"}, "darwin/arm64"),
+        _cell_record(tmp_path, "windows", {"S::03-hello": "passed"}, "windows/amd64"),
+        _cell_record(tmp_path, "linux", None, "linux/amd64"))
+
+    assert rc == 0
+    assert ("No case fails on some cells and passes on others, across the 2 of 3 cells that hold a record; the "
+            "others are not compared, so a case may fail there unseen.") in summary
+    assert "across all" not in summary
+
+
+def test_an_unreadable_record_is_said_as_such(tmp_path):
+    cell = _cell_record(tmp_path, "windows", None, "windows/amd64")
+    (tmp_path / "simplon-advisory" / "windows" / "windows.json").write_text("{not json", encoding="utf-8")
+
+    rc, _, summary = _compared(tmp_path, _cell_record(tmp_path, "macos", {"S::a": "passed"}, "darwin/arm64"), cell)
+
+    assert rc == 0
+    assert "`test-windows` (`test windows-acceptance`): its record cannot be read (JSONDecodeError" in summary
+
+
+def test_a_comparison_that_fails_itself_says_so_and_still_decides_nothing(tmp_path):
+    rc, out, summary = _compared(tmp_path, compare="{}")
+
+    assert rc == 0
+    assert "**The comparison itself failed** (KeyError: 'groups')" in summary
+    assert "::warning title=The comparison across cells failed (advisory)::KeyError: 'groups'" in out
+
+
+def test_a_record_whose_name_does_not_end_in_json_is_read_where_the_upload_put_it(tmp_path):
+    """si#1261 review M1: the record is opened by the name its declared path ends in, never looked for by a pattern,
+    so a record named otherwise is read and never said to be missing under the wrong cause."""
+    rc, _, summary = _compared(
+        tmp_path,
+        _cell_record(tmp_path, "macos", {"S::a": "failed"}, "darwin/arm64", name="acceptance.record"),
+        _cell_record(tmp_path, "windows", {"S::a": "passed"}, "windows/amd64", name="acceptance"))
+
+    assert rc == 0
+    assert "| `S::a` | test-macos | test-windows |" in summary and "no record" not in summary

@@ -58,6 +58,7 @@ TWO MEASURED TRAPS, both live in this file.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import re
 import shlex
 import textwrap
@@ -108,6 +109,11 @@ SETUP_PYTHON_ACTION = "actions/setup-python@v5"
 #: si#344 C.4: the two actions an artifact crosses a job boundary with. Pinned like the checkout.
 UPLOAD_ACTION = "actions/upload-artifact@v4"
 DOWNLOAD_ACTION = "actions/download-artifact@v4"
+
+#: si#1265: the two halves of actions/cache a derived host job keeps its toolchain downloads across runs with,
+#: pinned by tag like the hand-off pair (`dist_cache_steps`).
+CACHE_RESTORE_ACTION = "actions/cache/restore@v4"
+CACHE_SAVE_ACTION = "actions/cache/save@v4"
 
 #: si#862: the three actions the derived `docs` and `pages` jobs of release.yml deploy a website with (si#851's
 #: pair). Pinned by tag like the checkout, at the versions simplon's hand-written jobs ran green with.
@@ -1910,6 +1916,66 @@ def host_cell(runner: "runners.Runner | None") -> "workflowschema.Platform | Non
     return workflowschema.PLATFORMS[runner.platform] if runner is not None and runner.platform else None
 
 
+#: si#1265: the leaf parameter that names the `kind: file` archives a host job fetches (`hostnative.build`,
+#: `hostnative.gradle_test`), and where the kernel's download cache lives on a runner (`fetchfile.cache_dir`:
+#: `$RUNNER_TOOL_CACHE/simplon/dist`, keyed `<sha256>/<file name>`).
+TOOLCHAINS_PARAM = "toolchains"
+DIST_CACHE_PATH = "${{{{ runner.tool_cache }}}}/simplon/dist/{sha256}"
+DIST_CACHE_KEY = "simplon-dist-{sha256}-{source}"
+DIST_CACHE_RESTORE_NOTE = """si#1265: `{names}` is fetched in this job by url and pinned sha256, and a GitHub-hosted
+machine starts with an empty download cache, so every run downloaded it again and one stalled transfer turned the
+cell red (firn run 50295149501). The kernel's download cache directory for that sha256 is
+restored from the run's cache first, keyed by the sha256 and a short hash of the url and the file name - what a cache
+entry must match to be used, so a key that hits is an entry the kernel takes. A hit is still no verdict: `build:fetch`'s body copies
+the file out and checks its sha256 on the copy before anything uses it, and a cold cache still downloads. Not
+retried: Marco chose the cache over a retry policy (si#1265); a stall on a cold cache is red with the url, the one
+attempt and the time it took."""
+DIST_CACHE_SAVE_NOTE = """si#1265: the download cache directory saved under its key when the restore above
+missed, whatever the job's verdict: `build:fetch` writes an entry there only after the sha256 matched, so a
+download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) is a warning of
+the action's, never the job's verdict."""
+
+
+def toolchain_files(manifest: Manifest, steps: "Sequence[Step]", where: str) -> tuple[str, ...]:
+    """si#1265: the `kind: file` names the leaves of `steps` fetch through `toolchains:` in their `with:`, in order and
+    once each. A value passed at run time (`params:`) is not known here and caches nothing."""
+    names: dict[str, None] = {}
+    for at, step in enumerate(steps):
+        for _, spec in _leaves(manifest, step, f"{where}, step {at + 1}"):
+            value = spec.with_.get(TOOLCHAINS_PARAM)
+            if isinstance(value, (list, tuple)):
+                names.update((str(name), None) for name in value)
+    return tuple(names)
+
+
+def dist_cache_steps(names: "Sequence[str]",
+                     artifacts: "Mapping[str, artifactsection.Declared]") -> tuple[list[Step], list[Step]]:
+    """si#1265: for each toolchain file a host job fetches, an actions/cache restore of the kernel's download cache
+    directory for its pinned sha256 (before the leaves) and a save of it (after them). A name that is no `kind: file`
+    entry with a sha256 gets neither: `build:compile` refuses it when it runs, so no cache stands in for a verdict."""
+    restores: list[Step] = []
+    saves: list[Step] = []
+    pinned: dict[tuple[str, str], list[str]] = {}
+    for name in names:
+        entry = artifacts.get(name)
+        if entry is not None and entry.kind == "file" and entry.sha256:
+            # The url as declared: a `{version}` read at run time cannot move the bytes without moving the sha256.
+            source = hashlib.sha256(f"{entry.url}\n{entry.path.rsplit('/', 1)[-1]}".encode()).hexdigest()[:12]
+            pinned.setdefault((entry.sha256, source), []).append(name)
+    for (sha256, source), named in pinned.items():
+        step_id = f"dist_{sha256[:12]}_{source}"
+        cache = {"path": DIST_CACHE_PATH.format(sha256=sha256), "key": DIST_CACHE_KEY.format(sha256=sha256, source=source)}
+        said = ", ".join(named)
+        restores.append(Step(note=DIST_CACHE_RESTORE_NOTE.format(names=said),
+                             verbatim={"name": f"Restore the download cache for {said}", "id": step_id,
+                                       "uses": CACHE_RESTORE_ACTION, "with": cache}))
+        saves.append(Step(note=DIST_CACHE_SAVE_NOTE,
+                          verbatim={"name": f"Save the download cache for {said}",
+                                    "if": f"${{{{ always() && steps.{step_id}.outputs.cache-hit != 'true' }}}}",
+                                    "uses": CACHE_SAVE_ACTION, "with": cache}))
+    return restores, saves
+
+
 def on_host(job: "Job", product: str) -> "Job":
     """si#686: `job` as a job on a runner kind that is a platform cell (`runners.Runner.platform`): the arch check
     first, no reap (no docker to ask), and on Windows the launcher `<product>.cmd` with `cmd` as the job's shell -
@@ -1976,7 +2042,10 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                         matrix="strategy" in job.extras, needs=_declared_needs(job.extras), condition=str(job.extras.get("if") or ""))
             for job in jobs]
     binds = any(spec.produces or spec.consumes for run in runs for leaves in run.steps for _, spec in leaves)
-    if binds and artifacts is None:
+    # si#1265: the toolchain files each job on a platform cell fetches, whose download cache it restores and saves.
+    toolchained = {job.name: toolchain_files(manifest, expanded[job.name], f"workflow '{workflow.key}', job '{job.name}'")
+                   if host_cell(job.runner) is not None and not job.calls else () for job in jobs}
+    if (binds or any(toolchained.values())) and artifacts is None:
         # Read only when a job binds a port, for `_rollout`'s reason: an ordinary workflow must not need a
         # registered ProductContext to render.
         artifacts = artifactsection.declared(context.current().manifest_data())
@@ -1987,7 +2056,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              artifacts=artifacts or {}, manifest=manifest, product=product, workflow=workflow.key,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
                              declared_sources=workflow.sources, estate=estate,
-                             pull_request=pull_request_starts(workflow.on))
+                             pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name])
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -2186,7 +2255,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
                 workflow_extras: "Mapping[str, object]",
                 declared_sources: "Sequence[sources.Source]" = (),
-                estate: "_CiEstate | None" = None, pull_request: bool = False) -> list[str]:
+                estate: "_CiEstate | None" = None, pull_request: bool = False,
+                toolchains: "Sequence[str]" = ()) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     if job.calls:
         # si#1167: a job that runs another workflow file has no machine and no step of its own.
@@ -2207,6 +2277,13 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         for artifact in pending:
             steps.extend(_send(artifact, artifacts[artifact].path))
         pending = []
+    # si#1265: the download cache restored right after the arch check (`on_host` puts it first), saved last of all.
+    restores, saves = dist_cache_steps(toolchains, artifacts)
+    if restores:
+        at = next((i + 1 for i, step in enumerate(steps)
+                   if (step.verbatim or {}).get("name") == HOST_ARCH_CHECK_NAME), 0)
+        steps[at:at] = restores
+        steps.extend(saves)
     lines = [""]
     lines += _comment(job.note, "  ", manifest)
     lines.append(f"  {_scalar(job.name)}:")

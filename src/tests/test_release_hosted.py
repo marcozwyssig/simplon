@@ -9,6 +9,11 @@ first real release run must check).
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,7 +23,7 @@ from simplon.manifest import artifactsection, runners
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.model.command import EnvValue
-from simplon.tasks import taskgen, workflowgen, workflows
+from simplon.tasks import hostnative, taskgen, workflowgen, workflows
 
 _PRODUCT = """
 product: app
@@ -282,6 +287,93 @@ def test_a_weekly_hosted_aggregate_runs_once_in_a_release_never_also_as_a_called
     assert sum("native-macos-bin" in run for job in release["jobs"].values() for run in _runs(job)) == 1
 
 
+# --- si#1265: the toolchain download cache, carried across runs by its pinned sha256 ---------------------------
+
+_GRAALVM_MACOS = "0" * 64
+
+
+def _key(sha256: str, url: str, name: str) -> str:
+    return f"simplon-dist-{sha256}-{hashlib.sha256(f'{url}\n{name}'.encode()).hexdigest()[:12]}"
+
+
+_MACOS_KEY = _key(_GRAALVM_MACOS, "https://example.org/g.tar.gz", "graalvm-macos.tar.gz")
+
+
+def _cache_steps(job: dict) -> list[int]:
+    return [at for at, step in enumerate(job["steps"]) if str(step.get("uses", "")).startswith("actions/cache/")]
+
+
+@pytest.mark.parametrize("workflow", ["release.yml", "ci-test-native-macos.yml"])
+def test_a_host_job_restores_its_toolchain_cache_by_sha256_before_its_leaves_and_saves_it_last(tmp_path, workflow):
+    rendered = _rendered(_PRODUCT, tmp_path)[workflow]
+    job = rendered["jobs"]["test-native-macos"]
+    steps = job["steps"]
+    names = [step.get("name") or step.get("run") or step.get("uses") for step in steps]
+
+    restore, save = _cache_steps(job)
+
+    cache = {"path": f"${{{{ runner.tool_cache }}}}/simplon/dist/{_GRAALVM_MACOS}", "key": _MACOS_KEY}
+    assert steps[restore]["uses"] == workflowgen.CACHE_RESTORE_ACTION and steps[restore]["with"] == cache
+    assert restore == names.index(workflowgen.HOST_ARCH_CHECK_NAME) + 1
+    assert restore < next(at for at, name in enumerate(names) if "build native-macos-bin" in str(name))
+    assert save == len(steps) - 1
+    assert steps[save]["uses"] == workflowgen.CACHE_SAVE_ACTION and steps[save]["with"] == cache
+    assert steps[save]["if"] == f"${{{{ always() && steps.{steps[restore]['id']}.outputs.cache-hit != 'true' }}}}"
+
+
+def test_each_host_job_caches_the_toolchains_its_own_leaves_name_and_no_other_job_caches_any(tmp_path):
+    jobs = _rendered(_PRODUCT, tmp_path)["release.yml"]["jobs"]
+
+    keys = {key: [jobs[key]["steps"][at]["with"]["key"] for at in _cache_steps(jobs[key])] for key in jobs}
+
+    assert keys["test-native-macos"] == [_MACOS_KEY] * 2
+    assert keys["test-native-windows"] == [_key("1" * 64, "https://example.org/g.zip", "graalvm-windows.zip")] * 2
+    assert keys["commit"] == keys["release"] == []
+
+
+def test_a_toolchain_leaf_on_a_linux_kind_gets_no_cache_step(tmp_path):
+    """si#1265's scope is the platform cells: a self-hosted kind keeps its disk, and `github-ubuntu`, which starts empty
+    too (`disk_persists=False`), stays uncached until a stalled download turns such a job red."""
+    plain = _PRODUCT.replace("github-macos-arm64", "github-ubuntu").replace("github-windows-x64", "github-ubuntu")
+
+    rendered = _rendered(plain, tmp_path)
+
+    assert not any(_cache_steps(job) for workflow in rendered.values() for job in workflow["jobs"].values())
+
+
+def test_a_toolchain_name_that_is_no_pinned_file_gets_no_cache_and_one_sha256_gets_one():
+    artifacts = {"jdk": artifactsection.Declared("file", False, "build/dist/jdk.zip", (), "a" * 64, "https://x/j.zip"),
+                 "jdk-again": artifactsection.Declared("file", False, "build/dist/jdk.zip", (), "a" * 64,
+                                                       "https://x/j.zip"),
+                 "bin": artifactsection.Declared("binary", False, "build/app", ())}
+
+    restores, saves = workflowgen.dist_cache_steps(["jdk", "bin", "undeclared", "jdk-again"], artifacts)
+
+    assert [step.verbatim["with"]["key"] for step in restores] == [_key("a" * 64, "https://x/j.zip", "jdk.zip")]
+    assert restores[0].verbatim["name"] == "Restore the download cache for jdk, jdk-again"
+    assert len(saves) == 1
+    assert workflowgen.dist_cache_steps(["bin", "undeclared"], artifacts) == ([], [])
+
+
+@pytest.mark.parametrize("moved", [{"url": "https://mirror/j.zip"}, {"path": "build/dist/other.zip"}])
+def test_a_moved_url_or_file_name_with_the_same_sha256_is_another_key(moved):
+    """A key that hits must name an entry `fetchfile._restore` takes: it refuses one recorded for another url, and
+    looks under another file name, so a hit on the sha256 alone would restore a dead entry and skip the save forever."""
+    body = {"kind": "file", "path": "build/dist/j.zip", "url": "https://x/j.zip", "sha256": "a" * 64}
+    before = artifactsection.declared({"artifacts": {"j": body}})
+    after = artifactsection.declared({"artifacts": {"j": {**body, **moved}}})
+
+    keys = [workflowgen.dist_cache_steps(["j"], each)[0][0].verbatim["with"]["key"] for each in (before, after)]
+
+    assert keys[0] != keys[1] and all(key.startswith(f"simplon-dist-{'a' * 64}-") for key in keys)
+
+
+def test_the_declared_sha256_is_read_lower_case_as_the_fetch_reads_it():
+    declared = artifactsection.declared({"artifacts": {"g": {"kind": "file", "sha256": " " + "AB" * 32 + " "}}})
+
+    assert declared["g"].sha256 == "ab" * 32
+
+
 # --- the CI cadence --------------------------------------------------------------------------------------
 
 def test_the_hosted_aggregate_runs_on_its_cadence_on_its_cell_and_never_per_push(tmp_path):
@@ -426,3 +518,127 @@ def test_an_advisory_publishing_leaf_is_refused_as_a_tolerated_publish_is_no_rel
                             '      publish: { task: "release:github-publish", advisory: true }')
     with pytest.raises(ValueError, match=r"command 'release publish' publishes, and `advisory` would tolerate its red"):
         manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
+
+
+# --- si#1261: the advisory records compared across the host cells ----------------------------------------------------
+
+_ACROSS = (_ADVISORY
+           .replace("  app-darwin-version: { kind: test-result",
+                    "  app-darwin-acceptance: { kind: test-result, path: build/test/app-darwin-acceptance.json }\n"
+                    "  app-darwin-version: { kind: test-result", 1)
+           .replace("      native-macos:\n        depends_on: [native-macos-bin, native-macos-version]\n",
+                    "      native-macos-acceptance:\n"
+                    "        task: \"test:host-gradle\"\n"
+                    "        advisory: true\n"
+                    "        produces: { test-result: app-darwin-acceptance }\n"
+                    "        with: { tool: gradle, target: acceptanceTest,\n"
+                    "                results_from: build/test-results/acceptanceTest, timeout: 3600 }\n"
+                    "      native-macos:\n"
+                    "        depends_on: [native-macos-bin, native-macos-acceptance, native-macos-version]\n", 1))
+
+
+@pytest.fixture(scope="module")
+def across(tmp_path_factory) -> dict:
+    return _rendered(_ACROSS, tmp_path_factory.mktemp("across"))["release.yml"]
+
+
+def test_the_comparison_job_runs_after_every_host_job_whatever_they_did_and_nothing_waits_for_it(across):
+    job = across["jobs"]["advisory-across-cells"]
+
+    assert _needs(job) == ["test-native-macos", "test-native-windows"]
+    assert job["if"] == "always()"
+    assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] == 10
+    assert job["permissions"] == {"contents": "read"}
+    # No checkout, no launcher, no container to reap: python reads the records and nothing else.
+    assert all("uses" not in step or "checkout" not in step["uses"] for step in job["steps"])
+    assert not _runs(job)[:-1]
+    assert all("advisory-across-cells" not in _needs(other) for key, other in across["jobs"].items())
+
+
+def test_each_advisory_record_is_handed_on_right_after_its_member_says_how_it_went(across):
+    for job, artifact in (("test-native-macos", "app-darwin-acceptance"),
+                          ("test-native-windows", "app-windows-acceptance")):
+        steps = across["jobs"][job]["steps"]
+        at = next(i for i, step in enumerate(steps) if step.get("name", "").startswith("Say how test native-"))
+        upload = steps[at + 1]
+        assert upload["if"] == "always()" and upload["uses"] == workflowgen.UPLOAD_ACTION
+        # A failed upload never turns the host job red: the release waits for that job.
+        assert upload["continue-on-error"] is True
+        assert upload["with"]["name"] == f"simplon-advisory-{job}-{artifact}"
+        assert upload["with"]["path"] == f"build/test/{artifact}.json"
+        # No record is said by the comparison, never an error in the host job.
+        assert upload["with"]["if-no-files-found"] == "ignore"
+
+
+def test_the_comparison_groups_the_cells_by_target_with_each_host_jobs_result(across):
+    steps = across["jobs"]["advisory-across-cells"]["steps"]
+    downloads = [step for step in steps if step.get("uses") == workflowgen.DOWNLOAD_ACTION]
+    compare = steps[-1]
+
+    assert [step["with"]["name"] for step in downloads] == ["simplon-advisory-test-native-macos-app-darwin-acceptance",
+                                                            "simplon-advisory-test-native-windows-app-windows-acceptance"]
+    assert [step["with"]["path"] for step in downloads] == ["simplon-advisory/test-native-macos/app-darwin-acceptance",
+                                                            "simplon-advisory/test-native-windows/app-windows-acceptance"]
+    assert all(step["continue-on-error"] is True for step in downloads)  # a cancelled job handed nothing on
+    assert compare["shell"] == "python" and compare["run"] == hostnative.ACROSS_CELLS_SCRIPT
+    assert json.loads(compare["env"]["COMPARE"]) == {"groups": [{"target": "acceptanceTest", "cells": [
+        {"cell": "test-native-macos", "words": "test native-macos-acceptance",
+         "result": "${{ needs.test-native-macos.result }}",
+         "dir": "simplon-advisory/test-native-macos/app-darwin-acceptance", "record": "app-darwin-acceptance.json"},
+        {"cell": "test-native-windows", "words": "test native-windows-acceptance",
+         "result": "${{ needs.test-native-windows.result }}",
+         "dir": "simplon-advisory/test-native-windows/app-windows-acceptance",
+         "record": "app-windows-acceptance.json"}]}]}
+
+
+def test_the_rendered_comparison_names_a_case_failing_on_one_cell_from_the_tasks_own_records(across, tmp_path):
+    """The job's last step as GitHub runs it - its `run:` under python, its `env:` with the needs results filled in -
+    over records the task's own writer wrote, as each download leaves them."""
+    compare = across["jobs"]["advisory-across-cells"]["steps"][-1]
+    for job, directory, platform, verdict in (
+            ("test-native-macos", "app-darwin-acceptance", "darwin/arm64", "failed"),
+            ("test-native-windows", "app-windows-acceptance", "windows/amd64", "passed")):
+        hostnative._record(tmp_path / "simplon-advisory" / job / directory / f"{directory}.json", "acceptanceTest",
+                           platform,
+                           int(verdict == "failed"), True, 0, "", [("S::09-symlink", verdict), ("S::03", "passed")])
+    env = {**os.environ, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+           "COMPARE": compare["env"]["COMPARE"].replace("${{ needs.test-native-macos.result }}", "success")
+           .replace("${{ needs.test-native-windows.result }}", "success")}
+
+    done = subprocess.run([sys.executable, "-I", "-c", compare["run"]], cwd=tmp_path, env=env, capture_output=True,
+                          text=True, timeout=60)
+
+    assert done.returncode == 0
+    assert "| `S::09-symlink` | test-native-macos | test-native-windows |" in done.stdout
+
+
+def test_one_advisory_cell_or_two_targets_derive_no_comparison_and_no_upload(tmp_path):
+    lone = _rendered(_ADVISORY, tmp_path / "a")["release.yml"]
+    apart = _rendered(_ACROSS.replace("        with: { tool: gradle, target: acceptanceTest,\n",
+                                      "        with: { tool: gradle, target: otherTest,\n", 1),
+                      tmp_path / "b")["release.yml"]
+
+    for rendered in (lone, apart):
+        assert "advisory-across-cells" not in rendered["jobs"]
+        assert "simplon-advisory-" not in json.dumps(rendered)
+
+
+def test_one_advisory_leaf_in_two_host_aggregates_crosses_as_two_records_compared_as_two_cells(tmp_path):
+    """si#1261 review I1: one leaf placed in two host aggregates writes one artifact in two jobs. Under the artifact's
+    name alone the second upload would replace the first, and the comparison would read one record twice and report no
+    difference; keyed by the host job, each cell's record crosses on its own."""
+    text = (_ADVISORY
+            .replace("      native-macos:\n        depends_on: [native-macos-bin, native-macos-version]\n",
+                     "      native-macos:\n"
+                     "        depends_on: [native-macos-bin, native-windows-acceptance, native-macos-version]\n"
+                     "        stop_on_failure: true\n", 1))
+    rendered = _rendered(text, tmp_path)["release.yml"]
+
+    uploads = {job: [step["with"]["name"] for step in rendered["jobs"][job]["steps"]
+                     if str(step.get("with", {}).get("name", "")).startswith("simplon-advisory-")]
+               for job in ("test-native-macos", "test-native-windows")}
+    assert uploads == {"test-native-macos": ["simplon-advisory-test-native-macos-app-windows-acceptance"],
+                       "test-native-windows": ["simplon-advisory-test-native-windows-app-windows-acceptance"]}
+    cells = json.loads(rendered["jobs"]["advisory-across-cells"]["steps"][-1]["env"]["COMPARE"])["groups"][0]["cells"]
+    assert [cell["cell"] for cell in cells] == ["test-native-macos", "test-native-windows"]
+    assert len({cell["dir"] for cell in cells}) == 2
