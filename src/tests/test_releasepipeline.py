@@ -18,7 +18,7 @@ import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
-from simplon.model import workflowschema
+from simplon.model import artifactschema, workflowschema
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
 
 from conftest import ROOT
@@ -1726,6 +1726,22 @@ def test_a_rehearsal_copies_the_file_out_of_the_build_and_the_real_run_out_of_th
     # the file's test runs on both branches, after the copy each made
     assert ("", 'exec ./app.sh test bin --tag "$RELEASE_VERSION"') in runs
     assert runs.index(copies[-1]) < runs.index(("", 'exec ./app.sh test bin --tag "$RELEASE_VERSION"'))
+
+
+def test_the_copy_that_reads_the_registry_carries_the_runs_token():
+    # si#1276: cleon-firn's v0.2.0 copy out of its private package read anonymously and answered 401, because
+    # `build:image-file` declared no `token: github` and the derived step was handed no GITHUB_TOKEN.
+
+    # act
+    doc = _rendered(IMAGE_FILE.replace("__PIN__", ""))
+
+    # assert
+    (step,) = [s for s in doc["jobs"]["release"]["steps"]
+               if str(s.get("run", "")).endswith("build bin --tag \"$RELEASE_VERSION\" --source registry")]
+    assert step.get("env", {}).get("GITHUB_TOKEN") == "${{ secrets.GITHUB_TOKEN }}"
+    # and a job running it may read packages: a read, never more (here `release:image` already writes)
+    assert artifactschema.PERMISSIONS["build:image-file"] == {"packages": "read"}
+    assert doc["jobs"]["release"]["permissions"]["packages"] == "write"
 
 
 @pytest.mark.parametrize("pin", [", source: local", ", tag: v1.0.0"], ids=["source-local", "tag-pinned"])

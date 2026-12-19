@@ -47,6 +47,9 @@ from simplon.manifest.context import TaskRefused
 # The scopes `gh auth login` does not request, and every package operation needs.
 PACKAGE_SCOPES: tuple = ("read:packages", "write:packages")
 
+# The scopes a READ needs (si#1235, si#1276): a build resolving its base image, a copy out of a published one.
+READ_SCOPES: tuple = ("read:packages",)
+
 # The hosts that ARE GitHub Packages, and therefore the only ones this module's credential may be sent
 # to. A set rather than one string since si#127, because GitHub does not serve every package kind from
 # one name: OCI artifacts and container images live on ghcr.io, NuGet packages on nuget.pkg.github.com.

@@ -1027,6 +1027,13 @@ access, role Read).
   refuses, or that does not finish, is red before anything is built. A build that names no GitHub host asks for
   no token and says that no login was attempted.
 
+**A file copied out of a published image** (si#1276). `build:image-file` handed a `tag` reads the image published
+under it (`source: registry`), the release's copy after `release:image` included. On ghcr.io it logs in with the
+GitHub token for the copy alone, in a docker config of its own that is deleted when the copy ends. The derived
+workflows hand its step the run's `GITHUB_TOKEN` (`token: github`) and its job `packages: read`; the package has to
+grant the repository Actions access with role Read. Without a token it reads anonymously and says so, which a
+public package allows and a private one answers with `unauthorized`.
+
 **`contexts:`** names other `kind: image` entries of `artifacts:` that the Dockerfile starts `FROM`. The name the
 `FROM` line uses is not typed again: it is the named image's own `registry/repository:tag` (its `tag:`,
 or the derived `VERSION` when it declares none), so the two cannot drift apart. With `platforms:`, the

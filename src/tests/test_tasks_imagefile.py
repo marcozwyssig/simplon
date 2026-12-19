@@ -451,6 +451,24 @@ def test_tag_refuses_a_tag_the_registry_does_not_serve(product, cli, registry, c
     assert not [c for c in cli.calls if c[:2] == ["docker", "create"]]
 
 
+def test_a_read_asks_for_read_access_only(product, cli, registry, monkeypatch, capsys):
+    # arrange: si#1276 - in a workflow the advice for a copy named `packages: write`, which a read never needs
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    scopes: list = []
+    monkeypatch.setattr(githubpackages, "docker_login", lambda registry, **kw: scopes.append(kw.get("scopes")))
+    cli.index = None
+
+    # act
+    rc = imagefile.extract(name="firn-image", file="firn-arm64", inside="/firn", tag="v2.0")
+
+    # assert: the login is asked for a read, and the refusal names the read permission and role
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert scopes == [("read:packages",)]
+    assert "`permissions: packages: read`" in err and "role Read" in err
+    assert "write" not in err
+
+
 def test_a_failed_fetch_from_a_foreign_registry_names_docker_login(product, cli, registry, monkeypatch, capsys):
     # arrange: a 401 and an absent tag look alike from here, so both causes are named
     monkeypatch.setattr(docker, "has_stored_login", lambda host: True)
