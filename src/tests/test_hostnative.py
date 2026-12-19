@@ -673,7 +673,59 @@ def test_a_written_tree_equal_to_the_expected_one_byte_for_byte_is_green(tmp_pat
     record = json.loads((root / "build/test/demo-version.json").read_text())
     assert record["verdict"] == 0
     assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": True, "verdict": 0,
-                              "differing": 0, "missing": 0, "extra": 0, "irregular": 0}
+                              "differing": 0, "missing": 0, "extra": 0, "irregular": 0, "removed": True}
+
+
+@posix
+def test_a_green_compare_removes_the_written_tree_so_no_later_step_picks_it_up(tmp_path, monkeypatch, capsys):
+    """si#1273: firn's acceptance level copied a fixture whole and saw the gen/ a green compare had left."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root) == 0
+    assert not (root / "case/gen").exists()
+    assert (root / "case/expected/a.txt").read_bytes() == b"one\n"
+    assert "removed `written: case/gen` after the green compare" in _said(capsys)
+
+
+@posix
+def test_a_written_tree_that_cannot_be_removed_after_a_green_compare_is_red(tmp_path, monkeypatch, capsys):
+    """A leftover tree is what a later step would pick up, so a failed removal is no green."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    def refused(path, *args, **kwargs):  # nothing is there before the run, so this is the removal after the compare
+        raise PermissionError(13, "Permission denied", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree", refused)
+        assert _compare(root) == 1
+    said = _said(capsys)
+    assert "could not be removed after the green compare" in said
+    assert "a later step would pick it up as its own" in said
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 1
+    assert record["tree"]["verdict"] == 0 and record["tree"]["removed"] is False
+
+
+@posix
+def test_a_removal_that_returns_and_leaves_the_tree_is_red_never_removed(tmp_path, monkeypatch, capsys):
+    """`removed: true` is observed after the removal, not assumed from it returning."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree", lambda path, *args, **kwargs: None)
+        assert _compare(root) == 1
+    assert (root / "case/gen/a.txt").exists()
+    said = _said(capsys)
+    assert "is still there after it was removed after the green compare" in said
+    assert "a later step would pick it up as its own" in said
+    record = json.loads((root / "build/test/demo-version.json").read_text())
+    assert record["verdict"] == 1 and record["tree"]["removed"] is False
 
 
 @posix
@@ -693,7 +745,9 @@ def test_a_differing_tree_names_every_file_that_differs_is_missing_or_is_extra(t
     record = json.loads((root / "build/test/demo-version.json").read_text())
     assert record["verdict"] == 1
     assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": True, "verdict": 1,
-                              "differing": 1, "missing": 2, "extra": 1, "irregular": 0}
+                              "differing": 1, "missing": 2, "extra": 1, "irregular": 0, "removed": False}
+    assert (root / "case/gen/a.txt").read_bytes() == b"one\n", "a red compare keeps the tree: it is the evidence"
+    assert "kept `written: case/gen` as the evidence" in said
 
 
 @posix
@@ -765,13 +819,15 @@ def test_trees_named_half_or_overlapping_or_outside_are_refused(tmp_path, monkey
 @posix
 def test_a_red_run_says_the_tree_was_not_compared_and_records_so(tmp_path, monkeypatch, capsys):
     root = _checkout(_product(tmp_path / "p", monkeypatch))
-    _smoke(root, "#!/bin/sh\nexit 3\n")
+    _smoke(root, '#!/bin/sh\nmkdir -p "$1"\nprintf "half\\n" > "$1/a.txt"\nexit 3\n')
     _expected(root, {"a.txt": b"one\n"})
 
     assert _compare(root) == 3
+    assert (root / "case/gen/a.txt").read_bytes() == b"half\n", "a red run keeps what it wrote"
     assert "the run was red, so `written: case/gen` was not compared with `expected: case/expected`" in _said(capsys)
     record = json.loads((root / "build/test/demo-version.json").read_text())
-    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": False, "verdict": None}
+    assert record["tree"] == {"written": "case/gen", "expected": "case/expected", "compared": False, "verdict": None,
+                              "removed": False}
 
 
 @pytest.mark.parametrize("written, word", [("build/release", "file"), ("build/release/files", "file"),
