@@ -1031,8 +1031,15 @@ access, role Read).
 under it (`source: registry`), the release's copy after `release:image` included. On ghcr.io it logs in with the
 GitHub token for the copy alone, in a docker config of its own that is deleted when the copy ends. The derived
 workflows hand its step the run's `GITHUB_TOKEN` (`token: github`) and its job `packages: read`; the package has to
-grant the repository Actions access with role Read. Without a token it reads anonymously and says so, which a
-public package allows and a private one answers with `unauthorized`.
+grant the repository Actions access with role Read.
+
+- With no token, and also with a login ghcr.io refuses (a wrong token, a token without `read:packages`) or that
+  does not finish, the copy warns with the login's own words and reads anonymously. `build:image` is red on a
+  refused login instead. The copy goes on because a public package reads without any login, so a refusal does
+  not mean the copy will fail.
+- A private package then answers `unauthorized`, and the copy is red. The message names both causes (the tag is
+  not published, or this host may not read it) and the way to read it: `gh auth refresh -h github.com -s
+  read:packages` on a host, or in a workflow `permissions: packages: read` and Actions access with role Read.
 
 **`contexts:`** names other `kind: image` entries of `artifacts:` that the Dockerfile starts `FROM`. The name the
 `FROM` line uses is not typed again: it is the named image's own `registry/repository:tag` (its `tag:`,
