@@ -200,7 +200,7 @@ def build(binary: str = "", assets: str = "", formula: str = "") -> int:
         log.error(f"no formula was written: the asset {asset_name} on the draft has sha256 {sha256 or '(none)'}, and "
                   f"the binary at {entry.path} is {have}; they are not the same build. Attach this binary again")
         return 1
-    repo = _repo(name)
+    repo = _repo()
     text = render(name, command_of(entry), version_of(tag), api_url, sha256, asset_name, str(entry.platform), repo)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
@@ -208,7 +208,7 @@ def build(binary: str = "", assets: str = "", formula: str = "") -> int:
     return 0
 
 
-def _repo(name: str) -> Repo:
+def _repo() -> Repo:
     """desc, homepage and license from the product's GitHub repository. No answer is a refusal, never a guess."""
     gitops.configure(context.current().root)
     try:
