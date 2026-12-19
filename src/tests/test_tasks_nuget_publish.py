@@ -92,7 +92,7 @@ def _of(lines, verb):
 
 def test_the_pack_carries_the_version_the_tag_names(lines):
     # act
-    rc = nuget.pack("corelib", tag="2.0.1")
+    rc = nuget.pack("corelib", tag="v2.0.1")
 
     # assert
     assert rc == 0
@@ -103,8 +103,8 @@ def test_the_pack_carries_the_version_the_tag_names(lines):
 
 def test_the_pack_and_the_push_each_name_and_label_their_own_container(lines):
     # act: si#412 - two containers, so two names; one name for both would stop the wrong one
-    nuget.pack("corelib", tag="2.0.1")
-    nuget.push("corelib", tag="2.0.1")
+    nuget.pack("corelib", tag="v2.0.1")
+    nuget.push("corelib", tag="v2.0.1")
 
     # assert
     names = [lifecycle_name(line, "demo") for line in lines]
@@ -113,7 +113,7 @@ def test_the_pack_and_the_push_each_name_and_label_their_own_container(lines):
 
 def test_an_interrupted_push_removes_the_container_it_named(lines, monkeypatch, removals):
     # arrange: the pack finishes, the push is interrupted while its client runs
-    nuget.pack("corelib", tag="2.0.1")
+    nuget.pack("corelib", tag="v2.0.1")
     seen: list = []
 
     def _stream(argv, cwd=None):
@@ -125,7 +125,7 @@ def test_an_interrupted_push_removes_the_container_it_named(lines, monkeypatch, 
 
     # act
     with pytest.raises(KeyboardInterrupt):
-        nuget.push("corelib", tag="2.0.1")
+        nuget.push("corelib", tag="v2.0.1")
 
     # assert: the push's container and not the pack's, and the interrupt still arrives
     assert removals == [lifecycle_name(seen[-1], "demo")]
@@ -144,6 +144,30 @@ def test_without_a_tag_anywhere_it_names_both_places_one_could_be(lines):
         nuget.pack("untagged")
     with pytest.raises(ValueError, match="--tag"):
         nuget.push("untagged")
+
+
+def test_a_release_tag_pushes_the_package_named_for_its_version_without_the_v(lines, _product):
+    """si#530: a release hands `--tag "$RELEASE_VERSION"`, `v0.74.0`. The package `choco pack` (or `dotnet pack`)
+    wrote is named `<id>.0.74.0.nupkg`, so the push maps the tag the way si#1216 does for Maven and finds it;
+    before, it looked for `*.v0.74.0.nupkg` and refused "nothing packed"."""
+    out = _product / "build" / "nuget"
+    out.mkdir(parents=True)
+    (out / "firn.0.74.0.nupkg").write_bytes(b"PK")
+
+    rc = nuget.push("corelib", tag="v0.74.0")
+
+    assert rc == 0
+    assert _of(lines, "push")[-4] == f"{nuget.WORKDIR}/build/nuget/firn.0.74.0.nupkg"
+
+
+@pytest.mark.parametrize("tag", ["sha-abc", "2.0.1", "v2.0", "v2.0.1-rc1"])
+@pytest.mark.parametrize("task", [nuget.pack, nuget.push])
+def test_a_tag_that_is_no_release_is_refused_naming_the_form(lines, task, tag):
+    """si#530, si#1216's rule: a version pushed to a feed cannot be taken back, so a near miss is refused, never
+    mapped, and nothing runs."""
+    with pytest.raises(ValueError, match=rf"'{tag}' is no release tag vX\.Y\.Z"):
+        task("corelib", tag=tag)
+    assert lines == []
 
 
 # --- pushing, and the credential ----------------------------------------------------------------------
