@@ -289,6 +289,10 @@ its path first), `deploy:dev-servers` with a non-local environment selected (the
 anyway, mislabelled), and a `releases: page:` outside the product root. None of the reachable manifests
 violates any of them. A refusal decided on a `with:` or `params:` value handed into a task body is outside
 the count by rule; the census computes that set and prints it rather than leaving it uncounted quietly.
+One refusal on a `with:` value is an expression rule and is weighed in the census by name (si#1262):
+`build:editor-binary` refuses an `image:` that is not `firn-builder:vX.Y.Z` as "cannot tell whether it carries
+`--only`", although such an image might have built. No reachable manifest violates it; it reopens when a
+product places the task with a digest-only or non-firn-builder image.
 
 si#888 made the census follow a function imported with `from ... import` and called bare, as it already
 followed `module.function(...)`. The count grew without a rule being written: the path refusals of

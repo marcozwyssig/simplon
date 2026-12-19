@@ -95,6 +95,18 @@ command exists to run in, so a diagnosis too; it is decided inside `toolchain`, 
 does not follow into). Reopens if a `with:` value comes to be validated at load, through the task's
 signature: then these are load-time refusals and belong in CENSUS.
 
+ONE CLASS B EXPRESSION RULE IS WEIGHED HERE BY DECISION (si#1262, Marco 2026-12-19). `build:editor-binary`
+runs `firn projects run binary --only editor`, and a firn older than v0.27.1 rejects `--only` with rc 2, the
+rc of E535 too, so `tasks.firnaggregate.only_refusal` decides on the `image:` tag before a run, the way
+`pin_refusal` decides the editor gate's: older than v0.27.1 is a diagnosis (the build would fail), and an
+image that is not `ghcr.io/marcozwyssig/firn-builder:vX.Y.Z` (only a digest, another repository, a tag
+such as `latest`) is refused as "cannot tell" - an EXPRESSION RULE, since such an image may carry `--only`
+and would have built. Its reach, measured over the ten reachable manifests on 2026-12-19: zero violations;
+cleon-firn is the only placement, at `firn-builder:v0.28.1` (firn runs its own `--only editor` step, not
+this task). It is not in the printed class B set: its `if why:` reads a helper's answer, which
+`_reads_only_handed` does not vouch for. Reopens when a product places `build:editor-binary` with a
+digest-only or non-firn-builder image.
+
 THE THREE KINDS, AND WHY ONLY TWO OF THEM PARTITION. `CLAUDE.md` names diagnosis, self-binding and
 expression rule. Those are not three buckets of refusal sites, and its own examples say so: si#34 is
 listed under BOTH self-binding and expression rule, and si#47 - the other self-binding example - is

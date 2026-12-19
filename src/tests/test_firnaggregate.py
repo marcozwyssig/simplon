@@ -263,39 +263,81 @@ def builder(tmp_path, monkeypatch):
     monkeypatch.setattr(firnaggregate.docker, "run_container", run_container)
     (tmp_path / "editor").mkdir()
     (tmp_path / "editor/firn.toml").write_text('name = "editor"\n')
+    (tmp_path / "firn-workspace.toml").write_text('projects = ["src/a", "editor"]\n')
     return box
 
 
 BUILD = types.SimpleNamespace(command_path="p build editor")
+#: The first firn-builder whose `firn projects run` takes `--only` (si#1262, firn#1598).
+ONLY = "ghcr.io/marcozwyssig/firn-builder:v0.27.1"
 
 
-def test_build_runs_firn_projects_run_binary_at_the_root_offline(builder):
-    assert firnaggregate.build(BUILD, image="ghcr.io/marcozwyssig/firn-builder:v0.21.0", jobs=2) == 0
-    assert builder.argv == ["firn", "projects", "run", "binary", "--jobs", "2"]
+def test_build_runs_firn_projects_run_binary_only_for_the_editor_at_the_root_offline(builder):
+    assert firnaggregate.build(BUILD, image=ONLY, jobs=2) == 0
+    assert builder.argv == ["firn", "projects", "run", "binary", "--only", "editor", "--jobs", "2"]
     assert builder.network == "none" and builder.workdir == str(builder.root)
-    firnaggregate.build(BUILD, image="i")
-    assert builder.argv == ["firn", "projects", "run", "binary"]
+    firnaggregate.build(BUILD, image="ghcr.io/marcozwyssig/firn-builder:v0.28.1@sha256:ab")
+    assert builder.argv == ["firn", "projects", "run", "binary", "--only", "editor"]
+
+
+def test_the_only_folder_is_the_one_support_firn_editor_writes(builder):
+    # the folder is named once, where `support firn editor` writes the aggregate, and `build` hands that on
+    firnaggregate.build(BUILD, image=ONLY)
+    assert builder.argv[builder.argv.index("--only") + 1] == firnaggregate.AGGREGATE
+
+
+@pytest.mark.parametrize("image, said", [
+    ("ghcr.io/marcozwyssig/firn-builder:v0.27.0", "is older than firn v0.27.1"),
+    ("ghcr.io/marcozwyssig/firn-builder:v0.21.0", "is older than firn v0.27.1"),
+    ("ghcr.io/marcozwyssig/firn-builder:latest", "cannot tell whether"),
+    ("ghcr.io/marcozwyssig/firn-builder@sha256:ab", "cannot tell whether"),
+    ("ghcr.io/other/firn-builder:v0.28.1", "cannot tell whether"),
+])
+def test_an_image_without_only_is_refused_by_name_before_anything_runs(builder, capsys, image, said):
+    assert firnaggregate.build(BUILD, image=image) == 1
+    err = "".join(capsys.readouterr())
+    assert builder.argv is None
+    assert said in err and f"{ONLY} or later" in err
+
+
+@pytest.mark.parametrize("text", ['projects = ["src/a"]\n', None])
+def test_a_workspace_that_does_not_list_the_editor_is_named_as_e535_before_anything_runs(builder, capsys, text):
+    if text is None:
+        (builder.root / "firn-workspace.toml").unlink()
+    else:
+        (builder.root / "firn-workspace.toml").write_text(text)
+    assert firnaggregate.build(BUILD, image=ONLY) == 1
+    err = "".join(capsys.readouterr())
+    assert builder.argv is None
+    assert "`--only editor` names no project firn-workspace.toml lists (firn's E535" in err
+    assert '"editor",' in err
+
+
+def test_a_usage_rc_after_the_run_names_e535_and_the_editor_folder(builder, capsys):
+    builder.result = Result(2, "", "")
+    assert firnaggregate.build(BUILD, image=ONLY) == 2
+    assert "E535 above if `--only editor` names no project firn-workspace.toml lists" in "".join(capsys.readouterr())
 
 
 def test_build_without_an_aggregate_is_red_and_runs_nothing(builder, capsys):
     (builder.root / "editor/firn.toml").unlink()
-    assert firnaggregate.build(BUILD, image="i") == 1
+    assert firnaggregate.build(BUILD, image=ONLY) == 1
     assert builder.argv is None
     assert "`support firn editor` writes it" in "".join(capsys.readouterr())
 
 
 def test_a_failed_project_passes_firns_rc_through_named(builder, capsys):
     builder.result = Result(8, "", "")
-    assert firnaggregate.build(BUILD, image="i") == 8
+    assert firnaggregate.build(BUILD, image=ONLY) == 8
     assert "PROJECT_FAILED" in "".join(capsys.readouterr())
 
 
 def test_green_without_a_binary_is_red(builder, capsys):
     builder.writes = False
-    assert firnaggregate.build(BUILD, image="i") == 1
+    assert firnaggregate.build(BUILD, image=ONLY) == 1
     assert "left no editor/build/firn/firn" in "".join(capsys.readouterr())
 
 
 def test_a_negative_jobs_is_red_before_anything_runs(builder):
-    assert firnaggregate.build(BUILD, image="i", jobs=-1) == 1
+    assert firnaggregate.build(BUILD, image=ONLY, jobs=-1) == 1
     assert builder.argv is None
