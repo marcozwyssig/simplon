@@ -35,7 +35,8 @@ metadata listed `0.0.1` and `0.0.2` with `latest` 0.0.2. What GitHub served was 
 it had no XML declaration and no `<release>`, both of which the upload carried. So GitHub builds the metadata
 itself, and the remote merge `mvn deploy` does first is not needed here. This task publishes only to GitHub
 (`repository_url(checked=True)`), so no other registry's behaviour is reachable from it.
-Still unmeasured: a staging directory written by a real `gradle publish`. The probe built its layout by hand.
+The probe built its layout by hand; a staging directory written by a real Gradle composite is
+`tests/test_maven_pack_e2e.py`'s since si#1269 (staging only, nothing uploaded).
 
 AND THE VERIFICATION HAS THREE OUTCOMES, not two. `401` is not "the jar is missing", it is "we were not
 allowed to look", and reporting the second as the first sends a reader to the build file when the answer is
@@ -119,14 +120,43 @@ SNAPSHOT_SUFFIX = "-SNAPSHOT"
 #: claim is "the declared modules are staged where the push reads them".
 STAGE_TASK = "publishAllPublicationsToSimplonStagingRepository"
 
+#: The task the pack names on the command line (si#1269): registered by the init script in the root project of
+#: every build of the composite, it depends on `STAGE_TASK` in each of that build's projects and on itself in each
+#: build that build includes. A bare `STAGE_TASK` on the command line selects in the root build only, so an
+#: included build's publications - firn's Gradle plugin, its marker - were never staged (measured with
+#: `gradle:9.7.1-jdk21`: exit 0, nothing from the included build). The init script already reached every build;
+#: only the selection did not.
+AGGREGATE_TASK = "simplonStage"
+
 #: The init script's file name, under `GRADLE_HOME` - inside the mounted tree, where the container can read it.
 INIT_SCRIPT = "simplon-staging.gradle"
 
 
 def init_script_text(staging: str) -> str:
     """The init script that adds a file repository named `simplonStaging` at `staging` to every project
-    applying `maven-publish`, and changes nothing else. Pure."""
-    return ("// Written by simplon's build:maven-pack (si#344 C.3). Adds one file repository; changes nothing else.\n"
+    applying `maven-publish`, and registers `AGGREGATE_TASK` in every build's root project; it changes nothing
+    else. Pure.
+
+    DERIVED, NOT DECLARED (si#1269, Marco 2026-12-19). Gradle runs an init script in every build of a
+    composite, so each build gets the aggregate, and each aggregate reaches the builds its build includes:
+    plain, multi-project, nested and `pluginManagement` included builds alike, and one without `maven-publish`
+    contributes nothing rather than failing (all measured, with and without `--configuration-cache`). The
+    cost, accepted: a build-logic build that applies `maven-publish` is staged too, as an undeclared root
+    module already is; the test and the release read only the declared coordinates.
+
+    A MEASURED LIMIT: A CYCLIC COMPOSITE FAILS. Root -> a, a -> ../b, b -> ../a makes each aggregate depend on
+    the other, and Gradle refuses with "Circular dependency between the following tasks: :a:simplonStage",
+    rc 1, before anything is staged (`test_maven_pack_e2e` pins it). Left loud on purpose: the bare task
+    exited 0 there with the included builds unstaged. Reopen if a product with a cyclic composite appears.
+
+    Rejected, with what reopens them: a manifest key naming the included builds, run as
+    `:<build>:STAGE_TASK` - an exact path, so it misses a multi-project included build's subprojects and fails
+    on a build without `maven-publish` (both measured), and the build name is a second source beside
+    `settings.gradle`; reopen if a product must keep an included build's publications OUT of the staging path.
+    Reading `settings.gradle(.kts)` in Python: the Kotlin DSL computes it (firn's does); reopen never while
+    Gradle can answer itself."""
+    return ("// Written by simplon's build:maven-pack (si#344 C.3, si#1269). Adds one file repository and one\n"
+            f"// aggregate task, `{AGGREGATE_TASK}`; changes nothing else.\n"
             "allprojects {\n"
             "    plugins.withId(\"maven-publish\") {\n"
             "        publishing {\n"
@@ -138,18 +168,27 @@ def init_script_text(staging: str) -> str:
             "            }\n"
             "        }\n"
             "    }\n"
+            "}\n"
+            "// Every build of the composite runs this script, so each gets the aggregate in its root project.\n"
+            "gradle.rootProject { root ->\n"
+            f"    root.tasks.register(\"{AGGREGATE_TASK}\") {{ aggregate ->\n"
+            "        aggregate.dependsOn(root.provider { root.allprojects.collect { p ->\n"
+            f"            p.tasks.matching {{ it.name == \"{STAGE_TASK}\" }} }} }})\n"
+            "        aggregate.dependsOn(root.provider { root.gradle.includedBuilds.collect {\n"
+            f"            it.task(\":{AGGREGATE_TASK}\") }} }})\n"
+            "    }\n"
             "}\n")
 
 
 def pack_argv(version: str) -> list[str]:
-    """`gradle <STAGE_TASK>` with the version the tag names and the kernel's init script. Pure.
+    """`gradle <AGGREGATE_TASK>` with the version the tag names and the kernel's init script. Pure.
 
     `-Pversion=` rather than an edit to `build.gradle`: the version is a property of the RELEASE, and a
     number checked into a build file is a number two people can pick at once.
 
     `--no-daemon` because a Gradle daemon inside a `--rm` container is a process nobody reaps.
     """
-    return ["gradle", STAGE_TASK, f"-Pversion={version}",
+    return ["gradle", AGGREGATE_TASK, f"-Pversion={version}",
             "--init-script", f"{WORKDIR}/{GRADLE_HOME}/{INIT_SCRIPT}", "--no-daemon"]
 
 
@@ -272,7 +311,7 @@ def refuse_withdrawn(spec: Mapping[str, object], name: str) -> None:
         if key in spec:
             raise ValueError(
                 f"artifact '{name}': `{key}:` was withdrawn in 0.25.0 (si#337). `build:maven-pack` always runs "
-                f"`gradle {STAGE_TASK}` and `release:maven` reads every module back from the registry - a task "
+                f"`gradle {AGGREGATE_TASK}` (every build's `{STAGE_TASK}`) and `release:maven` reads every module back from the registry - a task "
                 f"that does not stage there cannot be held to that. Delete the key; a publish that is not a release "
                 f"(`publishToMavenLocal`, a task with another name) is your own command through "
                 f"`toolchain:run`")
@@ -469,18 +508,18 @@ def pack(name: str = "", tag: str = "") -> int:
     (root / GRADLE_HOME / INIT_SCRIPT).write_text(init_script_text(f"{WORKDIR}/{relative}"), encoding="utf-8")
 
     with _env_file(githubpackages.token()) as env_file:
-        log.info(f"staging {group}:{{{','.join(modules)}}}:{resolved} into {relative} with `gradle {STAGE_TASK}`")
+        log.info(f"staging {group}:{{{','.join(modules)}}}:{resolved} into {relative} with `gradle {AGGREGATE_TASK}`")
         # si#412: named, labelled, and removed if this run is interrupted.
         container, lifecycle = docker.lifecycle()
         with docker.stopped_on_interrupt(container):
             rc = stream(docker_argv(pinned, root, env_file, pack_argv(resolved), lifecycle,
                                     env=GRADLE_ENV))
     if rc != 0:
-        log.error(f"`gradle {STAGE_TASK}` failed (rc={rc}; see output above)")
+        log.error(f"`gradle {AGGREGATE_TASK}` failed (rc={rc}; see output above)")
         return rc
     missing = unstaged(target, group, modules, resolved, spec.gradle_plugins or ())
     if missing:
-        log.error(f"`gradle {STAGE_TASK}` exited 0 and staged nothing for {', '.join(missing)} at {resolved} "
+        log.error(f"`gradle {AGGREGATE_TASK}` exited 0 and staged nothing for {', '.join(missing)} at {resolved} "
                   f"under {relative}. A module without a `maven-publish` publication has nothing to publish "
                   f"and does not fail for it - which is what this check exists to catch")
         return 1
