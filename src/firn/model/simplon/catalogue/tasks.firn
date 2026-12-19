@@ -1643,20 +1643,23 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
-// THE EDITOR'S PRODUCT BINARY (si#930): `firn projects run binary` at the product root, in firn-builder, which
-// builds each project's own binary and then the aggregate `editor/` over their jars (firn docs/05 section 7).
-// As `build:model-binary`: the caller's uid, the root at its own host path, no network by default. A tree
-// with no editor/firn.toml is red: a placed build that built nothing is not green.
+// THE EDITOR'S PRODUCT BINARY (si#930): `firn projects run binary --only editor` at the product root, in
+// firn-builder, which builds the aggregate `editor/` natively over the jars of the projects it depends on, and
+// no other project's binary (firn docs/05 section 7; si#1262, firn#1598). As `build:model-binary`: the caller's
+// uid, the root at its own host path, no network by default. A tree with no editor/firn.toml is red: a placed
+// build that built nothing is not green. An image older than firn-builder v0.27.1, whose firn has no `--only`,
+// or whose tag does not read as vX.Y.Z, is refused by name before anything runs; a firn-workspace.toml that
+// does not list editor is firn's own E535, and the build names its rc 2.
 build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"
   help = "Build the firn editor's product binary"
-  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder."
+  details = "editor/build/firn/firn, over every project with Java functions, built in firn-builder with `--only editor`."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"
     required = true
-    help = "the pinned firn-builder image, v0.21.0 or later"
+    help = "the pinned firn-builder image, v0.27.1 or later (`firn projects run --only`); a tag that does not read as vX.Y.Z is refused"
   }
   params p_network typeOf simplon.pipeline.TaskParam {
     key = "network"

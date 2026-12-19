@@ -524,7 +524,8 @@ def test_not_a_git_repository_is_could_not_ask_git(tmp_path):
 # --- si#930: with Java functions the editor runs the aggregate's product binary -----------------------------------
 
 AGGREGATE_PIN = "v0.21.0"
-BUILDER = f"ghcr.io/marcozwyssig/firn-builder:{AGGREGATE_PIN}"
+#: The builder floor is `build:editor-binary`'s own, v0.27.1 (`--only`, si#1262), not the firn pin's.
+BUILDER = "ghcr.io/marcozwyssig/firn-builder:v0.27.1"
 
 
 def _aggregate_data(firn=AGGREGATE_PIN, builder=BUILDER):
@@ -602,6 +603,8 @@ def test_a_binary_without_its_argument_file_is_failed(tmp_path):
 @pytest.mark.parametrize("firn, builder, said", [
     ("v0.20.0", BUILDER, "firn v0.20.0 (in build model) is older than v0.21.0"),
     (AGGREGATE_PIN, "ghcr.io/marcozwyssig/firn-builder:v0.20.0", "firn-builder:v0.20.0 (in build editor) is older"),
+    (AGGREGATE_PIN, "ghcr.io/marcozwyssig/firn-builder:v0.25.0",
+     "firn-builder:v0.25.0 (in build editor) is older than firn v0.27.1"),
     (AGGREGATE_PIN, "ghcr.io/marcozwyssig/firn-builder:latest", "cannot tell whether"),
     (AGGREGATE_PIN, "ghcr.io/other/builder:v0.21.0", "cannot tell whether"),
 ])
@@ -617,7 +620,7 @@ def test_a_pin_older_than_the_aggregate_behaviour_or_unreadable_is_failed(tmp_pa
 
 def test_a_newer_builder_than_the_firn_pin_is_fine(tmp_path):
     _aggregate_tree(tmp_path)
-    out = _aggregate(tmp_path, _aggregate_data(builder="ghcr.io/marcozwyssig/firn-builder:v0.22.0"))
+    out = _aggregate(tmp_path, _aggregate_data(builder="ghcr.io/marcozwyssig/firn-builder:v0.28.1"))
     assert out.state is State.INSTALLED, out.detail
 
 
