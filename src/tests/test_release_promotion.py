@@ -853,6 +853,21 @@ def test_the_maven_rehearsal_is_handed_no_secret_the_command_passes():
     assert real == ["GITHUB_TOKEN", "SIGNING_KEY"]
 
 
+def test_the_maven_rehearsal_keeps_the_mark_that_its_plan_has_run():
+    # arrange: a `release maven` with a plan of its own, which the job runs as steps before it (si#1126)
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
+        '{ task: "release:maven",', '{ task: "release:maven", depends_on: [build maven-pack, test maven-jars], stop_on_failure: true, '
+        'env: { pass: [SIGNING_KEY] },')
+
+    # act
+    steps = _jobs(text)["release"]["steps"]
+    rehearsed, real = [step["env"] for step in steps if "app.sh release maven" in str(step.get("run", ""))]
+
+    # assert: without the mark the rehearsal would run its whole plan again; the secret alone is dropped
+    assert rehearsed == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "DELIVERY_PLANNED": "release maven"}
+    assert real == {**rehearsed, "SIGNING_KEY": "${{ secrets.SIGNING_KEY }}"}
+
+
 # --- si#1300: firn's Homebrew leaves on a rehearsal, which attaches no asset for them to read ------------------
 
 _FORMULA = """
