@@ -325,6 +325,9 @@ class Held(NamedTuple):
     different: list[str]
     #: The first file the registry answered with neither its bytes nor 404, as `<path> (HTTP <status>)`, or "".
     unread: str
+    #: Whether that was the FIRST file asked for and the answer 401 or 403: a token that may not read (si#330), the
+    #: one unread answer a real run may upload after.
+    may_not_read: bool = False
 
 
 def held(registry: str, sent: Sequence[tuple[str, bytes]], token: str) -> Held:
@@ -345,8 +348,10 @@ def held(registry: str, sent: Sequence[tuple[str, bytes]], token: str) -> Held:
     `maven-metadata.xml` IS NOT COMPARED, because the registry writes its own (si#436): one inside a version
     directory goes up with whatever is missing, and alone it is no reason to upload.
 
-    THE READING STOPS AT THE FIRST FILE THE REGISTRY WILL NOT ANSWER FOR: 401 is "we may not look", and asking for
-    the rest, each up to `TIMEOUT`, would answer nothing more. The caller decides what that means.
+    THE READING STOPS AT THE FIRST FILE THE REGISTRY WILL NOT ANSWER FOR: asking for the rest, each up to `TIMEOUT`,
+    would answer nothing more. `may_not_read` tells the one harmless case apart: 401 or 403 to the very first
+    question. A 5xx, no answer, or any refusal after a file was answered says nothing about the files not yet read,
+    and one of them may hold other bytes; uploading beside it would leave a version of two origins.
 
     Refuses to compare nothing, for `verify`'s reason (si#341): the answer would be "all there"."""
     if not sent:
@@ -362,11 +367,14 @@ def held(registry: str, sent: Sequence[tuple[str, bytes]], token: str) -> Held:
         if status == 404:
             missing.append((relative, data))
         elif not 200 <= status < 300:
-            return Held(missing, same, different, f"{relative} (HTTP {status})" if status else f"{relative} (no answer)")
+            answered = f"HTTP {status}" if status else "no answer"
+            return Held(missing, same, different, f"{relative} ({answered})",
+                        status in (401, 403) and not (missing or same or different))
         elif _sha256_of(there) == _sha256_of(data):
             same.append(relative)
         else:
-            different.append(f"{relative}: the registry holds {_sha256_of(there)}, tested was {_sha256_of(data)}")
+            different.append(f"{relative}: the registry holds {_sha256_of(there)} ({len(there)} bytes), "
+                             f"tested was {_sha256_of(data)} ({len(data)} bytes)")
     return Held(missing + metadata if missing else [], same, different, "")
 
 
@@ -601,11 +609,12 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 
     A RE-RUN FINISHES WHAT AN EARLIER RUN BEGAN (si#1284, `held`): a file already in the registry with the tested
     bytes is done, only the missing ones are uploaded, and one different file refuses the release. When the registry
-    does not answer: with some of the files known to be there, refused, because the rest cannot be compared; with
-    none, the real run proceeds with a warning (si#330: a token that may not read is not a version that is taken).
+    does not answer for a file, nothing is uploaded and the run is red, with one exception: 401 or 403 to the first
+    question, where the real run proceeds with a warning (si#330: a token that may not read is not a version that
+    is taken).
 
     `dry_run` (si#1239, si#1251's shape): every check and that comparison, then each file it would upload; nothing
-    is uploaded. It needs the token, as a real run does, and a registry that does not answer is RED here: a
+    is uploaded. It needs the token, as a real run does, and that exception is RED here: a
     rehearsal that cannot tell what the real run would meet is none (si#1284). It cannot rehearse the write.
     """
     spec, modules, resolved = _to_push(context.current().manifest_data(), name, tag)
@@ -637,21 +646,23 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     # alternative is a half-replaced coordinate.
     there = held(registry, sent, token)
     if there.different:
-        log.error(f"{group}:*:{resolved} is already in {repository_url(registry)} with other bytes than the tested "
-                  f"ones, and a release version is immutable there, so nothing was uploaded:\n  "
+        log.error(f"{repository_url(registry)} answers for {group}:*:{resolved} with other bytes than the tested "
+                  f"ones, so nothing was uploaded:\n  "
                   + "\n  ".join(there.different)
-                  + "\nA re-run of a release finds the same bytes only if the same commit, JDK and Gradle packed them "
-                    "and the build writes no time or random value into them. Cut a new version")
+                  + "\nLook at that answer first, or run it again: an empty body or a login page is not the "
+                    "registry's file. If the file really differs, cut a new version, because a release version is "
+                    "immutable there. A re-run finds the same bytes only if the same commit, JDK and Gradle packed "
+                    "them and the build writes no time or random value into them")
         return 1
     if there.unread:
         unread = f"could not read {there.unread} back from {repository_url(registry)}"
-        if there.same:
-            log.error(f"{unread}, and {len(there.same)} file(s) of {resolved} are already there, so whether the rest "
-                      f"holds the tested bytes is not known. Nothing was uploaded; run it again")
+        if not there.may_not_read:
+            log.error(f"{unread}, so whether it holds other bytes than the tested ones is not known, and an upload "
+                      f"beside it could leave a version of two origins. Nothing was uploaded; run it again")
             return 1
         if dry_run:
-            log.error(f"{unread}, so this rehearsal cannot tell what the release would meet there. With HTTP 401 or "
-                      f"403 the token may not read the registry:\n" + githubpackages.scope_advice())
+            log.error(f"{unread}, so this rehearsal cannot tell what the release would meet there. The token may "
+                      f"not read the registry:\n" + githubpackages.scope_advice())
             return 1
         log.warn(f"{unread}, so whether this version is already published is not known. Proceeding, because that is "
                  f"a token that may not read rather than a version that is taken")
@@ -665,7 +676,9 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         log.ok(f"dry run: would upload {len(there.missing)} file(s) of {counted} at {resolved} to "
                f"{repository_url(registry)}{already}, each tested or derived from a tested file, and upload nothing:\n  "
                + "\n  ".join(relative for relative, _ in there.missing)
-               + "\nThe token read the registry; that does not prove it may write there, which only the upload shows")
+               + (f"\nThe token read {len(there.same)} file(s) back" if there.same else
+                  "\nThe registry answered 404 for every file, which shows no file and not that the token has access")
+               + "; that does not prove it may write there, which only the upload shows")
         return 0
     log.info(f"uploading {len(there.missing)} file(s) of {counted} at {resolved} to "
              f"{repository_url(registry)}{already}")

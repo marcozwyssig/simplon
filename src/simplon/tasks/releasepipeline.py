@@ -1365,12 +1365,13 @@ def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
 def _rehearsed_with_the_token(step: workflowschema.Step, leaf: TaskCommand, where: str,
                               line: str) -> list[workflowschema.Step]:
     """si#1284: the step before `step` that runs its `--dry-run` on a rehearsal, for a leaf
-    `REHEARSED_IN_THE_RELEASE_JOB` names; none where `with:` pins `dry_run`. Of `step`'s env it gets the run's
-    token alone: no secret the command passes is needed to read."""
+    `REHEARSED_IN_THE_RELEASE_JOB` names; none where `with:` pins `dry_run`. It keeps `step`'s env - the run's
+    token, and the `PLANNED` mark without which a command with a `depends_on:` would run its plan again (si#1126) -
+    but the secrets its `env: pass:` names: none is needed to read."""
     takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
     if leaf.task not in REHEARSED_IN_THE_RELEASE_JOB or DRY_RUN_PARAM not in takes or DRY_RUN_PARAM in leaf.with_:
         return []
-    return [replace(step, condition=_DRY_RUN, env=tuple(each for each in step.env if each.env_name == _GITHUB_TOKEN),
+    return [replace(step, condition=_DRY_RUN, env=tuple(each for each in step.env if not _is_passed_secret(each)),
                     params=(*step.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true")))]
 
 
@@ -1398,8 +1399,12 @@ def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, befo
 
 def _passes_secrets(step: workflowschema.Step) -> bool:
     """True when the step reads a secret through `env: pass:` (the run's GITHUB_TOKEN is not one)."""
-    return any(env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name)
-               for env in step.env)
+    return any(_is_passed_secret(env) for env in step.env)
+
+
+def _is_passed_secret(env: workflowschema.RunnerEnv) -> bool:
+    """Whether `env` is a secret of its own name that is not the run's GITHUB_TOKEN: an `env: pass:` one."""
+    return env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name)
 
 
 def registry_of(leaf: TaskCommand, data: Mapping[str, object]) -> vsix.Registry:

@@ -787,7 +787,7 @@ def test_a_dry_run_asks_the_registry_and_uploads_nothing(_publishable, tmp_path,
     assert rc == 0
     assert asked == [10]
     out = capsys.readouterr().out
-    assert "that does not prove it may write there" in out
+    assert "does not prove it may write there" in out
     assert "dry run: would upload 10 file(s)" in out and "g/h/core/1.0/core-1.0.jar.sha1" in out
 
 
@@ -1262,7 +1262,8 @@ def test_a_version_directory_that_vanishes_while_it_is_listed_is_red_not_a_crash
 # a file or package that is not there, `.md5`/`.sha1`/`.sha256` served as bare hex, and every other file as a 302 to
 # a signed URL on ANOTHER host that needs no token.
 # ASSUMED, because measuring it needs an upload: a PUT of a file that is already there is a 409 and changes nothing,
-# and a file is readable as soon as its PUT was answered.
+# and a file is readable as soon as its PUT was answered. NOT MEASURED EITHER: what GitHub answers a valid token that
+# has no access to a private package (404 would look like "not there"; a wrong token is a 401).
 
 _HELD, _VERIFY = maven.held, maven.verify
 
@@ -1290,7 +1291,7 @@ class _Packages(http.server.BaseHTTPRequestHandler):
             return self._answer(401)
         for suffix, status in kind.get_status.items():
             if name.endswith(suffix):
-                return self._answer(status)
+                return self.close_connection if status == 599 else self._answer(status)
         if name not in kind.files:
             return self._answer(404)
         if name.endswith((".md5", ".sha1", ".sha256")):
@@ -1392,7 +1393,7 @@ def test_one_file_with_other_bytes_refuses_the_release_before_any_upload(_packag
     assert rc == 1
     assert _packages.puts == []
     said = capsys.readouterr().err
-    assert f"g/h/core/1.0/{name}: the registry holds {maven._sha256_of(b'other')}, tested was sha256:" in said
+    assert f"g/h/core/1.0/{name}: the registry holds {maven._sha256_of(b'other')} (5 bytes), tested was sha256:" in said
 
 
 def test_the_token_stays_with_the_registry_and_never_reaches_the_storage_host(_packages):
@@ -1406,9 +1407,10 @@ def test_the_token_stays_with_the_registry_and_never_reaches_the_storage_host(_p
     assert _packages.storage_auth and set(_packages.storage_auth) == {None}
 
 
-def test_a_registry_that_will_not_be_read_is_red_in_a_rehearsal_and_a_warning_in_a_real_run(_packages, capsys):
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_registry_that_will_not_be_read_is_red_in_a_rehearsal_and_a_warning_in_a_real_run(_packages, capsys, status):
     # arrange
-    _packages.get_status = {"": 401}
+    _packages.get_status = {"": status}
 
     # act
     rehearsed = _release(dry_run=True)
@@ -1418,9 +1420,54 @@ def test_a_registry_that_will_not_be_read_is_red_in_a_rehearsal_and_a_warning_in
 
     # assert: si#330's rule stands for the real run: a token that may not read is no version that is taken
     assert (rehearsed, real) == (1, 0)
-    assert "core-1.0.jar (HTTP 401)" in rehearsal_said and "cannot tell what the release would meet" in rehearsal_said
+    assert f"core-1.0.jar (HTTP {status})" in rehearsal_said and "cannot tell what the release would meet" in rehearsal_said
     assert len(_packages.puts) == 10
     assert "Proceeding" in said.out + said.err
+
+
+@pytest.mark.parametrize("unanswered", [
+    {".pom": 503},      # the jar answered 404, and the POM there may be a foreign one
+    {".pom": 401},      # a token that read one file may read, so this is no token that may not
+    {"": 503},          # the very first question
+    {".jar": 599},      # no answer at all (the stand-in closes the connection)
+])
+def test_an_upload_never_starts_beside_a_file_the_registry_did_not_answer_for(_packages, capsys, unanswered):
+    # arrange: a foreign POM is there, so an upload would leave a version of two origins
+    _packages.files["g/h/core/1.0/core-1.0.pom"] = b"foreign"
+    _packages.get_status = unanswered
+
+    # act
+    rc = _release()
+
+    # assert
+    assert rc == 1
+    assert _packages.puts == []
+    assert "Nothing was uploaded; run it again" in capsys.readouterr().err
+
+
+def test_a_rehearsal_that_met_only_404_does_not_say_the_token_read_anything(_packages, capsys):
+    # act: GitHub may answer 404 to a token that has no access, which nobody has measured
+    rc = _release(dry_run=True)
+
+    # assert
+    assert rc == 0
+    said = capsys.readouterr().out
+    assert "The registry answered 404 for every file" in said and "The token read" not in said
+    assert "does not prove it may write there" in said
+
+
+def test_a_different_file_sends_the_reader_to_the_answer_before_the_next_version(_packages, capsys):
+    # arrange: a 200 that is no jar - an empty body, as a proxy or a login page would be some other body
+    _packages.files["g/h/core/1.0/core-1.0.jar"] = b""
+
+    # act
+    rc = _release()
+
+    # assert: the size shows it, and the re-run comes before the new version
+    assert rc == 1
+    said = capsys.readouterr().err
+    assert "(0 bytes)" in said
+    assert said.index("run it again") < said.index("cut a new version")
 
 
 def test_a_comparison_cut_short_over_files_already_there_uploads_nothing(_packages, capsys):
@@ -1453,6 +1500,7 @@ def test_a_rehearsal_over_a_partial_upload_lists_only_what_is_missing(_packages,
     assert _packages.puts == []
     said = capsys.readouterr().out
     assert "would upload 7 file(s)" in said and "3 already there" in said
+    assert "The token read 3 file(s) back" in said
     assert "core-1.0.jar.sha256" in said and "core-1.0.jar.sha1\n" not in said
 
 

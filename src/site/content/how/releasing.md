@@ -692,18 +692,22 @@ Packages which of those files it already holds, with the token a real run uses. 
 upload, the checksums it derives included, and uploads nothing. A file the registry holds with other bytes is red,
 as in the real run. So is a registry that answers neither with the file nor with 404 (si#1284, Marco 2026-12-22):
 a 401 there is a token that may not read, and a rehearsal that cannot tell what the real run would meet is none.
-The real run warns there and proceeds, because such a token is not a version that is taken.
+The real run warns and proceeds only on a 401 or 403 to its first question, because such a token is not a version
+that is taken. On any other missing answer it uploads nothing and is red: run it again.
 
 **The derived release.yml rehearses `release:maven` too** (si#1284). On a dispatch dry run the `release` job runs it
 with `--dry-run` and the run's token, beside the real step it skips (`releasepipeline.REHEARSED_IN_THE_RELEASE_JOB`).
 It only reads. **That does not prove the token may write**: only the upload shows it, and the rehearsal's last line
-says so.
+says so. A first release meets 404 for every file. A wrong token is a 401 (measured); what GitHub answers a valid
+token that has no access to a private package is not measured, so a green rehearsal over 404s does not prove access.
 
 **A release that failed after `release:maven` is re-run as it is** (si#1284). Before it uploads, it reads each file
 that is already in the registry and compares its sha256 with the tested bytes. A file that is there with the same
 bytes is done, a missing one is uploaded, and one different file refuses the release with both digests before any
-upload. `maven-metadata.xml` is not compared, because the registry writes its own. When the registry stops answering
-while some files are known to be there, nothing is uploaded: run it again.
+upload. `maven-metadata.xml` is not compared, because the registry writes its own. When the registry does not
+answer for a file, nothing is uploaded, because that file may hold other bytes: run it again. A file reported as
+different is worth a look before the next version: the message gives both sizes, and an empty body or a login page is
+not the registry's file.
 
 This works because a pack is reproducible: a re-run of the job packs again. Measured on 2026-12-22 with Gradle 9.7.1,
 two fresh checkouts each: every file the release uploads was byte-identical, for a small composite with a plugin
