@@ -2725,9 +2725,8 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     Decided by the body the manifest places at the command's path, not by the path's words: a product may put its
     own body under `support install` (`override: true`), and that command is the product's, which a match on the
     coordinate's words would hide. Only a command the manifest places nowhere (a step an older kernel wrote, under a
-    name the tree no longer carries) falls back to the coordinate's own words - and to the words of the coordinate
-    it moved from (si#1194): `support ci-disk-preflight` is what a file written before `runner:disk-preflight` runs,
-    and the coordinate's new words no longer say that.
+    name the tree no longer carries) falls back to the coordinate's own words, a `runner:` one under the shelf it may
+    only stand on (`support runner disk-preflight`, `treeform.NAMESPACE_SHELVES`).
     """
     def under(path: str) -> bool:
         return command == path or command.startswith(path + " ")
@@ -2739,8 +2738,9 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     if matches:
         _, spec = max(matches, key=lambda match: len(match[0]))
         return isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in kernel
-    moved = tuple(old for old, new in treeform.MOVED_COORDINATES.items() if new in KERNEL_SUPPORT)
-    return any(under(coordinate.replace(":", " ")) for coordinate in KERNEL_SUPPORT + moved)
+    words = (coordinate.split(":", 1) for coordinate in KERNEL_SUPPORT)
+    return any(under(f"{treeform.NAMESPACE_SHELVES.get(namespace, namespace).replace('.', ' ')} {name}")
+               for namespace, name in words)
 
 
 def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str) -> "Lost | None":

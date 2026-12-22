@@ -98,8 +98,7 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
 // help and no command, and a product places there what its hosts need (`support runner disk-preflight`).
 // `runner` names no TOP-LEVEL group, and it is still not a family: `treeform.NAMESPACE_SHELVES` binds it to the
 // nested group `support runner` (Marco 2026-12-15), and `treeform.check_coordinate_placement` refuses a `runner:`
-// task placed anywhere else. There is no alias: an old coordinate is refused
-// as unknown, and `treeform.MOVED_COORDINATES` lets that refusal name the new one.
+// task placed anywhere else. There is no alias: an old coordinate is refused as unknown.
 // `support:docker-preflight` (the editor's check) is no runner task and keeps its coordinate.
 
 // --- runner: the privileges a CI host has to be given (si#92) ----------------------------------------

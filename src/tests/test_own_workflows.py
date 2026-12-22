@@ -441,6 +441,27 @@ def test_the_handoff_canary_crosses_a_job_boundary_in_its_own_workflow():
     assert c_steps[c_at - 1] == f'tar -xf "{archive}"'
 
 
+def test_the_wheel_crosses_a_job_boundary_in_the_derived_ci():
+    """si#1119: `test wheel` says `ci: { python: ["3.14"] }`, so the derived ci.yml runs it in a job of its own too,
+    and the wheel `build wheel` wrote in the job `ci` reaches that job only through the hand-off: uploaded after it
+    is built, `needs:` on the cell, unpacked before the test. That is what the canary was for (spec 5.3a), on an
+    artifact simplon ships. The cell builds no wheel itself, or the file it tests would prove nothing."""
+    jobs = _committed("ci.yml")["jobs"]
+    archive = workflowgen.HANDOFF_ARCHIVE.format(artifact="dist")
+    writer, cell = ([step.get("run") or step.get("uses", "") for step in jobs[name]["steps"]]
+                    for name in (cipipeline.KEY, "test-wheel-python"))
+
+    assert jobs["test-wheel-python"]["needs"] == cipipeline.KEY
+    assert jobs["test-wheel-python"]["strategy"]["matrix"]["python"] == ["3.14"]
+    built = writer.index(f"exec ./{PRODUCT}.sh build wheel")
+    assert writer[built + 1] == f'tar -cf "{archive}" dist'
+    assert writer[built + 2].startswith("actions/upload-artifact")
+    unpacked = cell.index(f'tar -xf "{archive}"')
+    assert cell[unpacked - 1].startswith("actions/download-artifact")
+    assert unpacked < cell.index(f"exec ./{PRODUCT}.sh test wheel")
+    assert f"exec ./{PRODUCT}.sh build wheel" not in cell
+
+
 # --- the derived ci.yml, over this manifest (si#858) ---------------------------------------------------
 
 #: The leaves spec section 3 D13 names: the ones a derived ci.yml runs here and the declared one does not. Typed

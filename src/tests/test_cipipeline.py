@@ -1303,8 +1303,8 @@ jobs:
     runs-on: [self-hosted, ghr-7]
     steps:
       - uses: actions/checkout@v4
-      - name: support ci-disk-preflight
-        run: exec ./demo.sh support ci-disk-preflight
+      - name: support runner disk-preflight
+        run: exec ./demo.sh support runner disk-preflight
       - name: support install
         run: exec ./demo.sh support install
       - name: build one
@@ -1312,10 +1312,10 @@ jobs:
       - name: support workflows-check
         if: ${{ !cancelled() }}
         run: exec ./demo.sh support workflows-check
-      - name: support ci-disk-cleanup
+      - name: support runner disk-cleanup
         if: always()
         continue-on-error: true
-        run: exec ./demo.sh support ci-disk-cleanup
+        run: exec ./demo.sh support runner disk-cleanup
 """
 
 _SWI_LIKE = """\
@@ -1370,7 +1370,7 @@ def test_a_generated_ci_that_ran_a_support_command_names_it_on_overwrite(tmp_pat
     assert rc == (1 if check else 0)
     assert "./demo.sh support workflows-check" in said
     assert "`generated:`" in said and "`test:generated`" in said
-    for kernel_written in ("support install", "support ci-disk-preflight", "support ci-disk-cleanup"):
+    for kernel_written in ("support install", "support runner disk-preflight", "support runner disk-cleanup"):
         assert f"./demo.sh {kernel_written}" not in said, kernel_written
     assert "only-in-a-comment" not in said, "a comment is not a step"
     assert (target.read_text(encoding="utf-8") == _FIRN_LIKE) is check
