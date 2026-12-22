@@ -1393,6 +1393,30 @@ ci:
   `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
   to the run that wrote it; a `test:tree` is reopened when a product wants a tree compared that no
   `test:host-file` run writes.
+- **What else a run leaves is named with `removes:`** (si#1292), a list of paths relative to the product root.
+  `firn gen` writes its `gen/` and also a build cache beside it, and a later step that copies the fixture
+  picks up both:
+
+  ```yaml
+  native-windows-gen-03:
+    task: "test:host-file"
+    consumes: { file: firn-windows-amd64 }
+    with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
+            written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected,
+            removes: [tests/acceptance/03-hello-entity/.firn-cache] }
+  ```
+
+  Each path, a file or a directory, is removed before the run, so the run does not start from what an earlier
+  one left, and again after a green run (with `written:`, after a green compare). A red run keeps them, as the
+  evidence. The guards are those of `written:`: a path that would take the `expected` tree or part of it, the
+  file to run, the `stdin:` file, anything git tracks, or anything outside the product root is refused before
+  anything is removed. A path that is a symlink is removed as the link; what it leads to stays. A path that
+  was not there after the run is said in the log and is not red; one that cannot be removed is red. The record
+  carries `removes:`, each path with `removed`, `absent`, `kept` or `failed`. It works without `written:` too.
+  Rejected: removing everything the run created, read off git, because a git-ignored cache does not show in a
+  plain `git status` and with ignored files included unrelated new files go too; and removing only what is new
+  beside `written:`, because a leftover of an earlier run stays. Reopened when a product cannot name what its
+  run leaves behind.
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.

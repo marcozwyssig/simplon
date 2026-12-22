@@ -906,6 +906,162 @@ def test_a_written_tree_that_a_symlink_leads_out_of_the_root_is_refused(tmp_path
     assert (outside / "precious.txt").exists()
 
 
+# --- what else the run leaves (si#1292) ----------------------------------------------------------------------
+
+#: firn's shape: the tree, and beside it a build cache that ignores itself, so a plain `git status` shows nothing.
+CACHING = GEN + 'mkdir -p "$1/../.cache"\nprintf "*\\n" > "$1/../.cache/.gitignore"\n' \
+                'printf "x\\n" > "$1/../.cache/build.bin"\n'
+
+
+def _record_of(root: Path) -> dict:
+    return json.loads((root / "build/test/demo-version.json").read_text())
+
+
+@posix
+def test_a_green_compare_removes_what_removes_names_and_nothing_else(tmp_path, monkeypatch, capsys):
+    """firn's acceptance refuses a fixture that ships a dot folder, and `firn gen` left `.firn-cache/` in it."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, CACHING + 'printf "log\\n" > "$1/../run.log"\n')
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root, removes=["case/.cache"]) == 0
+
+    assert sorted(each.name for each in (root / "case").iterdir()) == ["expected", "run.log"]
+    assert "removed `removes: case/.cache` after the green run" in _said(capsys)
+    assert _record_of(root)["removes"] == {"case/.cache": "removed"}
+
+
+@posix
+def test_a_leftover_of_an_earlier_run_is_removed_before_the_run_and_said(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, '#!/bin/sh\n[ -e "$1" ] && exit 9\nexit 0\n')
+    left = root / "case/.cache/build.bin"
+    left.parent.mkdir(parents=True)
+    left.write_text("stale\n")
+
+    assert _compare(root, argv=str(left.parent), written="", expected="", removes=["case/.cache"]) == 0
+
+    said = _said(capsys)
+    assert "removed `removes: case/.cache` before the run" in said
+    assert "`removes: case/.cache` was not there after the run" in said
+    assert _record_of(root)["removes"] == {"case/.cache": "absent"} and "tree" not in _record_of(root)
+
+
+@posix
+def test_a_green_run_without_a_written_tree_removes_a_file_and_a_directory(tmp_path, monkeypatch):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, CACHING + 'printf "log\\n" > "$1/../run.log"\n')
+
+    assert _compare(root, written="", expected="", removes=["case/.cache", "case/run.log"]) == 0
+
+    assert [each.name for each in (root / "case").iterdir()] == ["gen"]
+
+
+@posix
+@pytest.mark.parametrize("script, expected, rc", [(CACHING, b"ONE\n", 1), (CACHING + "exit 3\n", b"one\n", 3)],
+                         ids=["red compare", "red run"])
+def test_a_red_verdict_keeps_what_removes_names_as_the_evidence(tmp_path, monkeypatch, capsys, script, expected, rc):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, script)
+    _expected(root, {"a.txt": expected, "sub/b.txt": b"two\n"})
+
+    assert _compare(root, removes=["case/.cache"]) == rc
+
+    assert (root / "case/.cache/build.bin").exists()
+    assert "what `removes:` names is kept as the evidence: case/.cache" in _said(capsys)
+    assert _record_of(root)["removes"] == {"case/.cache": "kept"}
+
+
+@posix
+def test_a_removes_path_that_stays_after_a_green_run_is_red(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, CACHING + 'printf "log\\n" > "$1/../run.log"\n')
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+    real = shutil.rmtree
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree",
+                      lambda path, *args, **kwargs: None if path.name == ".cache" else real(path, *args, **kwargs))
+        assert _compare(root, removes=["case/.cache", "case/run.log"]) == 1
+
+    assert "is still there after it was removed after the green run" in _said(capsys)
+    record = _record_of(root)
+    assert record["verdict"] == 1 and record["tree"]["removed"] is True
+    assert record["removes"] == {"case/.cache": "failed", "case/run.log": "removed"}
+
+
+@pytest.mark.parametrize("removes, said", [
+    ("case/.cache", "`removes:` is a list of paths"),
+    ([7], "`removes:` is a list of paths"),
+    ({"case/.cache": "why"}, "`removes:` is a list of paths"),
+    (["../cache"], "is not a directory name"),
+    ([""], "is empty"),
+    (["case/expected"], "overlap"),
+    (["case"], "overlap"),
+    (["case/expected/sub"], "overlap"),
+    (["build/release"], "holds build/release/files/demo-bin, the file this run needs"),
+    (["in"], "holds in/frames.txt, the stdin this run needs"),
+    (["src"], "`removes: src` holds 1 file(s) git tracks (first: src/main.c)"),
+    (["src/main.c"], "`removes: src/main.c` holds 1 file(s) git tracks"),
+    (["to-src"], "`removes: to-src` holds 1 file(s) git tracks (first: src/main.c)"),
+    (["tracked-link"], "`removes: tracked-link` holds 1 file(s) git tracks (first: tracked-link)"),
+    (["out/precious.txt"], "is not a path under the product root"),
+    (["out"], "is not a path under the product root"),
+])
+def test_a_removes_that_would_take_something_else_is_refused_before_anything_is_removed(
+        tmp_path, monkeypatch, capsys, removes, said):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    binary = _smoke(root, GEN)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+    outside = tmp_path / "outside"
+    for path in (root / "in/frames.txt", root / "src/main.c", outside / "precious.txt", root / "case/gen/old.txt",
+                 root / "first/kept.txt"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n")
+    (root / "out").symlink_to(outside)
+    (root / "to-src").symlink_to(root / "src")
+    (root / "tracked-link").symlink_to(root / "nowhere")
+    subprocess.run(["git", "-C", str(root), "add", "src/main.c", "tracked-link"], check=True)
+    named = ["first", *removes] if isinstance(removes, list) else removes
+
+    assert _compare(root, stdin="in/frames.txt", removes=named) == 1
+
+    assert said in _said(capsys)
+    for path in (binary, root / "in/frames.txt", root / "src/main.c", outside / "precious.txt",
+                 root / "case/expected/a.txt", root / "case/gen/old.txt", root / "first/kept.txt"):
+        assert path.exists(), path
+    assert (root / "tracked-link").is_symlink()
+    assert not (root / "build/test/demo-version.json").exists()
+
+
+def test_a_removes_git_cannot_answer_for_is_refused_never_untracked(tmp_path, monkeypatch, capsys):
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, GEN)
+    left = root / "case/.cache/kept.txt"
+    left.parent.mkdir(parents=True)
+    left.write_text("not removed\n")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+    assert _compare(root, written="", expected="", removes=["case/.cache"]) == 1
+
+    assert "git could not say whether `removes: case/.cache` holds tracked files" in _said(capsys)
+    assert left.exists()
+
+
+@posix
+def test_a_removes_path_that_is_a_symlink_goes_as_the_link_and_its_target_stays(tmp_path, monkeypatch):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, '#!/bin/sh\nln -s "$1" "$2"\n')
+    precious = root / "store/precious.txt"
+    precious.parent.mkdir()
+    precious.write_text("keep\n")
+    (root / "cache").symlink_to(root / "store")
+
+    assert _compare(root, argv=f"{root / 'store'} {root / 'cache'}", written="", expected="", removes=["cache"]) == 0
+
+    assert precious.exists() and not (root / "cache").is_symlink()
+
+
 def test_an_entry_that_is_not_a_regular_file_is_a_difference_named_with_its_kind(tmp_path, capsys):
     out, want = tmp_path / "gen", tmp_path / "expected"
     for tree in (out, want):

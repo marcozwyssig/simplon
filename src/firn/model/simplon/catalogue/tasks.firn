@@ -1133,7 +1133,8 @@ test_file typeOf simplon.pipeline.CatalogueTask {
 // si#1249: `written:` and `expected:` compare the tree the run writes with a checked-in one, byte for byte; a
 // parameter and not a sibling task, so the tree compared is this run's (reopened when a product wants a tree
 // compared that no run of this task writes). si#1273: a green compare removes the written tree again, so no later
-// step picks up its output; a red one keeps it as the evidence.
+// step picks up its output; a red one keeps it as the evidence. si#1292: `removes:` names what else the run leaves
+// (firn's .firn-cache), removed under the same guards; reopened when a product cannot name it.
 test_host_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:host-file"
   body = "simplon.tasks.hostnative:check"
@@ -1181,6 +1182,10 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   params p_expected typeOf simplon.pipeline.TaskParam {
     key = "expected"
     help = "the checked-in directory `written:` must equal byte for byte; differing, missing and extra files are named"
+  }
+  params p_removes typeOf simplon.pipeline.TaskParam {
+    key = "removes"
+    help = "what else the run leaves, a list of paths under the product, each removed before the run and after a green one; a red one keeps them"
   }
   input file typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
