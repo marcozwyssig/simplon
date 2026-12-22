@@ -1541,6 +1541,12 @@ build_nuget_restore typeOf simplon.pipeline.CatalogueTask {
   help = "Restore the declared project inside the SDK image"
   details = "With the credential the feed needs."
   unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it restores from GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true
@@ -1562,6 +1568,12 @@ build_conan_cache typeOf simplon.pipeline.CatalogueTask {
   help = "Fetch a published Conan cache archive"
   details = "So a build can restore it."
   unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it pulls from GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true
@@ -2150,6 +2162,12 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
   help = "Pack the declared project as a NuGet package"
   details = "Into the artifact's path, as the version the tag names."
   unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it restores from GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true
@@ -2273,6 +2291,12 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
   help = "Stage the declared Gradle modules as a Maven repository"
   details = "A Maven file repository in the artifact's path."
   unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it resolves from GitHub Packages with the run's GITHUB_TOKEN"
+  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true

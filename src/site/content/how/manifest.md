@@ -2112,6 +2112,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   `git push`, or `git fetch` against a private repository, has no credential in a generated job: make it
   a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
+  The build tasks that ask for the token to read GitHub Packages declare it too, and their job gets
+  `packages: read` (si#1278): `build:maven-pack`, `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other

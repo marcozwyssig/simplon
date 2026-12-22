@@ -11,16 +11,19 @@ to GitHub.
 """
 from __future__ import annotations
 
+import ast
 import re
 import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
-from simplon.manifest import catalogue
+from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
-from simplon.tasks import workflowgen
+from simplon.tasks import cipipeline, workflowgen
 from conftest import ROOT
+from test_refusal_census import _module
 
 #: The `release:` tasks that publish nothing: they read (the merges, the API) and write only the checkout.
 #: A new `release:` task is in neither set until somebody says which it is - that is the point.
@@ -143,3 +146,103 @@ def test_token_is_declared_exactly_where_a_release_body_authenticates_to_github(
         assert spec.get("token") == wanted, (
             f"{key}: its body {'authenticates' if wanted else 'does not authenticate'} to GitHub"
             f"{f' with the {wanted} token' if wanted else ''}, and its `token:` is {spec.get('token')!r}")
+
+
+# --- si#1278: a task whose body asks for the run's token says so --------------------------------------------------
+
+#: Where the kernel's one GitHub token is read.
+TOKEN_READER = ("adapters.githubpackages", "token")
+
+#: The tasks whose body reaches the reader and which declare no token, each with its reason. A task in neither
+#: place is a derived step that is red for want of a token nobody handed it.
+ASKS_WITHOUT_DECLARING = {
+    "docs:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
+                 "hands the token over itself. NOT covered: a leaf in ci.yml beside an include (no reachable product)",
+    "docs:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "
+                             "token cannot, so its CI way is a `token: app` leaf (si#1026)",
+    "support:default-branch": "typed by a maintainer: `--force` renames on GitHub with admin rights the run's token "
+                              "does not have",
+    "support:install": "sets up a developer's machine: it reads the private firn repository, which the run's token "
+                       "of another repository cannot",
+}
+
+
+def _references(module, function) -> set[tuple[str, str]]:
+    """The kernel functions `function` names, called or handed on as a value (`_credentialed(..., docker_login)`).
+    A name the function binds itself is its own, not the module's function of that name."""
+    own = {node.arg for node in ast.walk(function) if isinstance(node, ast.arg)} | {
+        node.id for node in ast.walk(function) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+    out = set()
+    for node in ast.walk(function):
+        if isinstance(node, ast.Name) and node.id not in own:
+            out.add(module.names.get(node.id, (module.dotted, node.id)))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id not in own:
+            if node.value.id in module.imports:
+                out.add((module.imports[node.value.id], node.attr))
+    return out
+
+
+def _reaches_the_token(impl: str) -> bool:
+    """Whether the body behind a catalogue task's `impl` reaches `githubpackages.token()`. It follows module
+    functions by name; a method called on an object and a function kept in a module constant are not followed."""
+    generated = _module(impl.split(":", 1)[0].removeprefix("simplon."))
+    todo, seen = [generated.names["_body"]], set()
+    while todo:
+        at = todo.pop()
+        if at == TOKEN_READER:
+            return True
+        if at in seen:
+            continue
+        seen.add(at)
+        module = _module(at[0])
+        for function in module.funcs.get(at[1], ()):
+            todo += _references(module, function)
+    return False
+
+
+def test_every_task_whose_body_asks_for_the_runs_token_declares_it():
+    # arrange
+    tasks = catalogue.load().tasks
+
+    # act
+    asking = {key for key, spec in tasks.items() if _reaches_the_token(spec["impl"])}
+
+    # assert: the walk sees the direct call, the login two hops away and the login handed on as a value
+    assert {"build:maven-pack", "build:conan-cache", "release:image"} <= asking
+    undeclared = {key for key in asking if tasks[key].get("token") is None}
+    assert undeclared == set(ASKS_WITHOUT_DECLARING), (
+        "a task that reaches githubpackages.token() declares `token: github` and the permission it needs in "
+        "tasks.firn, or stands in ASKS_WITHOUT_DECLARING with the reason")
+
+
+PACKAGE_READERS = """
+product: app
+artifacts:
+  jars: { kind: maven, registry: ghcr.io, image: "g:1@sha256:@@", group: a.b, modules: [core], path: build/m, tag: "1.0" }
+  net: { kind: nuget, registry: nuget.pkg.github.com/o, image: "n:1@sha256:@@", project: a.csproj, path: build/n, tag: "1.0" }
+  cache: { kind: conan, registry: ghcr.io/o, repository: c, media_type: application/x-tar, path: build/c.tgz, tag: "1" }
+ci:
+  build:
+    commands:
+      leaf: { task: "%s", with: { name: %s } }
+""".replace("@@", "0" * 64)
+
+
+@pytest.mark.parametrize("task, artifact", [
+    ("build:maven-pack", "jars"), ("build:nuget-pack", "net"), ("build:nuget-restore", "net"),
+    ("build:conan-cache", "cache")])
+def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_scope(task, artifact):
+    # arrange
+    text = PACKAGE_READERS % (task, artifact)
+    data = yaml.safe_load(text)
+    loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="app.yaml")
+
+    # act
+    (ci,) = [each for each in cipipeline.workflows(loaded, data, product="app") if each.key == "ci"]
+    job = yaml.safe_load(workflowgen.render(ci, manifest=loaded, product="app", source="app.yaml",
+                                            artifacts=artifactsection.declared(data)))["jobs"]["ci"]
+
+    # assert: a read and never more, and the token in the step's own env
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    (step,) = [each for each in job["steps"] if each.get("run") == "exec ./app.sh build leaf"]
+    assert step["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
