@@ -2541,6 +2541,11 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
     required = true
     help = "the homebrew-formula artifact to write (normally bound with `produces:`)"
   }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Render the formula with a placeholder url and the local binary's sha256; read no release-assets record."
+    short = "-n"
+  }
   input binary typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.binary
     param = "binary"
@@ -2565,7 +2570,8 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
 // download strategy does not run there. `where: image` in the release job: the formula `build:homebrew-binary-formula`
 // rendered, `brew audit --strict`, `brew style` and `brew fetch` in the pinned brew image, the fetch through the
 // strategy against the draft's asset with the run's GITHUB_TOKEN. Only the image run's record is evidence for
-// `release:homebrew-tap`: it names the formula's digest.
+// `release:homebrew-tap`: it names the formula's digest. On a dry run (si#1300) there is no asset: the image run audits
+// and styles the placeholder formula the build's dry run rendered, and names what it did not check.
 test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   key = "test:homebrew-binary-formula"
   body = "simplon.tasks.homebrewbinary:check"
@@ -2594,6 +2600,11 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   params p_results typeOf simplon.pipeline.TaskParam {
     key = "results"
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked."
+    short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.binary

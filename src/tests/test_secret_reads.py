@@ -634,6 +634,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#1268: the binary formula (from the release-assets record and the repository's public metadata), its twin in
     # the host's throwaway tap, and the verdict record
     ("simplon.tasks.homebrewbinary", "build"): _GENERATED,
+    ("simplon.tasks.homebrewbinary", "_rehearsed_build"): _GENERATED,
     ("simplon.tasks.homebrewbinary", "_host"): _GENERATED,
     ("simplon.tasks.homebrewbinary", "check"): _RECORD,
     ("simplon.tasks.image", "_resolver_passed_through"): _HOST,

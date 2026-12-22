@@ -2471,15 +2471,17 @@ echo "$WORDS (advisory): $said"
 """
 
 
-def advisory_step(words: str, ident: str) -> workflowgen.Step:
+def advisory_step(words: str, ident: str, only: str = "") -> workflowgen.Step:
     """si#1248: the step after an advisory leaf's step, `always()`: passed, failed (tolerated) or did not run, as a run
     annotation for the two that are not green and in the job summary for all three. Three answers, because "did not
     run" told as nothing, or as green, is the recurring defect; `outcome` is the step's result before the tolerance
     (`conclusion` would read `success`), and `skipped` or `cancelled` is a step that never ran. Shared with the
-    release's jobs (`releasepipeline`), so a host job says it in the same words."""
+    release's jobs (`releasepipeline`), so a host job says it in the same words. `only` is the `if:` expression of a
+    leaf that has a step for each kind of run (si#1300): the one whose turn it is not has nothing to say, and "did not
+    run" beside the other's "passed" would contradict it."""
     return workflowgen.Step(verbatim={
-        "name": ADVISORY_NAME.format(words=words), "if": "always()", "shell": "bash",
-        "env": {"WORDS": words, "OUTCOME": f"${{{{ steps.{ident}.outcome }}}}"}, "run": ADVISORY_SCRIPT})
+        "name": ADVISORY_NAME.format(words=words), "if": f"${{{{ always() && {only} }}}}" if only else "always()",
+        "shell": "bash", "env": {"WORDS": words, "OUTCOME": f"${{{{ steps.{ident}.outcome }}}}"}, "run": ADVISORY_SCRIPT})
 
 
 #: si#1013: what a job says where a `stop_on_failure` aggregate binds some of its leaves.

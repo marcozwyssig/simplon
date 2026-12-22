@@ -80,6 +80,31 @@ def test_the_producing_job_archives_and_uploads_after_its_producing_step():
                                  "retention-days": workflowgen.HANDOFF_RETENTION_DAYS, "overwrite": True}}
 
 
+@pytest.mark.parametrize("first, second, crosses", [
+    ("${{ !inputs.dry_run }}", None, "${{ !inputs.dry_run }}"),
+    ("${{ inputs.dry_run }}", None, "${{ inputs.dry_run }}"),
+    ("${{ inputs.dry_run }}", "${{ !inputs.dry_run }}", None),      # one of the two always produces it
+    ("${{ !inputs.dry_run }}", "", None),                           # a step that always runs produces it too
+    ("${{ steps.newest.outputs.newest == 'true' }}", None, None),   # no other job can evaluate it
+])
+def test_a_handoff_runs_when_its_producer_does(first, second, crosses):
+    # arrange (si#1300)
+    def step(when):
+        return {"command": "test image", **({"if": when} if when else {})}
+    body = yaml.safe_load(SPLIT)
+    body["workflows"]["ci"]["jobs"]["test"]["steps"][1:] = [step(first), *([] if second is None else [step(second)])]
+    picked = next(w for w in workflowgen.parse(body) if w.key == "ci")
+
+    # act
+    jobs = yaml.safe_load(workflowgen.render(picked, manifest=LOADED, product="demo", source="demo.yaml",
+                                             artifacts=ARTIFACTS))["jobs"]
+
+    # assert: the archive, the upload, the download and the unpacking, all four alike
+    crossing = [s for job in ("test", "release") for s in jobs[job]["steps"]
+                if "simplon-handoff-app-checked" in str(s) or (s.get("with") or {}).get("name") == "app-checked"]
+    assert len(crossing) == 4 and {s.get("if") for s in crossing} == {crosses}
+
+
 def test_a_handoff_outlives_a_single_job_rerun():
     """si#944: one kernel value for every hand-off, long enough that a red job rerun days later still finds what it
     takes. A day meant a red `homebrew-tap` or `image` job could only be rerun by rebuilding the whole run."""

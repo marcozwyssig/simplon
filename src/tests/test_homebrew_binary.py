@@ -242,9 +242,10 @@ def image(monkeypatch):
     calls: list[tuple[str, str, str]] = []
     answer = {"rcs": (0, 0, 0, False)}
 
-    def fake(text, name, token):
+    def fake(text, name, token, *, fetch=True):
         calls.append((text, name, token))
-        return answer["rcs"]
+        audit, style, fetched, differs = answer["rcs"]
+        return audit, style, fetched if fetch else None, differs
     monkeypatch.setattr(hb, "image_run", fake)
     monkeypatch.setenv("GITHUB_TOKEN", "run-token")
     answer["calls"] = calls
@@ -303,6 +304,96 @@ def test_a_where_that_is_neither_is_refused_and_leaves_no_record(product):
     with pytest.raises(TaskRefused, match="where must be 'host'"):
         _check(where="macos")
     assert not (product / CHECKED).exists()
+
+
+# --- si#1300: a dry run, with no asset attached ---------------------------------------------------------------
+
+
+def _rehearse_build(monkeypatch, tag: str = "v1.2.3") -> int:
+    monkeypatch.setattr(hostnative, "resolved_tag", lambda root, given: given or tag)
+    return hb.build(binary="firn-mac", assets="assets", formula="formula", dry_run=True)
+
+
+def test_a_dry_run_renders_the_formula_without_a_record(product, gh, monkeypatch, capsys):
+    assert _rehearse_build(monkeypatch) == 0
+    text = (product / FORMULA).read_text(encoding="utf-8")
+    assert text == hb.render("firn", "firn", "1.2.3", hb.PLACEHOLDER, BIN_SHA, ASSET, "darwin/arm64", REPO)
+    said = _said(capsys)
+    assert all(each in said for each in hb.NOT_CHECKED) and "NOT CHECKED" in said
+
+
+def test_a_dry_run_reads_no_record_an_earlier_attach_left(product, gh, monkeypatch):
+    # its asset is another build's: read, it would be red
+    _attached(product, sha="ab" * 32)
+    assert _rehearse_build(monkeypatch) == 0
+    assert _api_url() not in (product / FORMULA).read_text(encoding="utf-8")
+
+
+def test_a_dry_run_with_no_version_to_name_is_refused_and_leaves_no_formula(product, gh, monkeypatch):
+    _formula(product, "stale")
+    with pytest.raises(TaskRefused, match="git checkout derives"):
+        _rehearse_build(monkeypatch, tag="")
+    assert not (product / FORMULA).exists()
+
+
+def test_the_placeholder_is_no_asset_url():
+    assert not hb.ASSET_URL.match(hb.PLACEHOLDER)
+
+
+def test_a_dry_run_checks_the_placeholder_formula_with_no_token_and_records_what_it_did_not(
+        product, gh, image, monkeypatch, capsys):
+    assert _rehearse_build(monkeypatch) == 0
+    monkeypatch.setattr(hb.githubpackages, "token", lambda: pytest.fail("a dry run fetches nothing"))
+    capsys.readouterr()
+    assert _check(dry_run=True) == 0
+    assert image["calls"][0][1:] == ("firn", "")
+    [run] = _verdict(product)["runs"]
+    assert run["dry_run"] is True and run["fetch_rc"] is None and run["not_checked"] == list(hb.NOT_CHECKED)
+    said = _said(capsys)
+    assert all(each in said for each in hb.NOT_CHECKED) and "brew fetch" not in said
+
+
+def test_a_real_check_records_that_nothing_was_left_out(product, image):
+    _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
+    assert _check() == 0
+    [run] = _verdict(product)["runs"]
+    assert run["dry_run"] is False and run["fetch_rc"] == 0 and run["not_checked"] == []
+
+
+def test_a_dry_run_over_a_real_formula_is_red(product, image, capsys):
+    # green, its record would be a tap's evidence for an asset nobody fetched
+    _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
+    assert _check(dry_run=True) == 1
+    assert "is not the dry run's placeholder" in _said(capsys)
+
+
+def test_a_real_check_of_the_placeholder_formula_is_red(product, gh, image, monkeypatch, capsys):
+    assert _rehearse_build(monkeypatch) == 0
+    assert _check() == 1
+    assert "no release asset's API URL" in _said(capsys)
+
+
+@pytest.mark.parametrize("rcs", [(1, 0, 0, False), (0, 1, 0, False)])
+def test_a_dry_run_is_red_on_a_red_audit_or_style(product, gh, image, monkeypatch, rcs):
+    assert _rehearse_build(monkeypatch) == 0
+    image["rcs"] = rcs
+    assert _check(dry_run=True) == 1
+    assert _verdict(product)["verdict"] == 1
+
+
+def test_a_dry_run_of_a_formula_for_another_binary_is_red(product, gh, image, monkeypatch, capsys):
+    assert _rehearse_build(monkeypatch) == 0
+    (product / "build" / "native" / "firn").write_bytes(b"rebuilt since")
+    assert _check(dry_run=True) == 1
+    assert "is not the binary's" in _said(capsys)
+
+
+def test_image_run_without_a_fetch_runs_none_and_hands_over_no_token(monkeypatch):
+    seen = _container(monkeypatch, _printed("f").replace("--- simplon fetch rc=0 ---\n", ""))
+    assert hb.image_run("f", "firn", "", fetch=False) == (0, 0, None, False)
+    argv, kw = seen[0]
+    assert "brew fetch" not in argv[-1] and "brew audit --strict" in argv[-1] and "brew style" in argv[-1]
+    assert "HOMEBREW_GITHUB_API_TOKEN" not in argv and kw["env"] is None
 
 
 # --- image_run: what the container printed --------------------------------------------------------------------
@@ -549,3 +640,13 @@ def test_tap_an_untested_binary_formula_is_refused(tap, product, capsys):
     (product / FORMULA).write_text(tap["text"] + "# changed\n", encoding="utf-8")
     assert _tap() == 1
     assert tap["files"] == {}
+
+
+def test_tap_refuses_the_dry_runs_formula_even_with_green_evidence(tap, product, capsys):
+    text = hb.render("firn", "firn", "1.2.3", hb.PLACEHOLDER, BIN_SHA, ASSET, "darwin/arm64", REPO)
+    digest = _formula(product, text)
+    (product / CHECKED).write_text(json.dumps({"formula": "firn", "verdict": 0, "runs": [
+        {"reference": FORMULA, "id": digest, "verdict": 0}]}), encoding="utf-8")
+    assert _tap() == 1
+    assert "dry-run placeholder url" in _said(capsys)
+    assert tap["files"] == {} and tap["requests"] == []
