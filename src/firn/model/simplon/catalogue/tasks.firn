@@ -2366,7 +2366,7 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   key = "release:maven"
   body = "simplon.tasks.maven:push"
   help = "Upload the staged Maven modules to GitHub's registry"
-  details = "What build:maven-pack staged; the coordinates are read back."
+  details = "What build:maven-pack staged; the coordinates are read back. A re-run uploads only what is missing and refuses other bytes."
   unattended = true
   publishes = true
   token = "github"
@@ -2385,7 +2385,7 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   }
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
-    help = "Run every check the upload needs, ask the registry whether the version is taken, and say each file it would upload; upload nothing."
+    help = "Run every check the upload needs, compare with what the registry holds, and say each file it would upload; upload nothing."
     short = "-n"
   }
   input maven typeOf simplon.pipeline.Port {

@@ -760,6 +760,11 @@ PROMOTION_SKIPPED = "A rehearsal skips it: its task takes no `dry_run`."
 #: si#1239: `release:maven`'s asks GitHub Packages whether the version is already published.
 REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
     {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish", "release:maven"})
+#: si#1284 (Marco, 2026-12-22): of those, the ones the `release` JOB rehearses on a dispatch dry run, beside the real
+#: step it skips. That job holds the run's token already, and the task's dry run only reads the registry with it. A
+#: promotion job still rehearses none of them (si#916). The other four ask about a tag and a draft the same
+#: dispatch does not make; whether the job should rehearse them too is not decided.
+REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven"})
 PROMOTION_SKIPPED_TOKEN = ("A rehearsal skips it: its task's `dry_run` asks GitHub what a real run would meet, and a "
                            "promotion rehearsal holds no token (si#1251).")
 
@@ -1087,7 +1092,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     `workflowgen.RELEASE_TIMEOUT_MINUTES` when unwritten.
 
     What a plan cannot say is added here:
-    - a leaf whose task `publishes:` is skipped on a dry run (si#490 decision 5);
+    - a leaf whose task `publishes:` is skipped on a dry run (si#490 decision 5), after a step that runs its
+      `--dry-run` there for `REHEARSED_IN_THE_RELEASE_JOB` (si#1284);
     - a `token: github` leaf, and only that one, gets the run's GITHUB_TOKEN (decision 4);
     - a leaf whose command declares `env: pass:` gets those names from the secrets of the same names, in its
       own `env:`, and the job checks first that each is set (si#836, `cipipeline.passed_secrets`);
@@ -1142,7 +1148,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                 f"take it out of '{words}'")
         step = _with_registry(_leaf_step(leaf, line, where), registry_of(leaf, data))
         passes_secrets = passes_secrets or _passes_secrets(step)
-        steps += _rehearsed_from_the_build(step, leaf, [each for _, each in leaves[:index]], where, line)
+        steps += [*_rehearsed_with_the_token(step, leaf, where, line),
+                  *_rehearsed_from_the_build(step, leaf, [each for _, each in leaves[:index]], where, line)]
         if leaf.task == "release:notes" and not notes:
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
@@ -1357,6 +1364,19 @@ def _leaf_step(leaf: TaskCommand, line: str, where: str) -> workflowschema.Step:
                                env=env, params=params, advisory=leaf.advisory)
 
 
+def _rehearsed_with_the_token(step: workflowschema.Step, leaf: TaskCommand, where: str,
+                              line: str) -> list[workflowschema.Step]:
+    """si#1284: the step before `step` that runs its `--dry-run` on a rehearsal, for a leaf
+    `REHEARSED_IN_THE_RELEASE_JOB` names; none where `with:` pins `dry_run`. It keeps `step`'s env - the run's
+    token, and the `PLANNED` mark without which a command with a `depends_on:` would run its plan again (si#1126) -
+    but the secrets its `env: pass:` names: none is needed to read."""
+    takes = {p.name for p in signatures.bindable(task.body_of(leaf, where=f"{where}, '{line}'"))}
+    if leaf.task not in REHEARSED_IN_THE_RELEASE_JOB or DRY_RUN_PARAM not in takes or DRY_RUN_PARAM in leaf.with_:
+        return []
+    return [replace(step, condition=_DRY_RUN, env=tuple(each for each in step.env if not _is_passed_secret(each)),
+                    params=(*step.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true")))]
+
+
 def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, before: Sequence[TaskCommand],
                               where: str, line: str) -> list[workflowschema.Step]:
     """si#1183: `step` as the release job runs it - once, or, for a leaf `REHEARSED_FROM_THE_BUILD` names that reads
@@ -1381,8 +1401,12 @@ def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, befo
 
 def _passes_secrets(step: workflowschema.Step) -> bool:
     """True when the step reads a secret through `env: pass:` (the run's GITHUB_TOKEN is not one)."""
-    return any(env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name)
-               for env in step.env)
+    return any(_is_passed_secret(env) for env in step.env)
+
+
+def _is_passed_secret(env: workflowschema.RunnerEnv) -> bool:
+    """Whether `env` is a secret of its own name that is not the run's GITHUB_TOKEN: an `env: pass:` one."""
+    return env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name)
 
 
 def registry_of(leaf: TaskCommand, data: Mapping[str, object]) -> vsix.Registry:

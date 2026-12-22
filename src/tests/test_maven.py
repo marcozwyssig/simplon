@@ -12,6 +12,7 @@ absent, and could-not-ask - for the reason si#327 paid for three days earlier.
 
 AAA; the name states the behaviour under test.
 """
+import http.client
 import http.server
 import threading
 
@@ -167,40 +168,6 @@ def test_a_snapshot_version_is_recognised_by_mavens_own_rule():
     assert maven.is_snapshot("0.1.0-SNAPSHOT-1") is False
 
 
-def test_a_release_version_already_in_the_registry_is_refused_before_anything_is_published(monkeypatch):
-    # arrange: the whole point of checking FIRST. A release coordinate is immutable, so a second publish
-    # either fails part-way - leaving some modules uploaded and some not - or silently changes nothing.
-    monkeypatch.setattr(maven, "_status", lambda url, token: 200)
-
-    # act
-    state, why = maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t")
-
-    # assert
-    assert state is False
-    assert "1.0" in why
-
-
-def test_a_release_version_that_is_not_there_yet_may_be_published(monkeypatch):
-    # arrange
-    monkeypatch.setattr(maven, "_status", lambda url, token: 404)
-
-    # act / assert
-    assert maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t")[0] is True
-
-
-def test_an_unaskable_registry_does_not_block_a_release_publish(monkeypatch):
-    # arrange: 401 means "we may not look", which is not "the version is free" and not "it is taken"
-    # either. Blocking here would make a token scope look like a version collision.
-    monkeypatch.setattr(maven, "_status", lambda url, token: 401)
-
-    # act
-    state, why = maven.may_publish("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t")
-
-    # assert: it proceeds, and it SAYS it could not check - the half that would otherwise be missing
-    assert state is True
-    assert why
-
-
 # --- si#337: the gradle task is the coordinate's, and `task:` is withdrawn ---------------------------------
 
 
@@ -255,13 +222,10 @@ def test_verify_refuses_to_report_on_nothing(monkeypatch):
         maven.verify("maven.pkg.github.com/o/r", "g.h", [], "1.0", "t")
 
 
-def test_may_publish_inherits_the_refusal_rather_than_calling_nothing_published(monkeypatch):
-    # arrange: the second caller, where the vacuous PRESENT would have read as "already in the registry"
-    monkeypatch.setattr(maven, "_status", lambda url, token: 404)
-
+def test_held_refuses_to_compare_nothing_rather_than_calling_it_all_there():
     # act / assert
-    with pytest.raises(ValueError, match="checked nothing"):
-        maven.may_publish("maven.pkg.github.com/o/r", "g.h", [], "1.0", "t")
+    with pytest.raises(ValueError, match="handed no file to compare"):
+        maven.held("maven.pkg.github.com/o/r", [], "t")
 
 
 # --- si#412: the pack container is named, labelled, and removed on interrupt -------------------------
@@ -278,7 +242,7 @@ def _publishable(monkeypatch, tmp_path):
     monkeypatch.setattr(maven.docker, "ensure_docker", lambda: None)
     monkeypatch.setattr(maven.docker, "ownership_fault", lambda tops, root: "")
     monkeypatch.setattr(maven.githubpackages, "token", lambda: "t")
-    monkeypatch.setattr(maven, "may_publish", lambda *a: (True, ""))
+    monkeypatch.setattr(maven, "held", lambda registry, sent, token: maven.Held(list(sent), [], [], ""))
     monkeypatch.setattr(maven, "verify", lambda *a: (maven.PRESENT, []))
 
     def _stream(argv, cwd=None):  # the layout a real `gradle publish` leaves
@@ -485,7 +449,7 @@ def test_a_release_version_already_published_is_refused_before_anything_is_uploa
                                                                                    tmp_path):
     # arrange
     _stage(tmp_path / "build" / "maven")
-    monkeypatch.setattr(maven, "may_publish", lambda *a: (False, "already in the registry"))
+    monkeypatch.setattr(maven, "held", lambda *a: maven.Held([], [], ["core-1.0.jar: other bytes"], ""))
     monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("uploaded although refused"))
 
     # act
@@ -549,7 +513,8 @@ def test_a_release_tag_reaches_the_push_as_the_same_version(_publishable, monkey
     # arrange: the pack staged 1.2.3; the push is handed the same `--tag v1.2.3`
     _stage(tmp_path / "build" / "maven", version="1.2.3")
     versions: list = []
-    monkeypatch.setattr(maven, "may_publish", lambda *a: versions.append(a[3]) or (True, ""))
+    monkeypatch.setattr(maven, "held", lambda registry, sent, token: versions.append(
+        {relative.split("/")[-2] for relative, _ in sent}) or maven.Held(list(sent), [], [], ""))
     monkeypatch.setattr(maven, "upload", lambda registry, bodies, token:
                         versions.append({relative.split("/")[-2] for relative, _ in bodies}) or (0, ""))
     monkeypatch.setattr(maven, "verify", lambda *a: versions.append(a[3]) or (maven.PRESENT, []))
@@ -559,7 +524,7 @@ def test_a_release_tag_reaches_the_push_as_the_same_version(_publishable, monkey
 
     # assert: the probe, the files uploaded and the read-back all speak of 1.2.3
     assert rc == 0
-    assert versions == ["1.2.3", {"1.2.3"}, "1.2.3"]
+    assert versions == [{"1.2.3"}, {"1.2.3"}, "1.2.3"]
 
 
 @pytest.mark.parametrize("tag", ["sha-abc", "1.2.3", "v1.2", "v1.2.3-rc1"])
@@ -810,7 +775,8 @@ def test_a_dry_run_asks_the_registry_and_uploads_nothing(_publishable, tmp_path,
     # arrange
     _real(tmp_path / "build" / "maven")
     asked: list = []
-    monkeypatch.setattr(maven, "may_publish", lambda *a: asked.append(a[3]) or (True, ""))
+    monkeypatch.setattr(maven, "held", lambda registry, sent, token: asked.append(len(sent))
+                        or maven.Held(list(sent), [], [], ""))
     monkeypatch.setattr(maven, "upload", lambda *a, **k: pytest.fail("a dry run uploaded"))
     monkeypatch.setattr(maven, "verify", lambda *a: pytest.fail("a dry run read back"))
 
@@ -819,15 +785,16 @@ def test_a_dry_run_asks_the_registry_and_uploads_nothing(_publishable, tmp_path,
 
     # assert
     assert rc == 0
-    assert asked == ["1.0"]
+    assert asked == [10]
     out = capsys.readouterr().out
+    assert "does not prove it may write there" in out
     assert "dry run: would upload 10 file(s)" in out and "g/h/core/1.0/core-1.0.jar.sha1" in out
 
 
 def test_a_dry_run_refuses_what_a_real_run_refuses(_publishable, tmp_path, monkeypatch):
     # arrange: the version is taken, and the evidence is stale
     _real(tmp_path / "build" / "maven")
-    monkeypatch.setattr(maven, "may_publish", lambda *a: (False, "already in the registry"))
+    monkeypatch.setattr(maven, "held", lambda *a: maven.Held([], [], ["core-1.0.jar: other bytes"], ""))
 
     # act / assert
     assert _as_tested(tmp_path, lambda: maven.push("firn", dry_run=True)) == 1
@@ -918,7 +885,8 @@ def test_the_push_uploads_the_marker_and_asks_the_registry_for_it(_publishable, 
     _plugin_staged(tmp_path)
     assert maven.check("firn", results="firn-check") == 0
     seen: dict = {}
-    monkeypatch.setattr(maven, "may_publish", lambda *a: seen.setdefault("asked", a[5]) and (True, ""))
+    monkeypatch.setattr(maven, "held", lambda registry, sent, token: seen.setdefault(
+        "asked", [relative for relative, _ in sent]) and maven.Held(list(sent), [], [], ""))
     monkeypatch.setattr(maven, "upload", lambda registry, bodies, token:
                         seen.setdefault("files", [relative for relative, _ in bodies]) and (0, ""))
     monkeypatch.setattr(maven, "verify", lambda *a: seen.setdefault("read", a[5]) and (maven.PRESENT, []))
@@ -928,9 +896,10 @@ def test_the_push_uploads_the_marker_and_asks_the_registry_for_it(_publishable, 
 
     # assert
     assert rc == 0
-    assert seen["asked"] == seen["read"] == (_PLUGIN,)
+    assert seen["read"] == (_PLUGIN,)
     path = f"info/zwyssig/firn/gradle/{_PLUGIN}.gradle.plugin/1.0/{_PLUGIN}.gradle.plugin-1.0.pom"
     assert path in seen["files"]
+    assert seen["asked"] == seen["files"]
 
 
 def test_a_jar_staged_beside_a_marker_after_the_test_is_refused(_publishable, tmp_path, monkeypatch, capsys):
@@ -1077,7 +1046,7 @@ def test_the_push_counts_the_plugin_markers_it_uploaded(_publishable, tmp_path, 
 
     # assert
     assert rc == 0
-    assert "uploaded and read back 1 module(s) and 1 plugin marker(s) at 1.0" in capsys.readouterr().out
+    assert "uploaded 15 file(s) and read back 1 module(s) and 1 plugin marker(s) at 1.0" in capsys.readouterr().out
 
 
 # --- si#1239, Marco: "check the whole file set" -------------------------------------------------------------
@@ -1284,3 +1253,277 @@ def test_a_version_directory_that_vanishes_while_it_is_listed_is_red_not_a_crash
 
     # assert
     assert found.unreadable and maven.id_of(found, "core", "1.0") == ""
+
+
+# --- si#1284: a release that failed after its upload is re-run ----------------------------------------------
+#
+# THE REGISTRY BELOW IS A STAND-IN, and what it does is of two kinds.
+# MEASURED against GitHub's own, GET only, on a public package (2026-12-22): 401 for a bad or absent token, 404 for
+# a file or package that is not there, `.md5`/`.sha1`/`.sha256` served as bare hex, and every other file as a 302 to
+# a signed URL on ANOTHER host that needs no token.
+# ASSUMED, because measuring it needs an upload: a PUT of a file that is already there is a 409 and changes nothing,
+# and a file is readable as soon as its PUT was answered. NOT MEASURED EITHER: what GitHub answers a valid token that
+# has no access to a private package (404 would look like "not there"; a wrong token is a 401).
+
+_HELD, _VERIFY = maven.held, maven.verify
+
+
+class _Packages(http.server.BaseHTTPRequestHandler):
+    files: dict = {}
+    puts: list = []
+    storage_auth: list = []
+    storage = ""
+    refuse_put_after: "int | None" = None
+    get_status: dict = {}
+
+    def _answer(self, status, body=b"", **headers):
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802 - the stdlib's spelling
+        kind = type(self)
+        name = self.path.removeprefix("/o/r/")
+        if self.headers.get("Authorization") != "Bearer t":
+            return self._answer(401)
+        for suffix, status in kind.get_status.items():
+            if name.endswith(suffix):
+                return self.close_connection if status == 599 else self._answer(status)
+        if name not in kind.files:
+            return self._answer(404)
+        if name.endswith((".md5", ".sha1", ".sha256")):
+            return self._answer(200, kind.files[name])
+        return self._answer(302, Location=f"{kind.storage}/{name}")
+
+    def do_PUT(self):  # noqa: N802
+        kind = type(self)
+        name = self.path.removeprefix("/o/r/")
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        kind.puts.append(name)
+        if self.headers.get("Authorization") != "Bearer t":
+            return self._answer(401)
+        if name in kind.files:
+            return self._answer(409)
+        if kind.refuse_put_after is not None and len(kind.puts) > kind.refuse_put_after:
+            return self._answer(500)
+        kind.files[name] = body
+        return self._answer(201)
+
+    def log_message(self, *args):
+        pass
+
+
+class _Storage(_Packages):
+    def do_GET(self):  # noqa: N802
+        _Packages.storage_auth.append(self.headers.get("Authorization"))
+        return self._answer(200, _Packages.files[self.path.removeprefix("/")])
+
+
+@pytest.fixture
+def _packages(_publishable, tmp_path, monkeypatch):
+    """`core` staged and green, and `held`, `upload` and `verify` for real against the stand-in registry."""
+    _real(tmp_path / "build" / "maven")
+    assert maven.check("firn", results="firn-check") == 0
+    _Packages.files, _Packages.puts, _Packages.storage_auth = {}, [], []
+    _Packages.refuse_put_after, _Packages.get_status = None, {}
+    servers = [http.server.HTTPServer(("127.0.0.1", 0), kind) for kind in (_Packages, _Storage)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    _Packages.storage = f"http://localhost:{servers[1].server_port}"
+    monkeypatch.setattr(maven, "repository_url",
+                        lambda registry, checked=False: f"http://127.0.0.1:{servers[0].server_port}/o/r")
+    monkeypatch.setattr(maven, "held", _HELD)
+    monkeypatch.setattr(maven, "verify", _VERIFY)
+    yield _Packages
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def _release(**kwargs):
+    return results.guarded(("firn-check",), lambda: maven.push("firn", **kwargs))
+
+
+def test_a_rerun_over_the_same_bytes_uploads_nothing_and_is_green(_packages, capsys):
+    # arrange
+    assert _release() == 0
+    assert len(_packages.puts) == 10
+    _packages.puts.clear()
+
+    # act
+    rc = _release()
+
+    # assert
+    assert rc == 0
+    assert _packages.puts == []
+    assert "all 10 file(s) with the tested bytes: nothing to upload" in capsys.readouterr().out
+
+
+def test_a_rerun_after_a_partial_upload_sends_only_the_missing_files(_packages, capsys):
+    # arrange: the registry took three files and failed on the fourth
+    _packages.refuse_put_after = 3
+    assert _release() == 1
+    there = set(_packages.files)
+    assert len(there) == 3
+    _packages.puts.clear()
+    _packages.refuse_put_after = None
+
+    # act
+    rc = _release()
+
+    # assert
+    assert rc == 0
+    assert len(_packages.puts) == 7 and not set(_packages.puts) & there
+    assert "3 already there with the tested bytes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("name", ["core-1.0.jar", "core-1.0.pom.sha1"])
+def test_one_file_with_other_bytes_refuses_the_release_before_any_upload(_packages, capsys, name, dry_run):
+    # arrange: that file alone is there, so every other one would have been uploaded
+    _packages.files[f"g/h/core/1.0/{name}"] = b"other"
+
+    # act
+    rc = _release(dry_run=dry_run)
+
+    # assert: named, with both digests
+    assert rc == 1
+    assert _packages.puts == []
+    said = capsys.readouterr().err
+    assert f"g/h/core/1.0/{name}: the registry holds {maven._sha256_of(b'other')} (5 bytes), tested was sha256:" in said
+
+
+def test_the_token_stays_with_the_registry_and_never_reaches_the_storage_host(_packages):
+    # arrange
+    assert _release() == 0
+
+    # act: the comparison and the read-back both follow the redirect
+    _release()
+
+    # assert
+    assert _packages.storage_auth and set(_packages.storage_auth) == {None}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_registry_that_will_not_be_read_is_red_in_a_rehearsal_and_a_warning_in_a_real_run(_packages, capsys, status):
+    # arrange
+    _packages.get_status = {"": status}
+
+    # act
+    rehearsed = _release(dry_run=True)
+    rehearsal_said = capsys.readouterr().err
+    real = _release()
+    said = capsys.readouterr()
+
+    # assert: si#330's rule stands for the real run: a token that may not read is no version that is taken
+    assert (rehearsed, real) == (1, 0)
+    assert f"core-1.0.jar (HTTP {status})" in rehearsal_said and "cannot tell what the release would meet" in rehearsal_said
+    assert len(_packages.puts) == 10
+    assert "Proceeding" in said.out + said.err
+
+
+@pytest.mark.parametrize("unanswered", [
+    {".pom": 503},      # the jar answered 404, and the POM there may be a foreign one
+    {".pom": 401},      # a token that read one file may read, so this is no token that may not
+    {"": 503},          # the very first question
+    {".jar": 599},      # no answer at all (the stand-in closes the connection)
+])
+def test_an_upload_never_starts_beside_a_file_the_registry_did_not_answer_for(_packages, capsys, unanswered):
+    # arrange: a foreign POM is there, so an upload would leave a version of two origins
+    _packages.files["g/h/core/1.0/core-1.0.pom"] = b"foreign"
+    _packages.get_status = unanswered
+
+    # act
+    rc = _release()
+
+    # assert
+    assert rc == 1
+    assert _packages.puts == []
+    assert "Nothing was uploaded; run it again" in capsys.readouterr().err
+
+
+def test_a_rehearsal_that_met_only_404_does_not_say_the_token_read_anything(_packages, capsys):
+    # act: GitHub may answer 404 to a token that has no access, which nobody has measured
+    rc = _release(dry_run=True)
+
+    # assert
+    assert rc == 0
+    said = capsys.readouterr().out
+    assert "The registry answered 404 for every file" in said and "The token read" not in said
+    assert "does not prove it may write there" in said
+
+
+def test_a_different_file_sends_the_reader_to_the_answer_before_the_next_version(_packages, capsys):
+    # arrange: a 200 that is no jar - an empty body, as a proxy or a login page would be some other body
+    _packages.files["g/h/core/1.0/core-1.0.jar"] = b""
+
+    # act
+    rc = _release()
+
+    # assert: the size shows it, and the re-run comes before the new version
+    assert rc == 1
+    said = capsys.readouterr().err
+    assert "(0 bytes)" in said
+    assert said.index("run it again") < said.index("cut a new version")
+
+
+def test_a_comparison_cut_short_over_files_already_there_uploads_nothing(_packages, capsys):
+    # arrange: the jar is there, and the registry stops answering at the POM
+    assert _release() == 0
+    _packages.puts.clear()
+    _packages.get_status = {".pom": 503}
+
+    # act
+    rc = _release()
+
+    # assert
+    assert rc == 1
+    assert _packages.puts == []
+    assert "core-1.0.pom (HTTP 503)" in capsys.readouterr().err
+
+
+def test_a_rehearsal_over_a_partial_upload_lists_only_what_is_missing(_packages, capsys):
+    # arrange
+    _packages.refuse_put_after = 3
+    assert _release() == 1
+    _packages.puts.clear()
+    capsys.readouterr()
+
+    # act
+    rc = _release(dry_run=True)
+
+    # assert
+    assert rc == 0
+    assert _packages.puts == []
+    said = capsys.readouterr().out
+    assert "would upload 7 file(s)" in said and "3 already there" in said
+    assert "The token read 3 file(s) back" in said
+    assert "core-1.0.jar.sha256" in said and "core-1.0.jar.sha1\n" not in said
+
+
+def test_the_metadata_the_registry_rewrites_is_not_compared(monkeypatch):
+    # arrange: a version directory's own metadata, which the registry holds in its own words
+    monkeypatch.setattr(maven, "_get", lambda url, token: (200, b"x"))
+    metadata = ("g/h/core/1.0/maven-metadata.xml", b"staged")
+
+    # act
+    done = _HELD("maven.pkg.github.com/o/r", [("g/h/core/1.0/core-1.0.jar", b"x"), metadata], "t")
+
+    # assert
+    assert done == maven.Held([], ["g/h/core/1.0/core-1.0.jar"], [], "")
+
+
+def test_an_answer_cut_short_is_no_answer(monkeypatch):
+    # arrange: the headers arrived and the body did not
+    class _Cut:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): raise http.client.IncompleteRead(b"half")
+    monkeypatch.setattr(maven.urllib.request, "urlopen", lambda *a, **k: _Cut())
+
+    # act / assert
+    assert maven._get("https://maven.pkg.github.com/o/r/x", "t") == (0, b"")

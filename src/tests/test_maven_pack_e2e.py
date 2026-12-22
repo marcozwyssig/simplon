@@ -18,6 +18,8 @@ included multi-project build whose publication sits in a subproject, and an incl
 
 Skipped only without docker, `buildfiles_e2e`'s rule: a pull that fails is a red suite.
 """
+import os
+
 import pytest
 import yaml
 
@@ -120,3 +122,32 @@ def test_a_cyclic_composite_fails_loudly_rather_than_staging_part_of_it(monkeypa
     assert rc != 0
     assert "Circular dependency between the following tasks:" in said.out + said.err
     assert ":a:simplonStage" in said.out + said.err
+
+
+@needs_docker
+def test_two_packs_of_one_tree_stage_the_same_bytes_for_every_file_a_release_uploads(monkeypatch, tmp_path):
+    """si#1284: a re-run of a release packs again, and `release:maven` refuses a file whose bytes differ from the
+    registry's. So this holds what that rests on: with the pinned Gradle, two checkouts at different times and with a
+    different umask give the same jars, POMs, marker and `.module`. A module's own `maven-metadata.xml` carries a
+    timestamp and is never uploaded, so the comparison is over `release:maven`'s own upload list."""
+    # arrange / act
+    sent = []
+    for name, umask in (("first", 0o022), ("second", 0o077)):
+        root = tmp_path / name
+        before = os.umask(umask)
+        try:
+            root.mkdir()
+            _product(monkeypatch, root, TREE, ["core", "demo-plugin", "a"], ["g.h.demo"])
+            assert maven.pack("jars", tag="v1.2.3") == 0
+        finally:
+            os.umask(before)
+        staging = root / "build" / "maven"
+        sent.append({relative: data
+                     for group, module, _ in maven.staged_coordinates("g.h", ["core", "demo-plugin", "a"], ["g.h.demo"])
+                     for here in [maven._version_dir(staging, group, module, "1.2.3")]
+                     for relative, data in maven.bodies(here.relative_to(staging).as_posix(), maven.read_set(here))})
+
+    # assert: three modules of jar, POM and `.module` and one marker POM, each with its four checksums
+    assert len(sent[0]) == 50
+    assert [name for name in sent[0] if sent[0][name] != sent[1].get(name)] == []
+    assert sent[0].keys() == sent[1].keys()
