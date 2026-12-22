@@ -836,6 +836,10 @@ coordinate the test did not run, is refused before the token, and nothing on dis
 not uploaded: no test runs it. si#436 measured that GitHub serves metadata of its own when one was uploaded;
 that a release with none uploaded resolves is not measured, and the first real upload shows it.
 
+**A re-run uploads only what is missing** (si#1284). A file the registry already holds with the tested bytes is
+done, and one that differs refuses the release before any upload:
+[releasing](../releasing/#a-dispatch-release-that-stopped-half-way) says what that rests on.
+
 **A snapshot is refused** by `test:maven` and `release:maven` (Marco, 2026-12-19). Gradle stages a snapshot under
 timestamped file names (`core-1.0-20261218.213359-1.jar`), and a release publishes only what a test ran, so
 `release:maven` is placed for a tagged version: `--tag vX.Y.Z`. `build:maven-pack` still stages a snapshot; its

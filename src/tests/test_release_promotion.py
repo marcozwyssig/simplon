@@ -790,3 +790,62 @@ def test_a_maven_release_bound_to_no_test_result_is_refused_at_load_even_consumi
 def test_a_maven_promotion_is_skipped_on_a_rehearsal_that_holds_no_token():
     # arrange: its dry run asks GitHub Packages whether the version is taken, which needs the token
     assert "release:maven" in releasepipeline.REHEARSED_WITH_A_TOKEN
+
+
+def test_the_release_job_rehearses_the_maven_upload_with_the_runs_token():
+    """si#1284 (Marco, 2026-12-22): the release job holds the token already, so a dispatch dry run reads the registry."""
+    # act
+    steps = _jobs(_MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]"))["release"]["steps"]
+    runs = [(step["if"], step["run"], step["env"]) for step in steps if "release maven" in str(step.get("run", ""))]
+
+    # assert: the rehearsal first, then the real run, never both
+    token = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert runs == [
+        ("${{ inputs.dry_run }}", 'exec ./app.sh release maven --tag "$RELEASE_VERSION" --dry-run', token),
+        ("${{ !inputs.dry_run }}", 'exec ./app.sh release maven --tag "$RELEASE_VERSION"', token)]
+
+
+def test_the_other_publishers_of_the_release_job_stay_skipped_on_a_rehearsal():
+    # act
+    steps = _jobs(_MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]"))["release"]["steps"]
+
+    # assert
+    assert [step["if"] for step in steps if "app.sh release tag" in str(step.get("run", ""))] == ["${{ !inputs.dry_run }}"]
+
+
+def test_a_maven_upload_pinned_to_a_real_run_is_not_rehearsed():
+    # arrange: `with:` decided it, so a step under `inputs.dry_run` would upload
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
+        '{ task: "release:maven",', '{ task: "release:maven", with: { dry_run: false },')
+
+    # act
+    steps = _jobs(text)["release"]["steps"]
+
+    # assert
+    assert [step["if"] for step in steps if "release maven" in str(step.get("run", ""))] == ["${{ !inputs.dry_run }}"]
+
+
+def test_a_maven_promotion_job_still_gets_no_token_and_no_rehearsal():
+    # arrange: the same upload outside the release aggregate, so in a job of its own (si#916)
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace("maven-jars, maven, tag]", "tag]")
+
+    # act
+    job = _jobs(text)["maven"]
+
+    # assert
+    assert [step["if"] for step in job["steps"] if "release maven" in str(step.get("run", ""))] == [
+        "${{ !inputs.dry_run }}"]
+
+
+def test_the_maven_rehearsal_is_handed_no_secret_the_command_passes():
+    # arrange: the upload's own secret, which reading the registry does not need
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
+        '{ task: "release:maven",', '{ task: "release:maven", env: { pass: [SIGNING_KEY] },')
+
+    # act
+    steps = _jobs(text)["release"]["steps"]
+    rehearsed, real = [sorted(step["env"]) for step in steps if "app.sh release maven" in str(step.get("run", ""))]
+
+    # assert
+    assert rehearsed == ["GITHUB_TOKEN"]
+    assert real == ["GITHUB_TOKEN", "SIGNING_KEY"]

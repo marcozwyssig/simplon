@@ -642,6 +642,8 @@ published once, at the end.
 - **The tag was pushed, then `release:image` failed.** Re-run.
 - **The image was pushed, then the publish failed.** Re-run: the image is rebuilt and pushed again,
   which costs a full release's runner time. Running only the publish command by hand avoids that.
+- **The jars were uploaded (`release:maven`), then a later step failed.** Re-run: files already in the registry with
+  the tested bytes count as done, and only missing ones are uploaded (si#1284).
 - **The default branch moved after the tag was pushed.** Nothing to do about it: the run is on the commit
   it fixed first and never asks the default branch's tip again (si#1170). Re-run it; a *new* dispatch
   without `commit:` finds the tag on origin and finishes the release at its commit. A new dispatch that
@@ -652,7 +654,7 @@ published once, at the end.
 - **A draft was abandoned.** A draft is not public. Delete it by hand.
 
 A **dry run** (the default) builds and checks everything and publishes nothing. Every step whose task
-declares `publishes: true` is skipped, and the last step prints the notes the release would have carried.
+declares `publishes: true` is skipped (`release:maven` has a `--dry-run` step in its place, si#1284), and the last step prints the notes the release would have carried.
 A publishing task that forgot the field would run on a rehearsal, which is why the catalogue's own
 release tasks are held to it by a test.
 
@@ -686,11 +688,28 @@ nothing:
 
 **`release:maven` takes `dry_run` too** (si#1239). Its rehearsal runs every check the upload makes - the
 staged files, and every one of them but the checksums against the bound `test:maven` record - and asks GitHub
-Packages
-whether the version is already published, with the token a real run uses. Then it lists each file it would
-upload, the checksums it derives included, and uploads nothing. A taken release version is red, as in the real run. A registry that answers
-neither 200 nor 404 is the real run's warning and not red: the real run proceeds there too, because that
-answer is a token that may not read and not a version that is taken.
+Packages which of those files it already holds, with the token a real run uses. Then it lists each file it would
+upload, the checksums it derives included, and uploads nothing. A file the registry holds with other bytes is red,
+as in the real run. So is a registry that answers neither with the file nor with 404 (si#1284, Marco 2026-12-22):
+a 401 there is a token that may not read, and a rehearsal that cannot tell what the real run would meet is none.
+The real run warns there and proceeds, because such a token is not a version that is taken.
+
+**The derived release.yml rehearses `release:maven` too** (si#1284). On a dispatch dry run the `release` job runs it
+with `--dry-run` and the run's token, beside the real step it skips (`releasepipeline.REHEARSED_IN_THE_RELEASE_JOB`).
+It only reads. **That does not prove the token may write**: only the upload shows it, and the rehearsal's last line
+says so.
+
+**A release that failed after `release:maven` is re-run as it is** (si#1284). Before it uploads, it reads each file
+that is already in the registry and compares its sha256 with the tested bytes. A file that is there with the same
+bytes is done, a missing one is uploaded, and one different file refuses the release with both digests before any
+upload. `maven-metadata.xml` is not compared, because the registry writes its own. When the registry stops answering
+while some files are known to be there, nothing is uploaded: run it again.
+
+This works because a pack is reproducible: a re-run of the job packs again. Measured on 2026-12-22 with Gradle 9.7.1,
+two fresh checkouts each: every file the release uploads was byte-identical, for a small composite with a plugin
+marker and for firn's own modules. The module's `maven-metadata.xml` differed, by its timestamp, and is never
+uploaded. A build that writes a time or a random value into a jar, or a re-run with another JDK or Gradle, gives other
+bytes and is refused; then the way out is the next version.
 
 **The tag's rehearsal also asks the release job's last commit-step question** (si#1251, Marco's option A).
 The question: does this commit's `.github/workflows` differ from the default branch's? GitHub refuses
@@ -723,8 +742,8 @@ could reach the end. A question GitHub or origin does not answer is red, because
 cannot tell what the real run would do is no rehearsal. A published release, two drafts, an untested
 file and an empty notes file are red, as in the real run.
 
-The derived release.yml does not change. Its `release` job skips every publishing step on a dispatch
-dry run, whether or not the task takes `dry_run`. A promotion job (a publishing command of `ci:
+In the derived release.yml the `release` job skips every publishing step on a dispatch dry run, whether or not
+the task takes `dry_run`; `release:maven` alone has a rehearsal step beside it (si#1284). A promotion job (a publishing command of `ci:
 release:` outside the release aggregate) rehearses with no token (si#916), and these four dry runs must
 ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task with no `dry_run`, and its
 note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four, and `release:maven`

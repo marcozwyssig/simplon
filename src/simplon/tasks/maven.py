@@ -56,6 +56,7 @@ machine and stays in `docker inspect` for as long as the container exists.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import shutil
 import urllib.error
@@ -317,53 +318,91 @@ def refuse_withdrawn(spec: Mapping[str, object], name: str) -> None:
                 f"`toolchain:run`")
 
 
-def may_publish(registry: str, group: str, modules: "Sequence[str]", version: str,
-                token: str, markers: "Sequence[str]" = ()) -> "tuple[bool, str]":
-    """`(may we, what to say about it)` BEFORE anything is uploaded.
+class Held(NamedTuple):
+    """What the registry already holds of the files one `release:maven` would send (si#1284)."""
+    missing: list[tuple[str, bytes]]
+    same: list[str]
+    different: list[str]
+    #: The first file the registry answered with neither its bytes nor 404, as `<path> (HTTP <status>)`, or "".
+    unread: str
 
-    THIS IS THE HALF THAT HAS TO RUN FIRST, and the reason is what a second publish of a RELEASE
-    coordinate actually does: the version is immutable, so the attempt either fails part-way - leaving some
-    modules uploaded and some not, which is worse than either outcome - or changes nothing while reporting
-    success. Asking first turns both into one sentence naming the version.
 
-    A SNAPSHOT NEVER GETS HERE: `release:maven` refuses one in its manifest half (`_not_a_snapshot`, si#1239).
+def held(registry: str, sent: Sequence[tuple[str, bytes]], token: str) -> Held:
+    """Read each file of `sent` that is already in `registry` and compare its sha256 with the tested bytes
+    (si#1284, Marco 2026-12-22), BEFORE anything is uploaded.
 
-    AN UNASKABLE REGISTRY DOES NOT BLOCK. `401` means "we may not look", which is neither "the version is
-    free" nor "it is taken" - blocking on it would make a token scope look like a version collision. It
-    proceeds and says it could not check, which is the half that would otherwise be missing.
+    THIS IS WHAT MAKES A RELEASE RE-RUNNABLE. Until si#1284 one POM of the version in the registry refused the whole
+    upload ("Cut a new version"), so a release that failed after its jars were up could not be finished. A version
+    is still immutable (si#330): a file that is there with the tested bytes is done, a missing one is uploaded, and
+    ONE different file refuses the release before any upload.
+
+    IT RESTS ON A PACK BEING REPRODUCIBLE, because a re-run of the release job packs again. Measured 2026-12-22 with
+    Gradle 9.7.1, two fresh checkouts each: every file this uploads was byte-identical, for the composite of
+    `tests/test_maven_pack_e2e.py` (which now holds it) and for firn's twelve modules and its plugin marker. Only
+    each module's own `maven-metadata.xml` differed, by its timestamp, and that is never sent. A build that writes a
+    time or a random value into a jar is refused here on its re-run, which says so.
+
+    `maven-metadata.xml` IS NOT COMPARED, because the registry writes its own (si#436): one inside a version
+    directory goes up with whatever is missing, and alone it is no reason to upload.
+
+    THE READING STOPS AT THE FIRST FILE THE REGISTRY WILL NOT ANSWER FOR: 401 is "we may not look", and asking for
+    the rest, each up to `TIMEOUT`, would answer nothing more. The caller decides what that means.
+
+    Refuses to compare nothing, for `verify`'s reason (si#341): the answer would be "all there"."""
+    if not sent:
+        raise ValueError("held was handed no file to compare, so it would report a registry that already holds "
+                         "everything. This is a caller's fault, not the registry's")
+    base = repository_url(registry)
+    missing: list[tuple[str, bytes]] = []
+    same: list[str] = []
+    different: list[str] = []
+    metadata = [body for body in sent if _is_metadata(body[0])]
+    for relative, data in (body for body in sent if not _is_metadata(body[0])):
+        status, there = _get(f"{base}/{relative}", token)
+        if status == 404:
+            missing.append((relative, data))
+        elif not 200 <= status < 300:
+            return Held(missing, same, different, f"{relative} (HTTP {status})" if status else f"{relative} (no answer)")
+        elif _sha256_of(there) == _sha256_of(data):
+            same.append(relative)
+        else:
+            different.append(f"{relative}: the registry holds {_sha256_of(there)}, tested was {_sha256_of(data)}")
+    return Held(missing + metadata if missing else [], same, different, "")
+
+
+def _is_metadata(relative: str) -> bool:
+    """Whether the file at `relative` is a `maven-metadata.xml` or a checksum of one. Pure."""
+    return relative.rsplit("/", 1)[-1].startswith("maven-metadata.xml")
+
+
+def _get(url: str, token: str) -> tuple[int, bytes]:
+    """The HTTP status and the body of a GET against `url`; `(0, b"")` when it got no whole answer.
+
+    NOT `simplon.adapters.fetch`, and that is a decision rather than a missed reuse: `fetch` downloads a file with
+    a progress bar and a resume, and this asks a question about one object. Widening `fetch` to
+    answer it would put a credential into a function whose whole shape is about bytes on disk.
+
+    A 0 is the "could not ask" case - DNS, a dead socket, a proxy, a body cut short - and it is kept distinct from
+    every status the server actually sent, because the two need different advice.
+
+    THE TOKEN GOES TO THE REGISTRY AND NO FURTHER (si#1284). GitHub answers a stored file with a 302 to a signed URL
+    on another host (measured 2026-12-22, `github-registry-files.githubusercontent.com`), and urllib repeats an
+    ordinary header there. That URL needs no token (measured), so the header is an unredirected one.
     """
-    state, _ = verify(registry, group, modules, version, token, markers)
-    if state == PRESENT:
-        return False, (
-            f"{group}:*:{version} is already in {repository_url(registry)}, and a release version is "
-            f"immutable there. Publishing again would either fail part-way - some modules replaced, some "
-            f"not - or change nothing while reporting success. Cut a new version")
-    if state == UNKNOWN:
-        return True, ("could not check whether this version is already published - the registry answered "
-                      "neither 200 nor 404. Proceeding, because that is a token that may not read rather "
-                      "than a version that is taken")
-    return True, ""
+    request = urllib.request.Request(url, method="GET")
+    request.add_unredirected_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+            return int(answer.status), answer.read()
+    except urllib.error.HTTPError as refused:
+        return int(refused.code), b""
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+        return 0, b""
 
 
 def _status(url: str, token: str) -> int:
-    """The HTTP status of a GET against `url`, or 0 when the request could not be made at all.
-
-    NOT `simplon.adapters.fetch`, and that is a decision rather than a missed reuse: `fetch` downloads a file with
-    a progress bar and a resume, and this asks a yes/no question about one object. Widening `fetch` to
-    answer it would put a credential into a function whose whole shape is about bytes on disk.
-
-    A 0 is the "could not ask" case - DNS, a dead socket, a proxy - and it is kept distinct from every
-    status the server actually sent, because the two need different advice.
-    """
-    request = urllib.request.Request(url, method="GET")
-    request.add_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
-            return int(answer.status)
-    except urllib.error.HTTPError as refused:
-        return int(refused.code)
-    except (urllib.error.URLError, OSError, ValueError):
-        return 0
+    """The HTTP status of a GET against `url`, or 0 when the request could not be made at all (`_get`)."""
+    return _get(url, token)[0]
 
 
 def verify(registry: str, group: str, modules: Sequence[str], version: str,
@@ -378,7 +417,7 @@ def verify(registry: str, group: str, modules: Sequence[str], version: str,
 
     AN EMPTY LIST IS REFUSED, not answered (si#341). With nothing to ask about, the loop finds nothing to
     disagree with and the answer would be `PRESENT` - a true answer to a question nobody asked, which
-    `publish` would print as "read back 0 module(s)" and `may_publish` as "already published". `_modules`
+    `push` would print as "read back 0 module(s)". `_modules`
     keeps a manifest from getting here today, but that guarantee lived in a different function from the
     one making the claim, so it moves here: relax `_modules`, or add a caller, and this still says no.
     """
@@ -560,8 +599,14 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     once, and what is uploaded is that reading: the set's bytes and, beside each, the four checksums derived from
     them (`bodies`). No staged checksum byte reaches the registry, and nothing changed on disk since is sent.
 
-    `dry_run` (si#1239, si#1251's shape): every check and the registry's answer to "is this version taken?",
-    then each file it would upload; nothing is uploaded. That question needs the token, as a real run does.
+    A RE-RUN FINISHES WHAT AN EARLIER RUN BEGAN (si#1284, `held`): a file already in the registry with the tested
+    bytes is done, only the missing ones are uploaded, and one different file refuses the release. When the registry
+    does not answer: with some of the files known to be there, refused, because the rest cannot be compared; with
+    none, the real run proceeds with a warning (si#330: a token that may not read is not a version that is taken).
+
+    `dry_run` (si#1239, si#1251's shape): every check and that comparison, then each file it would upload; nothing
+    is uploaded. It needs the token, as a real run does, and a registry that does not answer is RED here: a
+    rehearsal that cannot tell what the real run would meet is none (si#1284). It cannot rehearse the write.
     """
     spec, modules, resolved = _to_push(context.current().manifest_data(), name, tag)
     (registry, group) = (spec.registry or "", spec.group or "")
@@ -587,24 +632,44 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
             for body in bodies(here.relative_to(staging).as_posix(), found)]
 
     token = githubpackages.token()
-    # si#330: a release version that is already published is refused BEFORE anything is uploaded, because
-    # the alternative is a half-replaced coordinate.
-    allowed, said = may_publish(registry, group, modules, resolved, token, markers)
-    if not allowed:
-        log.error(said)
-        return 1
-    if said:
-        log.warn(said)
-
     counted = f"{len(modules)} module(s)" + (f" and {len(markers)} plugin marker(s)" if markers else "")
-    if dry_run:
-        log.ok(f"dry run: would upload {len(sent)} file(s) of {counted} at {resolved} to "
-               f"{repository_url(registry)}, each tested or derived from a tested file, and upload nothing:\n  "
-               + "\n  ".join(relative for relative, _ in sent))
+    # si#330, si#1284: what the registry already holds is decided BEFORE anything is uploaded, because the
+    # alternative is a half-replaced coordinate.
+    there = held(registry, sent, token)
+    if there.different:
+        log.error(f"{group}:*:{resolved} is already in {repository_url(registry)} with other bytes than the tested "
+                  f"ones, and a release version is immutable there, so nothing was uploaded:\n  "
+                  + "\n  ".join(there.different)
+                  + "\nA re-run of a release finds the same bytes only if the same commit, JDK and Gradle packed them "
+                    "and the build writes no time or random value into them. Cut a new version")
+        return 1
+    if there.unread:
+        unread = f"could not read {there.unread} back from {repository_url(registry)}"
+        if there.same:
+            log.error(f"{unread}, and {len(there.same)} file(s) of {resolved} are already there, so whether the rest "
+                      f"holds the tested bytes is not known. Nothing was uploaded; run it again")
+            return 1
+        if dry_run:
+            log.error(f"{unread}, so this rehearsal cannot tell what the release would meet there. With HTTP 401 or "
+                      f"403 the token may not read the registry:\n" + githubpackages.scope_advice())
+            return 1
+        log.warn(f"{unread}, so whether this version is already published is not known. Proceeding, because that is "
+                 f"a token that may not read rather than a version that is taken")
+        there = there._replace(missing=sent)
+    if not there.missing:
+        log.ok(f"{counted} at {resolved} are already at {repository_url(registry)}, all {len(there.same)} file(s) with "
+               f"the tested bytes: nothing to upload")
         return 0
-    log.info(f"uploading {len(sent)} file(s) of {counted} at {resolved} to "
-             f"{repository_url(registry)}")
-    status, refused = upload(registry, sent, token)
+    already = f"; {len(there.same)} already there with the tested bytes" if there.same else ""
+    if dry_run:
+        log.ok(f"dry run: would upload {len(there.missing)} file(s) of {counted} at {resolved} to "
+               f"{repository_url(registry)}{already}, each tested or derived from a tested file, and upload nothing:\n  "
+               + "\n  ".join(relative for relative, _ in there.missing)
+               + "\nThe token read the registry; that does not prove it may write there, which only the upload shows")
+        return 0
+    log.info(f"uploading {len(there.missing)} file(s) of {counted} at {resolved} to "
+             f"{repository_url(registry)}{already}")
+    status, refused = upload(registry, there.missing, token)
     if status != 0:
         log.error(f"the registry refused {refused} (HTTP {status})\n"
                   f"if it refused rather than the network, the usual cause is a token without the package "
@@ -623,9 +688,10 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
             f"request that never arrived - not evidence that the jars are missing.\n"
             + githubpackages.scope_advice())
         return 0
-    # WHAT THE OK LINE MAY CLAIM (si#330): the read-back proves this run put the artefact there, because
-    # `may_publish` established it was absent beforehand - a release version, since no snapshot reaches here.
-    log.ok(f"uploaded and read back {counted} at {resolved} at {repository_url(registry)}")
+    # WHAT THE OK LINE MAY CLAIM (si#330, si#1284): this run uploaded what `held` found missing, and what it
+    # found there held the tested bytes - a release version, since no snapshot reaches here.
+    log.ok(f"uploaded {len(there.missing)} file(s) and read back {counted} at {resolved} at "
+           f"{repository_url(registry)}{already}")
     return 0
 
 
