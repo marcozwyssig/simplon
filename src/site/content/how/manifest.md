@@ -2552,7 +2552,7 @@ a non-empty list. Without the key no derived job prepares, and the file says not
 **A preparation step gets no token** (si#1301), whatever its task declares: neither the run's `GITHUB_TOKEN` nor an
 `env: pass:` secret, in ci.yml and in release.yml alike. A preparation runs in every derived job off a platform cell, so a
 token there would reach every one of them, the publishing ones with their write scopes included. So a command that
-reads GitHub Packages (`build:conan-cache`, `build:nuget-restore`, or a `build:image` whose Dockerfile names ghcr.io) does not
+reads GitHub Packages (`build:conan-cache`, `build:nuget-restore`, or a `build:image` whose Dockerfile names a private ghcr.io image) does not
 belong in `ci: prepare:`: place it as a leaf, ahead of the leaf that needs what it fetches. Rejected: handing the token
 to a preparation whose task declares `token: github`. **Reopen** when a reachable product needs a preparation that
 reads GitHub Packages and cannot be a leaf.
