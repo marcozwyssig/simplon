@@ -1372,13 +1372,27 @@ ci:
 
   `written` is removed before the run, so the tree compared is this run's, never one an earlier run left.
   Because it is removed, it is refused before anything is removed when it would take something else with
-  it: the `expected` tree, the file to run or the `stdin:` file, anything git tracks, a submodule's files
-  included (and a git that cannot answer is a refusal too, never "nothing tracked"), git's own directory
-  (`.git`, and in a worktree also the directories it points to), or a path a symlink leads out of the product
-  root. These are decided on the resolved paths, and on the disk: where it folds case, `Tests/case` is refused
-  for a tracked `tests/case` (si#1292); where it does not, `gen/` beside a tracked `Gen/` is another path. The
-  folding half is measured on a Linux tmpfs with `casefold`; macOS and Windows are **unmeasured**. Git folds
-  ASCII letters only, so a tracked path that differs in the case of another letter is not found. After a green run every file that differs, is missing or is
+  it: the `expected` tree, the file to run or the `stdin:` file, anything git tracks, a git directory (any
+  path with a `.git` component, and in a worktree also the directories its `.git` file points to), or a path
+  a symlink leads out of the product root. These are decided on the resolved paths, and asked again after the
+  run before anything is removed, since the run may have replaced a parent with a symlink (si#1292): a refusal
+  then is red and removes nothing, and a `written` tree the run moved elsewhere is not compared, because
+  nothing cleared it before the run. What the guard asks git, and where it stops:
+  - A submodule and a nested clone are asked about their own files. A nested clone that is named **as a whole**,
+    or lies under a named directory, is removed: it may be the run's own output, like CMake's `build/_deps`.
+  - A git that cannot answer is a refusal, never "nothing tracked": no repository, one whose work tree is
+    elsewhere, an index that is unreadable, or one that is gone although there are commits. `GIT_DIR`,
+    `GIT_INDEX_FILE` and the like in the environment are ignored.
+  - **Open:** a product that lies in a directory of another repository without tracking it gets that
+    repository's answer, "nothing tracked", and only the other guards hold.
+  - Where the disk folds case, `Tests/case` is refused for a tracked `tests/case`; where it does not, `gen/`
+    beside a tracked `Gen/` is another path. The folding half is measured on a Linux tmpfs with `casefold`;
+    macOS and Windows are **unmeasured**. Git folds ASCII letters only, so a tracked path that differs in the
+    case of another letter is not found.
+  - The kernel's own directories (`build/test`, `build/logs`) are not guarded: naming one removes the records
+    and logs of the other commands.
+
+  After a green run every file that differs, is missing or is
   extra is named, and the run is red; so is a symlink, an empty directory or a special file in either
   tree, named with its kind, since it has no bytes to compare and no symlink is followed. A run that wrote
   no file is red, never "no differences", and an `expected` tree that holds no file is refused before
@@ -1412,11 +1426,11 @@ ci:
 
   Each path, a file or a directory, is removed before the run, so the run does not start from what an earlier
   one left, and again after a green run (with `written:`, after a green compare). A red run keeps them, as the
-  evidence. The guards are those of `written:`: a path that would take the `expected` tree or part of it, the
-  file to run, the `stdin:` file, anything git tracks, git's own directory, or anything outside the product
-  root is refused before anything is removed. A path that is a symlink is removed as the link; what it leads to stays. A path that
+  evidence. The guards are those of `written:`, its limits included, before the run and again before the
+  removal after it; a path that would take part of the `expected` tree is refused too. A path that is a symlink is removed as the link; what it leads to stays. A path that
   was not there after the run is said in the log and is not red; one that cannot be removed is red. The record
-  carries `removes:`, each path with `removed`, `absent`, `kept` or `failed`. It works without `written:` too.
+  carries `removes:`, each path with `removed`, `absent`, `failed` (refused or still there, which is red), and
+  after a red run `kept`, `absent`, or `unknown` when the disk did not answer. It works without `written:` too.
   Rejected: removing everything the run created, read off git, because a git-ignored cache does not show in a
   plain `git status` and with ignored files included unrelated new files go too; and removing only what is new
   beside `written:`, because a leftover of an earlier run stays. Reopened when a product cannot name what its

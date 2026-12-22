@@ -1239,6 +1239,324 @@ def test_on_a_disk_that_folds_case_another_spelling_is_refused(tmp_path):
     assert said.count("the file this run needs") == 2 and said.count("overlap") == 2, said
 
 
+# --- the guard asked again after the run, and what it asks git (si#1292, review) ----------------------------------
+
+def _uncompared(root: Path, *removes: str, **kwargs) -> int:
+    return _compare(root, written="", expected="", removes=list(removes), **kwargs)
+
+
+def _tracked(root: Path, name: str) -> Path:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("tracked\n")
+    subprocess.run(["git", "-C", str(root), "add", name], check=True)
+    return path
+
+
+@posix
+@pytest.mark.parametrize("target, said", [("outside", "is not a path under the product root"),
+                                          ("p/src", "holds 1 file(s) git tracks (first: src/x/main.c)")])
+def test_a_run_that_puts_a_symlink_on_the_way_to_a_removes_path_deletes_nothing_behind_it(
+        tmp_path, monkeypatch, capsys, target, said):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "src/x/main.c") if target == "p/src" else tmp_path / "outside/x/precious"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text("keep\n")
+    (root / "work").mkdir()
+    _smoke(root, f"#!/bin/sh\nrmdir '{root}/work'\nln -s '{tmp_path / target}' '{root}/work'\n")
+
+    assert _uncompared(root, "work/x") == 1
+
+    assert kept.read_text() == "keep\n"
+    assert said in (out := _said(capsys)) and "after the green run" in out
+    record = _record_of(root)
+    assert record["verdict"] == 1 and record["removes"] == {"work/x": "failed"}
+
+
+@posix
+@pytest.mark.parametrize("target", ["outside", "p/src"])
+def test_a_run_that_puts_a_symlink_on_the_way_to_its_written_tree_deletes_nothing_behind_it(
+        tmp_path, monkeypatch, capsys, target):
+    """The tree behind the link equals the expected one, so a compare alone would be green and remove it."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "src/gen/a.txt") if target == "p/src" else tmp_path / "outside/gen/a.txt"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text("one\n")
+    (root / "work").mkdir()
+    _smoke(root, f"#!/bin/sh\nrmdir '{root}/work'\nln -s '{tmp_path / target}' '{root}/work'\n")
+    _expected(root, {"a.txt": b"one\n"})
+    (root / "case/.cache").mkdir()
+
+    assert _compare(root, written="work/gen", removes=["case/.cache"]) == 1
+
+    assert kept.read_text() == "one\n"
+    record = _record_of(root)
+    assert record["verdict"] == 1
+    assert record["tree"] == {"written": "work/gen", "expected": "case/expected", "compared": False, "verdict": None,
+                              "removed": False}
+
+
+@posix
+def test_a_link_the_run_repoints_is_followed_to_where_it_leads_now(tmp_path, monkeypatch):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (root / "v1").mkdir()
+    (root / "current").symlink_to("v1")
+    _smoke(root, f"#!/bin/sh\ncd '{root}'\nmkdir -p v2/.cache\necho x > v2/.cache/x\nrm current\nln -s v2 current\n")
+
+    assert _uncompared(root, "current/.cache") == 0
+
+    assert not (root / "v2/.cache").exists()
+    assert _record_of(root)["removes"] == {"current/.cache": "removed"}
+
+
+@posix
+def test_a_written_tree_the_run_moved_is_not_compared_since_nothing_cleared_it(tmp_path, monkeypatch, capsys):
+    """`v2/gen` is an earlier run's and equals the expected tree; this run wrote nothing."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (root / "v1").mkdir()
+    (root / "v2/gen").mkdir(parents=True)
+    (root / "v2/gen/a.txt").write_text("one\n")
+    (root / "current").symlink_to("v1")
+    _smoke(root, f"#!/bin/sh\ncd '{root}'\nrm current\nln -s v2 current\n")
+    _expected(root, {"a.txt": b"one\n"})
+
+    assert _compare(root, written="current/gen") == 1
+
+    assert "the run moved `written: current/gen`" in _said(capsys)
+    assert (root / "v2/gen/a.txt").exists() and _record_of(root)["tree"]["compared"] is False
+
+
+@both
+@pytest.mark.parametrize("name", ["GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
+                                  "GIT_ICASE_PATHSPECS"])
+def test_a_pathspec_variable_does_not_hide_a_tracked_file(tmp_path, monkeypatch, capsys, word, name):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "src/main.c")
+    monkeypatch.setenv(name, "1")
+
+    assert _named(root, word, "src") == 1
+
+    assert "holds 1 file(s) git tracks (first: src/main.c)" in _said(capsys) and kept.exists()
+
+
+@pytest.mark.parametrize("name", ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"])
+def test_a_variable_that_points_git_at_another_repository_does_not_hide_a_tracked_file(
+        tmp_path, monkeypatch, capsys, name):
+    """A git hook hands `GIT_DIR` and `GIT_INDEX_FILE` to what it runs."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "src/main.c")
+    other = _checkout(tmp_path / "other")
+    monkeypatch.setenv(name, str({"GIT_DIR": other / ".git", "GIT_INDEX_FILE": other / "no-index",
+                                  "GIT_WORK_TREE": other}[name]))
+
+    assert _named(root, "removes", "src") == 1
+
+    assert "holds 1 file(s) git tracks (first: src/main.c)" in _said(capsys) and kept.exists()
+
+
+def test_a_git_that_answers_for_another_work_tree_is_refused(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (tmp_path / "other").mkdir()
+    _git(root, "config", "core.worktree", str(tmp_path / "other"))
+
+    _smoke(root, GEN)
+    assert _uncompared(root, "case/.cache") == 1
+
+    said = _said(capsys)
+    assert "git could not say whether `removes: case/.cache` holds tracked files" in said and "it answers for" in said
+
+
+def test_an_index_that_is_gone_from_a_repository_with_commits_is_refused(tmp_path, monkeypatch, capsys):
+    """Without an index `git ls-files` lists nothing with rc 0."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "src/main.c")
+    _git(root, "commit", "-m", "x")
+    (root / ".git/index").unlink()
+
+    assert _named(root, "removes", "src") == 1
+
+    assert "its index" in _said(capsys) and kept.exists()
+
+
+def test_an_index_git_cannot_read_is_refused(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "src/main.c")
+    (root / ".git/index").write_text("junk")
+
+    assert _named(root, "removes", "src") == 1
+
+    assert "git could not say whether" in _said(capsys) and kept.exists()
+
+
+@posix
+def test_a_product_in_a_directory_of_a_larger_repository_is_answered_by_that_one(tmp_path, monkeypatch, capsys):
+    (tmp_path / "mono").mkdir()
+    _checkout(tmp_path / "mono")
+    root = _product(tmp_path / "mono/p", monkeypatch)
+    _tracked(tmp_path / "mono", "p/src/main.c")
+    _smoke(root, "#!/bin/sh\necho ok\n")
+    (root / "left").write_text("x\n")
+
+    assert _uncompared(root, "left") == 0 and not (root / "left").exists()
+    assert _uncompared(root, "src") == 1
+    assert "holds 1 file(s) git tracks (first: src/main.c)" in _said(capsys)
+
+
+@posix
+def test_a_red_run_tells_a_path_it_left_from_one_that_was_never_there(tmp_path, monkeypatch):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, CACHING + "exit 3\n")
+
+    assert _uncompared(root, "case/.cache", "case/never") == 3
+
+    assert _record_of(root)["removes"] == {"case/.cache": "kept", "case/never": "absent"}
+
+
+@both
+@pytest.mark.parametrize("path", ["clone/.git", "clone/.git/hooks", "clone/.GIT/hooks"])
+def test_a_path_with_a_git_component_is_refused_in_any_repository(tmp_path, monkeypatch, capsys, word, path):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (root / "clone").mkdir()
+    _checkout(root / "clone")
+
+    assert _named(root, word, path) == 1
+
+    assert f"`{word}: {path}` would take git's own directory" in _said(capsys)
+    assert (root / "clone/.git/HEAD").exists()
+
+
+@both
+def test_a_git_component_that_is_a_symlink_is_refused_as_it_is_written(tmp_path, monkeypatch, capsys, word):
+    """The resolved path no longer says `.git`; the declaration does."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = root / "store/hooks/pre-push"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("x\n")
+    (root / "clone").mkdir()
+    (root / "clone/.git").symlink_to(root / "store")
+
+    assert _named(root, word, "clone/.git/hooks") == 1
+
+    assert "would take git's own directory" in _said(capsys) and kept.exists()
+
+
+@both
+@pytest.mark.parametrize("inactive", [True, False], ids=["inactive submodule", "nested clone"])
+def test_a_file_only_an_inner_repository_tracks_is_refused(tmp_path, monkeypatch, capsys, word, inactive):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    if inactive:
+        library = tmp_path / "library"
+        library.mkdir()
+        _checkout(library)
+        _tracked(library, "src/lib.c")
+        _git(library, "commit", "-m", "x")
+        _git(root, "submodule", "add", str(library), "vendor")
+        _git(root, "config", "submodule.vendor.active", "false")
+    else:
+        (root / "vendor").mkdir()
+        _checkout(root / "vendor")
+        _tracked(root / "vendor", "src/lib.c")
+
+    assert _named(root, word, "vendor/src") == 1
+
+    assert "holds 1 file(s) git tracks (first: vendor/src/lib.c)" in _said(capsys)
+    assert (root / "vendor/src/lib.c").exists()
+
+
+@posix
+def test_the_written_tree_named_again_in_removes_is_recorded_as_removed(tmp_path, monkeypatch):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, GEN)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root, removes=["case/gen", "case/gen/sub"]) == 0
+
+    assert _record_of(root)["removes"] == {"case/gen": "removed", "case/gen/sub": "removed"}
+
+
+@posix
+@pytest.mark.parametrize("green", [True, False], ids=["green run", "red run"])
+def test_a_path_the_disk_does_not_answer_for_is_never_absent(tmp_path, monkeypatch, capsys, green):
+    """`Path.exists` answers False for a directory nobody may look into; the lookup is refused here by a stub, since
+    root may look into every directory."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, f"#!/bin/sh\ntouch '{root}/ran'\nexit {0 if green else 3}\n")
+    real = hostnative._lstat
+
+    def closed(path):
+        if (root / "ran").exists() and Path(path).name == ".cache":
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative, "_lstat", closed)
+        assert _uncompared(root, "case/.cache") == (1 if green else 3)
+
+    assert _record_of(root)["removes"] == {"case/.cache": "failed" if green else "unknown"}
+    assert "Permission denied" in _said(capsys)
+
+
+def test_only_a_path_that_is_not_there_reads_as_absent(tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("x\n")
+    assert hostnative._lstat(tmp_path / "none") is None and hostnative._lstat(tmp_path / "file/under") is None
+    with pytest.raises(OSError):
+        hostnative._lstat(tmp_path / ("x" * 5000))
+
+
+@posix
+def test_a_leftover_that_cannot_be_removed_before_the_run_stops_it(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _smoke(root, f"#!/bin/sh\ntouch '{root}/ran'\n")
+    (root / "case/.cache").mkdir(parents=True)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative.shutil, "rmtree", lambda path, *args, **kwargs: None)
+        assert _uncompared(root, "case/.cache") == 1
+
+    assert "is still there after it was removed before the run" in _said(capsys)
+    assert not (root / "ran").exists() and not (root / "build/test/demo-version.json").exists()
+
+
+def test_a_removes_link_outside_the_root_is_refused_though_it_leads_back_in(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (tmp_path / "outside").mkdir()
+    (root / "store").mkdir()
+    (tmp_path / "outside/back").symlink_to(root / "store")
+    (root / "out").symlink_to(tmp_path / "outside")
+
+    assert _named(root, "removes", "out/back") == 1
+
+    assert "is not a path under the product root" in _said(capsys)
+    assert (tmp_path / "outside/back").is_symlink()
+
+
+def test_a_removes_link_inside_the_expected_tree_is_refused_though_it_leads_out_of_it(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (root / "store").mkdir()
+    (root / "case/expected").mkdir(parents=True)
+    (root / "case/expected/link").symlink_to(root / "store")
+
+    assert _named(root, "removes", "case/expected/link") == 1
+
+    assert "overlap" in _said(capsys) and (root / "case/expected/link").is_symlink()
+
+
+@both
+def test_a_tracked_directory_under_another_spelling_is_refused_where_the_disk_finds_it(
+        tmp_path, monkeypatch, capsys, word):
+    """The directory half of the folding guard without a folding disk, so no machine skips it: the one lookup the guard
+    has (`_lstat`) answers for `Tests/case` with what is at `tests/case`, as such a disk does. Git and the refusal are
+    real; that a real disk answers so is what the tmpfs test holds."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    kept = _tracked(root, "tests/case/a")
+    real = hostnative._lstat
+    monkeypatch.setattr(hostnative, "_lstat", lambda path: real(Path(str(path).replace("/Tests/", "/tests/"))))
+
+    assert _named(root, word, "Tests/case") == 1
+
+    assert f"`{word}: Tests/case` holds 1 file(s) git tracks (first: tests/case/a)" in _said(capsys) and kept.exists()
+
+
 def test_an_entry_that_is_not_a_regular_file_is_a_difference_named_with_its_kind(tmp_path, capsys):
     out, want = tmp_path / "gen", tmp_path / "expected"
     for tree in (out, want):
