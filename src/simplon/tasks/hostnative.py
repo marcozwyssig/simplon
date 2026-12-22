@@ -74,7 +74,6 @@ import os
 import platform as host
 import shlex
 import shutil
-import subprocess
 import tarfile
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
@@ -230,23 +229,11 @@ def bin_of(home: Path) -> tuple[Path, bool] | None:
     return (found[0][2], False) if found else None
 
 
-def cmd_line(line: str, timeout: float) -> Result:
-    """Run one cmd command line AS WRITTEN. `run` takes a list, which `subprocess.list2cmdline` joins and quotes with
-    backslash escapes cmd does not read; cmd's `/s /c "..."` wants the line exactly as typed. Windows only."""
-    try:
-        done = subprocess.run(line, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        return Result(-1, "", "", timed_out=True)
-    except OSError as fault:
-        return Result(-1, "", str(fault), not_started=str(fault))
-    return Result(done.returncode, done.stdout, done.stderr)
-
-
-def vcvarsall_line(vcvarsall: Path) -> str:
-    """The command line that runs `vcvarsall.bat x64` and lists the environment it leaves (`/s`: cmd strips the outer
-    quotes and keeps the inner pair around the path, which has spaces)."""
-    return f'cmd /d /s /c ""{vcvarsall}" x64 >nul && set"'
+def vcvarsall_argv(vcvarsall: Path) -> list[str]:
+    """The command that runs `vcvarsall.bat x64` and lists the environment it leaves, for a run IN THE SCRIPT'S OWN
+    DIRECTORY. Its path has spaces, and a quoted path inside a list is escaped with backslashes cmd does not read; by
+    its name alone the line needs no inner quotes, so it goes through `run` and its limit ends the whole tree."""
+    return ["cmd", "/d", "/s", "/c", f".\\{vcvarsall.name} x64 >nul && set"]
 
 
 def _failed(what: str, result: Result) -> str:
@@ -258,7 +245,7 @@ def _failed(what: str, result: Result) -> str:
     return f"{what} failed (rc {result.rc}): {(result.err or result.out).strip() or '(nothing)'}"
 
 
-def msvc_environment(runner: Runner = run, shell: Callable[[str, float], Result] = cmd_line) -> dict[str, str] | None:
+def msvc_environment(runner: Runner = run) -> dict[str, str] | None:
     """The environment `vcvarsall.bat x64` sets, as setup-graalvm takes it; None, said, when no Visual Studio with
     the x64 C++ tools answers or vswhere itself fails (said as its failure, not as an absence). Only what differs from
     this process's environment is returned; `with_msvc` merges it."""
@@ -279,7 +266,7 @@ def msvc_environment(runner: Runner = run, shell: Callable[[str, float], Result]
                  + (f" ({vcvarsall} is missing)" if vcvarsall else "")
                  + "; native-image may find MSVC itself, and says so if it cannot")
         return None
-    said = shell(vcvarsall_line(vcvarsall), MSVC_TIMEOUT)
+    said = runner(vcvarsall_argv(vcvarsall), timeout=MSVC_TIMEOUT, cwd=str(vcvarsall.parent))
     if not said.ok:
         raise ValueError(f"{_failed(f'{vcvarsall} x64', said)}")
     return environment_delta(said.out, os.environ)

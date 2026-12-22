@@ -8,6 +8,7 @@ Windows, with real processes. The stand-in confirms only that the kernel asks, n
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import signal
@@ -160,10 +161,10 @@ def test_a_process_that_leaves_the_job_is_not_reached_and_the_call_says_so(pidfi
 
 @on_windows
 @pytest.mark.parametrize("stream", [False, True])
-def test_without_a_job_the_call_still_returns(pidfile, monkeypatch, stream):
+def test_without_a_job_the_call_still_returns_and_says_so(pidfile, monkeypatch, capsys, stream):
     # arrange: Windows gave no job, so what the child started survives and keeps the pipe
     class Refused(run_module._Job):
-        def __init__(self, proc):
+        def __init__(self):
             self._handle, self.why = None, "refused"
     monkeypatch.setattr(run_module, "_job", Refused)
     monkeypatch.setattr(run_module, "_UNWIND_GRACE", 1.0)
@@ -176,6 +177,7 @@ def test_without_a_job_the_call_still_returns(pidfile, monkeypatch, stream):
     if stream:
         with pytest.raises(RuntimeError, match="abandoned"):
             run_stream(_child("running", pidfile), on_line)
+        assert "still held its output" in (out := capsys.readouterr().out) and "refused" in out
     else:
         res = run(_child("running", pidfile), timeout=4)
         assert res.timed_out and "still held its output" in res.err and "refused" in res.err
@@ -190,12 +192,16 @@ def test_without_a_job_the_call_still_returns(pidfile, monkeypatch, stream):
 class _FakeJob:
     """Ends the child as a job would, or refuses with `why`, and records what it was asked."""
 
-    def __init__(self, proc: subprocess.Popen, refuses: str = "") -> None:
-        self.proc, self.refuses, self.why, self.asked = proc, refuses, "", []
+    def __init__(self, refuses: str = "") -> None:
+        self.refuses, self.why, self.asked = refuses, "", []
+
+    def hold(self, proc: subprocess.Popen) -> None:
+        self.proc = proc
+        self.asked.append("hold")
+        self.why = self.refuses
 
     def end(self) -> bool:
         self.asked.append("end")
-        self.why = self.refuses
         if not self.refuses:
             self.proc.kill()
         return not self.refuses
@@ -209,8 +215,8 @@ def jobs(monkeypatch):
     made: list[_FakeJob] = []
     refuses = {"why": ""}
 
-    def job(proc):
-        made.append(_FakeJob(proc, refuses["why"]))
+    def job():
+        made.append(_FakeJob(refuses["why"]))
         return made[-1]
 
     monkeypatch.setattr(run_module, "_job", job)
@@ -221,7 +227,7 @@ def jobs(monkeypatch):
 def test_a_child_past_its_limit_is_ended_through_its_job(jobs):
     made, _ = jobs
     res = run(["sleep", "20"], timeout=0.2)
-    assert res.timed_out and made[0].asked == ["end", "close"]
+    assert res.timed_out and made[0].asked == ["hold", "end", "close"]
     assert "may still be running" not in res.err
 
 
@@ -230,7 +236,7 @@ def test_a_child_that_ends_by_itself_only_has_its_job_closed(jobs):
     made, _ = jobs
     assert run(["true"]).ok
     assert run_stream(["true"], lambda line: None) == 0
-    assert [job.asked for job in made] == [["close"], ["close"]]
+    assert [job.asked for job in made] == [["hold", "close"], ["hold", "close"]]
 
 
 @on_posix
@@ -257,12 +263,39 @@ def test_an_abandoned_stream_is_ended_through_its_job(jobs):
 
     with pytest.raises(RuntimeError, match="abandoned"):
         run_stream(["sh", "-c", "echo x; exec sleep 20"], on_line)
-    assert made[0].asked == ["end", "close"]
+    assert made[0].asked == ["hold", "end", "close"]
 
 
+@on_posix
+@pytest.mark.parametrize("start", [run, lambda argv: run_stream(argv, print)])
+def test_a_child_that_never_started_leaves_no_job_open(jobs, start):
+    made, _ = jobs
+    with contextlib.suppress(OSError):
+        start(["/nowhere/no-such-tool"])
+    assert made[0].asked == ["close"]
+
+
+@on_posix
+def test_an_abandoned_stream_windows_gave_no_hold_on_says_what_may_still_run(jobs, capsys):
+    # arrange
+    _, refuses = jobs
+    refuses["why"] = "[WinError 5] Access is denied"
+
+    def on_line(line: str) -> None:
+        raise RuntimeError("abandoned")
+
+    # act
+    with pytest.raises(RuntimeError, match="abandoned"):
+        run_stream(["sh", "-c", "echo x; exec sleep 20"], on_line)
+
+    # assert
+    assert "`sh` was stopped; what it started may still be running, Windows gave no hold " \
+           "on it: [WinError 5] Access is denied" in capsys.readouterr().out
+
+
+@on_posix
 def test_off_windows_there_is_no_job():
-    if os.name != "nt":
-        assert run_module._job(None) is None
+    assert run_module._job() is None
 
 
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_void_p) != 8, reason="the size on a 64-bit Windows")
@@ -345,6 +378,56 @@ def test_an_abandoned_stream_leaves_a_pipe_still_being_read_to_its_pump(pidfile,
 
 
 @on_posix
+def test_a_survivor_that_writes_after_the_pipe_was_closed_ends_the_pump_quietly(monkeypatch, shared_group, capsys):
+    """Review of si#1302: the pump asks the pipe for its number before every read, and a closed one raises
+    ValueError there, a traceback in the middle of somebody's output."""
+    # arrange
+    faults: list[object] = []
+    monkeypatch.setattr(threading, "excepthook", faults.append)
+    pumps: list[threading.Thread] = []
+    before = set(threading.enumerate())
+
+    def on_line(line: str) -> None:
+        pumps.extend(t for t in threading.enumerate() if t not in before)
+        raise RuntimeError("abandoned")
+
+    # act: the grace is 0.5 s, and the survivor writes at 1.5 s
+    with pytest.raises(RuntimeError, match="abandoned"):
+        run_stream(["sh", "-c", "(sleep 1.5; echo late) & echo x; wait"], on_line)
+    assert pumps and pumps[0].is_alive(), "the pump should still be in its read"
+    pumps[0].join(10)
+
+    # assert
+    assert not pumps[0].is_alive() and faults == []
+    assert "a process it started still held its output and was left running" in capsys.readouterr().out
+
+
+@on_posix
+def test_an_exception_out_of_a_run_says_what_it_left_running(pidfile, monkeypatch, shared_group, capsys):
+    # arrange: an exception out of the wait that is neither the limit nor a stop, as a KeyboardInterrupt on Windows
+    real = subprocess.Popen.communicate
+    calls = []
+
+    def communicate(self, input=None, timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                real(self, input, timeout=2)
+            raise KeyboardInterrupt
+        return real(self, input, timeout=timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate)
+
+    # act
+    with pytest.raises(KeyboardInterrupt):
+        run(_child("running", pidfile))
+
+    # assert
+    assert _alive(int(pidfile.read_text()))
+    assert "was stopped; a process it started still held its output and was left running" in capsys.readouterr().out
+
+
+@on_posix
 def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_path, pidfile):
     """The same unbounded drain on every system: a stop, a child that ends on it, and one that holds the pipe."""
     # arrange: a kernel of its own, because the stop ends it
@@ -357,7 +440,8 @@ def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_p
         r.run({_child("running", pidfile)!r})
     """))
     src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(run_module.__file__))))
-    kernel = subprocess.Popen([sys.executable, str(script)], env={**os.environ, "PYTHONPATH": src})
+    kernel = subprocess.Popen([sys.executable, str(script)], env={**os.environ, "PYTHONPATH": src},
+                              stdout=subprocess.PIPE, text=True)
     try:
         deadline = time.monotonic() + 15
         while not (pidfile.exists() and pidfile.read_text()):
@@ -368,8 +452,10 @@ def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_p
         kernel.send_signal(signal.SIGTERM)
 
         # assert: ended by the stop, while the survivor lives
-        assert kernel.wait(8) == -signal.SIGTERM
+        said, _ = kernel.communicate(timeout=8)
+        assert kernel.returncode == -signal.SIGTERM
         assert _alive(int(pidfile.read_text()))
+        assert "was stopped; a process it started still held its output and was left running" in said
     finally:
         kernel.kill()
         kernel.wait()

@@ -95,6 +95,9 @@ _STOPS = ("SIGINT", "SIGTERM")
 #: the child itself. Bounded because a run that hangs is neither green nor red. Under 10 s because that is
 #: when a GitHub runner's cancel ends with SIGKILL (actions/runner `ProcessInvoker`: SIGINT, 7.5 s,
 #: SIGTERM, 2.5 s, then kill) and a kernel killed while it waits would leave the orphan this exists against.
+#: The drain after that kill (`_UNWIND_GRACE`) can pass the 10 s: it waits only where something the child started
+#: still holds its output, the child itself is dead by then, and what a runner's SIGKILL cuts off is the line
+#: that names the survivor.
 _STOP_GRACE = 9.0
 
 #: The rc of a child that never started (si#653): the shell's "command not found". Only a number for a
@@ -182,9 +185,9 @@ class _Job:
     `taskkill` walks the parent ids of what is alive at that moment, so one ended link hides everything below
     it. A process belongs to its job whoever started it and whoever has ended since.
 
-    ASSIGNED AFTER THE START, because `Popen` offers no way to start a child inside one. What a child started
-    before the assignment would be missed; in 40 of 40 starts of `cmd /c ping` the ping was in the job, the
-    assignment taking at most 0.1 ms.
+    MADE BEFORE THE START AND ASSIGNED RIGHT AFTER IT, because `Popen` offers no way to start a child inside one.
+    What a child started before the assignment would be missed; in 40 of 40 starts of `cmd /c ping` the ping was in
+    the job (run 51143964761), the assignment taking at most 0.06 ms.
 
     A CHILD THAT IS NOT KILLED IS LEFT ALONE. The job does not end its processes when its handle closes, so what a
     finished child left running in the background keeps running, as before (measured).
@@ -196,10 +199,12 @@ class _Job:
     limit), and a captured one says a process was left running; an uncaptured one cannot see it.
 
     WHAT NO TREE KILL REACHES: work a service does on the child's behalf. `msiexec` hands an installation to the
-    Windows Installer service, which goes on after `msiexec` was ended (si#547; not measured here).
+    Windows Installer service, which goes on after `msiexec` was ended (si#547; not measured here), and a process
+    started through WMI (`Win32_Process.Create`) is started by the WMI
+    service, not by the child (measured, run 51143964761: it outlived the limit).
     """
 
-    def __init__(self, proc: subprocess.Popen) -> None:
+    def __init__(self) -> None:
         self._handle: int | None = None
         #: Why this job does not hold the child: the OS's own words, or "" when it does.
         self.why = ""
@@ -209,8 +214,13 @@ class _Job:
             limits = _JobLimits(flags=_BREAKAWAY_OK)
             if not (self._handle
                     and self._api.SetInformationJobObject(self._handle, _EXTENDED_LIMITS, ctypes.byref(limits),
-                                                          ctypes.sizeof(limits))
-                    and self._api.AssignProcessToJobObject(self._handle, int(proc._handle))):
+                                                          ctypes.sizeof(limits))):
+                self.why = str(ctypes.WinError(ctypes.get_last_error()))
+
+    def hold(self, proc: subprocess.Popen) -> None:
+        """Take the just-started child in, and with it everything it starts from here on."""
+        if sys.platform == "win32" and not self.why:
+            if not self._api.AssignProcessToJobObject(self._handle, int(proc._handle)):
                 self.why = str(ctypes.WinError(ctypes.get_last_error()))
 
     def end(self) -> bool:
@@ -254,9 +264,24 @@ if sys.platform == "win32":
         return api
 
 
-def _job(proc: subprocess.Popen) -> _Job | None:
-    """The job a just-started child runs in on Windows; None elsewhere, where the group is the tree."""
-    return _Job(proc) if os.name == "nt" else None
+def _job() -> _Job | None:
+    """The job a child about to start will run in on Windows; None elsewhere, where the group is the tree."""
+    return _Job() if os.name == "nt" else None
+
+
+def _left_running(held: bool, job: _Job | None) -> str:
+    """What is known to have outlived a killed child, as the end of a sentence about it; "" when nothing is."""
+    said = "; a process it started still held its output and was left running" if held else ""
+    if job is not None and job.why:
+        said += f"; what it started may still be running, Windows gave no hold on it: {job.why}"
+    return said
+
+
+def _say_left_running(argv: list[str], held: bool, job: _Job | None) -> None:
+    """The same, said where no `Result` carries it: a stopped or an abandoned run (si#1302)."""
+    left = _left_running(held, job)
+    if left:
+        log.warn(f"`{shown(argv)}` was stopped{left}")
 
 
 def _kill(proc: subprocess.Popen, group: bool, job: _Job | None) -> None:
@@ -369,11 +394,16 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     stops = [getattr(signal, name) for name in _STOPS if hasattr(signal, name)] if guarded else []
     pipe = subprocess.PIPE if capture else None
     group = _own_group(terminal)
+    job = _job()
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE if input_text is not None else None,
                                 stdout=pipe, stderr=pipe, text=True, encoding="utf-8", errors="replace",
                                 cwd=cwd, env=full_env, process_group=0 if group else None)
-    except OSError as error:
+    except BaseException as error:
+        if job is not None:
+            job.close()
+        if not isinstance(error, OSError):
+            raise
         why = str(error)
         if not capture:
             log.error(f"{argv[0]} could not be started: {why}")
@@ -381,7 +411,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         if check:
             raise subprocess.CalledProcessError(refused.rc, argv, "", why) from error
         return refused
-    job = _job(proc)
+    if job is not None:
+        job.hold(proc)
     received: list[int] = []
 
     def hand_on(signum: int, frame: object) -> None:
@@ -412,11 +443,12 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
                 out, err = proc.communicate(timeout=_STOP_GRACE)
             except subprocess.TimeoutExpired:
                 _kill(proc, group, job)
-                out, err, _ = _drain_killed(proc)
+                out, err, held = _drain_killed(proc)
             if group:
                 # What outlived the child in its own group is an orphan of a cancelled run: a shell's
                 # background job, which starts with SIGINT ignored, survives a Ctrl-C its shell ended on.
                 _kill(proc, group, job)
+            _say_left_running(argv, held, job)
         except subprocess.TimeoutExpired:
             waiting = False
             timed_out = True
@@ -425,7 +457,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         except BaseException:
             waiting = False
             _kill(proc, group, job)
-            proc.wait()
+            _, _, held = _drain_killed(proc)    # instant, unless something it started still holds its output
+            _say_left_running(argv, held, job)
             raise
     finally:
         for s, handler in previous.items():
@@ -439,11 +472,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     if timed_out:
         # Which tool, which operation, which limit (si#654): not a bare non-zero. Into `err` for a caller
         # that prints what the child said; to stderr when the child's own words went there.
-        stopped = f"`{shown(argv)}` gave no answer within {timeout:g} s and was stopped"
-        if held:
-            stopped += "; a process it started still held its output and was left running"
-        if job is not None and job.why:
-            stopped += f"; what it started may still be running, Windows gave no hold on it: {job.why}"
+        stopped = f"`{shown(argv)}` gave no answer within {timeout:g} s and was stopped" \
+                  + _left_running(held, job)
         if capture:
             err += ("" if not err or err.endswith("\n") else "\n") + stopped + "\n"
         else:
@@ -584,9 +614,16 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     group = _own_group(terminal)
     names = getattr(_STEP_ENV, "names", {})
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
-                            process_group=0 if group else None, env={**os.environ, **names} if names else None)
-    job = _job(proc)
+    job = _job()
+    try:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
+                                process_group=0 if group else None, env={**os.environ, **names} if names else None)
+    except BaseException:
+        if job is not None:
+            job.close()
+        raise
+    if job is not None:
+        job.hold(proc)
     assert proc.stdout is not None
     pipe = proc.stdout                 # held by the pump, so an abandoned one is not closed under its read
     chunks: queue.Queue[bytes] = queue.Queue()
@@ -604,6 +641,11 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
             except OSError as error:
                 unread.append(error)
                 chunk = b""
+            except ValueError:
+                # The unwind below closed the pipe while something the child started kept it open, and that one
+                # wrote again: nobody reads this stream any more. Asked for by the FILE each time and never by a
+                # number kept from the start, which by now may be another file's.
+                chunk = b""
             chunks.put(chunk)
             if not chunk:
                 return
@@ -614,6 +656,7 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     # used to hide. `errors="replace"` keeps the old contract - output is shown, never raised on.
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
+    abandoned = False
     try:
         while True:
             try:
@@ -642,6 +685,7 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         # --ppid` still showing the child after the exception had propagated.
         _kill(proc, group, job)
         proc.wait()
+        abandoned = True
         raise
     finally:
         # Instant on the ordinary path - the pump returned before it sent the sentinel this loop broke
@@ -649,6 +693,8 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         # a raised exception into a hang; the thread is a daemon, so abandoning it costs nothing. Where a
         # close waits for that read (Windows, si#1302), a pipe still being read is left to the pump.
         thread.join(_UNWIND_GRACE)
+        if abandoned:
+            _say_left_running(argv, thread.is_alive(), job)     # still reading: something holds the pipe
         if not (_CLOSE_WAITS_FOR_A_READER and thread.is_alive()):
             pipe.close()
         if job is not None:
