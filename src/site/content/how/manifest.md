@@ -175,6 +175,10 @@ ci:
   and left 726, all of them the bare word; without `(?i:...)` it allowed 59. If the whole pattern ignored
   case, `[A-Z_]` would allow "acmes" in a sentence as well. A pattern that allows nothing is green. One that
   has not finished after 60 seconds is stopped and is red, and so is an invalid or empty one.
+
+  The pattern sees a file's whole content and, separately, the whole path, not one line at a time: `^` and
+  `$` mean a line only after `(?m)`. It reads characters, not a language, so the form above also allows a
+  bare word right after an escape in source code: in `"\nacme"` the `n` is a letter before the word.
 - `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
   an equality: above it is red and names the files with the most, below it is red and says "lower the
   ceiling to N", so the ground a phase won is not given back quietly.

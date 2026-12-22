@@ -29,9 +29,9 @@ THE PATTERN RUNS IN A CHILD PROCESS, WITH A LIMIT. A regular expression can back
 waits, `re` takes no time limit, and a run that hangs is neither green nor red. Past `ALLOW_TIMEOUT_S` per
 needle the child is killed and the verdict is red, naming the needle by its number.
 
-HOW IT COUNTS. Each needle's matches are counted without overlap (`aaa` holds `aa` once), and the counts of
-several needles are summed, so a place two needles both match counts twice. A path name is counted as well as
-the content of the file it names.
+HOW IT COUNTS. Each needle's matches are counted without overlap (`aaa` holds `aa` once; with an
+`allow`, the matches it does not cover are), and the counts of several needles are summed, so a place two needles
+both match counts twice. A path name is counted as well as the content of the file it names.
 
 WHAT IT CANNOT SEE, said rather than discovered. Content is decoded as UTF-8 (a byte that is not UTF-8 is kept
 and matches nothing), so a needle written in another encoding - UTF-16, Latin-1 with a non-ASCII letter - or in
@@ -129,9 +129,13 @@ def _needles(needles: Sequence[object] | None) -> list[Needle]:
                           "which allows nothing; leave `allow` out if that is meant")
         try:
             allow = re.compile(pattern)
-        except (re.error, OverflowError) as exc:
+        except (re.error, OverflowError, RecursionError) as exc:
+            # The position alone: `re`'s own words can quote the pattern, and with it any needle.
+            position = getattr(exc, "pos", None)
             raise context.TaskRefused(f"{COORDINATE}: the `allow` of needle {number} is not a regular expression "
-                                      f"Python can read: {_shown(str(exc), [word])}") from None
+                                      f"Python can read"
+                                      + ("" if position is None else f" (position {position} of the joined pattern)")
+                                      ) from None
         out.append(Needle(word, allow))
     return out
 
@@ -144,7 +148,8 @@ def _ceiling(ceiling: object) -> int:
 
 
 def _excluded(exclude: Sequence[object] | None) -> dict[str, str]:
-    """`exclude:` as path -> reason. A path is a tracked file or a directory (trailing `/` optional)."""
+    """`exclude:` as path -> reason. A path is a tracked file or a directory (trailing `/` optional). A refusal
+    names an entry by its number: the path may hold the word."""
     if exclude is None:
         return {}
     if isinstance(exclude, (str, bytes)) or not isinstance(exclude, Sequence):
@@ -156,10 +161,10 @@ def _excluded(exclude: Sequence[object] | None) -> dict[str, str]:
         if not isinstance(path, str) or not path.strip("/"):
             raise context.TaskRefused(f"{COORDINATE}: exclude entry {number} names no `path`; write {_FORM}")
         if not isinstance(reason, str) or not reason.strip():
-            raise context.TaskRefused(f"{COORDINATE}: exclude entry {number} ({path}) gives no `reason`; an "
+            raise context.TaskRefused(f"{COORDINATE}: exclude entry {number} gives no `reason`; an "
                                       f"exemption nobody explained cannot be reviewed, so each one says why")
         if path.startswith("/") or ".." in Path(path).parts:
-            raise context.TaskRefused(f"{COORDINATE}: exclude entry {number} ({path}) is not a path relative "
+            raise context.TaskRefused(f"{COORDINATE}: exclude entry {number} names a `path` that is not relative "
                                       f"to the product root")
         out[path.rstrip("/")] = reason
     return out
@@ -191,14 +196,14 @@ def _unquoted(text: str) -> str:
     return raw.decode("utf-8", "surrogateescape")
 
 
-def _tracked(root: Path) -> list[tuple[str, str]] | None:
+def _tracked(root: Path, patterns: Sequence[re.Pattern[str]]) -> list[tuple[str, str]] | None:
     """(mode, path) of every tracked entry, or None after saying why git could not list them."""
     # Not `-z`: gitops.git decodes output with `errors="replace"`, which would turn a path that is not UTF-8 into
     # U+FFFD and then into a file that cannot be opened. Quoted, every such byte arrives as ASCII `\ooo`.
     result = gitops.git(root, "-c", "core.quotePath=true", "ls-files", "--stage")
     if not result.ok:
-        log.error(f"{COORDINATE}: `git ls-files` failed in {root}, so nothing was scanned and there is no count "
-                  f"(rc {result.rc}): {(result.err or '').strip()}")
+        log.error(f"{COORDINATE}: `git ls-files` failed in {_shown(str(root), patterns)}, so nothing was scanned and there is no count "
+                  f"(rc {result.rc}): {_shown((result.err or '').strip(), patterns)}")
         return None
     entries: dict[str, str] = {}
     for record in result.out.split("\n"):
@@ -207,7 +212,7 @@ def _tracked(root: Path) -> list[tuple[str, str]] | None:
         meta, _, path = record.partition("\t")
         entries[_unquoted(path)] = meta.split(" ", 1)[0]     # an unmerged path is listed once per stage; one is enough
     if not entries:
-        log.error(f"{COORDINATE}: git tracks no file under {root}, so nothing was scanned and 0 would not be a "
+        log.error(f"{COORDINATE}: git tracks no file under {_shown(str(root), patterns)}, so nothing was scanned and 0 would not be a "
                   f"count; run it in the product's checkout")
         return None
     return [(mode, path) for path, mode in entries.items()]
@@ -225,30 +230,51 @@ def _shown(path: str, patterns: Sequence[re.Pattern[str]]) -> str:
     return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
-def _covered(word: re.Pattern[str], allow: re.Pattern[str], text: str) -> int:
-    """How many matches of `word` in `text` lie whole inside a match of `allow`."""
-    covered = 0
-    match = allow.search(text)
-    for hit in word.finditer(text):
+def _split(word: re.Pattern[str], allow: re.Pattern[str], text: str) -> tuple[int, int]:
+    """(counted, allowed): the matches of `word` in `text` outside and inside a match of `allow`, each counted
+    without overlap. Every match is looked at, overlapping ones too: in `Xananana` the pattern `[A-Z]anana` covers
+    the first `anana` and not the one that shares its last letters, which would otherwise be found by nobody."""
+    counts, ends = [0, 0], [0, 0]
+    hit, match = word.search(text), allow.search(text)
+    while hit:
         # Hits only move right, so a match that ends short of this one covers no later one either. The next
         # search starts one character on, not at the match's end: two allowed forms may share a character.
         while match and match.start() <= hit.start() and match.end() < hit.end():
             match = allow.search(text, match.start() + 1)
-        covered += bool(match and match.start() <= hit.start())
-    return covered
+        inside = bool(match and match.start() <= hit.start())
+        if hit.start() >= ends[inside]:
+            counts[inside] += 1
+            ends[inside] = hit.end()
+        hit = word.search(text, hit.start() + 1)
+    return counts[0], counts[1]
 
 
 def _answer() -> None:
-    """The child's side of `_allowed`: the question as JSON on stdin, the counts as JSON on stdout."""
+    """The child's side of `_decided`: the question as JSON on stdin, a [counted, allowed] per text on stdout."""
     asked = json.load(sys.stdin)
     word, allow = re.compile(asked["word"], re.IGNORECASE), re.compile(asked["allow"])
-    json.dump([_covered(word, allow, text) for text in asked["texts"]], sys.stdout)
+    json.dump([_split(word, allow, text) for text in asked["texts"]], sys.stdout)
 
 
-def _allowed(number: int, needle: Needle, texts: Sequence[str]) -> list[int] | None:
-    """How many occurrences the allow pattern covers in each text, or None after saying why there is no answer."""
+def _parsed(answer: str, texts: int) -> list[tuple[int, int]] | None:
+    """The child's answer, or None when it is not one (counted, allowed) pair for each of `texts`."""
+    try:
+        pairs = json.loads(answer)
+    except ValueError:
+        return None
+    if not isinstance(pairs, list) or len(pairs) != texts:
+        return None
+    if not all(isinstance(pair, list) and len(pair) == 2 and all(type(n) is int for n in pair) for pair in pairs):
+        return None
+    return [(counted, allowed) for counted, allowed in pairs]
+
+
+def _decided(number: int, needle: Needle, texts: Sequence[str],
+             patterns: Sequence[re.Pattern[str]]) -> list[tuple[int, int]] | None:
+    """(counted, allowed) for each text under the needle's allow pattern, or None after saying why there is no
+    answer. `patterns` is every needle, to mask what the child says."""
     if needle.allow is None or not texts:
-        return [0] * len(texts)
+        return []
     # -P: the product's checkout is the working directory, and a `json.py` in it is not the one meant.
     result = run([sys.executable, "-P", "-c", "from simplon.tasks import denylist; denylist._answer()"],
                  input_text=json.dumps({"word": needle.word.pattern, "allow": needle.allow.pattern, "texts": texts}),
@@ -259,10 +285,13 @@ def _allowed(number: int, needle: Needle, texts: Sequence[str]) -> list[int] | N
         return None
     if not result.ok:
         log.error(f"{COORDINATE}: the `allow` of needle {number} could not be applied, so there is no count "
-                  f"(rc {result.rc}): {_shown(result.err.strip(), [needle.word])}")
+                  f"(rc {result.rc}): {_shown(result.err.strip(), patterns)}")
         return None
-    counts: list[int] = json.loads(result.out)
-    return counts
+    pairs = _parsed(result.out, len(texts))
+    if pairs is None:
+        log.error(f"{COORDINATE}: the `allow` of needle {number} gave no answer that is a count per text, so there "
+                  f"is no count; this is a kernel defect, report it with the manifest's `needles`")
+    return pairs
 
 
 def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Sequence[object] | None = None) -> int:
@@ -272,10 +301,11 @@ def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Se
     default, and a `()` default reached the body as the string '()' (measured on this repository)."""
     declared = _needles(needles)
     patterns = [needle.word for needle in declared]
+    plain = [needle.word for needle in declared if needle.allow is None]
     limit = _ceiling(ceiling)
     excluded = _excluded(exclude)
     root = context.current().root
-    tracked = _tracked(root)
+    tracked = _tracked(root, patterns)
     if tracked is None:
         return 1
 
@@ -301,38 +331,37 @@ def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Se
         except OSError as exc:
             unreadable.append(f"{_shown(path, patterns)} ({exc.strerror or exc})")
             continue
-        hits = sum(_count(patterns, text) for text in texts)
-        if hits:
-            found[path] = hits
-            for needle, pending in zip(declared, asked):
-                if needle.allow:
-                    pending += [(path, text) for text in texts if needle.word.search(text)]
+        found[path] = sum(_count(plain, text) for text in texts)
+        for needle, pending in zip(declared, asked):
+            if needle.allow:
+                pending += [(path, text) for text in texts if needle.word.search(text)]
 
     undecided, allowed = False, 0
     for number, (needle, pending) in enumerate(zip(declared, asked), 1):
-        counts = _allowed(number, needle, [text for _, text in pending])
-        if counts is None:
+        pairs = _decided(number, needle, [text for _, text in pending], patterns)
+        if pairs is None:
             undecided = True
             continue
-        allowed += sum(counts)
-        for (path, _), count in zip(pending, counts):
-            found[path] -= count
+        for (path, _), (counted, covered) in zip(pending, pairs):
+            found[path] += counted
+            allowed += covered
     found = {path: hits for path, hits in found.items() if hits}
 
     total = sum(found.values())
     log.info(f"{COORDINATE}: {scanned} tracked paths scanned for {len(patterns)} needle(s), case-insensitive; "
              f"{len(tracked) - scanned} excluded by {len(excluded)} `exclude:` entr{'y' if len(excluded) == 1 else 'ies'}"
              + (f"; {submodules} submodule(s) scanned by path name only" if submodules else "")
-             + (f"; {allowed} occurrence(s) allowed by an `allow` pattern" if any(n.allow for n in declared) else ""))
-    for path, hits in sorted(found.items(), key=lambda item: (-item[1], item[0]))[:TOP]:
+             + (f"; {allowed} occurrence(s) allowed by an `allow` pattern" if len(plain) < len(declared) and not undecided else ""))
+    # A run with an undecided needle has no count, so it lists none: these would leave that needle out.
+    for path, hits in [] if undecided else sorted(found.items(), key=lambda item: (-item[1], item[0]))[:TOP]:
         log.info(f"  {hits:>7}  {_shown(path, patterns)}")
-    if len(found) > TOP:
+    if len(found) > TOP and not undecided:
         log.info(f"  ... and {len(found) - TOP} more file(s) with {sum(sorted(found.values())[:-TOP])} occurrence(s)")
 
     red = undecided
     if unreadable:
         red = True
-        log.error(f"{COORDINATE}: {len(unreadable)} tracked file(s) could not be read, so {total} is not a count: "
+        log.error(f"{COORDINATE}: {len(unreadable)} tracked file(s) could not be read, so there is no count: "
                   + "; ".join(unreadable[:TOP]) + (f"; and {len(unreadable) - TOP} more" if len(unreadable) > TOP else ""))
     unused = sorted(set(excluded) - used)
     if unused:

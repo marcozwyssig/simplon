@@ -19,6 +19,7 @@ import typer
 import yaml
 from typer.testing import CliRunner
 
+from simplon.kernel.run import Result
 from simplon.manifest import catalogue, context, load as manifest_mod
 from simplon.tasks import cipipeline, denylist, workflowgen
 
@@ -211,7 +212,7 @@ def test_a_tracked_file_that_cannot_be_read_is_red_never_zero(tmp_path, monkeypa
 
     # assert
     assert rc == 1
-    assert "1 tracked file(s) could not be read, so 0 is not a count: gone.txt" in said
+    assert "1 tracked file(s) could not be read, so there is no count: gone.txt" in said
 
 
 def test_a_directory_where_a_tracked_file_was_is_red(tmp_path, monkeypatch, capsys):
@@ -225,7 +226,7 @@ def test_a_directory_where_a_tracked_file_was_is_red(tmp_path, monkeypatch, caps
 
     # assert
     assert rc == 1
-    assert "1 tracked file(s) could not be read, so 0 is not a count: was-a-file" in said
+    assert "1 tracked file(s) could not be read, so there is no count: was-a-file" in said
 
 
 def test_a_failed_listing_is_red(tmp_path, monkeypatch, capsys):
@@ -355,12 +356,12 @@ def test_an_exclude_entry_that_covers_nothing_is_red(tmp_path, monkeypatch, caps
 
 
 @pytest.mark.parametrize(("entry", "said"), [
-    ({"path": "gen"}, "exclude entry 1 (gen) gives no `reason`"),
-    ({"path": "gen", "reason": "  "}, "exclude entry 1 (gen) gives no `reason`"),
+    ({"path": "gen"}, "exclude entry 1 gives no `reason`"),
+    ({"path": "gen", "reason": "  "}, "exclude entry 1 gives no `reason`"),
     ({"reason": "why"}, "exclude entry 1 names no `path`"),
     ("gen", "exclude entry 1 names no `path`"),
-    ({"path": "/gen", "reason": "why"}, "is not a path relative to the product root"),
-    ({"path": "../gen", "reason": "why"}, "is not a path relative to the product root"),
+    ({"path": "/gen", "reason": "why"}, "names a `path` that is not relative to the product root"),
+    ({"path": "../gen", "reason": "why"}, "names a `path` that is not relative to the product root"),
 ], ids=["no-reason", "blank-reason", "no-path", "bare-string", "absolute", "parent"])
 def test_an_exclude_entry_needs_a_path_and_a_reason(tmp_path, monkeypatch, entry, said):
     # arrange
@@ -369,6 +370,41 @@ def test_an_exclude_entry_needs_a_path_and_a_reason(tmp_path, monkeypatch, entry
     # act / assert
     with pytest.raises(context.TaskRefused, match=said.replace("(", r"\(").replace(")", r"\)")):
         denylist.check(needles=[PIECES], exclude=[entry])
+
+
+@pytest.mark.parametrize("entry", [{"path": f"gen/{WORD}"}, {"path": f"/gen/{WORD}", "reason": "why"}],
+                         ids=["no-reason", "absolute"])
+def test_a_refused_exclude_entry_is_named_by_number_never_by_its_path(tmp_path, monkeypatch, entry):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+
+    # act / assert
+    with pytest.raises(context.TaskRefused, match="exclude entry 1") as refused:
+        denylist.check(needles=[PIECES], exclude=[entry])
+    assert WORD not in str(refused.value)
+
+
+@pytest.mark.parametrize("tracked", [True, False], ids=["git-fails", "nothing-tracked"])
+def test_a_listing_that_gives_nothing_does_not_print_a_needle_in_the_checkouts_path(
+        tmp_path, monkeypatch, capsys, tracked):
+    # arrange: the checkout itself sits under the word; without `git init` the listing fails and git says where
+    _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+    root = tmp_path / f"{WORD}-checkout"
+    root.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    if tracked:
+        (root / ".git").write_text(f"gitdir: {root}/gone\n", encoding="utf-8")
+    else:
+        _git(root, "init", "-q")
+    monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
+
+    # act
+    rc, said = _check(capsys)
+
+    # assert
+    assert rc == 1
+    assert ("`git ls-files` failed" if tracked else "git tracks no file") in said
+    assert WORD not in said.lower()
 
 
 @pytest.mark.parametrize(("needles", "said"), [
@@ -438,6 +474,34 @@ def test_an_occurrence_is_allowed_only_when_one_match_covers_it_whole(tmp_path, 
     assert "0 occurrence(s) allowed" in none
 
 
+def test_a_needle_that_overlaps_itself_is_counted_where_the_pattern_does_not_reach(tmp_path, monkeypatch, capsys):
+    """`Xananana` holds `anana` twice, sharing a character; the pattern covers the first and not the second."""
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": "Xananana\n", "b.txt": "Xanana ananana\n"})
+
+    # act: b.txt holds one covered and two overlapping uncovered, which count once
+    rc, said = _check(capsys, needles=[{"needle": "anana", "allow": "[A-Z]anana"}], ceiling=2)
+
+    # assert
+    assert rc == 0, said
+    assert "2 occurrence(s) allowed" in said
+    assert "1  a.txt" in said
+    assert "1  b.txt" in said
+
+
+def test_an_allow_pattern_sees_the_whole_file_so_a_line_anchor_needs_the_multiline_flag(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD}\n{WORD}\n"})
+
+    # act
+    plain, first = _check(capsys, needles=[{"needle": PIECES, "allow": ["^", *PIECES]}], ceiling=1)
+    flagged, every = _check(capsys, needles=[{"needle": PIECES, "allow": ["(?m)^", *PIECES]}])
+
+    # assert
+    assert plain == 0, first
+    assert flagged == 0, every
+
+
 def test_an_allow_pattern_belongs_to_its_own_needle(tmp_path, monkeypatch, capsys):
     # arrange
     _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD}Name otherName\n"})
@@ -466,16 +530,19 @@ def test_an_allowed_match_in_a_printed_path_is_masked(tmp_path, monkeypatch, cap
 def test_an_allow_pattern_that_does_not_finish_is_red_and_no_count(tmp_path, monkeypatch, capsys):
     """A real runaway: a repetition inside a repetition over a long line, stopped at the limit."""
     # arrange
-    _repo(tmp_path, monkeypatch, {"a.txt": "a" * 64 + f"!{WORD}\n"})
+    plain = {f"plain{number}.txt": "otherword\n" for number in range(denylist.TOP + 2)}
+    _repo(tmp_path, monkeypatch, {"a.txt": "a" * 64 + f"!{WORD}\n", **plain})
     monkeypatch.setattr(denylist, "ALLOW_TIMEOUT_S", 3.0)
 
     # act
-    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ["(a+)+", *PIECES]}], ceiling=1)
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ["(a+)+", *PIECES]}, "otherword"],
+                      ceiling=denylist.TOP + 2)
 
-    # assert: red although the ceiling would have matched the undecided count
+    # assert: red although the other needle alone meets the ceiling
     assert rc == 1
     assert "the `allow` of needle 1 did not finish within 3 s, so there is no count" in said
     assert "exactly the ceiling" not in said
+    assert ".txt" not in said and "occurrence(s)" not in said      # no uncorrected count, and no "0 allowed"
     assert WORD not in said.lower()
 
 
@@ -492,15 +559,46 @@ def test_an_allow_pattern_that_could_not_be_applied_is_red_and_no_count(tmp_path
     assert "the `allow` of needle 1 could not be applied, so there is no count" in said
 
 
+@pytest.mark.parametrize("answer", ["", "not json", "[]", "[[1, 0], [1, 0]]", "[1]", '{"a": 1}'],
+                         ids=["nothing", "no-json", "too-short", "too-long", "wrong-shape", "no-list"])
+def test_a_child_answer_that_is_no_count_per_text_is_red_and_no_count(tmp_path, monkeypatch, capsys, answer):
+    # arrange: the child's answer alone is staged; one text is asked about
+    _repo(tmp_path, monkeypatch, {"a.txt": WORD})
+    monkeypatch.setattr(denylist, "run", lambda *args, **kwargs: Result(rc=0, out=answer, err=""))
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ALLOW}], ceiling=1)
+
+    # assert
+    assert rc == 1
+    assert "the `allow` of needle 1 gave no answer that is a count per text" in said
+
+
+def test_what_a_failed_child_says_is_masked_for_every_needle(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": WORD})
+    monkeypatch.setattr(denylist, "run", lambda *args, **kwargs: Result(rc=1, out="", err=f"broke on otherword {WORD}"))
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ALLOW}, "otherword"], ceiling=1)
+
+    # assert
+    assert rc == 1
+    assert "broke on" in said
+    assert "otherword" not in said and WORD not in said
+
+
 @pytest.mark.parametrize(("entry", "said"), [
     ({"needle": PIECES, "allow": ""}, "the `allow` of needle 1 is empty"),
     ({"needle": PIECES, "allow": None}, "the `allow` of needle 1 is neither a string"),
     ({"needle": PIECES, "allow": ["a", 3]}, "the `allow` of needle 1 is neither a string"),
     ({"needle": PIECES, "allow": f"({WORD}"}, "is not a regular expression Python can read"),
     ({"needle": PIECES, "allow": f"(?P={WORD})"}, "is not a regular expression Python can read"),
+    ({"needle": "other", "allow": f"(?P={WORD})"}, r"Python can read \(position 4 of the joined pattern\)"),
+    ({"needle": PIECES, "allow": "(" * 5000 + ")" * 5000}, "is not a regular expression Python can read"),
     ({"needle": PIECES, "alow": "x"}, "a key other than `needle` and `allow`"),
     ({"allow": "x"}, "needle 1 is neither a string nor a list of string pieces"),
-], ids=["empty", "null", "mixed-pieces", "invalid", "invalid-naming-the-word", "misspelt-key", "no-needle"])
+], ids=["empty", "null", "mixed-pieces", "invalid", "invalid-naming-the-word", "invalid-naming-another", "too-deep", "misspelt-key", "no-needle"])
 def test_an_allow_declaration_that_cannot_work_is_refused_without_quoting_it(tmp_path, monkeypatch, entry, said):
     # arrange
     _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
