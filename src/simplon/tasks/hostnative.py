@@ -86,7 +86,7 @@ import stat
 import subprocess
 import tarfile
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TypeVar
 
@@ -614,8 +614,13 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
                       f"was compared or removed"))
             verdict, tree = 1, uncompared
         else:
-            tree = {**compare_trees(*trees, written=written, expected=expected), "removed": False}
-            verdict = 0 if tree["verdict"] == 0 else 1
+            compared = _looked(lambda: compare_trees(*trees, written=written, expected=expected))
+            if isinstance(compared, str):  # a process the run left behind may still write there
+                log.error(f"{CHECK}: `written: {written}` and `expected: {expected}` could not be compared: {compared}")
+                verdict, tree = 1, uncompared
+            else:
+                tree = {**compared, "removed": False}
+                verdict = 0 if tree["verdict"] == 0 else 1
             if verdict:
                 log.info(f"{CHECK}: kept `written: {written}` as the evidence of the difference")
     elif trees is not None:
@@ -623,23 +628,36 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
         tree = uncompared
     swept: dict[str, str] = {}
     if verdict == 0:
-        # Every `removes:` path is resolved, guarded and looked at before anything goes: one under `written:` was there.
-        aims = {name: _looked(lambda: _aim(root, name, wants, guarded)) for name in leftovers}
-        if tree is not None and trees is not None:
+        # Every `removes:` path is looked at before anything goes: one under `written:` was there, and one refused stops
+        # all of it. Each is guarded once more directly before its own removal, `written:` too.
+        def aim(name: str) -> tuple[Path, bool] | str:
+            return _looked(lambda: _aim(root, name, leftovers[name], wants, guarded))
+
+        aims = {name: aim(name) for name in leftovers}
+        refused = any(isinstance(each, str) for each in aims.values())
+        if tree is not None and trees is not None and not refused:
             # si#1273: a tree left after a green compare is picked up by a later step (firn's acceptance level copied
             # a fixture whole and saw gen/). `_trees` already made it the run's own: no tracked file, not the file,
             # its stdin or the expected tree. A red compare keeps it: it is the evidence of the difference.
-            _, left = _cleared(trees[0], "after the green compare", "a later step would pick it up as its own input")
-            if left:
-                log.error(f"{CHECK}: {left}")
+            now = _looked(lambda: _trees(root, written, expected, guarded, AFTER))
+            if now != trees:
+                refused = True
                 verdict = 1
+                log.error(f"{CHECK}: `written: {written}` was not removed: "
+                          + (now if isinstance(now, str) else "what it leads to was moved after the compare"))
             else:
-                tree["removed"] = True
-                log.ok(f"{CHECK}: removed `written: {written}` after the green compare")
-        swept = _sweep(aims)
+                _, left = _cleared(trees[0], "after the green compare",
+                                   "a later step would pick it up as its own input")
+                if left:
+                    log.error(f"{CHECK}: {left}")
+                    verdict = 1
+                else:
+                    tree["removed"] = True
+                    log.ok(f"{CHECK}: removed `written: {written}` after the green compare")
+        swept = _sweep(aims, aim, refused)
         verdict = 1 if "failed" in swept.values() else verdict
     elif leftovers:
-        swept = _kept(root, leftovers)
+        swept = _kept(leftovers)
     if record_path is not None:
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps({
@@ -875,47 +893,80 @@ def _leftover(root: Path, name: str, expected: Path | None, guarded: Sequence[tu
     return _taken(base, "removes", name, "what it names", places, root, guarded, when) or places[0]
 
 
-def _aim(root: Path, name: str, expected: Path | None,
+def _aim(root: Path, name: str, before: Path, expected: Path | None,
          guarded: Sequence[tuple[str, str]]) -> tuple[Path, bool] | str:
-    """`_leftover` asked again after the run, which may have moved what the path leads to, with whether anything is
-    there."""
+    """`_leftover` asked again after the run, with whether anything is there. The place must be the one from `before`
+    the run: another one was never cleared, so what is there may be somebody else's."""
     place = _leftover(root, name, expected, guarded, AFTER)
-    return place if isinstance(place, str) else (place, _lstat(place) is not None)
+    if isinstance(place, str):
+        return place
+    if place != before:
+        return (f"the run moved `removes: {name}`: it led to {before} before the run and leads to {place} now, which "
+                f"was not cleared before the run, so what is there may not be this run's")
+    return (place, _lstat(place) is not None)
 
 
-def _sweep(aims: Mapping[str, tuple[Path, bool] | str]) -> dict[str, str]:
-    """Remove what a green run left at each `removes:` path, all of them, each said: `removed`, `absent` when the run
-    left nothing there, or `failed`, refused or still there, which is red like a written tree that stays."""
+def _deepest_first(names: Iterable[str]) -> list[str]:
+    """The order to remove in: a path through a link before the link, or it would lead elsewhere once the link is
+    gone."""
+    return sorted(names, key=lambda name: -name.count("/"))
+
+
+def _sweep(aims: Mapping[str, tuple[Path, bool] | str], again: Callable[[str], tuple[Path, bool] | str],
+           stopped: bool) -> dict[str, str]:
+    """Remove what a green run left at each `removes:` path, each said: `removed`, `absent` when the run left nothing
+    there, or `failed`, refused or still there, which is red like a written tree that stays.
+
+    `stopped`: one of `aims` or the `written:` tree was refused, so nothing is removed and the others are `kept`.
+    Each path is asked `again` directly before its own removal, since a process the run left behind may move a parent
+    in between; a refusal then stops what is still to go."""
     said: dict[str, str] = {}
-    for shown, aim in aims.items():
+    for name, aim in aims.items():
         if isinstance(aim, str):
-            log.error(f"{CHECK}: `removes: {shown}` was not removed: {aim}")
-            said[shown] = "failed"
+            log.error(f"{CHECK}: `removes: {name}` was refused, so nothing was removed: {aim}")
+            said[name] = "failed"
+    for name in _deepest_first(aims):
+        aim = aims[name]
+        if isinstance(aim, str):
             continue
         place, there = aim
-        _, left = _cleared(place, AFTER, "a later step would pick it up as its own input", f"`removes: {shown}` at")
+        now = aim if stopped else again(name)
+        if isinstance(now, str):
+            log.error(f"{CHECK}: `removes: {name}` was refused, so it and what was still to go stay: {now}")
+            said[name] = "failed"
+            stopped = True
+            continue
+        if stopped:
+            said[name] = _state(name, place)
+            continue
+        found, left = _cleared(place, AFTER, "a later step would pick it up as its own input", f"`removes: {name}` at")
         if left:
             log.error(f"{CHECK}: {left}")
-        elif there:
-            log.ok(f"{CHECK}: removed `removes: {shown}` after the green run")
+        elif there or found:
+            log.ok(f"{CHECK}: removed `removes: {name}` after the green run")
         else:
-            log.info(f"{CHECK}: `removes: {shown}` was not there after the run, so there was nothing to remove")
-        said[shown] = "failed" if left else "removed" if there else "absent"
-    return said
+            log.info(f"{CHECK}: `removes: {name}` was not there after the run, so there was nothing to remove")
+        said[name] = "failed" if left else "removed" if there or found else "absent"
+    if kept := [name for name in aims if said[name] == "kept"]:
+        log.info(f"{CHECK}: kept what `removes:` names: {', '.join(kept)}")
+    return {name: said[name] for name in aims}
 
 
-def _kept(root: Path, leftovers: Mapping[str, Path]) -> dict[str, str]:
-    """What a red run left at each `removes:` path, which stays as the evidence: `kept`, `absent`, or `unknown` when the
-    disk did not answer."""
-    said: dict[str, str] = {}
-    for shown in leftovers:
-        there = _looked(lambda: _lstat(_place(root, shown)) is not None)
-        if isinstance(there, str):
-            log.warn(f"{CHECK}: whether the red run left `removes: {shown}` is not known: {there}")
-        said[shown] = "unknown" if isinstance(there, str) else "kept" if there else "absent"
-    if kept := [shown for shown, state in said.items() if state == "kept"]:
+def _state(name: str, place: Path) -> str:
+    """What is at a `removes:` path nothing removes: `kept`, `absent`, or `unknown` when the disk did not answer."""
+    there = _looked(lambda: _lstat(place) is not None)
+    if isinstance(there, str):
+        log.warn(f"{CHECK}: whether the run left `removes: {name}` is not known: {there}")
+        return "unknown"
+    return "kept" if there else "absent"
+
+
+def _kept(leftovers: Mapping[str, Path]) -> dict[str, str]:
+    """What a red run left at each `removes:` path, which stays as the evidence."""
+    said = {name: _state(name, place) for name, place in leftovers.items()}
+    if kept := [name for name, state in said.items() if state == "kept"]:
         log.info(f"{CHECK}: the run was red, so what `removes:` names is kept as the evidence: {', '.join(kept)}")
-    if absent := [shown for shown, state in said.items() if state == "absent"]:
+    if absent := [name for name, state in said.items() if state == "absent"]:
         log.info(f"{CHECK}: `removes:` names what was not there after the red run: {', '.join(absent)}")
     return said
 

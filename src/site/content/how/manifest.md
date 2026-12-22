@@ -1376,15 +1376,18 @@ ci:
   path with a `.git` component, and in a worktree also the directories its `.git` file points to), or a path
   a symlink leads out of the product root. These are decided on the resolved paths, and asked again after the
   run before anything is removed, since the run may have replaced a parent with a symlink (si#1292): a refusal
-  then is red and removes nothing, and a `written` tree the run moved elsewhere is not compared, because
-  nothing cleared it before the run. What the guard asks git, and where it stops:
-  - A submodule and a nested clone are asked about their own files. A nested clone that is named **as a whole**,
-    or lies under a named directory, is removed: it may be the run's own output, like CMake's `build/_deps`.
+  then is red and removes nothing, and so is a path the run moved elsewhere: nothing cleared that place before
+  the run, so a `written` tree there is not compared. Each path is guarded once more directly before its own
+  removal, and a refusal at that point stops what is still to go; between that check and the removal a process
+  the run left behind can still swap a parent, a window that stays open. What the guard asks git, and where it stops:
+  - A submodule and a nested clone are asked about their own files. A nested clone or a linked worktree that is
+    named **as a whole**, or lies under a named directory, is removed: it may be the run's own output, like CMake's `build/_deps`.
   - A git that cannot answer is a refusal, never "nothing tracked": no repository, one whose work tree is
     elsewhere, an index that is unreadable, or one that is gone although there are commits. `GIT_DIR`,
     `GIT_INDEX_FILE` and the like in the environment are ignored.
   - **Open:** a product that lies in a directory of another repository without tracking it gets that
     repository's answer, "nothing tracked", and only the other guards hold.
+    The same holds after a run that deletes the product's own `.git` inside a larger repository.
   - Where the disk folds case, `Tests/case` is refused for a tracked `tests/case`; where it does not, `gen/`
     beside a tracked `Gen/` is another path. The folding half is measured on a Linux tmpfs with `casefold`;
     macOS and Windows are **unmeasured**. Git folds ASCII letters only, so a tracked path that differs in the
@@ -1430,7 +1433,8 @@ ci:
   removal after it; a path that would take part of the `expected` tree is refused too. A path that is a symlink is removed as the link; what it leads to stays. A path that
   was not there after the run is said in the log and is not red; one that cannot be removed is red. The record
   carries `removes:`, each path with `removed`, `absent`, `failed` (refused or still there, which is red), and
-  after a red run `kept`, `absent`, or `unknown` when the disk did not answer. It works without `written:` too.
+  where nothing is removed (a red run, or another path refused) `kept`, `absent`, or `unknown` when the disk
+  did not answer. It works without `written:` too.
   Rejected: removing everything the run created, read off git, because a git-ignored cache does not show in a
   plain `git status` and with ignored files included unrelated new files go too; and removing only what is new
   beside `written:`, because a leftover of an earlier run stays. Reopened when a product cannot name what its

@@ -28,7 +28,7 @@ from simplon.adapters import fetch as transfer
 from simplon.kernel.run import Result
 from simplon.manifest import context
 from simplon.manifest.context import ProductContext
-from simplon.tasks import binary, fetchfile, hostnative
+from simplon.tasks import binary, fetchfile, gitops, hostnative
 
 HERE = hostnative.host_platform()
 OUT = "build/native/demo-bin"
@@ -1297,16 +1297,141 @@ def test_a_run_that_puts_a_symlink_on_the_way_to_its_written_tree_deletes_nothin
 
 
 @posix
-def test_a_link_the_run_repoints_is_followed_to_where_it_leads_now(tmp_path, monkeypatch):
+def test_a_link_the_run_repoints_is_not_followed_to_a_place_nothing_cleared(tmp_path, monkeypatch, capsys):
+    """`v2/.cache` was there before the run and is nobody's to delete: what the guard cleared was `v1/.cache`."""
     root = _checkout(_product(tmp_path / "p", monkeypatch))
     (root / "v1").mkdir()
+    (root / "v2/.cache").mkdir(parents=True)
+    (root / "v2/.cache/mine").write_text("keep\n")
     (root / "current").symlink_to("v1")
-    _smoke(root, f"#!/bin/sh\ncd '{root}'\nmkdir -p v2/.cache\necho x > v2/.cache/x\nrm current\nln -s v2 current\n")
+    _smoke(root, f"#!/bin/sh\ncd '{root}'\nrm current\nln -s v2 current\n")
 
-    assert _uncompared(root, "current/.cache") == 0
+    assert _uncompared(root, "current/.cache") == 1
 
-    assert not (root / "v2/.cache").exists()
-    assert _record_of(root)["removes"] == {"current/.cache": "removed"}
+    assert (root / "v2/.cache/mine").read_text() == "keep\n"
+    assert "the run moved `removes: current/.cache`" in _said(capsys)
+    assert _record_of(root)["removes"] == {"current/.cache": "failed"}
+
+
+@posix
+def test_one_path_refused_after_the_run_removes_nothing(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (tmp_path / "outside/x").mkdir(parents=True)
+    (root / "work").mkdir()
+    _smoke(root, CACHING + f"rmdir '{root}/work'\nln -s '{tmp_path}/outside' '{root}/work'\n")
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root, removes=["case/.cache", "work/x", "case/never"]) == 1
+
+    assert (root / "case/.cache/build.bin").exists() and (root / "case/gen/a.txt").exists()
+    assert (tmp_path / "outside/x").exists() and "so nothing was removed" in _said(capsys)
+    record = _record_of(root)
+    assert record["removes"] == {"case/.cache": "kept", "work/x": "failed", "case/never": "absent"}
+    assert record["tree"]["verdict"] == 0 and record["tree"]["removed"] is False and record["verdict"] == 1
+
+
+def _swap(root: Path, outside: Path) -> None:
+    """What a process the run left behind may do at any moment: `work` becomes a link out of the root."""
+    if not (root / "work").is_symlink():
+        shutil.move(root / "work", root / "work.was")
+        (root / "work").symlink_to(outside)
+
+
+@posix
+def test_a_parent_swapped_after_the_look_is_seen_before_the_written_tree_is_removed(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (tmp_path / "outside/gen").mkdir(parents=True)
+    (tmp_path / "outside/gen/precious").write_text("keep\n")
+    _smoke(root, CACHING + f"touch '{root}/other'\n")
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+    real = hostnative._aim
+
+    def aim(*args, **kwargs):
+        found = real(*args, **kwargs)
+        _swap(root, tmp_path / "outside")
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative, "_aim", aim)
+        assert _compare(root, argv=str(root / "work/gen"), written="work/gen", removes=["other"]) == 1
+
+    assert (tmp_path / "outside/gen/precious").exists()
+    record = _record_of(root)
+    assert record["tree"]["removed"] is False and record["removes"] == {"other": "kept"}
+
+
+@posix
+def test_a_parent_swapped_during_the_sweep_is_seen_before_its_own_path_and_stops_it(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (tmp_path / "outside/x").mkdir(parents=True)
+    _smoke(root, f"#!/bin/sh\ncd '{root}'\nmkdir -p a/x work/x z/x\n")
+    real = hostnative._cleared
+
+    def cleared(out, when, *args, **kwargs):
+        found = real(out, when, *args, **kwargs)
+        if when == hostnative.AFTER:
+            _swap(root, tmp_path / "outside")
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative, "_cleared", cleared)
+        assert _uncompared(root, "a/x", "work/x", "z/x") == 1
+
+    assert (tmp_path / "outside/x").exists() and (root / "z/x").exists()
+    assert _record_of(root)["removes"] == {"a/x": "removed", "work/x": "failed", "z/x": "kept"}
+
+
+@posix
+def test_a_link_and_a_path_through_it_are_both_removed(tmp_path, monkeypatch):
+    """The path through the link goes first, or it would lead elsewhere once the link is gone."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (root / "store").mkdir()
+    _smoke(root, f"#!/bin/sh\ncd '{root}'\n[ -e link ] || ln -s store link\nmkdir store/x\n")
+    (root / "link").symlink_to("store")
+
+    assert _uncompared(root, "link/x") == 0
+    assert not (root / "store/x").exists() and (root / "link").is_symlink()
+    assert hostnative._deepest_first(["link", "link/x", "a"]) == ["link/x", "link", "a"]
+
+
+@posix
+def test_a_tree_that_changes_during_the_compare_is_red_with_a_record(tmp_path, monkeypatch, capsys):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _gen(root)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+    real = hostnative._entries
+
+    def entries(tree):
+        found = real(tree)
+        if tree.name == "gen":
+            (tree / "a.txt").unlink()  # listed, and gone before it is read
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hostnative, "_entries", entries)
+        assert _compare(root, removes=["case/.cache"]) == 1
+
+    assert "a.txt" in _said(capsys)
+    record = _record_of(root)
+    assert record["verdict"] == 1 and record["tree"]["compared"] is False and record["tree"]["removed"] is False
+    assert (root / "case/gen/sub/b.txt").exists()
+
+
+def test_a_remote_git_call_leaves_out_the_variables_it_was_told_to(tmp_path, monkeypatch):
+    """`GIT_DIR` of another repository, whose `origin` leads nowhere."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _checkout(upstream)
+    _git(upstream, "commit", "--allow-empty", "-m", "x")
+    root, other = tmp_path / "root", tmp_path / "other"
+    for each, url in ((root, upstream), (other, tmp_path / "nowhere")):
+        each.mkdir()
+        _checkout(each)
+        _git(each, "remote", "add", "origin", str(url))
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+
+    assert not gitops.git(root, "ls-remote", "origin").ok
+    assert "HEAD" in gitops.git(root, "ls-remote", "origin", without=("GIT_DIR",)).out
 
 
 @posix
