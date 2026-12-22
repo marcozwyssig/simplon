@@ -39,12 +39,9 @@ MANIFEST = ROOT / "simplon.yaml"
 #: The product token the launcher carries, and therefore the one the generated steps must use.
 PRODUCT = "simplon"
 
-#: The workflow files this repository has since si#863: ci.yml derived from the command tree, the hand-off canary
-#: and the release declared under `workflows:`.
-WORKFLOW_PATHS = (".github/workflows/ci.yml", ".github/workflows/handoff-canary.yml", ".github/workflows/release.yml")
-
-#: The reason both halves of the hand-off canary give for staying out of ci.yml (si#863), as simplon.yaml states it.
-CANARY_SKIP = "runs across a job boundary in handoff-canary.yml (si#639, spec 5.3a); one job would prove nothing"
+#: The workflow files this repository has: ci.yml derived from the command tree (si#863), and the release, whose
+#: entry under `workflows:` gives it a name and a note. The hand-off canary's own file went with si#1119.
+WORKFLOW_PATHS = (".github/workflows/ci.yml", ".github/workflows/release.yml")
 
 #: Why `build model` stays out of ci.yml (si#863 final review), as the derivation states it since si#886: `test
 #: generated` (si#746) regenerates every `generated:` entry and diffs it, so a `generated:` producer run before it
@@ -165,16 +162,16 @@ def test_the_generated_workflow_carries_the_prose_it_was_written_with():
 
     si#40's second hard question, checked on the real files rather than on a fixture: a generator that
     dropped the reasoning would have made these files worse than the hand-written ones they replaced. Since
-    si#863 ci.yml's prose is the kernel's, so what is held here is this product's own: the canary's note in
-    the workflow it moved to, and in ci.yml the reason the canary is not there.
+    si#863 ci.yml's prose is the kernel's, so what is held here is this product's own: the release's note, and in
+    ci.yml the reason the homebrew leaves are not there.
     """
     # Arrange / Act
-    canary = (ROOT / ".github" / "workflows" / "handoff-canary.yml").read_text(encoding="utf-8")
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
     # Assert
-    assert "The job hand-off canary (si#639)" in canary
-    assert _flat(CANARY_SKIP) in _flat(ci)
+    assert _flat("A run that goes red after the tag is FINISHED, not repeated") in _flat(release)
+    assert _flat(HOMEBREW_SKIP) in _flat(ci)
 
 
 def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
@@ -184,7 +181,7 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
     # Arrange
     manifest = _loaded()
 
-    for name in ("ci.yml", "handoff-canary.yml"):
+    for name in ("ci.yml",):
         doc = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
 
         # Act - the kernel's own hand-off lines (si#344 C.4) pack and unpack an archive, and name no command;
@@ -267,33 +264,27 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
     since si#863 ci.yml leaves both out (test_ci_leaves_the_homebrew_leaves_out), because a dry run on an untagged
     commit is red by design (si#543).
 
-    si#639 added `build handoff-canary` and `test handoff-canary`, the two halves of the job hand-off canary.
-    Run bare on 2026-11-13: the first exits 0 and writes `build/handoff-canary.txt`, under the ignored
-    `build/`; the second exits 0 after it, and 1 without it ("is not there - nothing handed it over").
-
     si#916 added `test wheel`: it installs the wheel `build wheel` wrote into a fresh venv and runs `simplon
     --help`. Run bare on 2026-12-08 after `build wheel`: exits 0 and writes `build/test/wheel.json`.
     """
     derived = workflowgen.derive(_loaded(), ["build", "test"], where="measurement")
 
     assert [step.command for step in derived.steps] == [
-        "build wheel", "build handoff-canary", "build reference", "build acceptance", "build site", "build image",
+        "build wheel", "build reference", "build acceptance", "build site", "build image",
         "build homebrew-formula", "build model", "test suite", "test typecheck-python",
         "test release-notes",
         "test report", "test generated", "test image", "test wheel", "test homebrew-formula",
-        "test handoff-canary", "test model", "test manifest-model"]
+        "test model", "test manifest-model"]
 
 
-def test_ci_runs_every_unattended_leaf_but_the_canary():
+def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     """THE FINDING si#267 ended on, closed by si#863. Until then this repository ran a hand-picked subset of
     what `derive` produced, and the test here held that the difference stayed visible: `build reference`,
     `build acceptance`, `build site`, `build model`, `test image` and both homebrew leaves were derived but
     not run (spec D13), chiefly so the prose gate could go LAST. Spec 5.2 replaced that ordering argument
     with manifest order, and the job `ci` now runs every unattended leaf of `ci build` and `ci test`.
 
-    The differences left are choices, and each is stated where it is made: the hand-off canary's two halves
-    say `ci: { skip: }`, because in one job they would hand nothing over (si#639, spec 5.3a), and ci.yml
-    names both under "Left out" with that reason. Their run is handoff-canary.yml's (the test below).
+    The differences left are choices, and each is stated where it is made.
     `build model` stays out for the next test's reason, which the derivation decides (si#886), and both homebrew
     leaves say `ci: { skip: }`, for the reason of test_ci_leaves_the_homebrew_leaves_out.
     """
@@ -301,12 +292,8 @@ def test_ci_runs_every_unattended_leaf_but_the_canary():
                                                            where="measurement").steps]
     (main,) = [job for job in _ci_workflow().jobs if job.name == cipipeline.KEY]
     ran = {step.command for step in main.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
-    text = _flat(_committed_text("ci.yml"))
 
-    assert ran == set(derived) - {"build handoff-canary", "test handoff-canary", "build model",
-                                  "build homebrew-formula", "test homebrew-formula"}
-    for words in ("build handoff-canary", "test handoff-canary"):
-        assert _flat(f"`{words}` - {CANARY_SKIP}") in text, words
+    assert ran == set(derived) - {"build model", "build homebrew-formula", "test homebrew-formula"}
 
 
 def test_ci_does_not_regenerate_before_the_staleness_gate():
@@ -409,43 +396,11 @@ def test_ci_runs_on_ghr8():
     assert gap in text
 
 
-def test_the_handoff_canary_crosses_a_job_boundary_in_its_own_workflow():
-    """si#639: the canary exists to run the kernel's job-to-job hand-off (si#344 C.4) on every push. Its
-    writer and its checker in ONE job would stay green and hand nothing over, so this holds the committed
-    handoff-canary.yml to the shape that makes the check mean something: two jobs, the checker's needing the
-    writer's, the writer uploading the archive after it writes and the checker unpacking it before it checks.
-    The jobs are found by the commands they run, not by their names. Since si#863 that file is the canary's
-    own (spec 5.3a): the derived ci.yml would put both halves in one job, so it runs neither."""
-    jobs = _committed("handoff-canary.yml")["jobs"]
-    ci_runs = [step.get("run", "") for job in _committed("ci.yml")["jobs"].values() for step in job["steps"]]
-    assert not [run for run in ci_runs if "handoff-canary" in run]
-    archive = workflowgen.HANDOFF_ARCHIVE.format(artifact="handoff-canary")
-
-    def runs(command: str) -> list[str]:
-        return [name for name, job in jobs.items()
-                if any(step.get("run", "") == f"exec ./{PRODUCT}.sh {command}" for step in job["steps"])]
-
-    writers, checkers = runs("build handoff-canary"), runs("test handoff-canary")
-    assert len(writers) == 1 and len(checkers) == 1, (writers, checkers)
-    (writer,), (checker,) = writers, checkers
-    assert writer != checker, f"job '{writer}' writes and checks the canary, so nothing crosses a job boundary"
-    assert jobs[checker].get("needs") in (writer, [writer])
-
-    w_steps = [step.get("run") or step.get("uses", "") for step in jobs[writer]["steps"]]
-    c_steps = [step.get("run") or step.get("uses", "") for step in jobs[checker]["steps"]]
-    w_at = w_steps.index(f"exec ./{PRODUCT}.sh build handoff-canary")
-    c_at = c_steps.index(f"exec ./{PRODUCT}.sh test handoff-canary")
-    assert w_steps[w_at + 1] == f'tar -cf "{archive}" build/handoff-canary.txt'
-    assert w_steps[w_at + 2].startswith("actions/upload-artifact")
-    assert c_steps[c_at - 2].startswith("actions/download-artifact")
-    assert c_steps[c_at - 1] == f'tar -xf "{archive}"'
-
-
 def test_the_wheel_crosses_a_job_boundary_in_the_derived_ci():
     """si#1119: `test wheel` says `ci: { python: ["3.14"] }`, so the derived ci.yml runs it in a job of its own too,
     and the wheel `build wheel` wrote in the job `ci` reaches that job only through the hand-off: uploaded after it
-    is built, `needs:` on the cell, unpacked before the test. That is what the canary was for (spec 5.3a), on an
-    artifact simplon ships. The cell builds no wheel itself, or the file it tests would prove nothing."""
+    is built, `needs:` on the cell, unpacked before the test. The canary it retired did the same with a file made for it
+    (si#639, spec 5.3a). The cell builds no wheel itself, or the file it tests would prove nothing."""
     jobs = _committed("ci.yml")["jobs"]
     archive = workflowgen.HANDOFF_ARCHIVE.format(artifact="dist")
     writer, cell = ([step.get("run") or step.get("uses", "") for step in jobs[name]["steps"]]

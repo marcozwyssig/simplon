@@ -11,11 +11,6 @@ simplon typeOf simplon.manifest.Product {
       task = product.simplon.simplon.t_wheel
       produces = product.simplon.simplon.a_dist
     }
-    command handoff_canary typeOf simplon.pipeline.TaskCommand {
-      key = "handoff-canary"
-      task = product.simplon.simplon.t_handoff_canary_write
-      produces = product.simplon.simplon.a_handoff_canary
-    }
     command reference typeOf simplon.pipeline.TaskCommand {
       key = "reference"
       task = simplon.catalogue.docs_reference
@@ -97,11 +92,6 @@ simplon typeOf simplon.manifest.Product {
       produces = product.simplon.simplon.a_simplon_formula_checked
       consumes = product.simplon.simplon.a_simplon_formula
       consumes = product.simplon.simplon.a_dist
-    }
-    command handoff_canary typeOf simplon.pipeline.TaskCommand {
-      key = "handoff-canary"
-      task = product.simplon.simplon.t_handoff_canary_check
-      consumes = product.simplon.simplon.a_handoff_canary
     }
     command all typeOf simplon.pipeline.AggregateCommand {
       key = "all"
@@ -327,25 +317,9 @@ simplon typeOf simplon.manifest.Product {
       accepts = simplon.vocabulary.directory
     }
   }
-  tasks t_handoff_canary_write typeOf simplon.pipeline.Task {
-    key = "handoff-canary-write"
-    body = "orchestrator.cli:handoff_canary_write"
-    output canary typeOf simplon.pipeline.Port {
-      accepts = simplon.vocabulary.file
-      param = "file"
-    }
-  }
   tasks t_suite typeOf simplon.pipeline.Task {
     key = "suite"
     body = "orchestrator.cli:test_suite"
-  }
-  tasks t_handoff_canary_check typeOf simplon.pipeline.Task {
-    key = "handoff-canary-check"
-    body = "orchestrator.cli:handoff_canary_check"
-    input canary typeOf simplon.pipeline.Port {
-      accepts = simplon.vocabulary.file
-      param = "file"
-    }
   }
   tasks t_doctor typeOf simplon.pipeline.Task {
     key = "doctor"
@@ -404,11 +378,6 @@ simplon typeOf simplon.manifest.Product {
     key = "kernel-pushed"
     kind = simplon.vocabulary.pushed
     path = "build/release/kernel-image.json"
-  }
-  artifacts a_handoff_canary typeOf simplon.pipeline.Artifact {
-    key = "handoff-canary"
-    kind = simplon.vocabulary.file
-    path = "build/handoff-canary.txt"
   }
   toolchains s_toolchains typeOf simplon.manifest.Toolchains {
     key = "toolchains"

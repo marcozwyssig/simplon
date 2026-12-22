@@ -213,10 +213,10 @@ def test_a_refusal_stops_generation_and_names_the_workflow():
         _render(body, key="release")
 
 
-def test_simplons_own_workflows_render_byte_identical_and_hand_over_only_the_wheel_and_the_canary():
-    """simplon hands two artifacts across jobs and nothing else: the canary that exists for it (si#639), in
-    handoff-canary.yml since si#863, and the wheel, from the job `ci` of the derived ci.yml to the Python cell of
-    `test wheel` (si#1119). Another hand-off appearing here would be a job split nobody decided."""
+def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
+    """The derived ci.yml hands one artifact across jobs and nothing else: the wheel, from the job `ci` to the
+    Python cell of `test wheel` (si#1119, which retired the canary that existed for it, si#639). Another
+    hand-off appearing here would be a job split nobody decided."""
     # arrange
     text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="simplon.yaml")
@@ -224,20 +224,14 @@ def test_simplons_own_workflows_render_byte_identical_and_hand_over_only_the_whe
     assembled = {w.key: w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)}
 
     # act
-    rendered = {key: workflowgen.render(assembled[key], manifest=loaded, product="simplon", source="simplon.yaml",
-                                        artifacts=artifactsection.declared(data),
-                                        reports=workflowgen.report_dir(data))
-                for key in ("ci", "handoff-canary")}
+    rendered = workflowgen.render(assembled["ci"], manifest=loaded, product="simplon", source="simplon.yaml",
+                                  artifacts=artifactsection.declared(data), reports=workflowgen.report_dir(data))
 
     # assert
-    for key, out in rendered.items():
-        assert out == (ROOT / ".github" / "workflows" / f"{key}.yml").read_text(encoding="utf-8"), key
-    assert rendered["handoff-canary"].count("actions/upload-artifact@") == 1
-    assert rendered["handoff-canary"].count("actions/download-artifact@") == 1
-    assert "name: handoff-canary" in rendered["handoff-canary"]
+    assert rendered == (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     # the allure report's and the wheel's: nothing is kept for a release to promote (si#789)
-    assert rendered["ci"].count("actions/upload-artifact@") == 2
-    assert rendered["ci"].count("actions/download-artifact@") == 1
+    assert rendered.count("actions/upload-artifact@") == 2
+    assert rendered.count("actions/download-artifact@") == 1
 
 
 def _lines(doc):

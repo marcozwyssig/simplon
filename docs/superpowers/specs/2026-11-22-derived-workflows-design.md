@@ -195,6 +195,9 @@ they stay as one counted `exception:` with that reason. Reopens (and the canary 
 derived workflow of simplon crosses a job boundary on every push, for example a `python:` cell
 consuming a CI artifact.
 
+**Retired** by si#1119: `test wheel` says `ci: { python: ["3.14"] }`, and its cell consumes the wheel the job
+`ci` builds.
+
 ### 5.4 The machine (D4, D10)
 
 Top-level `runner: {kind, labels}`, resolved by the existing `runners.resolve`. Absent means

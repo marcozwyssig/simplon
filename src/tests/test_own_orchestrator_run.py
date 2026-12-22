@@ -2,12 +2,11 @@
 
 `deploy/orchestrator/src/python/orchestrator/cli.py` carried its own `subprocess.run` calls next to
 `simplon.kernel.run.run`, and the two copies had drifted: `_head_commit_time` caught `OSError`, so git
-missing from PATH was a sentence, while `_canary_line` did not, so the same machine gave a traceback from
-`handoff-canary`. Through `run()` a child that never starts is a Result (si#653) for both.
+missing from PATH was a sentence, while the hand-off canary's (retired by si#1119) did not, so the same machine
+gave a traceback. Through `run()` a child that never starts is a Result (si#653).
 
 AAA; the name states the behaviour under test.
 """
-import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -24,23 +23,6 @@ from orchestrator import cli  # noqa: E402 - the product's own module, only reac
 def no_git(monkeypatch, tmp_path):
     """A PATH on which git cannot be found; the interpreter is absolute and still starts."""
     monkeypatch.setenv("PATH", str(tmp_path))
-
-
-def test_the_canary_without_git_on_path_says_so_rather_than_raising(no_git, capsys):
-    # Act
-    line = cli._canary_line()
-
-    # Assert: and said as the kernel says an error (si#670 item 14)
-    assert line is None
-    assert re.match(r"\[\d\d:\d\d:\d\d\] ERR handoff-canary: git could not name HEAD", capsys.readouterr().err)
-
-
-def test_the_canary_with_git_names_head():
-    # Act
-    line = cli._canary_line()
-
-    # Assert
-    assert line is not None and line.startswith("simplon hand-off canary: commit ")
 
 
 def test_the_commit_time_without_git_on_path_is_no_answer(no_git):
