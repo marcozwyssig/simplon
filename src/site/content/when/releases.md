@@ -43,7 +43,8 @@ A patch for one defect, found by an audit before any release hit it.
   - Rendered from firn's manifest: the `build maven-pack` step in release.yml carries the token now. No real run has
     been measured yet; firn's next rehearsal is the first.
 
-**Still open:** a `docs:site` leaf in ci.yml gets no token when the site declares an `include:` (si#1298, M1.5; no
+**Still open:** a host job inside release.yml and a `python:`, `routes:` or `platforms:` cell in ci.yml hand the token
+over without `packages: read` (si#1301, M1.4; no reachable product places one of the tasks there). A `docs:site` leaf in ci.yml gets no token when the site declares an `include:` (si#1298, M1.5; no
 reachable product declares one).
 
 **Also in this release:** the kernel pins its own 0.75.0 image (#1295). The change and these notes came through #1297.
