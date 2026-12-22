@@ -1614,6 +1614,12 @@ ci:
   default) or cannot start, for a light that left no file at `path:` (removed before the build, so an old one never
   passes for the new one), and for a file that is no MSI by its header. A binary or an installer declared for
   another platform than the host's is refused before anything is fetched.
+- **A `timeout:` on Windows ends everything the command started, with three exceptions** (si#1302). The
+  kernel runs a command there in a job object, so the program behind a shim such as `choco.exe` ends with the
+  shim. Not reached are: the work of the Windows Installer service, to which `msiexec` hands an installation, so
+  one past its limit may still go on after the step is red; a process started through WMI
+  (`Win32_Process.Create`), which the WMI service starts; and a process started to leave the job
+  (`CREATE_BREAKAWAY_FROM_JOB`).
 - **`test:host-msi`** runs `msiexec /i /qn`, then a fresh PowerShell that reads `PATH` as the registry holds it
   (Machine and User, not the job's own environment, which predates the install). The command must resolve to the
   one `.exe` in the install directory, and its `--version` must say the tag. Then `msiexec /x /qn`, and afterwards

@@ -424,14 +424,13 @@ def test_the_msvc_environment_is_what_vcvarsall_changes(tmp_path, monkeypatch):
 
     def runner(argv, **kwargs):
         asked.append(argv)
-        return Result(0, f"{install}\n", "")
-
-    def shell(line, timeout):
+        if len(asked) == 1:
+            return Result(0, f"{install}\n", "")
         return Result(0, "PATH=C:\\VC\\bin;/usr/bin\nINCLUDE=C:\\VC\\include\nUNCHANGED=x\n", "")
 
     monkeypatch.setenv("UNCHANGED", "x")
 
-    found = hostnative.msvc_environment(runner, shell)
+    found = hostnative.msvc_environment(runner)
 
     assert found == {"PATH": "C:\\VC\\bin;/usr/bin", "INCLUDE": "C:\\VC\\include"}
     assert hostnative.VC_TOOLS in asked[0]
@@ -448,19 +447,21 @@ def _vswhere_and_vcvarsall(tmp_path, monkeypatch) -> Path:
     return install
 
 
-def test_vcvarsall_is_asked_through_one_command_line_in_the_form_cmd_parses(tmp_path, monkeypatch):
-    """Review of #1228: a list is joined by `subprocess.list2cmdline`, which escapes the inner quotes with backslashes
-    that cmd does not read; cmd /s strips the outer pair of one string and runs the rest as typed."""
+def test_vcvarsall_is_asked_through_the_runner_in_a_line_that_needs_no_inner_quotes(tmp_path, monkeypatch):
+    """Review of #1228: a list is joined by `subprocess.list2cmdline`, which escapes inner quotes with backslashes that
+    cmd does not read, so a path with spaces cannot be in it. And si#1302: past `run`, its limit reached cmd alone."""
     install = _vswhere_and_vcvarsall(tmp_path, monkeypatch)
-    lines: list[str] = []
+    asked: list[tuple[list[str], dict]] = []
 
-    def shell(line, timeout):
-        lines.append(line)
-        return Result(0, "INCLUDE=C:\\VC\\include\n", "")
+    def runner(argv, **kwargs):
+        asked.append((argv, kwargs))
+        return Result(0, f"{install}\n" if len(asked) == 1 else "INCLUDE=C:\\VC\\include\n", "")
 
-    hostnative.msvc_environment(lambda argv, **kwargs: Result(0, f"{install}\n", ""), shell)
+    hostnative.msvc_environment(runner)
 
-    assert lines == [f'cmd /d /s /c ""{install / "VC/Auxiliary/Build/vcvarsall.bat"}" x64 >nul && set"']
+    argv, how = asked[1]
+    assert subprocess.list2cmdline(argv) == r'cmd /d /s /c ".\vcvarsall.bat x64 >nul && set"'
+    assert how == {"timeout": hostnative.MSVC_TIMEOUT, "cwd": str(install / "VC/Auxiliary/Build")}
 
 
 @pytest.mark.parametrize(("asked", "said"), [
@@ -471,8 +472,11 @@ def test_a_vswhere_that_fails_is_said_as_its_failure_not_as_no_visual_studio(tmp
                                                                              said):
     _vswhere_and_vcvarsall(tmp_path, monkeypatch)
 
-    assert hostnative.msvc_environment(lambda argv, **kwargs: asked,
-                                       lambda line, timeout: pytest.fail("nothing to ask")) is None
+    ran: list[list[str]] = []
+
+    assert hostnative.msvc_environment(lambda argv, **kwargs: ran.append(argv) or asked) is None
+
+    assert len(ran) == 1, "vcvarsall was asked although vswhere gave no answer"
 
     out = capsys.readouterr().out
     assert said in out
