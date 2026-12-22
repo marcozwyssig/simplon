@@ -361,11 +361,12 @@ def _fetches(monkeypatch):
     return got
 
 
-def test_no_code_on_path_is_no_route_naming_vs_code_and_no_skip_that_does_not_exist(tmp_path, monkeypatch):
+def test_no_code_on_path_is_no_route_naming_vs_code_and_the_way_to_say_there_is_none(tmp_path, monkeypatch):
     monkeypatch.setattr(firneditor.shutil, "which", lambda name, path=None: None)
     outcome = firneditor.extension_gate(TAG, _never, tmp_path)
     assert outcome.state is State.NO_ROUTE and hostinstall.rc(outcome) == 1
-    assert outcome.detail == "`code` is not on PATH; install VS Code and its `code` command"
+    assert outcome.detail == ("`code` is not on PATH; install VS Code and its `code` command, or say this "
+                              "host has none with --firn-editor none")
 
 
 def test_installed_at_the_tag_is_present(tmp_path, code):

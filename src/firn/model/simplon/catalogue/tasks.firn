@@ -611,6 +611,10 @@ support_install typeOf simplon.pipeline.CatalogueTask {
     key = "firn_runtime"
     help = "how the editor reaches firn's language server: local (the binary) or docker (the image); remembered per host"
   }
+  params p_firn_editor typeOf simplon.pipeline.TaskParam {
+    key = "firn_editor"
+    help = "this host's editor for firn: code (VS Code, the default) or none (skip its extension and workspace); remembered per host"
+  }
 }
 support_sources typeOf simplon.pipeline.CatalogueTask {
   key = "support:sources"

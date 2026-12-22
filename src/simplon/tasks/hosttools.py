@@ -117,13 +117,14 @@ def _gh_extensions(extensions: tuple[gh.Extension, ...], gate: hostinstall.Outco
     return ok
 
 
-def install(firn_runtime: str = "") -> int:
+def install(firn_runtime: str = "", firn_editor: str = "") -> int:
     """Provision the host tooling the delivery kernel needs: Homebrew and gh when `toolchains:` names them,
     the system packages `system_packages:` declares (si#935), the gh extensions `gh:` declares, uv and Node
     (at the version `node:` declares) when `toolchains:` names them (si#921), oras always, the plugins of the
     `claude` toolchain, and with `firn` declared the firn editor (si#900: VS Code extension, language server
     runtime, workspace); idempotent. `firn_runtime` is `local` or `docker`, remembered per host; empty uses
-    the remembered or default one.
+    the remembered or default one. `firn_editor` is `code` or `none` (si#924), remembered the same way: `none`
+    is a host without VS Code, where the extension and the workspace are skipped.
 
     Homebrew goes first, so that the system packages, oras and gh can install through it. Every gate is
     attempted even when an earlier one failed - a setup command that stops at the first problem hides the
@@ -179,7 +180,7 @@ def install(firn_runtime: str = "") -> int:
         log.info("node skipped: `node:` could not be read, so there is no version to install")
     if not _claude_plugins(container):
         failed.append("Claude Code plugins")
-    failed.extend(firneditor.editor(container, firn_runtime, declared))
+    failed.extend(firneditor.editor(container, firn_runtime, declared, firn_editor))
     if failed:
         # si#923: the last gate's line may be green; the run says its own verdict last.
         log.error(f"support install: {len(failed)} gate(s) failed: {', '.join(failed)}")
