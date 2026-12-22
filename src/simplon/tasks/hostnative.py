@@ -51,7 +51,7 @@ cannot be removed then, or is still there after the removal, is red; a red compa
 evidence; two Windows limits of that removal are unmeasured, see `_cleared`):
 every file that differs, is missing or is extra is named, an entry that is not a regular file is a difference, and an
 empty or missing tree on either side is red, never "no differences". A written directory that would take anything
-else with it (the expected tree, the file to run, its stdin, a file git tracks, a path out of the root through a
+else with it (the expected tree, the file to run, its stdin, a file git tracks, git's own directory, a path out of the root through a
 symlink) is refused before anything is removed, on the resolved paths. The bytes are compared as they are on every system; on a Windows checkout, which converts text
 files to CRLF (core.autocrlf=true, si#1250), an expected tree is marked `-text` in the product's .gitattributes, and
 a file that differs only in its line endings is said so. A parameter rather than a sibling task, so the tree
@@ -702,19 +702,35 @@ def _trees(root: Path, written: str, expected: str,
 
 def _taken(base: Path, shown: str, what: str, places: Sequence[Path], root: Path,
            guarded: Sequence[tuple[str, str]]) -> str:
-    """What the removal of `places` would take with it that is not the run's - a path `guarded` names, or anything git
-    tracks - or "". `shown` is the declaration, `what` the name of the thing removed. One guard for `written:` and
-    `removes:`; a git that cannot answer is a refusal, never "nothing tracked"."""
+    """What the removal of `places` would take with it that is not the run's - a path `guarded` names, git's own
+    directory, or anything git tracks - or "". `shown` is the declaration, `what` the name of the thing removed. One
+    guard for `written:` and `removes:`; a git that cannot answer is a refusal, never "nothing tracked".
+
+    GIT'S OWN DIRECTORY IS ASKED FOR (si#1292): `git ls-files -- .git` answers nothing with rc 0. In a worktree `.git`
+    is a file, and the checkout's and the common directory lie elsewhere, so the entry and both are guarded.
+
+    WHAT GIT LISTS IS HELD TO THE DISK. Git matches a path by its spelling, and a disk that folds case (macOS, Windows)
+    finds `tests/case` under `Tests/case` too, so git is asked for every spelling (`:(icase)`), and a match counts when
+    `_holds` finds it at the path: on a disk that keeps case, `gen/` beside a tracked `Gen/` is another path. Git folds
+    ASCII only. `--recurse-submodules`, since the index names a submodule and none of the files it tracks."""
     for word, path in guarded:
         if any(_holds(place, (root / path).resolve()) for place in places):
             return (f"{shown} holds {path}, the {word} this run needs, and {what} is removed before "
                     f"the run; give a path the run writes and nothing else lives in")
-    listed = gitops.git(base, "ls-files", "-z", "--", *(place.relative_to(base).as_posix() for place in places))
-    if not listed.ok:
-        return (f"git could not say whether {shown} holds tracked files (rc {listed.rc}: "
-                f"{(listed.err or listed.not_started or 'no answer').strip()}), and {what} is removed before "
-                f"the run; run it in the product's git checkout")
-    tracked = [name for name in listed.out.split("\0") if name]
+    listed = gitops.git(base, "ls-files", "-z", "--recurse-submodules", "--",
+                        *(f":(icase){place.relative_to(base).as_posix()}" for place in places))
+    dirs = gitops.git(base, "rev-parse", "--git-dir", "--git-common-dir")
+    for answer in (listed, dirs):
+        if not answer.ok:
+            return (f"git could not say whether {shown} holds tracked files (rc {answer.rc}: "
+                    f"{(answer.err or answer.not_started or 'no answer').strip()}), and {what} is removed before "
+                    f"the run; run it in the product's git checkout")
+    for own in (base / ".git", *((base / line).resolve() for line in dirs.out.splitlines() if line)):
+        if any(_holds(place, own) or _holds(own, place) for place in places):
+            return (f"{shown} would take git's own directory or a part of it ({own}), and {what} is removed before "
+                    f"the run; give a path the run writes and nothing else lives in")
+    tracked = [name for name in listed.out.split("\0")
+               if name and any(_holds(place, base / name) for place in places)]
     if tracked:
         return (f"{shown} holds {len(tracked)} file(s) git tracks (first: {tracked[0]}), and {what} "
                 f"is removed before the run; give a path the run writes and git does not track")
@@ -779,8 +795,17 @@ def _there(path: Path) -> bool:
 
 
 def _holds(tree: Path, path: Path) -> bool:
-    """Whether `path` is `tree` or lies under it (both resolved)."""
-    return path == tree or tree in path.parents
+    """Whether `path` is `tree` or lies under it, by its spelling (both resolved) or, where both are on the disk, as
+    the same entry under another spelling (si#1292): a disk that folds case has one directory for both."""
+    return any(each == tree or _same_entry(each, tree) for each in (path, *path.parents))
+
+
+def _same_entry(one: Path, other: Path) -> bool:
+    """Whether both paths are one entry on the disk, a symlink taken as itself; False when either is not there."""
+    try:
+        return os.path.samestat(one.lstat(), other.lstat())
+    except OSError:
+        return False
 
 
 def _cleared(out: Path, when: str, harm: str, what: str = "the written tree") -> str:

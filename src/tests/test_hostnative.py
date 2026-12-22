@@ -1062,6 +1062,183 @@ def test_a_removes_path_that_is_a_symlink_goes_as_the_link_and_its_target_stays(
     assert precious.exists() and not (root / "cache").is_symlink()
 
 
+# --- the guard both share: git's directory, a submodule, another spelling (si#1292) -----------------------------
+
+IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "protocol.file.allow=always")
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *IDENTITY, *args], check=True, capture_output=True)
+
+
+def _named(root: Path, word: str, path: str) -> int:
+    """`path` named by `written:` (with an expected tree) or by `removes:`."""
+    _smoke(root, GEN)
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+    return _compare(root, written=path) if word == "written" else _compare(root, removes=[path])
+
+
+both = pytest.mark.parametrize("word", ["written", "removes"])
+
+
+@both
+@pytest.mark.parametrize("path", [".git", ".git/objects", ".git/not-there"])
+def test_a_path_in_gits_own_directory_is_refused(tmp_path, monkeypatch, capsys, word, path):
+    """`git ls-files -- .git` answers nothing with rc 0, so "nothing tracked" said yes to deleting the history."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+
+    assert _named(root, word, path) == 1
+
+    assert f"`{word}: {path}` would take git's own directory" in _said(capsys)
+    assert (root / ".git/HEAD").exists() and (root / ".git/objects").is_dir()
+
+
+@both
+@pytest.mark.parametrize("path", ["store", "store/repo.git", "store/repo.git/refs", ".git"])
+def test_a_git_directory_kept_elsewhere_under_the_root_is_refused_as_is_the_file_that_names_it(
+        tmp_path, monkeypatch, capsys, word, path):
+    """The checkout's `.git` is a file here, and the directory it names lies in `store/`, which holds nothing tracked."""
+    root = _product(tmp_path / "p", monkeypatch)
+    (root / "store").mkdir()
+    subprocess.run(["git", "init", "-q", "--separate-git-dir", str(root / "store/repo.git"), str(root)], check=True)
+
+    assert _named(root, word, path) == 1
+
+    assert f"`{word}: {path}` would take git's own directory" in _said(capsys)
+    assert (root / ".git").is_file() and (root / "store/repo.git/HEAD").exists()
+
+
+@both
+@pytest.mark.parametrize("path", [".git", "main.git", "main.git/refs", "main.git/worktrees/p"])
+def test_a_worktrees_git_file_and_the_common_directory_are_refused(tmp_path, monkeypatch, capsys, word, path):
+    """In a worktree `--git-dir` is `<common>/worktrees/<name>`; the common one, with every branch, is another path."""
+    seed = tmp_path / "seed"
+    subprocess.run(["git", "init", "-q", str(seed)], check=True)
+    _git(seed, "commit", "--allow-empty", "-m", "x")
+    root = tmp_path / "p"
+    _git(seed, "worktree", "add", "--detach", str(root))
+    # the common directory moved under the worktree's root, where a path can name it
+    shutil.move(seed / ".git", root / "main.git")
+    (root / ".git").write_text(f"gitdir: {root / 'main.git/worktrees/p'}\n")
+    _product(root, monkeypatch)
+
+    assert _named(root, word, path) == 1
+
+    assert f"`{word}: {path}` would take git's own directory" in _said(capsys)
+    assert (root / ".git").is_file() and (root / "main.git/HEAD").exists()
+
+
+@both
+def test_a_path_in_a_submodule_holds_what_the_submodule_tracks(tmp_path, monkeypatch, capsys, word):
+    """The product's own index names the submodule and none of its files, so a path inside it listed nothing."""
+    library = tmp_path / "library"
+    (library / "src").mkdir(parents=True)
+    (library / "src/lib.c").write_text("int lib;\n")
+    subprocess.run(["git", "init", "-q", str(library)], check=True)
+    _git(library, "add", "src")
+    _git(library, "commit", "-m", "x")
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    _git(root, "submodule", "add", str(library), "vendor")
+
+    assert _named(root, word, "vendor/src") == 1
+
+    assert f"`{word}: vendor/src` holds 1 file(s) git tracks (first: vendor/src/lib.c)" in _said(capsys)
+    assert (root / "vendor/src/lib.c").exists()
+
+
+@both
+def test_a_tracked_file_under_another_spelling_is_refused_when_it_is_the_same_file(tmp_path, monkeypatch, capsys, word):
+    """The substitute every disk has for a case-insensitive one: a hard link, one file under two spellings."""
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    (root / "notes").write_text("tracked\n")
+    subprocess.run(["git", "-C", str(root), "add", "notes"], check=True)
+    if not (root / "Notes").exists():
+        os.link(root / "notes", root / "Notes")
+
+    assert _named(root, word, "Notes") == 1
+
+    assert f"`{word}: Notes` holds 1 file(s) git tracks (first: notes)" in _said(capsys)
+    assert (root / "notes").exists() and (root / "Notes").exists()
+
+
+@posix
+@both
+def test_a_path_beside_a_tracked_one_in_another_case_is_another_path_on_a_case_sensitive_disk(
+        tmp_path, monkeypatch, word):
+    root = _checkout(_product(tmp_path / "p", monkeypatch))
+    tracked = root / "case/Gen/a.txt"
+    tracked.parent.mkdir(parents=True)
+    tracked.write_text("tracked\n")
+    if (root / "case/gen").exists():
+        pytest.skip("this disk folds case, so the two are one path")
+    subprocess.run(["git", "-C", str(root), "add", "case/Gen"], check=True)
+    left = root / "case/gen/old.txt"  # both spellings exist when the guard asks
+    left.parent.mkdir()
+    left.write_text("left\n")
+    _smoke(root, GEN if word == "written" else "#!/bin/sh\necho ok\n")
+    _expected(root, {"a.txt": b"one\n", "sub/b.txt": b"two\n"})
+
+    assert _compare(root, **({} if word == "written" else {"written": "", "expected": "", "removes": ["case/gen"]})) == 0
+
+    assert tracked.read_text() == "tracked\n" and not left.parent.exists()
+
+
+#: Run in a mount namespace of its own: a tmpfs that folds case, and the task on a product checked out there.
+FOLDED = r"""
+import subprocess, sys
+from pathlib import Path
+mnt = Path(sys.argv[1])
+root = mnt / "p"
+made = subprocess.run(["mount", "-t", "tmpfs", "-o", "casefold,size=16m", "none", str(mnt)], capture_output=True, text=True)
+if made.returncode == 0:
+    root.mkdir()
+    made = subprocess.run(["chattr", "+F", str(root)], capture_output=True, text=True)
+if made.returncode:
+    print("NO FOLDING DISK:", made.stderr.strip())
+    sys.exit(77)
+from simplon.manifest import context
+from simplon.manifest.context import ProductContext
+from simplon.tasks import hostnative
+for name, body in (("tests/case/a", "tracked"), ("expected/a", "one"), ("build/bin/demo", "#!/bin/sh")):
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).write_text(body + "\n")
+(root / "build/bin/demo").chmod(0o755)
+(root / "demo.yaml").write_text("product: demo\nartifacts:\n  demo: { kind: binary, path: build/bin/demo, "
+                                f"platform: {hostnative.host_platform()} }}\n")
+subprocess.run(["git", "init", "-q", str(root)], check=True)
+subprocess.run(["git", "-C", str(root), "add", "tests"], check=True)
+assert (root / "TESTS/Case/A").exists()
+context._current = ProductContext("demo", root, root / "demo.yaml")
+for path in ("Tests/Case", "TESTS", "tests/case/A", ".GIT", ".Git/objects", "Build/Bin", "Expected"):
+    for named in ({"written": path}, {"written": "out", "removes": [path]}):
+        print(path, sorted(named), "rc", hostnative.check(file="demo", timeout=30, expected="expected", **named), flush=True)
+        for kept in ("tests/case/a", ".git/HEAD", ".git/objects", "expected/a", "build/bin/demo"):
+            assert (root / kept).exists(), (path, named, kept)
+"""
+
+
+@posix
+def test_on_a_disk_that_folds_case_another_spelling_is_refused(tmp_path):
+    """A real case-insensitive disk: a tmpfs with `casefold`, which needs root or a user namespace and a kernel that
+    has it. Where it cannot be made, the hard-link test above is what runs."""
+    if shutil.which("unshare") is None or shutil.which("chattr") is None:
+        pytest.skip("no unshare or chattr, so no case-folding disk can be made here")
+    (tmp_path / "mnt").mkdir()
+    space = ["unshare", "-m"] if os.geteuid() == 0 else ["unshare", "-Urm"]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(each for each in sys.path if each)}
+    done = subprocess.run([*space, sys.executable, "-c", FOLDED, str(tmp_path / "mnt")], capture_output=True,
+                          text=True, timeout=120, env=env)
+    said = done.stdout + done.stderr
+    if done.returncode == 77 or "unshare:" in done.stderr:
+        pytest.skip(f"no case-folding disk can be made here: {said.strip()[:200]}")
+
+    assert done.returncode == 0, said
+    assert said.count("rc 1\n") == 14, said
+    assert said.count("git tracks (first: tests/case/a)") == 6, said
+    assert said.count("would take git's own directory") == 4, said
+    assert said.count("the file this run needs") == 2 and said.count("overlap") == 2, said
+
+
 def test_an_entry_that_is_not_a_regular_file_is_a_difference_named_with_its_kind(tmp_path, capsys):
     out, want = tmp_path / "gen", tmp_path / "expected"
     for tree in (out, want):
