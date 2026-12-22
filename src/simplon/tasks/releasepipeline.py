@@ -1389,16 +1389,20 @@ def _rehearsed_with_the_token(step: workflowschema.Step, leaf: TaskCommand, wher
 def _rehearsed_without_the_asset(step: workflowschema.Step, leaf: TaskCommand, line: str) -> list[workflowschema.Step]:
     """si#1300: `step` as it is, or, for a leaf `taskgen.REHEARSED_UNPUBLISHED` names, twice: its `--dry-run` on a
     rehearsal, where `release:github-attach` attached nothing to read, and the real run under the negation. The
-    rehearsal gets of `step`'s env the run's token alone, which reads the repository's description (a private one's
-    answers nobody else). After the test's, `FORMULA_NOT_CHECKED`. Once where `with:` pins `dry_run`, and for `where:
-    host`, which reads no asset."""
+    rehearsal keeps `step`'s env - the `PLANNED` mark without which a command with a `depends_on:` would run its plan
+    again (si#1126) - but the secrets its `env: pass:` names, and the test's gets no token either: it downloads
+    nothing, while the build reads the repository's description. After the test's, `FORMULA_NOT_CHECKED`. Once
+    where `with:` pins `dry_run`, and for `where: host`, which reads no asset."""
     if (leaf.task not in taskgen.REHEARSED_UNPUBLISHED or DRY_RUN_PARAM in leaf.with_
             or leaf.with_.get("where") == "host"):
         return [step]
-    rehearsed = replace(step, condition=_DRY_RUN, env=tuple(each for each in step.env if each.env_name == _GITHUB_TOKEN),
-                        params=(*step.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true")))
+    tests = leaf.task == homebrewbinary.CHECK
+    env = tuple(each for each in step.env
+                if not _is_passed_secret(each) and not (tests and each.env_name == _GITHUB_TOKEN))
+    rehearsed = replace(step, condition=_DRY_RUN, env=env, params=(
+        *step.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true")))
     said = ((workflowschema.Step(kernel_step=FORMULA_NOT_CHECKED, condition=_DRY_RUN, command_words=line),)
-            if leaf.task == homebrewbinary.CHECK else ())
+            if tests else ())
     return [rehearsed, *said, replace(step, condition=_NOT_DRY_RUN)]
 
 
@@ -1973,7 +1977,7 @@ def _branch_params(spec: TaskCommand, takes: set[str]
 def _branched(step: workflowschema.Step, spec: TaskCommand, where: str, words: str) -> list[workflowschema.Step]:
     """One leaf of a promotion job as its steps: the step as it is where nothing is bound per branch; else a
     rehearsal under `inputs.dry_run` with no token and no secret, and the real run under its negation. A leaf
-    `taskgen.REHEARSED_UNPUBLISHED` names keeps the run's token on its rehearsal (`_rehearsed_without_the_asset`)."""
+    `taskgen.REHEARSED_UNPUBLISHED` names keeps what its rehearsal reads (`_rehearsed_without_the_asset`)."""
     if spec.task in taskgen.REHEARSED_UNPUBLISHED:
         return _rehearsed_without_the_asset(step, spec, words)
     takes = {p.name for p in signatures.bindable(task.body_of(spec, where=f"{where}, '{words}'"))}

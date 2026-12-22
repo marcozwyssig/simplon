@@ -501,6 +501,14 @@ def test_host_installs_and_tests_the_twin_then_removes_it(product, brew):
     assert run["test_rc"] == 0 and run["reference"] == "build/native/firn"
 
 
+def test_host_says_that_a_dry_run_installs_for_real(product, brew, capsys):
+    assert _check(where="host", tag="v1.2.3", dry_run=True) == 0
+    assert "install --formula simplon/binary-check/firn" in brew["log"].read_text(encoding="utf-8")
+    assert "--dry-run changes nothing with `where: host`" in _said(capsys)
+    assert _check(where="host", tag="v1.2.3") == 0
+    assert "--dry-run" not in _said(capsys)
+
+
 def test_host_logs_no_signed_link(product, brew, capsys):
     assert _check(where="host", tag="v1.2.3") == 0
     said = _said(capsys)

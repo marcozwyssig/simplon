@@ -438,14 +438,16 @@ What this rests on, measured and assumed apart:
   (one repository, contents: write) and the contents API; it has not been measured on a private repository.
 
 **Where the leaves stand is the product's choice** (Marco, 2026-12-22, si#1300). They run where the release
-aggregate plans them, always after `release:github-attach`, whose record they read. The kernel moves none of them.
+aggregate plans them, always after `release:github-attach`, whose record they read, or outside it on the tag. The
+kernel moves none of them.
 Each order has its own risk:
 
 | `build` and `test` stand | A red formula | Mind |
 | --- | --- | --- |
 | before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset (assumed above) |
 | between the tag and `release:github-publish` | stops the publish; the tag, and whatever was published before the leaves, is out already | as above; a re-run uploads the assets again under new API urls, and renders the formula again |
-| after `release:github-publish` | the release is out | where the leaves decide, the `release` job is red, the jobs that need it are skipped, and **re-running it is refused** at `release:github-unpublished`, because the version is published. So make them `advisory: true` there: a red one is a warning in the run. A tap cannot consume what an advisory leaf made |
+| after `release:github-publish` | the release is out | where the leaves decide, the `release` job is red, the jobs that need it are skipped, and **re-running it is refused**, because the version is published: at `release:github-unpublished`, or at `release:github-draft` where the plan has no such check. So make them `advisory: true` there: a red one is a warning in the run. A tap cannot consume what an advisory leaf made |
+| outside the aggregate, both with `ci: { skip: <why>, cadence: tag }`, and a tap outside it consumes the result | is found after the publish, in the `artifacts` job; `release` stays green | the leaves may decide, and the red job is re-run alone. The jobs that need `artifacts` are skipped with it, the tap among them, so a product that builds other things there holds those back too |
 
 `release:homebrew-tap` has two places:
 
@@ -460,9 +462,10 @@ with a placeholder url, the local binary's sha256 and the version the checkout d
 runs `brew audit --strict` and `brew style` on it. They do not check that the asset exists, its API url, its sha256 on
 GitHub, the download through the strategy, or the token's right to read it. The log, the run's summary and the test's
 record (`not_checked`, with a `fetch_rc` of null) say so. `release:homebrew-tap` refuses a formula with the
-placeholder url. The derived workflow gives both leaves a step for each kind of run, advisory or not, with the run's
-token on both: a dry run reads the repository's description with it. `where: host` needs no asset, so it
-runs as it always does.
+placeholder url. The derived workflow gives both leaves a step for each kind of run, advisory or not. On a
+dry run only the build gets the run's token, to read the repository's description; the test downloads nothing and gets
+none. `where: host` needs no asset, so `--dry-run` changes nothing there: it really installs the twin and removes it,
+and says so.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 

@@ -925,7 +925,7 @@ _RUNS_TOKEN = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
 _FORMULA_PAIRS = [
     ("${{ inputs.dry_run }}", "build formula --dry-run", _RUNS_TOKEN),
     ("${{ !inputs.dry_run }}", "build formula", _RUNS_TOKEN),
-    ("${{ inputs.dry_run }}", 'test formula --tag "$RELEASE_VERSION" --dry-run', _RUNS_TOKEN),
+    ("${{ inputs.dry_run }}", 'test formula --tag "$RELEASE_VERSION" --dry-run', None),
     ("${{ !inputs.dry_run }}", 'test formula --tag "$RELEASE_VERSION"', _RUNS_TOKEN)]
 
 
@@ -933,7 +933,7 @@ def _not_checked_steps(job: dict) -> list[dict]:
     return [step for step in job["steps"] if "NOT_CHECKED" in (step.get("env") or {})]
 
 
-def test_the_release_job_rehearses_the_formula_leaves_with_the_runs_token():
+def test_the_release_job_rehearses_the_formula_leaves_and_hands_the_token_to_the_one_that_reads_it():
     # act
     job = _jobs(_formula_release())["release"]
 
@@ -1032,3 +1032,19 @@ def test_a_rehearsal_typed_by_hand_hands_the_formula_leaves_their_dry_run():
     given = {loaded.path_by_name(leaf) for leaf in planned.flags}
     assert planned.blocked == () and {"build.formula", "test.formula"} <= given
     assert "build.binary" not in given
+
+
+def test_the_formula_rehearsals_keep_the_mark_that_their_plan_has_run_and_get_no_passed_secret():
+    # arrange: both leaves with a plan of their own, which the job runs as steps before them (si#1126), and a secret
+    planning = 'ci: { skip: "release" }, depends_on: [test binary], stop_on_failure: true, env: { pass: [SIGNING_KEY] },'
+
+    # act
+    job = _jobs(_formula_release(build=planning, test=planning))["release"]
+    rehearsed_build, real_build, rehearsed_test, real_test = [env for _, _, env in _formula_steps(job)]
+
+    # assert: without the mark a rehearsal would run its whole plan again; the token goes where it is read
+    secret = {"SIGNING_KEY": "${{ secrets.SIGNING_KEY }}"}
+    assert rehearsed_build == {**_RUNS_TOKEN, "DELIVERY_PLANNED": "build formula"}
+    assert real_build == {**rehearsed_build, **secret}
+    assert rehearsed_test == {"DELIVERY_PLANNED": "test formula"}
+    assert real_test == {**_RUNS_TOKEN, **rehearsed_test, **secret}

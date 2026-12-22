@@ -313,6 +313,9 @@ def check(binary: str = "", formula: str = "", where: str = "", tag: str = "", r
     if not local.is_file():
         raise TaskRefused(f"binary '{binary}' has nothing at {entry.path}; build it first")
     if where == "host":
+        if dry_run:
+            log.info("--dry-run changes nothing with `where: host`: it reads no release asset, so the twin is really "
+                     "installed with this host's brew, tested and removed again")
         run_record = _host(entry, binary, local, tag)
     else:
         formula_rel, name = _formula(document, formula, CHECK)

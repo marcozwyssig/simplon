@@ -2603,7 +2603,7 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   }
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
-    help = "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked."
+    help = "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked. `where: host` runs for real."
     short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {
