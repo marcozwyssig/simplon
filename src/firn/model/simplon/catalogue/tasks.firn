@@ -407,6 +407,9 @@ test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
 // not trip it. The verdict is an equality: above `ceiling` is red, BELOW it is red too ("lower the ceiling to
 // N"), and an unreadable tracked file or a failed listing is red, never 0.
 //
+// A needle may carry an `allow` pattern (Marco, 2026-12-22): identifiers that hold the word stay, the word in
+// prose does not. The pattern is case-sensitive although the needle is not.
+//
 // DECLARED, NOT PLACED: without a needle there is nothing to look for, so a product opts in.
 test_denylist typeOf simplon.pipeline.CatalogueTask {
   key = "test:denylist"
@@ -417,7 +420,7 @@ test_denylist typeOf simplon.pipeline.CatalogueTask {
   params p_needles typeOf simplon.pipeline.TaskParam {
     key = "needles"
     required = true
-    help = "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it"
+    help = "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it, or { needle, allow } with a case-sensitive regular expression for the occurrences that do not count"
   }
   params p_ceiling typeOf simplon.pipeline.TaskParam {
     key = "ceiling"

@@ -158,6 +158,23 @@ ci:
   too, so a word spelt out here would trip the check it configures; the pieces do not. The run never
   prints a needle: it counts them, and every path it prints has each match masked with `*`. Matches of
   one needle are counted without overlap; the counts of several needles are summed.
+- `allow` - what a needle does not count. A needle may be a mapping, `{ needle, allow }`, where `allow` is a
+  regular expression (a string or pieces: it spells the word too). An occurrence that lies whole inside a
+  match is allowed, and the run says how many were. **The pattern is case-sensitive although the needle is
+  not**; `(?i:...)` around the word gives it any case. Ruling out "acme" in prose while identifiers such as
+  `acmeName` and `AcmeNamespace` stay:
+
+  ```yaml
+  needles:
+    - needle: ["ac", "me"]
+      allow: ["[A-Za-z](?i:ac", "me)|(?i:ac", "me)[A-Z_]"]
+  ```
+
+  Without the `(?i:...)`, `[A-Za-z]acme|acme[A-Z_]` leaves `AcmeNamespace` counted. On firn's tree
+  (commit a5a88c6, 2026-12-22, its own word in this pattern) the form above allowed 454 of 1180 occurrences
+  and left 726, all of them the bare word; without `(?i:...)` it allowed 59. If the whole pattern ignored
+  case, `[A-Z_]` would allow "acmes" in a sentence as well. A pattern that allows nothing is green. One that
+  has not finished after 60 seconds is stopped and is red, and so is an invalid or empty one.
 - `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
   an equality: above it is red and names the files with the most, below it is red and says "lower the
   ceiling to N", so the ground a phase won is not given back quietly.

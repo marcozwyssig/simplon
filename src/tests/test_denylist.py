@@ -388,6 +388,129 @@ def test_a_needle_declaration_that_names_nothing_is_refused(tmp_path, monkeypatc
         denylist.check(needles=needles)
 
 
+# --- the allow pattern ---------------------------------------------------------------------------------------
+
+#: `[A-Za-z]<word>|<word>[A-Z_]` with the word in any case: identifiers stay, the bare word does not.
+ALLOW = ["[A-Za-z](?i:zorb", "lax)|(?i:zorb", "lax)[A-Z_]"]
+
+
+def test_an_allow_pattern_leaves_identifiers_out_and_still_counts_the_bare_word(tmp_path, monkeypatch, capsys):
+    # arrange: four identifiers, one of them a path, and three uses in prose
+    _repo(tmp_path, monkeypatch, {
+        f"src/{WORD.title()}Namespace.java": f"{WORD}Name = my{WORD.title()};\n",
+        "a.txt": f"{WORD.upper()}_NAME {WORD} {WORD.title()} {WORD}s\n"})
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ALLOW}], ceiling=3)
+
+    # assert: the plural in prose is not an identifier
+    assert rc == 0, said
+    assert "4 occurrence(s) allowed by an `allow` pattern" in said
+    assert "3  a.txt" in said
+    assert "src/" not in said
+
+
+def test_an_allow_pattern_is_case_sensitive(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD}Name {WORD.title()}Name {WORD}s\n"})
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": [*PIECES, "[A-Z_]"]}], ceiling=2)
+
+    # assert
+    assert rc == 0, said
+    assert "1 occurrence(s) allowed" in said
+
+
+def test_an_occurrence_is_allowed_only_when_one_match_covers_it_whole(tmp_path, monkeypatch, capsys):
+    """Two forms that share a character are both allowed, and a match of half the word allows nothing."""
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD}X{WORD}\n"})
+
+    # act
+    shared, both = _check(capsys, needles=[{"needle": PIECES, "allow": [*PIECES, "X|X", *PIECES]}])
+    half, none = _check(capsys, needles=[{"needle": PIECES, "allow": PIECES[0]}], ceiling=2)
+
+    # assert
+    assert shared == 0, both
+    assert "2 occurrence(s) allowed" in both
+    assert half == 0, none
+    assert "0 occurrence(s) allowed" in none
+
+
+def test_an_allow_pattern_belongs_to_its_own_needle(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": f"{WORD}Name otherName\n"})
+
+    # act
+    rc, said = _check(capsys, needles=["other", {"needle": PIECES, "allow": "[a-z]+Name"}], ceiling=1)
+
+    # assert
+    assert rc == 0, said
+    assert "1 occurrence(s) allowed" in said
+
+
+def test_an_allowed_match_in_a_printed_path_is_masked(tmp_path, monkeypatch, capsys):
+    # arrange: the path is allowed, its content is not
+    _repo(tmp_path, monkeypatch, {f"{WORD}Name.txt": WORD})
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ALLOW}])
+
+    # assert
+    assert rc == 1
+    assert f"1  {'*' * len(WORD)}Name.txt" in said
+    assert WORD not in said.lower()
+
+
+def test_an_allow_pattern_that_does_not_finish_is_red_and_no_count(tmp_path, monkeypatch, capsys):
+    """A real runaway: a repetition inside a repetition over a long line, stopped at the limit."""
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": "a" * 64 + f"!{WORD}\n"})
+    monkeypatch.setattr(denylist, "ALLOW_TIMEOUT_S", 3.0)
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ["(a+)+", *PIECES]}], ceiling=1)
+
+    # assert: red although the ceiling would have matched the undecided count
+    assert rc == 1
+    assert "the `allow` of needle 1 did not finish within 3 s, so there is no count" in said
+    assert "exactly the ceiling" not in said
+    assert WORD not in said.lower()
+
+
+def test_an_allow_pattern_that_could_not_be_applied_is_red_and_no_count(tmp_path, monkeypatch, capsys):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": WORD})
+    monkeypatch.setattr(denylist.sys, "executable", str(tmp_path / "no-python"))
+
+    # act
+    rc, said = _check(capsys, needles=[{"needle": PIECES, "allow": ALLOW}], ceiling=1)
+
+    # assert
+    assert rc == 1
+    assert "the `allow` of needle 1 could not be applied, so there is no count" in said
+
+
+@pytest.mark.parametrize(("entry", "said"), [
+    ({"needle": PIECES, "allow": ""}, "the `allow` of needle 1 is empty"),
+    ({"needle": PIECES, "allow": None}, "the `allow` of needle 1 is neither a string"),
+    ({"needle": PIECES, "allow": ["a", 3]}, "the `allow` of needle 1 is neither a string"),
+    ({"needle": PIECES, "allow": f"({WORD}"}, "is not a regular expression Python can read"),
+    ({"needle": PIECES, "allow": f"(?P={WORD})"}, "is not a regular expression Python can read"),
+    ({"needle": PIECES, "alow": "x"}, "a key other than `needle` and `allow`"),
+    ({"allow": "x"}, "needle 1 is neither a string nor a list of string pieces"),
+], ids=["empty", "null", "mixed-pieces", "invalid", "invalid-naming-the-word", "misspelt-key", "no-needle"])
+def test_an_allow_declaration_that_cannot_work_is_refused_without_quoting_it(tmp_path, monkeypatch, entry, said):
+    # arrange
+    _repo(tmp_path, monkeypatch, {"a.txt": "clean\n"})
+
+    # act / assert
+    with pytest.raises(context.TaskRefused, match=said) as refused:
+        denylist.check(needles=[entry])
+    assert WORD not in str(refused.value)
+
+
 @pytest.mark.parametrize("ceiling", [-1, True, "3"])
 def test_a_ceiling_is_a_whole_number_of_zero_or_more(tmp_path, monkeypatch, ceiling):
     # arrange
@@ -452,6 +575,23 @@ def test_the_pinned_with_values_reach_the_body_through_the_assembled_command(tmp
     # assert
     assert green.exit_code == 0, green.output
     assert red.exit_code == 1, red.output
+
+
+def test_a_needle_with_an_allow_pattern_reaches_the_body_and_the_manifest_does_not_trip_itself(tmp_path, monkeypatch):
+    from simplon import cli
+
+    # arrange: the manifest that configures the check is tracked beside an allowed and a counted occurrence
+    text = _PLACED.replace(f"needles: [{PIECES!r}]", f"needles: [{{ needle: {PIECES!r}, allow: {ALLOW!r} }}]")
+    _repo(tmp_path, monkeypatch, {"gen/a.java": "clean\n", "src/b.py": f"{WORD}Name {WORD}", "demo.yaml": text})
+    app = typer.Typer(add_completion=False, no_args_is_help=True)
+    cli.assemble(app, manifest_mod.load(text, validate_with=True, catalogue=catalogue.load(),
+                                        manifest_path="demo.yaml"), product="demo")
+
+    # act
+    result = CliRunner().invoke(app, ["test", "denylist"])
+
+    # assert
+    assert result.exit_code == 0, result.output
 
 
 def test_a_command_that_pins_only_the_needles_runs_with_no_exclusion(tmp_path, monkeypatch):
