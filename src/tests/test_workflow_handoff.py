@@ -213,11 +213,10 @@ def test_a_refusal_stops_generation_and_names_the_workflow():
         _render(body, key="release")
 
 
-def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_canary():
-    """Since si#639 simplon hands one artifact across jobs, the canary that exists for it, and nothing else:
-    a second hand-off appearing here would be a job split nobody decided. Since si#863 the canary has a
-    workflow of its own (spec 5.3a) and ci.yml is derived, so the hand-off is held in handoff-canary.yml and
-    ci.yml uploads the report and downloads nothing."""
+def test_simplons_own_workflows_render_byte_identical_and_hand_over_only_the_wheel_and_the_canary():
+    """simplon hands two artifacts across jobs and nothing else: the canary that exists for it (si#639), in
+    handoff-canary.yml since si#863, and the wheel, from the job `ci` of the derived ci.yml to the Python cell of
+    `test wheel` (si#1119). Another hand-off appearing here would be a job split nobody decided."""
     # arrange
     text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="simplon.yaml")
@@ -236,9 +235,9 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_canary()
     assert rendered["handoff-canary"].count("actions/upload-artifact@") == 1
     assert rendered["handoff-canary"].count("actions/download-artifact@") == 1
     assert "name: handoff-canary" in rendered["handoff-canary"]
-    # the allure report's alone: nothing is kept for a release to promote (si#789)
-    assert rendered["ci"].count("actions/upload-artifact@") == 1
-    assert rendered["ci"].count("actions/download-artifact@") == 0
+    # the allure report's and the wheel's: nothing is kept for a release to promote (si#789)
+    assert rendered["ci"].count("actions/upload-artifact@") == 2
+    assert rendered["ci"].count("actions/download-artifact@") == 1
 
 
 def _lines(doc):
