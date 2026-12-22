@@ -38,12 +38,15 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import ctypes
 import os
 import queue
 import re
 import signal
 import subprocess
+import sys
 import threading
+from ctypes import wintypes
 from dataclasses import dataclass
 from types import FrameType
 from typing import Any, Callable, Iterator, Mapping
@@ -77,6 +80,13 @@ _PUMP_THREAD = "run_stream"
 #: How long the unwind waits for the reader thread after killing the child. Only the exception path ever
 #: waits at all; see `run_stream`'s `finally`.
 _UNWIND_GRACE = 5.0
+
+#: Whether closing a pipe waits for a thread that is reading it (si#1302). On Windows `communicate` reads each
+#: pipe in a thread, and closing under a read in progress, there or under `run_stream`'s pump, returned only when
+#: the read did. Measured on a hosted runner (run 51139503306): a 5 s limit returned after 60 s, when the process
+#: holding the pipe ended by itself. So a pipe still being read is left to its reader there, which lets go of it
+#: when the read ends. On POSIX `communicate` reads in the calling thread and a close is at once.
+_CLOSE_WAITS_FOR_A_READER = os.name == "nt"
 
 #: The stop signals `run` hands on to its child (si#649).
 _STOPS = ("SIGINT", "SIGTERM")
@@ -141,9 +151,10 @@ def _own_group(terminal: bool) -> bool:
     state T) until its limit. So the group is chosen only where neither can matter, by a test that is sure
     rather than a guess: the caller declares `terminal=False`, or this process has no controlling terminal
     at all, and then no child can use one. Everything else - sudo, `gh auth refresh`, Homebrew's prompt -
-    keeps the shared group it always had. Never on Windows, which has no groups. Who declares, and why each
-    caller that does reads no terminal, is si#760 (`tests/test_terminal_declarations.py`): git's remote
-    operations among them, which ask for no credential (`GIT_TERMINAL_PROMPT=0`).
+    keeps the shared group it always had. Never on Windows, which has no groups and gets a job object
+    instead (`_Job`), whatever `terminal` says. Who declares, and why each caller that does reads no terminal,
+    is si#760 (`tests/test_terminal_declarations.py`): git's remote operations among them,
+    which ask for no credential (`GIT_TERMINAL_PROMPT=0`).
     """
     return os.name == "posix" and (not terminal or not _has_terminal())
 
@@ -158,7 +169,99 @@ def _signal(proc: subprocess.Popen, signum: int, group: bool) -> None:
     proc.send_signal(signum)                    # a no-op once the child has been reaped
 
 
-def _kill(proc: subprocess.Popen, group: bool) -> None:
+class _Job:
+    """The Windows job object a child runs in, so that a kill reaches everything it started (si#1302).
+
+    WHY A JOB AND NOT `taskkill /T`, measured on a hosted Windows Server 2025 runner (run 51139503306), a child
+    and the 60 s process it started:
+
+        the child is still running             taskkill ends both                 the job ends both
+        the child has already exited          "process not found", survivor      the job ends it
+        a program between them has exited     the child only, survivor           the job ends it
+
+    `taskkill` walks the parent ids of what is alive at that moment, so one ended link hides everything below
+    it. A process belongs to its job whoever started it and whoever has ended since.
+
+    ASSIGNED AFTER THE START, because `Popen` offers no way to start a child inside one. What a child started
+    before the assignment would be missed; in 40 of 40 starts of `cmd /c ping` the ping was in the job, the
+    assignment taking at most 0.1 ms.
+
+    A CHILD THAT IS NOT KILLED IS LEFT ALONE. The job does not end its processes when its handle closes, so what a
+    finished child left running in the background keeps running, as before (measured).
+
+    A PROCESS THAT ASKS TO LEAVE MAY (`CREATE_BREAKAWAY_FROM_JOB`), and is then not reached: on a machine where
+    nothing else holds the kernel in a job, a job without that permission would make such a start fail that works
+    today. The price, measured (run 51140652936): on the runner, whose own job refused the breakaway before, it now
+    succeeds, and the process outlives the limit. The call still returns, bounded by the drain (10 s for a 5 s
+    limit), and a captured one says a process was left running; an uncaptured one cannot see it.
+
+    WHAT NO TREE KILL REACHES: work a service does on the child's behalf. `msiexec` hands an installation to the
+    Windows Installer service, which goes on after `msiexec` was ended (si#547; not measured here).
+    """
+
+    def __init__(self, proc: subprocess.Popen) -> None:
+        self._handle: int | None = None
+        #: Why this job does not hold the child: the OS's own words, or "" when it does.
+        self.why = ""
+        if sys.platform == "win32":
+            self._api = _job_api()
+            self._handle = self._api.CreateJobObjectW(None, None)
+            limits = _JobLimits(flags=_BREAKAWAY_OK)
+            if not (self._handle
+                    and self._api.SetInformationJobObject(self._handle, _EXTENDED_LIMITS, ctypes.byref(limits),
+                                                          ctypes.sizeof(limits))
+                    and self._api.AssignProcessToJobObject(self._handle, int(proc._handle))):
+                self.why = str(ctypes.WinError(ctypes.get_last_error()))
+
+    def end(self) -> bool:
+        """End every process in the job. False when the job does not hold the child or Windows refused."""
+        if sys.platform == "win32" and not self.why:
+            if self._api.TerminateJobObject(self._handle, 1):      # 1 is what `Popen.kill` gives there
+                return True
+            self.why = str(ctypes.WinError(ctypes.get_last_error()))
+        return False
+
+    def close(self) -> None:
+        if sys.platform == "win32" and self._handle:
+            self._api.CloseHandle(self._handle)
+            self._handle = None
+
+
+#: `JobObjectExtendedLimitInformation`, and the one flag set in it: `JOB_OBJECT_LIMIT_BREAKAWAY_OK`.
+_EXTENDED_LIMITS = 9
+_BREAKAWAY_OK = 0x800
+
+
+class _JobLimits(ctypes.Structure):
+    """`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`, of which only `flags` is ever set."""
+
+    _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64), ("flags", ctypes.c_uint32),
+                ("working_set", ctypes.c_size_t * 2), ("processes", ctypes.c_uint32),
+                ("affinity", ctypes.c_size_t), ("priority", ctypes.c_uint32), ("scheduling", ctypes.c_uint32),
+                ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+
+if sys.platform == "win32":
+    def _job_api() -> ctypes.WinDLL:
+        """kernel32 with the signatures the job needs: undeclared, a handle would be cut to 32 bits."""
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        api.CreateJobObjectW.restype = wintypes.HANDLE
+        api.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        api.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        api.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        api.CloseHandle.argtypes = [wintypes.HANDLE]
+        return api
+
+
+def _job(proc: subprocess.Popen) -> _Job | None:
+    """The job a just-started child runs in on Windows; None elsewhere, where the group is the tree."""
+    return _Job(proc) if os.name == "nt" else None
+
+
+def _kill(proc: subprocess.Popen, group: bool, job: _Job | None) -> None:
+    if job is not None and job.end():
+        return
     if group:
         _signal(proc, signal.SIGKILL, group)
     else:
@@ -253,6 +356,12 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     own (si#739, see `_own_group`), as it does whenever this process has no terminal at all. A stop, the
     limit and the kill then reach the whole tree, and the stop is handed on always, a terminal's Ctrl-C
     included: the terminal sent it to this group, not to the child's.
+
+    ON WINDOWS THE LIMIT ENDS THE WHOLE TREE TOO (si#1302), whatever `terminal` says: `choco.exe` on PATH is a
+    small shim that starts the real program, and killing the shim alone left the program running and this call
+    waiting for it. The child runs in a job object (`_Job`, which also says what a job does not reach). NOT
+    BOUNDED THERE: `input_text` larger than the pipe takes, for a child that never reads it. CPython writes it
+    before it looks at the limit; measured, 200000 characters and a 5 s limit returned after 60 s, 1000 after 5 s.
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     full_env = dict(env or {}) if not inherit else {**os.environ, **env} if env else None
@@ -272,6 +381,7 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         if check:
             raise subprocess.CalledProcessError(refused.rc, argv, "", why) from error
         return refused
+    job = _job(proc)
     received: list[int] = []
 
     def hand_on(signum: int, frame: object) -> None:
@@ -301,25 +411,27 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
             try:
                 out, err = proc.communicate(timeout=_STOP_GRACE)
             except subprocess.TimeoutExpired:
-                _kill(proc, group)
-                out, err = proc.communicate()
+                _kill(proc, group, job)
+                out, err, _ = _drain_killed(proc)
             if group:
                 # What outlived the child in its own group is an orphan of a cancelled run: a shell's
                 # background job, which starts with SIGINT ignored, survives a Ctrl-C its shell ended on.
-                _kill(proc, group)
+                _kill(proc, group, job)
         except subprocess.TimeoutExpired:
             waiting = False
             timed_out = True
-            _kill(proc, group)                  # what `subprocess.run` does with its own timeout
+            _kill(proc, group, job)             # what `subprocess.run` does with its own timeout
             out, err, held = _drain_killed(proc)
         except BaseException:
             waiting = False
-            _kill(proc, group)
+            _kill(proc, group, job)
             proc.wait()
             raise
     finally:
         for s, handler in previous.items():
             signal.signal(s, handler)
+        if job is not None:
+            job.close()
     if received:
         # Delivered to the handler that was there before, which is what makes the caller's unwind its own.
         signal.raise_signal(received[0])
@@ -330,6 +442,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         stopped = f"`{shown(argv)}` gave no answer within {timeout:g} s and was stopped"
         if held:
             stopped += "; a process it started still held its output and was left running"
+        if job is not None and job.why:
+            stopped += f"; what it started may still be running, Windows gave no hold on it: {job.why}"
         if capture:
             err += ("" if not err or err.endswith("\n") else "\n") + stopped + "\n"
         else:
@@ -347,7 +461,8 @@ def _drain_killed(proc: subprocess.Popen) -> tuple[str, str, bool]:
     and killing `git` leaves `git-remote-http` blocked on the socket with git's stdout in hand. A plain
     `communicate()` - which is also what `subprocess.run` does after its own timeout - then waits for THAT
     process, and the timeout bought nothing: the run still hung. So the drain is bounded, and past it the
-    pipes are closed here and the verdict is returned. A descendant of a child that shares this process's
+    pipes are closed here and the verdict is returned - except on Windows, where closing them would be the
+    unbounded wait again (`_CLOSE_WAITS_FOR_A_READER`, si#1302). A descendant of a child that shares this process's
     group is not killed, because nothing here knows its pid without walking the process table; a child in
     a group of its own (si#739) was killed with its whole tree, and the drain is instant.
     """
@@ -356,7 +471,7 @@ def _drain_killed(proc: subprocess.Popen) -> tuple[str, str, bool]:
         return out or "", err or "", False
     except subprocess.TimeoutExpired:
         for pipe in (proc.stdout, proc.stderr):
-            if pipe is not None:
+            if pipe is not None and not _CLOSE_WAITS_FOR_A_READER:
                 pipe.close()
         proc.wait()
         return "", "", True
@@ -463,15 +578,17 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
 
     `terminal` is `run`'s (si#739): a child that needs no terminal, or any child when this process has
     none, runs in a group of its own, and an abandoned run kills the whole group - the grandchild of an
-    `sh -c "a; b"` included, which killing the shell alone left running (si#743).
+    `sh -c "a; b"` included, which killing the shell alone left running (si#743). On Windows the job object
+    does the same for every child (si#1302).
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     group = _own_group(terminal)
     names = getattr(_STEP_ENV, "names", {})
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                             process_group=0 if group else None, env={**os.environ, **names} if names else None)
+    job = _job(proc)
     assert proc.stdout is not None
-    fd = proc.stdout.fileno()
+    pipe = proc.stdout                 # held by the pump, so an abandoned one is not closed under its read
     chunks: queue.Queue[bytes] = queue.Queue()
     # What the pump could not read. A read that FAILED is not a stream that ended, and the two are
     # otherwise indistinguishable here: `proc.wait()` still returns the child's real exit code, so a
@@ -483,7 +600,7 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     def pump() -> None:
         while True:
             try:
-                chunk = os.read(fd, 65536)
+                chunk = os.read(pipe.fileno(), 65536)
             except OSError as error:
                 unread.append(error)
                 chunk = b""
@@ -523,13 +640,17 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         # read. Either way the caller has abandoned this run, and without the kill the child KEEPS
         # RUNNING and is never reaped - measured on both this reader and the one it replaces, `ps
         # --ppid` still showing the child after the exception had propagated.
-        _kill(proc, group)
+        _kill(proc, group, job)
         proc.wait()
         raise
     finally:
         # Instant on the ordinary path - the pump returned before it sent the sentinel this loop broke
         # on. The grace is for the unwind, where a grandchild holding the write end could otherwise turn
-        # a raised exception into a hang; the thread is a daemon, so abandoning it costs nothing.
+        # a raised exception into a hang; the thread is a daemon, so abandoning it costs nothing. Where a
+        # close waits for that read (Windows, si#1302), a pipe still being read is left to the pump.
         thread.join(_UNWIND_GRACE)
-        proc.stdout.close()
+        if not (_CLOSE_WAITS_FOR_A_READER and thread.is_alive()):
+            pipe.close()
+        if job is not None:
+            job.close()
     return proc.wait()
