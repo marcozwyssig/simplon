@@ -19,8 +19,18 @@ from pathlib import Path
 
 import yaml
 
-from simplon.manifest.treeform import MOVED_COORDINATES as MOVED
 from simplon.model import task
+
+#: What si#1194 moved, old -> new, for rewriting the frozen fixtures below. The kernel carried the same table for its
+#: refusal until si#1220; the fixtures stay frozen on the old names, so the edit that moves them lives here.
+MOVED = {
+    "support:ci-privileges": "runner:privileges",
+    "support:ci-disk-hygiene": "runner:disk-hygiene",
+    "support:ci-arm64": "runner:arm64",
+    "support:ci-disk-preflight": "runner:disk-preflight",
+    "support:ci-disk-cleanup": "runner:disk-cleanup",
+    "support:ci-docker-preflight": "runner:docker-preflight",
+}
 
 FIXTURES = Path(__file__).parent / "fixtures" / "manifests"
 

@@ -2497,8 +2497,8 @@ support:
 
 They are placed there and nowhere else: a `runner:` task under another group is refused at load.
 Until si#1194 these were `support:ci-docker-preflight`, `support:ci-disk-preflight` and
-`support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown, and the refusal
-names the new one. [Preparing a CI host](../ci-hosts/) has the other three.
+`support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown.
+[Preparing a CI host](../ci-hosts/) has the other three.
 
 **`ci: prepare:` names the preparation yourself** (si#992). A derived job installs nothing on its own:
 beside the phase groups under `ci:`, `prepare:` lists the commands every derived job runs before its

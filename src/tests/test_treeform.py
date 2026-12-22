@@ -297,41 +297,6 @@ def test_a_command_naming_a_task_that_does_not_exist_is_rejected():
         treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
 
 
-@pytest.mark.parametrize("old, new", sorted(treeform.MOVED_COORDINATES.items()))
-def test_a_moved_coordinate_is_refused_naming_where_it_went(old, new):
-    # arrange: si#1194 moved the CI-host tasks out of `support:ci-*` with no alias; a manifest still naming
-    # the old coordinate meets the unknown-coordinate diagnosis, which names the new one
-    text = f'product: probe\nsupport:\n  commands:\n    moved: {{ task: "{old}" }}\n'
-
-    # act / assert
-    with pytest.raises(ValueError, match=rf"names no task: '{old}' .*'{old}' moved to '{new}'"):
-        manifest.load(text, catalogue=catalogue_mod.load())
-
-
-def test_the_moved_coordinate_refusal_how_ci_hosts_quotes_is_the_real_one():
-    # arrange: CLAUDE.md - a quoted error text is a second source, pinned against the real message
-    text = 'product: probe\nsupport:\n  commands:\n    ci-arm64: { task: "support:ci-arm64" }\n'
-    page = (ROOT / "src" / "site" / "content" / "how" / "ci-hosts.md").read_text(encoding="utf-8")
-    quoted = " ".join(page.split("```\ncommand 'support ci-arm64'", 1)[1].split("...\n```", 1)[0].split())
-
-    # act
-    with pytest.raises(ValueError) as refused:
-        manifest.load(text, catalogue=catalogue_mod.load())
-
-    # assert
-    assert quoted and f"command 'support ci-arm64' {quoted}" in str(refused.value)
-
-
-def test_every_moved_coordinate_points_at_one_the_catalogue_carries():
-    # arrange: the table is a second source for the catalogue's keys, so it is held to them both ways
-    carried = set(catalogue_mod.load().tasks)
-
-    # act / assert
-    assert treeform.MOVED_COORDINATES
-    assert set(treeform.MOVED_COORDINATES.values()) <= carried
-    assert not set(treeform.MOVED_COORDINATES) & carried
-
-
 def test_a_command_with_both_a_task_and_depends_on_keeps_both():
     # arrange: si#1126 - a leaf that plans its dependencies before its own task
     flat = {"build": {"web-image": {"task": "lab-image", "depends_on": ["aot"]}}}
