@@ -17,7 +17,7 @@ import posixpath
 import re
 import shlex
 import textwrap
-from collections.abc import Collection, Mapping, Sequence, Set
+from collections.abc import Collection, Iterable, Mapping, Sequence, Set
 from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.adapters import estates, githubpackages
@@ -1648,6 +1648,15 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
                                                            python="" if own_machine else python_of(data)))
 
 
+def read_scopes(tasks: Iterable[str]) -> tuple[workflowschema.Permission, ...]:
+    """si#1301: the scopes a matrix job or a release host job gets for the `tasks` it runs: the union of what the
+    catalogue gives them (`artifactschema.PERMISSIONS`), and of that only the reads, since such a job publishes
+    nothing. A task that needs a write (`test:failures`' `checks: write`, a release task's) gets none here."""
+    scopes = {scope: access for task in tasks for scope, access in artifactschema.PERMISSIONS.get(task, {}).items()
+              if access == "read"}
+    return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
+
+
 def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
     """The parameters `leaf`'s task cannot run without (see `_refuse_unbound_required`) that `bound` does not
     name, in the task's order. Shared with `releasepipeline`, whose `artifacts` job binds a different set (si#789)."""
@@ -2168,7 +2177,7 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     if platforms:
         labels = tuple(workflowschema.PLATFORMS[cell].label for cell in platforms)
     return workflowschema.Job(
-        key=_cell_key(leaf), step=tuple(steps),
+        key=_cell_key(leaf), step=tuple(steps), permission=read_scopes((leaf.spec.task,)),
         condition=condition, matrix=workflowschema.Matrix(platform=platforms, python=python),
         # si#860 decision 4: a leaf's own job carries its limit as the job's, the same for every cell.
         timeout_minutes=leaf.spec.ci.timeout_minutes,
@@ -2192,6 +2201,7 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     env = tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in run.matrix.env.items())
     members = [_leaf_step(member, f"derived job '{_chain_key(run)}'", timeout_minutes=member.spec.ci.timeout_minutes)
                for member in run.members]
+    needs = read_scopes(member.spec.task for member in run.members)
     if run.matrix.routes:
         runner, labels = runner_of(data)
         kernel, _ = _kernel_steps(manifest, data, runner)
@@ -2201,7 +2211,7 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
             steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
         return workflowschema.Job(
             key=_chain_key(run), step=tuple(steps), condition=condition, matrix=workflowschema.Matrix(route=routes),
-            timeout_minutes=run.matrix.timeout_minutes, env=env,
+            timeout_minutes=run.matrix.timeout_minutes, env=env, permission=needs,
             runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
                                          python=python_of(data)))
     hosted, labels = runner_of({})
@@ -2216,7 +2226,7 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     return workflowschema.Job(
         key=_chain_key(run), step=tuple(steps), condition=condition,
         matrix=workflowschema.Matrix(platform=platforms, python=run.matrix.python),
-        timeout_minutes=run.matrix.timeout_minutes, env=env,
+        timeout_minutes=run.matrix.timeout_minutes, env=env, permission=needs,
         runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[hosted.kind], labels=labels))
 
 
@@ -2279,6 +2289,7 @@ def _route_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, co
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
     return workflowschema.Job(key=_cell_key(leaf), step=tuple(steps), condition=condition,
+                              permission=read_scopes((leaf.spec.task,)),
                               matrix=workflowschema.Matrix(route=routes), timeout_minutes=leaf.spec.ci.timeout_minutes,
                               runner=workflowschema.Runner(kind=kind, labels=labels, python=python_of(data)))
 

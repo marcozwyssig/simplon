@@ -21,7 +21,8 @@ import yaml
 
 from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
-from simplon.tasks import cipipeline, workflowgen
+from simplon.model import artifactschema
+from simplon.tasks import cipipeline, workflowgen, workflows
 from conftest import ROOT
 from test_refusal_census import _module
 
@@ -215,34 +216,155 @@ def test_every_task_whose_body_asks_for_the_runs_token_declares_it():
         "tasks.firn, or stands in ASKS_WITHOUT_DECLARING with the reason")
 
 
+#: The tasks that declare `token: github` and name no scope of their own, each with its reason. A task in neither
+#: place gets the token in a job whose token may not do what it is asked for.
+NAMES_NO_SCOPE = {
+    "build:homebrew-binary-formula": "reads a release asset; the release job it runs in holds `release:tag`'s "
+                                     "`contents: write`",
+    "test:homebrew-binary-formula": "on the image, as `build:homebrew-binary-formula`; on the host it reads nothing "
+                                    "from GitHub",
+    "release:github-unpublished": "reads the repository's own releases, in the release job",
+}
+
+
+def test_every_task_that_asks_for_the_runs_token_names_its_scope():
+    """si#1301: the token alone is half of it: a derived job gives it the scopes the catalogue names for its tasks."""
+    # arrange
+    tasks = catalogue.load().tasks
+
+    # act
+    asking = {key for key, spec in tasks.items() if spec.get("token") and _reaches_the_token(spec["impl"])}
+
+    # assert
+    assert {key for key in asking if key not in artifactschema.PERMISSIONS} == set(NAMES_NO_SCOPE), (
+        "a task that reaches githubpackages.token() names the permission it needs in tasks.firn, or stands in "
+        "NAMES_NO_SCOPE with the reason")
+
+
+#: si#1301: one product per kind of derived job that runs a leaf. `%s` is the leaf's task and its bindings.
 PACKAGE_READERS = """
 product: app
 artifacts:
   jars: { kind: maven, registry: ghcr.io, image: "g:1@sha256:@@", group: a.b, modules: [core], path: build/m, tag: "1.0" }
   net: { kind: nuget, registry: nuget.pkg.github.com/o, image: "n:1@sha256:@@", project: a.csproj, path: build/n, tag: "1.0" }
   cache: { kind: conan, registry: ghcr.io/o, repository: c, media_type: application/x-tar, path: build/c.tgz, tag: "1" }
+  base: { kind: image, registry: docker.io, repository: o/base, dockerfile: Dockerfile, context: ., tag: "1" }
+  binary: { kind: file, path: build/app, platform: linux/amd64 }
+  app-release: { kind: release }
 ci:
   build:
     commands:
-      leaf: { task: "%s", with: { name: %s } }
 """.replace("@@", "0" * 64)
 
+RELEASE = """
+  release:
+    commands:
+      check: { task: "release:check" }
+      tag: { task: "release:tag" }
+      all: { depends_on: [check%s, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true, help: a }
+"""
 
-@pytest.mark.parametrize("task, artifact", [
-    ("build:maven-pack", "jars"), ("build:nuget-pack", "net"), ("build:nuget-restore", "net"),
-    ("build:conan-cache", "cache")])
-def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_scope(task, artifact):
-    # arrange
-    text = PACKAGE_READERS % (task, artifact)
+#: Every task that reads GitHub Packages and never writes there, with what binds it in `PACKAGE_READERS`.
+READERS = {
+    "build:maven-pack": "with: { name: jars }",
+    "build:nuget-pack": "with: { name: net }",
+    "build:nuget-restore": "with: { name: net }",
+    "build:conan-cache": "with: { name: cache }",
+    "build:image": "with: { name: base }",
+    "build:image-file": "with: { name: base, file: binary, inside: /app }",
+}
+
+_LEAF = '      leaf: { task: "%s", %s }\n'
+_PLAIN = '      other: { task: "build:conan-cache", with: { name: cache } }\n'
+
+
+def _cells(axis: str) -> str:
+    return '      leaf: { task: "%s", %s, ci: { ' + axis + ' } }\n'
+
+
+def _aggregate(ci: str) -> str:
+    return _LEAF + "      many: { depends_on: [leaf], help: m, ci: { " + ci + " } }\n"
+
+
+_CADENCE = "cadence: nightly, runner: github-macos-arm64"
+
+#: job kind -> (the `ci build` commands with the leaf, the file, the job that runs the leaf)
+JOB_KINDS = {
+    "the main job": (_LEAF, "ci.yml", "ci"),
+    "a leaf's python cells": (_cells('python: ["3.13"]') + _PLAIN, "ci.yml", "build-leaf-python"),
+    "a leaf's route cells": (_cells("routes: [venv, container]") + _PLAIN, "ci.yml", "build-leaf-routes"),
+    "a leaf's platform cells": (_cells("platforms: [linux-x64, macos-arm64]") + _PLAIN, "ci.yml",
+                                "build-leaf-platforms"),
+    "an aggregate's python cells": (_aggregate('python: ["3.13"]') + _PLAIN, "ci.yml", "build-many-python"),
+    "an aggregate's route cells": (_aggregate("routes: [venv, container]") + _PLAIN, "ci.yml", "build-many-routes"),
+    "an aggregate's platform cells": (_aggregate("platforms: [linux-x64, macos-arm64]") + _PLAIN, "ci.yml",
+                                      "build-many-platforms"),
+    "a host aggregate's own file": (_aggregate(_CADENCE) + _PLAIN, "ci-build-many.yml", "build-many"),
+    "a host job of the release": (_aggregate(_CADENCE) + _PLAIN + RELEASE % ", many", "release.yml", "build-many"),
+}
+
+
+def _rendered(text: str, tmp_path: Path) -> dict[str, dict]:
+    """Every generated workflow of `text`, parsed back, by file name."""
     data = yaml.safe_load(text)
     loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="app.yaml")
+    return {workflow.path.rsplit("/", 1)[-1]: yaml.safe_load(workflowgen.render(
+        workflow, manifest=loaded, product="app", source="app.yaml", environments=data,
+        artifacts=artifactsection.declared(data)))
+        for workflow in workflows.assemble(loaded, data, product="app", root=tmp_path) if workflow.generated}
+
+
+def test_the_readers_are_every_task_the_catalogue_gives_a_read_of_packages():
+    assert set(READERS) == {task for task, scopes in artifactschema.PERMISSIONS.items()
+                            if scopes.get("packages") == "read"}
+
+
+@pytest.mark.parametrize("task", READERS)
+@pytest.mark.parametrize("kind", JOB_KINDS)
+def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_scope(kind, task, tmp_path):
+    # arrange
+    commands, file, key = JOB_KINDS[kind]
 
     # act
-    (ci,) = [each for each in cipipeline.workflows(loaded, data, product="app") if each.key == "ci"]
-    job = yaml.safe_load(workflowgen.render(ci, manifest=loaded, product="app", source="app.yaml",
-                                            artifacts=artifactsection.declared(data)))["jobs"]["ci"]
+    job = _rendered(PACKAGE_READERS + commands % (task, READERS[task]), tmp_path)[file]["jobs"][key]
 
     # assert: a read and never more, and the token in the step's own env
     assert job["permissions"] == {"contents": "read", "packages": "read"}
-    (step,) = [each for each in job["steps"] if each.get("run") == "exec ./app.sh build leaf"]
-    assert step["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    assert step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+
+
+def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
+    # arrange: the axis on a leaf that asks for nothing, beside a main job that reads a package
+    leaf = '      leaf: { task: "docs:render", ci: { python: ["3.13"] } }\n'
+
+    # act
+    jobs = _rendered(PACKAGE_READERS + leaf + _PLAIN, tmp_path)["ci.yml"]["jobs"]
+
+    # assert
+    assert "permissions" not in jobs["build-leaf-python"]
+    assert jobs["ci"]["permissions"] == {"contents": "read", "packages": "read"}
+
+
+def test_a_matrix_or_host_job_is_never_given_a_write():
+    scopes = cipipeline.read_scopes(artifactschema.PERMISSIONS)
+
+    assert {scope.scope: scope.access for scope in scopes} == {"packages": "read", "actions": "read"}
+
+
+def test_a_ci_prepare_command_is_handed_no_token(tmp_path):
+    """si#1301: a preparation runs in every derived job, so a token there would reach every job; the docs say it."""
+    # arrange
+    prepared = PACKAGE_READERS.replace("ci:\n", "ci:\n  prepare: [build fetch]\n", 1)
+    text = (prepared + _LEAF % ("build:nuget-pack", READERS["build:nuget-pack"])
+            + '      fetch: { task: "build:conan-cache", with: { name: cache }, ci: { skip: "a preparation" } }\n'
+            + RELEASE % "")
+
+    # act
+    files = _rendered(text, tmp_path)
+
+    # assert
+    steps = [step for file in files.values() for job in file["jobs"].values() for step in job.get("steps", ())
+             if str(step.get("run", "")).endswith(" build fetch")]
+    assert steps
+    assert all("GITHUB_TOKEN" not in step.get("env", {}) for step in steps)
