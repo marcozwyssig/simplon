@@ -2117,9 +2117,11 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
   The build tasks that ask for the token to read GitHub Packages declare it too (si#1278): `build:maven-pack`,
-  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. Their job gets `packages: read` in the main job of
-  ci.yml, in the `release` and `artifacts` jobs and in a host aggregate's own file, but not yet in a host job inside
-  release.yml or in a `python:`, `routes:` or `platforms:` cell (si#1301).
+  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. The job that runs one of them, or `build:image` or
+  `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
+  or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
+  promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
+  never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other
@@ -2525,6 +2527,14 @@ cadence or gate job and every python or route cell job, whatever body the comman
 `support:install` or one of the product's own, `override: true`), and every later leaf waits for each one's
 success. A command the merged tree does not hold is refused at load, naming it, and so is a value that is not
 a non-empty list. Without the key no derived job prepares, and the file says nothing about it.
+
+**A preparation step gets no token** (si#1301), whatever its task declares: neither the run's `GITHUB_TOKEN` nor an
+`env: pass:` secret, in ci.yml and in release.yml alike. A preparation runs in every derived job off a platform cell, so a
+token there would reach every one of them, the publishing ones with their write scopes included. So a command that
+reads GitHub Packages (`build:conan-cache`, `build:nuget-restore`, or a `build:image` whose Dockerfile names ghcr.io) does not
+belong in `ci: prepare:`: place it as a leaf, ahead of the leaf that needs what it fetches. Rejected: handing the token
+to a preparation whose task declares `token: github`. **Reopen** when a reachable product needs a preparation that
+reads GitHub Packages and cannot be a leaf.
 
 **A job on a platform cell runs none of them** (si#1247, Marco 2026-12-17): a job on a runner kind that is
 one (`github-macos-arm64` or `github-windows-x64`, as an aggregate's `ci: runner:` or as the product's own

@@ -1051,7 +1051,8 @@ def _host_job(host: Hosted, commit: workflowschema.Job, where: str,
               compared: Sequence[tuple[str, Compared]] = ()) -> workflowschema.Job:
     """si#686: one host job: the launcher provisioned, the tag cut in its checkout and the version stamped as the
     release job does (firn#1133 item 4: otherwise `--version` names a describe), then the aggregate's leaves. On the
-    commit the `commit` job fixed; no token beyond `contents: read`, since nothing here publishes. si#1261: each
+    commit the `commit` job fixed; its token reads what the catalogue gives its tasks beside `contents: read`
+    (`cipipeline.read_scopes`, si#1301) and writes nothing, since nothing here publishes. si#1261: each
     member in `compared` (target, record) hands its record on to `ACROSS_CELLS_JOB` right after it."""
     steps = [workflowschema.Step(kernel_step=PROVISION), workflowschema.Step(kernel_step=RELEASE_CUT),
              workflowschema.Step(kernel_step=RELEASE_STAMP)]
@@ -1067,7 +1068,8 @@ def _host_job(host: Hosted, commit: workflowschema.Job, where: str,
                                                    labels=host.labels),
         step=tuple(steps), needs=(commit,), checkout_ref=HOST_COMMIT_REF, env=(_VERSION_ENV,),
         timeout_minutes=host.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
-        permission=_permissions({"contents": "read"}))
+        permission=(*_permissions({"contents": "read"}),
+                    *cipipeline.read_scopes(leaf.task for _, leaf in host.leaves)))
 
 
 def derive(manifest: Manifest, data: Mapping[str, object],
