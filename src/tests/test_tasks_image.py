@@ -4064,7 +4064,8 @@ def test_a_digest_that_stays_not_found_is_red_and_says_how_often_it_was_tried(tm
 
 def test_the_copies_end_even_when_every_answer_names_another_digest(monkeypatch):
     # arrange: no archive does this; the bound is what says so
-    monkeypatch.setattr(image, "sleep", lambda seconds: None)
+    pauses: list = []
+    monkeypatch.setattr(image, "sleep", pauses.append)
     asked: list = []
 
     def another(argv, on_line, **kwargs):
@@ -4079,10 +4080,11 @@ def test_the_copies_end_even_when_every_answer_names_another_digest(monkeypatch)
     # assert
     assert rc == 1
     assert len(asked) == 3 * len(image._SETTLE_PAUSES) + 1
+    assert len(pauses) == len(asked) - 1        # none after the last copy
 
 
 @pytest.mark.parametrize("says", [
-    # The first two vary the line ghcr.io gave; the timeout is the measured connection error with another cause. The
+    # The first two and the last vary the line ghcr.io gave; the timeout is the measured connection error with another cause. The
     # rest is oras 1.3.4, measured against a registry:2 behind a proxy that refused the manifest.
     "Error response from registry: denied: permission_denied: write_package",
     "Error response from registry: ghcr.io/owner/demo-multi: not found",
@@ -4094,6 +4096,7 @@ def test_the_copies_end_even_when_every_answer_names_another_digest(monkeypatch)
     "application/vnd.oci.image.manifest.v1+json: not found",
     'Error from destination registry for "ghcr.io/owner/demo-multi:1.0": Head "https://ghcr.io/v2/": dial tcp: '
     "i/o timeout",
+    f"Error response from registry: {_MANIFESTS[0]}: not found\nError: a second one",
 ])
 def test_no_other_failed_copy_is_repeated(tmp_path, monkeypatch, capsys, oras_logins, _no_provenance, _multi, says):
     # arrange

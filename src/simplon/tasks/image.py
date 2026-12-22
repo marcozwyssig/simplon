@@ -2471,8 +2471,10 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
     return pushed if pushed != 0 else _recorded(out, ref, index, rehearsal=False)
 
 
-#: si#1306: what `oras cp` says when ghcr.io takes a manifest and then denies knowing it. The whole line, measured
-#: in v0.75.1's release: oras 1.3.4 words a refused push ("denied: ..."), an unknown repository ("name unknown: ...")
+#: si#1306: what `oras cp` says when ghcr.io takes a manifest and then denies knowing it. After each manifest it
+#: pushed, oras 1.3.4 GETs it from the destination, only to print the `Skipped` lines, and a 404 there fails the
+#: copy. No option avoids that GET: the plain and the terminal output both do it, and so do `--no-tty`, `--debug`
+#: and `--verbose=false` (measured through a proxy answering 404 to it, which gives this very line). oras 1.3.4 words a refused push ("denied: ..."), an unknown repository ("name unknown: ...")
 #: and a blob the archive lacks ("Error from source oci-layout for ...") differently, and none of them may match.
 _NOT_YET_THERE = re.compile(r"Error response from registry: (sha256:[0-9a-f]{64}): not found")
 
@@ -2487,11 +2489,15 @@ def _copy_archive(argv: list[str], ref: str, manifests: int) -> tuple[int, str]:
     error when that answer was the last one.
 
     PROGRESS, NOT ONE COUNT. A copy skips what is there, so each one gets as far as the next new manifest, and every
-    manifest can be hit: v0.75.1 needed four copies for two platform manifests and the index. So each DIGEST has
+    manifest can be hit: v0.75.1 needed four copies, for its two attestation manifests and the index. So each DIGEST has
     `_SETTLE_PAUSES` of its own, and a digest that stays not found ends red however few others there were.
-    `manifests`, what the archive holds, bounds the whole."""
+    `manifests`, what the archive holds, bounds the whole.
+
+    A SIGTERM to this process alone leaves the running oras behind: `run_stream` does not hand it on as `stream`
+    does (si#649). A SIGINT ends both."""
     tries: dict[str, int] = {}
-    for attempt in range(1, manifests * len(_SETTLE_PAUSES) + 2):
+    most = manifests * len(_SETTLE_PAUSES) + 1
+    for attempt in range(1, most + 1):
         errors: list[str] = []
 
         def shown(line: str, errors: list[str] = errors) -> None:
@@ -2506,7 +2512,7 @@ def _copy_archive(argv: list[str], ref: str, manifests: int) -> tuple[int, str]:
         digest = lagging.group(1)
         tries[digest] = tries.get(digest, 0) + 1
         said = f"oras cp {ref}, attempt {attempt}: the registry answered `not found` for {digest}"
-        if tries[digest] > len(_SETTLE_PAUSES):
+        if tries[digest] > len(_SETTLE_PAUSES) or attempt == most:
             break
         pause = _SETTLE_PAUSES[tries[digest] - 1]
         log.warn(f"{said}, which it was just sent; copying again in {pause} s (what is there is skipped)")
