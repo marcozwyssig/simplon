@@ -51,8 +51,14 @@ Gradle has one.
 
 THE PACK GETS NO TOKEN (si#1309, Marco 2026-12-22). Its container runs the product's Gradle build, where every
 plugin and build dependency can read the environment, and in a release job the run's token may write contents and
-packages. So `pack` asks for none and passes none, not even one it finds on the host; `push` keeps its token on the
-host, where no build code runs. Measured 2026-12-22: firn's real tree packs without one, and all 185 files the
+packages. So `pack` asks for none and passes none, not even one it finds on the host; `push` has its token on the
+host, outside that container.
+WHAT THAT CLOSES, AND WHAT IT DOES NOT. Closed: the build cannot read the token. NOT closed: the container mounts the
+product root writable, so the build can change what a later step of the same job runs - the launcher, the kernel's
+venv, a task module - and a later step may hold a token. This is no isolation. A read-only root is not the way out as
+it stands: Gradle 9.7.1 refuses a project directory it cannot write to, the root project's included (measured
+2026-12-22 on firn's tree).
+Measured 2026-12-22: firn's real tree packs without one, and all 185 files the
 release uploads are byte-identical to a pack that had one.
 Rejected, with what reopens it: a manifest switch for a build that resolves from a private registry (no reachable
 product has one), and a job of its own with `packages: read` for the pack (a larger change to the release
@@ -541,7 +547,7 @@ def _to_pack(document: Mapping[str, Any], name: str,
 
 def pack(name: str = "", tag: str = "") -> int:
     """Stage the jars `name` declares into its `path:` as a Maven file repository (si#344 C.3), in a container
-    that is handed no token (si#1309)."""
+    that is handed no token (si#1309) but can write the product root (the module head says what that leaves open)."""
     spec, modules, pinned, resolved, target = _to_pack(context.current().manifest_data(), name, tag)
     group = spec.group or ""
     root = context.current().root

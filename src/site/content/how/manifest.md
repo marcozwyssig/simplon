@@ -2197,7 +2197,9 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
   **`build:maven-pack` gets none either** (si#1309): its container runs your Gradle build, where every plugin and
   dependency could read it, and in a release job that token may write. A `GITHUB_TOKEN` or a `gh` login on the host
-  does not reach the container. So a build that resolves from a private registry cannot be packed with it today. The
+  does not reach the container. That stops the build from reading the token and nothing more: the container can write the
+  product root, so a hostile plugin could change a file that a later step of the same job runs, and that step may hold a
+  token. It is no isolation. A build that resolves from a private registry cannot be packed with it today. The
   first product that needs it reopens the decision: it would get a job of its own with read access.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
