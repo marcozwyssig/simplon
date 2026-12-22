@@ -399,8 +399,8 @@ def test_ci_runs_on_ghr8():
 def test_the_wheel_crosses_a_job_boundary_in_the_derived_ci():
     """si#1119: `test wheel` says `ci: { python: ["3.14"] }`, so the derived ci.yml runs it in a job of its own too,
     and the wheel `build wheel` wrote in the job `ci` reaches that job only through the hand-off: uploaded after it
-    is built, `needs:` on the cell, unpacked before the test. The canary it retired did the same with a file made for it
-    (si#639, spec 5.3a). The cell builds no wheel itself, or the file it tests would prove nothing."""
+    is built, `needs:` on the cell, unpacked before the test. The canary it retired (si#639) also compared the
+    commit and the run its file named, which nothing does here; spec 5.3a lists what went with it. The cell builds no wheel itself, or the file it tests would prove nothing."""
     jobs = _committed("ci.yml")["jobs"]
     archive = workflowgen.HANDOFF_ARCHIVE.format(artifact="dist")
     writer, cell = ([step.get("run") or step.get("uses", "") for step in jobs[name]["steps"]]
