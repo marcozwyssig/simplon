@@ -4513,7 +4513,8 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
     by_function = {(module, function) for module, function, _ in excluded}
     assert ("imagefile", "extract") in by_function            # `inside:` not absolute
     assert sum(1 for module, function, _ in excluded          # raised in a loop over a with: list (si#1221)
-               if (module, function) in {("denylist", "_needles"), ("denylist", "_excluded")}) >= 6
+               if (module, function) in {("denylist", "_needles"), ("denylist", "_joined"),
+                                         ("denylist", "_excluded")}) >= 6
     for run_time in [("image", "_run_once"),                   # `result.rc != rc`
                      ("imagefile", "_run_file"),               # the same, for a copied file
                      ("firngen", "_run"),                      # `if binary:` around `on_host.is_file()`

@@ -304,7 +304,7 @@ that could not run has found nothing only in the sense that it did not look.
 no tracked file and no tracked path names a word the product has ruled out. The words, the number of
 occurrences still tolerated while a cleanup runs in phases (`ceiling`, default 0) and the paths left out,
 each with its reason, are the command's `with:` values; a word can be given in pieces, so the manifest that
-names it does not trip the check. Its verdict is an equality: above the ceiling is red and names the files
+names it does not trip the check, and can carry an `allow` pattern for the identifiers that may keep it. Its verdict is an equality: above the ceiling is red and names the files
 with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
 never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
 

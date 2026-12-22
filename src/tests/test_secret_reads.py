@@ -577,6 +577,8 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.checksum", "_write"): _RECORD,
     ("simplon.adapters.clabrender", "render_to_file"): _GENERATED,
+    ("simplon.tasks.denylist", "_answer"):
+        "the child's answer to its parent: a JSON list of counts, no text of the tree or the pattern (si#1211)",
     ("simplon.tasks.devservers", "_provision"): _RECORD,
     ("simplon.adapters.fetch", "_remember"): _RECORD,
     ("simplon.adapters.fetch", "download"): _FETCHED,
