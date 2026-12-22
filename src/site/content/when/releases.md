@@ -23,6 +23,31 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.75.1
+
+A patch for one defect, found by an audit before any release hit it.
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change.
+- **A product that places `build:maven-pack`** (firn), `build:nuget-pack`, `build:nuget-restore` or
+  `build:conan-cache` re-renders its workflows with `support github workflows` after the bump. The fix is in the
+  rendered step, so the bump alone does not bring it.
+
+**What changed in every release:**
+
+- **The build tasks that read GitHub Packages carry the run's token** (si#1278).
+  - All four ask for a GitHub token, but none declared `token: github`, so the derived step got no `GITHUB_TOKEN` and
+    the task refused, unless the runner had a `gh` login of its own. They now declare the token and `packages: read`.
+  - A test derives the tasks that reach the token from the code, and fails when one of them declares none.
+  - Rendered from firn's manifest: the `build maven-pack` step in release.yml carries the token now. No real run has
+    been measured yet; firn's next rehearsal is the first.
+
+**Still open:** a `docs:site` leaf in ci.yml gets no token when the site declares an `include:` (si#1298, M1.5; no
+reachable product declares one).
+
+**Also in this release:** the kernel pins its own 0.75.0 image (#1295). The change and these notes came through #1297.
+
 ## 0.75.0
 
 This release closes M1.3 (native installers: MSI, Chocolatey, Homebrew). Every part was built for firn, which is
