@@ -1048,3 +1048,13 @@ def test_the_formula_rehearsals_keep_the_mark_that_their_plan_has_run_and_get_no
     assert real_build == {**rehearsed_build, **secret}
     assert rehearsed_test == {"DELIVERY_PLANNED": "test formula"}
     assert real_test == {**_RUNS_TOKEN, **rehearsed_test, **secret}
+
+
+def test_the_step_that_runs_the_products_gradle_build_is_handed_no_token():
+    """si#1309: in the release job the run's token may write, and only `release:maven`, which runs no build code, has it."""
+    # act
+    steps = _jobs(_MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]"))["release"]["steps"]
+
+    # assert
+    (packed,) = [step for step in steps if "app.sh build maven-pack" in str(step.get("run", ""))]
+    assert "env" not in packed

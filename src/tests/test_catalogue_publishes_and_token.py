@@ -209,7 +209,8 @@ def test_every_task_whose_body_asks_for_the_runs_token_declares_it():
     asking = {key for key, spec in tasks.items() if _reaches_the_token(spec["impl"])}
 
     # assert: the walk sees the direct call, the login two hops away and the login handed on as a value
-    assert {"build:maven-pack", "build:conan-cache", "release:image"} <= asking
+    assert {"release:maven", "build:conan-cache", "release:image"} <= asking
+    assert "build:maven-pack" not in asking   # si#1309: it runs the product's Gradle build, which gets no token
     undeclared = {key for key in asking if tasks[key].get("token") is None}
     assert undeclared == set(ASKS_WITHOUT_DECLARING), (
         "a task that reaches githubpackages.token() declares `token: github` and the permission it needs in "
@@ -245,7 +246,6 @@ def test_every_task_that_asks_for_the_runs_token_names_its_scope():
 PACKAGE_READERS = """
 product: app
 artifacts:
-  jars: { kind: maven, registry: ghcr.io, image: "g:1@sha256:@@", group: a.b, modules: [core], path: build/m, tag: "1.0" }
   net: { kind: nuget, registry: nuget.pkg.github.com/o, image: "n:1@sha256:@@", project: a.csproj, path: build/n, tag: "1.0" }
   cache: { kind: conan, registry: ghcr.io/o, repository: c, media_type: application/x-tar, path: build/c.tgz, tag: "1" }
   base: { kind: image, registry: docker.io, repository: o/base, dockerfile: Dockerfile, context: ., tag: "1" }
@@ -266,7 +266,6 @@ RELEASE = """
 
 #: Every task that reads GitHub Packages and never writes there, with what binds it in `PACKAGE_READERS`.
 READERS = {
-    "build:maven-pack": "with: { name: jars }",
     "build:nuget-pack": "with: { name: net }",
     "build:nuget-restore": "with: { name: net }",
     "build:conan-cache": "with: { name: cache }",

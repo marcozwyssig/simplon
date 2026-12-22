@@ -302,10 +302,11 @@ def _env_file(token: str) -> Iterator[Path]:
         path.unlink(missing_ok=True)
 
 
-def docker_argv(image: str, root: Path, env_file: Path, argv: list[str],
+def docker_argv(image: str, root: Path, env_file: Path | None, argv: list[str],
                 lifecycle: Sequence[str] = (), env: Mapping[str, str] | None = None) -> list[str]:
-    """The container line for one credentialed invocation - dotnet's here, gradle's in `tasks/maven`.
-    PURE: it assembles, it runs nothing.
+    """The container line for one invocation - dotnet's here, gradle's in `tasks/maven`.
+    PURE: it assembles, it runs nothing. `env_file` is the credential file, or None for a line that gets no
+    credential: gradle's, whose container runs the product's build code (si#1309).
 
     Pure for the reason `toolchain.docker_argv` is pure: the decisions here - whose uid, which mount,
     where dotnet may write, how the credential arrives - are exactly what a test should be able to read
@@ -329,7 +330,7 @@ def docker_argv(image: str, root: Path, env_file: Path, argv: list[str],
     return ["docker", "run", "--rm", *lifecycle,
             *docker.user_args(),
             "-v", f"{hostpath.translate(root)}:{WORKDIR}", "-w", WORKDIR,
-            "--env-file", str(env_file),
+            *(("--env-file", str(env_file)) if env_file is not None else ()),
             *(flag for name, value in (env or {}).items() for flag in ("-e", f"{name}={value}")),
             image, *argv]
 
