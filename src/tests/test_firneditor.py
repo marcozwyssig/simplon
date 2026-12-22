@@ -65,6 +65,40 @@ def test_flag_replaces_a_stored_value(env):
     assert firneditor.runtime_file(env).read_text() == "local\n"
 
 
+def _choose(what, flag, env):
+    if what == "editor":
+        return firneditor.choose_editor(flag, env)
+    return firneditor.choose_runtime(flag, _never, env)
+
+
+@pytest.mark.parametrize("what, kept", [("runtime", "docker"), ("editor", "none")])
+def test_a_refused_flag_leaves_the_store_as_it_was(env, tmp_path, what, kept):
+    _choose(what, kept, env)
+    with pytest.raises(ValueError, match=f"unknown firn {what} 'vim'"):
+        _choose(what, "vim", env)
+    assert (tmp_path / "simplon" / f"firn-{what}").read_text() == f"{kept}\n"
+
+
+@pytest.mark.parametrize("what, flag", [("runtime", "docker"), ("editor", "none")])
+def test_a_store_that_cannot_be_written_is_named_with_the_way_out(tmp_path, what, flag):
+    # a file where the config folder should be: it refuses root too, which a read-only mode does not
+    (tmp_path / "config").write_text("")
+    store = tmp_path / "config" / "simplon" / f"firn-{what}"
+    with pytest.raises(ValueError) as refused:
+        _choose(what, flag, {"XDG_CONFIG_HOME": str(tmp_path / "config")})
+    assert f"--firn-{what} {flag} could not be stored in {store}: " in str(refused.value)
+    assert "set XDG_CONFIG_HOME to a folder that can be written" in str(refused.value)
+
+
+@pytest.mark.parametrize("what", ["runtime", "editor"])
+def test_no_home_directory_is_a_refusal_of_either_store(monkeypatch, what):
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+    monkeypatch.setattr(firneditor.Path, "home", no_home)
+    with pytest.raises(ValueError, match="set XDG_CONFIG_HOME"):
+        _choose(what, "", {})
+
+
 def test_stored_value_is_used_without_reading_the_release(env):
     firneditor.choose_runtime("local", _never, env)
     assert firneditor.choose_runtime("", _never, env) == firneditor.Choice("local", "stored")

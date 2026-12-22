@@ -920,6 +920,45 @@ def test_an_editor_flag_where_no_firn_gate_runs_is_said_to_be_ignored(
     assert not firneditor.editor_file().exists()
 
 
+@pytest.mark.parametrize("editor", ["vim", "none", "code"])
+def test_a_firn_toml_that_cannot_be_read_is_said_whatever_else_failed(firn, tmp_path, capsys, editor):
+    # arrange: a runtime gate that failed too, which used to answer for the workspace
+    _, answers, _ = firn
+    answers["firn runtime"] = Outcome(State.FAILED, "the docker daemon does not answer")
+    _declare_firn(tmp_path)
+    (tmp_path / "repo" / "firn.toml").write_text("name = [", encoding="utf-8")
+
+    # act
+    rc = hosttools.install(firn_runtime="docker", firn_editor=editor)
+
+    # assert: one run names every cause
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "firn runtime: install failed: the docker daemon does not answer" in err, err
+    assert "firn workspace: install failed: could not tell which projects carry Java functions" in err, err
+    assert ("unknown firn editor 'vim'" in err) is (editor == "vim"), err
+
+
+def test_a_host_with_no_home_at_all_is_red_with_the_way_out_not_a_traceback(firn, tmp_path, monkeypatch, capsys):
+    # arrange: no XDG_CONFIG_HOME, no HOME, and a uid without a passwd entry; Java functions, so that only the
+    # editor's store is asked for
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setattr(firneditor.Path, "home", no_home)
+    _declare_firn(tmp_path)
+    _with_java_functions(tmp_path)
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "firn editor: could not be chosen: " in err and "set XDG_CONFIG_HOME" in err, err
+
+
 # --- si#921: the uv and node host toolchains ------------------------------------------------------------------
 
 from simplon.adapters import nodetool, uvtool  # noqa: E402

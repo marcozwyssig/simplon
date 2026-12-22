@@ -44,7 +44,12 @@ class Choice:
 
 def runtime_file(env: Mapping[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
-    base = env.get("XDG_CONFIG_HOME") or str(Path(env.get("HOME") or Path.home()) / ".config")
+    base = env.get("XDG_CONFIG_HOME")
+    if not base:
+        try:
+            base = str(Path(env.get("HOME") or Path.home()) / ".config")
+        except RuntimeError as e:  # no HOME, and a uid without a passwd entry
+            raise ValueError(f"no folder for this host's stored choices ({e}); set XDG_CONFIG_HOME") from e
     return Path(base) / "simplon" / "firn-runtime"
 
 
@@ -101,13 +106,21 @@ def _stored(path: Path, what: str, values: tuple[str, ...]) -> str | None:
                      f"Delete it or pass --firn-{what} to replace it.")
 
 
+def _store(path: Path, what: str, value: str) -> None:
+    try:
+        _replace(path, f"{value}\n")
+    except OSError as e:
+        raise ValueError(f"--firn-{what} {value} could not be stored in {path}: {e}; set XDG_CONFIG_HOME to a "
+                         f"folder that can be written") from e
+
+
 def choose_editor(flag: str, env: Mapping[str, str] | None = None) -> tuple[str, str]:
     """The host's editor (`code` or `none`) and where that was said: "flag", "stored" or "default" (si#924)."""
     path = editor_file(env)
     if flag:
         if flag not in EDITORS:
             raise ValueError(f"unknown firn editor {flag!r}; use one of {' | '.join(EDITORS)}")
-        _replace(path, f"{flag}\n")
+        _store(path, "editor", flag)
         return flag, "flag"
     stored = _stored(path, "editor", EDITORS)
     return (stored, "stored") if stored is not None else ("code", "default")
@@ -119,7 +132,7 @@ def choose_runtime(flag: str, release_of: Callable[[], firnrelease.Release],
     if flag:
         if flag not in RUNTIMES:
             raise ValueError(f"unknown firn runtime {flag!r}; use one of {' | '.join(RUNTIMES)}")
-        _replace(path, f"{flag}\n")
+        _store(path, "runtime", flag)
         return Choice(flag, "flag")
     stored = _stored(path, "runtime", RUNTIMES)
     if stored is not None:
@@ -586,21 +599,21 @@ def editor(container: bool, flag: str, declared: tuple[str, ...], editor_flag: s
         hostinstall.report("firn runtime", runtime)
     if hostinstall.rc(runtime):
         failed.append("firn runtime")
+    if unknown:
+        # Before every other reason the workspace is not written, `none` included: whether the runtime above is
+        # the one an editor of this product needs could not be told, and a skip would hide that.
+        hostinstall.report("firn workspace", hostinstall.Outcome(hostinstall.State.FAILED, unknown))
+        return failed + ["firn workspace"]
     if not_chosen:
         return failed
     if no_editor:
-        # A firn.toml that cannot be read still fails: whether the runtime above is the one an editor of this
-        # product needs could not be told, and a skip would hide that.
-        hostinstall.report("firn workspace", hostinstall.Outcome(hostinstall.State.FAILED, unknown) if unknown
-                           else hostinstall.Outcome(hostinstall.State.SKIPPED, no_editor))
-        return failed + (["firn workspace"] if unknown else [])
+        hostinstall.report("firn workspace", hostinstall.Outcome(hostinstall.State.SKIPPED, no_editor))
+        return failed
     if binary is None:
         log.error(f"firn workspace: not written, because the runtime gate left no firn binary to point the editor "
                   f"at ({runtime.state.value})")
         return failed + ["firn workspace"]
     try:
-        if unknown:
-            raise ValueError(unknown)
         workspace = workspace_gate(ctx.root, ctx.name, binary, data, docker=choice is not None and choice.runtime == "docker")
     except ValueError as e:
         workspace = hostinstall.Outcome(hostinstall.State.FAILED, str(e))
