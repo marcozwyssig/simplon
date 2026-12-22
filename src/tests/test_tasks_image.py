@@ -119,6 +119,9 @@ class _Cli:
                 effect(list(argv))
         return rc
 
+    def run_stream(self, argv, on_line, **kwargs) -> int:
+        return self.stream(argv)
+
     def argv_starting(self, *prefix) -> list:
         return [call for call in self.calls if tuple(call[:len(prefix)]) == prefix]
 
@@ -136,6 +139,7 @@ def cli(monkeypatch):
     fake = _Cli()
     monkeypatch.setattr(image, "run", fake.run)
     monkeypatch.setattr(image, "stream", fake.stream)
+    monkeypatch.setattr(image, "run_stream", fake.run_stream)
     return fake
 
 
@@ -2159,6 +2163,7 @@ def _fake(monkeypatch, *, verdict=None, outputs=None, loaded=None, index=_INDEX)
                 effects={("docker", "buildx", "bake"): _bake_reports(loaded or _LOADED, index)})
     monkeypatch.setattr(image, "run", fake.run)
     monkeypatch.setattr(image, "stream", fake.stream)
+    monkeypatch.setattr(image, "run_stream", fake.run_stream)
     return fake
 
 
@@ -3981,6 +3986,127 @@ def test_a_failed_archive_push_hands_back_its_rc_and_reads_nothing_back(cli, ora
     # assert
     assert rc == 3
     assert cli.argv_starting("oras", "manifest") == []
+
+
+# --- si#1306: ghcr.io takes a manifest and answers `not found` for it a moment later --------------------------
+#
+# The fake below is what v0.75.1's release measured (run 51143918484): a copy says `Exists` for every manifest an
+# earlier one pushed, pushes the next one, and fails on exactly that one; the next copy finds it there.
+
+#: Two platform manifests, their two attestations and the index, in the order oras pushes them.
+_MANIFESTS = tuple(f"sha256:{letter * 64}" for letter in "abcde")
+
+
+def _lagging_oras(tmp_path: Path, monkeypatch, index: str, *, hit=(), stuck=(), says: str = "") -> tuple[Path, list]:
+    """A real `oras` on PATH, run through the real `run_stream`. `hit` are answered `not found` once, by the copy
+    that pushes them; `stuck` by every copy; `says` replaces all of it with one error. Returns the file with one
+    line per copy, and the pauses taken."""
+    tools, there, copies = tmp_path / "tools", tmp_path / "there", tmp_path / "copies"
+    tools.mkdir()
+    there.touch()
+    copies.touch()
+    (tools / "oras").write_text(f"""#!/bin/sh
+if [ "$1" = manifest ]; then echo '{_descriptor(index)}'; exit 0; fi
+echo "$*" >> '{copies}'
+if [ -n '{says}' ]; then echo '{says}' >&2; exit 1; fi
+for d in {" ".join(_MANIFESTS)}; do
+  if grep -q "$d" '{there}'; then echo "Exists  $d"; continue; fi
+  echo "Copying $d"
+  case " {" ".join(stuck)} " in *" $d "*) echo "Error response from registry: $d: not found" >&2; exit 1;; esac
+  echo "$d" >> '{there}'
+  case " {" ".join(hit)} " in *" $d "*) echo "Error response from registry: $d: not found" >&2; exit 1;; esac
+done
+""", encoding="utf-8")
+    (tools / "oras").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    pauses: list = []
+    monkeypatch.setattr(image, "sleep", pauses.append)
+    return copies, pauses
+
+
+def test_an_archive_push_copies_again_when_ghcr_does_not_find_what_it_was_just_sent(tmp_path, monkeypatch, capsys,
+                                                                                   oras_logins, _no_provenance, _multi):
+    # arrange: every manifest is hit once, the worst the registry can do to a copy that keeps getting further
+    written = _oci_archive(_multi / "build" / "image")
+    copies, pauses = _lagging_oras(tmp_path, monkeypatch, written["index"], hit=_MANIFESTS)
+
+    # act
+    rc = _from_archive(written)
+
+    # assert: a new digest is progress, so each starts at the first pause again
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert len(copies.read_text(encoding="utf-8").splitlines()) == len(_MANIFESTS) + 1
+    assert pauses == [image._SETTLE_PAUSES[0]] * len(_MANIFESTS)
+    for attempt, digest in enumerate(_MANIFESTS, start=1):
+        assert out.count(f"attempt {attempt}: the registry answered `not found` for {digest}") == 1
+    assert f"Exists  {_MANIFESTS[0]}" in out        # what oras says is still shown
+
+
+def test_a_digest_that_stays_not_found_is_red_and_says_how_often_it_was_tried(tmp_path, monkeypatch, capsys,
+                                                                              oras_logins, _no_provenance, _multi):
+    # arrange: one manifest settles, the next never does
+    written = _oci_archive(_multi / "build" / "image")
+    copies, pauses = _lagging_oras(tmp_path, monkeypatch, written["index"], hit=_MANIFESTS[:1], stuck=_MANIFESTS[1:2])
+
+    # act
+    rc = _from_archive(written)
+
+    # assert
+    err = capsys.readouterr().err
+    tries = len(image._SETTLE_PAUSES) + 1
+    assert rc == 1
+    assert len(copies.read_text(encoding="utf-8").splitlines()) == tries + 1
+    assert pauses == [image._SETTLE_PAUSES[0], *image._SETTLE_PAUSES]
+    assert f"{_MANIFESTS[1]} was `not found` {tries} times in {tries + 1} attempts" in err
+    assert "gh auth refresh" not in err
+
+
+def test_the_copies_end_even_when_every_answer_names_another_digest(monkeypatch):
+    # arrange: no archive does this; the bound is what says so
+    monkeypatch.setattr(image, "sleep", lambda seconds: None)
+    asked: list = []
+
+    def another(argv, on_line, **kwargs):
+        asked.append(argv)
+        on_line(f"Error response from registry: sha256:{len(asked):064x}: not found")
+        return 1
+    monkeypatch.setattr(image, "run_stream", another)
+
+    # act
+    rc, _ = image._copy_archive(["oras", "cp"], "ghcr.io/owner/demo:1", 3)
+
+    # assert
+    assert rc == 1
+    assert len(asked) == 3 * len(image._SETTLE_PAUSES) + 1
+
+
+@pytest.mark.parametrize("says", [
+    # The first two vary the line ghcr.io gave; the timeout is the measured connection error with another cause. The
+    # rest is oras 1.3.4, measured against a registry:2 behind a proxy that refused the manifest.
+    "Error response from registry: denied: permission_denied: write_package",
+    "Error response from registry: ghcr.io/owner/demo-multi: not found",
+    'Error from destination registry for "ghcr.io/owner/demo-multi:1.0": denied: denied',
+    'Error from destination registry for "ghcr.io/owner/demo-multi:1.0": name unknown: repository name not known to '
+    "registry",
+    f'Error from source oci-layout for "multi.oci.tar@{_MANIFESTS[4]}": not found',
+    f'Error from source oci-layout for "multi.oci.tar@{_MANIFESTS[4]}": {_MANIFESTS[0]}: '
+    "application/vnd.oci.image.manifest.v1+json: not found",
+    'Error from destination registry for "ghcr.io/owner/demo-multi:1.0": Head "https://ghcr.io/v2/": dial tcp: '
+    "i/o timeout",
+])
+def test_no_other_failed_copy_is_repeated(tmp_path, monkeypatch, capsys, oras_logins, _no_provenance, _multi, says):
+    # arrange
+    written = _oci_archive(_multi / "build" / "image")
+    copies, pauses = _lagging_oras(tmp_path, monkeypatch, written["index"], says=says)
+
+    # act
+    rc = _from_archive(written)
+
+    # assert: red at once, with the advice a refused push needs
+    assert rc == 1
+    assert len(copies.read_text(encoding="utf-8").splitlines()) == 1 and pauses == []
+    assert "gh auth refresh" in capsys.readouterr().err
 
 
 def test_an_archive_bound_to_an_image_without_platforms_publishes_nothing(cli, oras_logins, _no_provenance, _multi,

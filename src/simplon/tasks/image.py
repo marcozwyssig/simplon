@@ -125,6 +125,7 @@ from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import sleep
 from typing import Any
 
 from simplon.manifest import artifactsection, context, outputs, ports
@@ -136,7 +137,7 @@ from simplon.kernel import limits, log
 from simplon.tasks import gitops, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
-from simplon.kernel.run import Result, run, stream
+from simplon.kernel.run import Result, run, run_stream, stream
 
 #: The manifest section this module reads (si#344 B2: `images:` folded into it). An entry is an image when
 #: its `kind:` is `image` or a kind that refines it; a product may build more than one.
@@ -2464,20 +2465,67 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
                f"tested, and oras is here to push it; nothing was pushed to {ref}" + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
     pushed = _credentialed(cfg, ref, githubpackages.login,
-                           lambda: _push_archive(cfg, root, ref, tar, index) or _also(cfg, ref, aliases)
+                           lambda: _push_archive(cfg, ref, tar, index) or _also(cfg, ref, aliases)
                            or _package_holds(cfg, ref))
     # `_push_archive` read the index back and held it equal to this one, so it is what the registry serves.
     return pushed if pushed != 0 else _recorded(out, ref, index, rehearsal=False)
 
 
-def _push_archive(cfg: Image, root: Path, ref: str, tar: Path, index: str) -> int:
+#: si#1306: what `oras cp` says when ghcr.io takes a manifest and then denies knowing it. The whole line, measured
+#: in v0.75.1's release: oras 1.3.4 words a refused push ("denied: ..."), an unknown repository ("name unknown: ...")
+#: and a blob the archive lacks ("Error from source oci-layout for ...") differently, and none of them may match.
+_NOT_YET_THERE = re.compile(r"Error response from registry: (sha256:[0-9a-f]{64}): not found")
+
+#: The seconds before each repeat for ONE digest. Together 230 s: the one measured interval after which ghcr.io
+#: served a manifest it had denied is 199 s (nobody asked earlier), and the short first steps are for a registry
+#: that is quicker, which is not measured.
+_SETTLE_PAUSES = (5, 15, 30, 60, 120)
+
+
+def _copy_archive(argv: list[str], ref: str, manifests: int) -> tuple[int, str]:
+    """Run the `oras cp` in `argv`, repeating it only on `_NOT_YET_THERE` (si#1306); its rc, and what to add to the
+    error when that answer was the last one.
+
+    PROGRESS, NOT ONE COUNT. A copy skips what is there, so each one gets as far as the next new manifest, and every
+    manifest can be hit: v0.75.1 needed four copies for two platform manifests and the index. So each DIGEST has
+    `_SETTLE_PAUSES` of its own, and a digest that stays not found ends red however few others there were.
+    `manifests`, what the archive holds, bounds the whole."""
+    tries: dict[str, int] = {}
+    for attempt in range(1, manifests * len(_SETTLE_PAUSES) + 2):
+        errors: list[str] = []
+
+        def shown(line: str, errors: list[str] = errors) -> None:
+            print(line, flush=True)
+            if line.startswith("Error"):
+                errors.append(line.strip())
+
+        rc = run_stream(argv, shown)
+        lagging = _NOT_YET_THERE.fullmatch(errors[0]) if rc != 0 and len(errors) == 1 else None
+        if lagging is None:
+            return rc, ""
+        digest = lagging.group(1)
+        tries[digest] = tries.get(digest, 0) + 1
+        said = f"oras cp {ref}, attempt {attempt}: the registry answered `not found` for {digest}"
+        if tries[digest] > len(_SETTLE_PAUSES):
+            break
+        pause = _SETTLE_PAUSES[tries[digest] - 1]
+        log.warn(f"{said}, which it was just sent; copying again in {pause} s (what is there is skipped)")
+        sleep(pause)
+    return rc, (f"\n{digest} was `not found` {tries[digest]} times in {attempt} attempts, right after it was pushed. "
+                f"That is not how a registry refuses a push, so do not look for a missing package scope. A copy skips "
+                f"what is there: run this step again once the registry serves that digest")
+
+
+def _push_archive(cfg: Image, ref: str, tar: Path, index: str) -> int:
     log.info(f"pushing {ref} from {tar}, {index}")
-    rc = stream(["oras", "cp", "--to-distribution-spec", "v1.1-referrers-api", "--from-oci-layout",
-                 f"{tar}@{index}", ref], cwd=str(root))
+    # Each platform's manifest, buildx's attestation manifest beside it, and the index.
+    rc, unsettled = _copy_archive(["oras", "cp", "--to-distribution-spec", "v1.1-referrers-api", "--from-oci-layout",
+                                   f"{tar}@{index}", ref], ref, 2 * len(cfg.platforms) + 1)
     if rc != 0:
-        advice = ("\nif the registry refused it rather than the network, the usual cause on GHCR is a "
-                  "token without the package scopes:\n" + githubpackages.scope_advice()
-                  if githubpackages.is_github_packages(cfg.registry) else "")
+        advice = unsettled or (
+            "\nif the registry refused it rather than the network, the usual cause on GHCR is a token without the "
+            "package scopes:\n" + githubpackages.scope_advice()
+            if githubpackages.is_github_packages(cfg.registry) else "")
         log.error(f"oras cp {ref} failed (rc={rc}; see output above)" + advice)
         return rc
     fetched = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
