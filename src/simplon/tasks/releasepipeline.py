@@ -52,7 +52,7 @@ from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiRelease, EnvValue, ReleaseCommand, TaskCommand
-from simplon.tasks import cipipeline, hostnative, site, vsix, workflowgen
+from simplon.tasks import cipipeline, homebrewbinary, hostnative, site, taskgen, vsix, workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
 
@@ -197,8 +197,8 @@ PREPARE_PARAM = "command"
 #: The dry-run tail's one parameter: the path of the notes the release would have published, if a leaf writes any.
 NOTES_PARAM = "notes"
 
-_DRY_RUN = "${{ inputs.dry_run }}"
-_NOT_DRY_RUN = "${{ !inputs.dry_run }}"
+_DRY_RUN = workflowgen.DRY_RUN_IF
+_NOT_DRY_RUN = workflowgen.REAL_RUN_IF
 _GITHUB_TOKEN = "GITHUB_TOKEN"
 #: The dispatch's version, in the `env:` of every derived job that reads it (si#488: never `${{ inputs.* }}` in `run:`).
 _VERSION_ENV = workflowschema.RunnerEnv(env_name=workflowgen.RELEASE_ENV, env_value="${{ inputs.version }}")
@@ -765,6 +765,14 @@ REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
 #: promotion job still rehearses none of them (si#916). The other four ask about a tag and a draft the same
 #: dispatch does not make; whether the job should rehearse them too is not decided.
 REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven"})
+#: si#1300 (Marco, 2026-12-22): the step after the rehearsed `test:homebrew-binary-formula` that names in the run's
+#: summary what the rehearsal did not check. A step and not the task's own line: on the container route the kernel
+#: cannot write the summary file (`launcherenv.HELD_BACK`).
+FORMULA_NOT_CHECKED = "formula-not-checked"
+FORMULA_NOT_CHECKED_SCRIPT = """said="\\`$WORDS\\` on a dry run did not check, because nothing was attached: $NOT_CHECKED."
+echo "$said"
+echo "- **not checked**: $said" >> "$GITHUB_STEP_SUMMARY"
+"""
 PROMOTION_SKIPPED_TOKEN = ("A rehearsal skips it: its task's `dry_run` asks GitHub what a real run would meet, and a "
                            "promotion rehearsal holds no token (si#1251).")
 
@@ -1149,7 +1157,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         step = _with_registry(_leaf_step(leaf, line, where), registry_of(leaf, data))
         passes_secrets = passes_secrets or _passes_secrets(step)
         steps += [*_rehearsed_with_the_token(step, leaf, where, line),
-                  *_rehearsed_from_the_build(step, leaf, [each for _, each in leaves[:index]], where, line)]
+                  *(_rehearsed_without_the_asset(step, leaf, line) if leaf.task in taskgen.REHEARSED_UNPUBLISHED else
+                    _rehearsed_from_the_build(step, leaf, [each for _, each in leaves[:index]], where, line))]
         if leaf.task == "release:notes" and not notes:
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
@@ -1375,6 +1384,26 @@ def _rehearsed_with_the_token(step: workflowschema.Step, leaf: TaskCommand, wher
         return []
     return [replace(step, condition=_DRY_RUN, env=tuple(each for each in step.env if not _is_passed_secret(each)),
                     params=(*step.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true")))]
+
+
+def _rehearsed_without_the_asset(step: workflowschema.Step, leaf: TaskCommand, line: str) -> list[workflowschema.Step]:
+    """si#1300: `step` as it is, or, for a leaf `taskgen.REHEARSED_UNPUBLISHED` names, twice: its `--dry-run` on a
+    rehearsal, where `release:github-attach` attached nothing to read, and the real run under the negation. The
+    rehearsal keeps `step`'s env - the `PLANNED` mark without which a command with a `depends_on:` would run its plan
+    again (si#1126) - but the secrets its `env: pass:` names, and the test's gets no token either: it downloads
+    nothing, while the build reads the repository's description. After the test's, `FORMULA_NOT_CHECKED`. Once
+    where `with:` pins `dry_run`, and for `where: host`, which reads no asset."""
+    if (leaf.task not in taskgen.REHEARSED_UNPUBLISHED or DRY_RUN_PARAM in leaf.with_
+            or leaf.with_.get("where") == "host"):
+        return [step]
+    tests = leaf.task == homebrewbinary.CHECK
+    env = tuple(each for each in step.env
+                if not _is_passed_secret(each) and not (tests and each.env_name == _GITHUB_TOKEN))
+    rehearsed = replace(step, condition=_DRY_RUN, env=env, params=(
+        *step.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true")))
+    said = ((workflowschema.Step(kernel_step=FORMULA_NOT_CHECKED, condition=_DRY_RUN, command_words=line),)
+            if tests else ())
+    return [rehearsed, *said, replace(step, condition=_NOT_DRY_RUN)]
 
 
 def _rehearsed_from_the_build(step: workflowschema.Step, leaf: TaskCommand, before: Sequence[TaskCommand],
@@ -1671,6 +1700,8 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
         return ()
     where = f"release job '{ARTIFACTS_JOB}'"
     leaves = [_leaf_step(leaf.spec, leaf.words, where) for leaf in selected]
+    ran = [each for leaf, step in zip(selected, leaves)
+           for each in _rehearsed_without_the_asset(step, leaf.spec, leaf.words)]
     for leaf, step in zip(selected, leaves):
         _refuse_unbound_on_tag(leaf, step, where)
     steps = [workflowschema.Step(kernel_step=PROVISION)]
@@ -1681,7 +1712,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
               workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
-              workflowschema.Step(kernel_step=RELEASE_STAMP), *leaves]
+              workflowschema.Step(kernel_step=RELEASE_STAMP), *ran]
     return (workflowschema.Job(key=ARTIFACTS_JOB, runner=release.runner, needs=(release,), step=tuple(steps),
                                timeout_minutes=spec.ci.artifacts_timeout_minutes or release.timeout_minutes,
                                # si#1235: the scopes the catalogue gives the leaves it runs - `build:image`
@@ -1945,7 +1976,10 @@ def _branch_params(spec: TaskCommand, takes: set[str]
 
 def _branched(step: workflowschema.Step, spec: TaskCommand, where: str, words: str) -> list[workflowschema.Step]:
     """One leaf of a promotion job as its steps: the step as it is where nothing is bound per branch; else a
-    rehearsal under `inputs.dry_run` with no token and no secret, and the real run under its negation."""
+    rehearsal under `inputs.dry_run` with no token and no secret, and the real run under its negation. A leaf
+    `taskgen.REHEARSED_UNPUBLISHED` names keeps what its rehearsal reads (`_rehearsed_without_the_asset`)."""
+    if spec.task in taskgen.REHEARSED_UNPUBLISHED:
+        return _rehearsed_without_the_asset(step, spec, words)
     takes = {p.name for p in signatures.bindable(task.body_of(spec, where=f"{where}, '{words}'"))}
     rehearsal, real = _branch_params(spec, takes - ({DRY_RUN_PARAM} if spec.task in REHEARSED_WITH_A_TOKEN else set()))
     if not rehearsal:
@@ -2569,6 +2603,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), MOVERS_ENV: "; ".join(movers)},
                 "run": _newest_script()},
                 note=NEWEST_NOTE.format(movers="\n".join(f"- {mover}" for mover in movers))))
+        elif step.kernel_step == FORMULA_NOT_CHECKED:
+            steps.append(workflowgen.Step(verbatim={
+                "name": f"Say what the rehearsal of {step.command_words} did not check", "if": step.condition, **bash,
+                "env": {"WORDS": step.command_words, "NOT_CHECKED": ", ".join(homebrewbinary.NOT_CHECKED)},
+                "run": FORMULA_NOT_CHECKED_SCRIPT}))
         elif step.kernel_step == ADVISORY_UPLOAD:
             steps.append(workflowgen.Step(verbatim={
                 "name": f"Hand on what {step.command_words} recorded (advisory)", "if": step.condition,
@@ -2608,7 +2647,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                           note=cipipeline.ADVISORY_NOTE.format(words=step.command_words)
                                           if step.advisory else ""))
             if step.advisory:
-                steps.append(cipipeline.advisory_step(step.command_words, ident))
+                both = {other.condition for other in job.step
+                        if other.command is not None and other.command_words == step.command_words}
+                only = (step.condition.removeprefix("${{").removesuffix("}}").strip()
+                        if {_DRY_RUN, _NOT_DRY_RUN} <= both else "")
+                steps.append(cipipeline.advisory_step(step.command_words, ident, only))
     runner = runners.TABLE[kind]
     labels = job.runner.labels
     extras: dict[str, object] = {}

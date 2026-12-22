@@ -27,7 +27,8 @@ evidence bound at all, is refused before GitHub is asked. AND ONLY WHAT PYPI SER
 dry-run placeholder url is refused, and right before the commit its url and sha256 are compared with PyPI's
 file for the wheel, because evidence from an `online: false` run never asked PyPI. A lookup that fails is a
 refusal too, never a commit. A FORMULA FOR A NATIVE BINARY (si#1268, url a release asset's API URL) asks no PyPI:
-its evidence fetched the asset; the kernel's download strategy is committed before it (`homebrewbinary`).
+its evidence fetched the asset; the kernel's download strategy is committed before it (`homebrewbinary`). One with its
+dry run's placeholder url is refused as the wheel's is (si#1300).
 """
 from __future__ import annotations
 
@@ -327,6 +328,10 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
     if found.url.startswith(homebrewformula.PLACEHOLDER):
         log.error(f"refused: {formula_rel} carries the dry-run placeholder url; render it with source: pypi "
                   f"after the PyPI upload and test it with online: true")
+        return 1
+    if found.url == homebrewbinary.PLACEHOLDER:   # si#1300
+        log.error(f"refused: {formula_rel} carries the dry-run placeholder url; render it with {homebrewbinary.BUILD} "
+                  f"after release:github-attach, without --dry-run, and test it again. Nothing was committed")
         return 1
     if homebrewbinary.ASSET_URL.match(found.url):
         return _tap_binary(repository, branch, path, raw, token)

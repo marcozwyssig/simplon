@@ -393,7 +393,7 @@ it because they consume that job's input, and they come after the upload because
 `published` record of `release:pypi`. They run in the release workflow, not from a checkout: the last one
 needs the App token.
 
-A product that ships a native binary through Homebrew (si#1268) uses `build:homebrew-binary-formula` and
+A product that ships a native binary through Homebrew (si#1268, si#1300) uses `build:homebrew-binary-formula` and
 `test:homebrew-binary-formula` instead, with the same `release:homebrew-tap`. The manifest names the
 `binary` entry and the tap. The rest is derived: the command is the binary's file name and the formula's
 test runs it with `--version`. `desc`, `homepage` and `license` come from the product's GitHub repository.
@@ -431,14 +431,41 @@ What this rests on, measured and assumed apart:
 - Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
   equal) and refuses it without one (404). The token was the maintainer's own.
 - **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
-  If it cannot, the image check refuses for lack of an answer and is never green.
+  If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
 - **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
   documents the id as the asset's identity; nobody has watched it across a publish.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
   (one repository, contents: write) and the contents API; it has not been measured on a private repository.
-- **The window:** the tap commit lands before `release:github-publish`. Until the publish, the formula's url
-  serves only members of the repository: everyone else gets a 404. A publish that fails leaves the tap
-  pointing at a draft, and that lasts until a re-run publishes it.
+
+**Where the leaves stand is the product's choice** (Marco, 2026-12-22, si#1300). They run where the release
+aggregate plans them, always after `release:github-attach`, whose record they read, or outside it on the tag. The
+kernel moves none of them.
+Each order has its own risk:
+
+| `build` and `test` stand | A red formula | Mind |
+| --- | --- | --- |
+| before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset (assumed above) |
+| between the tag and `release:github-publish` | stops the publish; the tag, and whatever was published before the leaves, is out already | as above; a re-run uploads the assets again under new API urls, and renders the formula again |
+| after `release:github-publish` | the release is out | where the leaves decide, the `release` job is red, the jobs that need it are skipped, and **re-running it is refused**, because the version is published: at `release:github-unpublished`, or at `release:github-draft` where the plan has no such check. So make them `advisory: true` there: a red one is a warning in the run. A tap cannot consume what an advisory leaf made |
+| outside the aggregate, both with `ci: { skip: <why>, cadence: tag }`, and a tap outside it consumes the result | is found after the publish, in the `artifacts` job; `release` stays green | the leaves may decide, and the red job is re-run alone. The jobs that need `artifacts` are skipped with it, the tap among them, so a product that builds other things there holds those back too |
+
+`release:homebrew-tap` has two places:
+
+- **Outside the aggregate** it gets a job of its own. That job needs `release`, so the tap commit lands **after** the
+  publish. The formula never names a draft, a red tap holds back nothing else, and its job is re-run alone.
+- **In the aggregate** it must stand before `release:github-publish` (the load refuses it after). The tap commit then
+  lands **before** the publish: until then the formula's url serves only those who may write to the repository, and
+  everyone else gets a 404. A publish that fails leaves the tap pointing at a draft until a re-run publishes it.
+
+**On a dry run nothing is attached, so the leaves check what needs no asset** (si#1300). `build` renders the formula
+with a placeholder url, the local binary's sha256 and the version the checkout derives. `test` with `where: image`
+runs `brew audit --strict` and `brew style` on it. They do not check that the asset exists, its API url, its sha256 on
+GitHub, the download through the strategy, or the token's right to read it. The log, the run's summary and the test's
+record (`not_checked`, with a `fetch_rc` of null) say so. `release:homebrew-tap` refuses a formula with the
+placeholder url. The derived workflow gives both leaves a step for each kind of run, advisory or not. On a
+dry run only the build gets the run's token, to read the repository's description; the test downloads nothing and gets
+none. `where: host` needs no asset, so `--dry-run` changes nothing there: it really installs the twin and removes it,
+and says so.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 
@@ -662,7 +689,8 @@ release tasks are held to it by a test.
 plans rehearses its plan with its own `--dry-run` where its task takes one. A plan that publishes nothing
 (`test all`, `deploy all`) is offered no `--dry-run`: there it would run everything for real. A rehearsal
 runs every leaf that publishes nothing as it is, hands `--dry-run` to every publishing leaf whose task
-takes it (`release:image` checks everything a push needs and pushes nothing), and treats a leaf pinned
+takes it (`release:image` checks everything a push needs and pushes nothing) and to the two Homebrew leaves of a native
+binary, which read what the attach did not write (si#1300), and treats a leaf pinned
 `with: { dry_run: true }` as rehearsed already. A publishing leaf that takes no `dry_run`, or pins it
 false, is neither run for real nor skipped: the rehearsal is refused before anything runs, with exit 1,
 naming each such leaf and its task. Running it would publish under a dry run, and skipping it would
