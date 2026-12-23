@@ -39,8 +39,8 @@ artifacts:
 ```
 
 `build:nuget-pack` runs `dotnet pack` inside the pinned SDK image and writes `<id>.<version>.nupkg` into the
-artifact's `path:`. `test:nuget` builds a project against that file, and `release:nuget` then runs `dotnet nuget push`
-on exactly what the test ran. They are separate commands so that a test can consume the package in between: the
+artifact's `path:`. `test:nuget` builds a project against that file, and `release:nuget` then uploads
+exactly what the test ran. They are separate commands so that a test can consume the package in between: the
 release rule asks for a test result about every artifact a release publishes (si#344). The jar side has the same shape: `build:maven-pack` stages the modules into the
 artifact's `path:`, `test:maven` checks what was staged, and `release:maven` uploads exactly what that test
 ran and reads it back.
@@ -88,10 +88,9 @@ tests' work. A package for Windows only, or for a newer framework than the image
 
 **`release:nuget` pushes only what that test ran** (si#1315), and asks the feed first:
 
-- The feed it asks is the entry's `registry:`, and the one `dotnet` pushes to stands in the committed `nuget.config`. If
-  they are not the same, it refuses before anything else: run `build:nuget-config` again.
+- The feed it asks and pushes to is the entry's `registry:`. It reads no `nuget.config` and starts no container.
 - The sha256 of the package has to be the one in the bound record. Any other `.nupkg` in the folder is refused, and so
-  is a `.snupkg`, which `dotnet nuget push` would send along. `build:nuget-pack` empties the folder of both.
+  is a `.snupkg`, which GitHub's feed has no place for. `build:nuget-pack` empties the folder of both.
 - **The feed has the version with the same content:** done, nothing is pushed. So a release can be run again.
 - **With other content:** red, and every entry that differs is named. Cut a new version.
 - **It does not have it** (404), and answers a search with the same token: the package is pushed. A version that is taken after all is a 409, and red.
@@ -100,7 +99,17 @@ tests' work. A package for Windows only, or for a newer framework than the image
 "Same content" is the same entries with the same bytes, not the same file. Two packs of one source never give the same
 file: `dotnet pack` and `choco pack` both write a random name for the core properties file, and new times.
 
-`--dry-run` does all of that except the push, and there a 401 or 403 is red. A green rehearsal does not prove that the
+**The upload** (si#1340) is one request that carries the credential from the start, to the push address the feed's
+service index names. That address gets the token only when it is https on the registry's own host, and a redirect is not
+followed. The time limit grows with the package: 120 s plus one second per 64 KiB, and 120 s without a sign of life end
+it too. A failure names the HTTP status, what the feed said and what to do.
+
+**After the upload the feed is asked for the version**, up to six times within a minute. Other content is red, and so is a
+version that does not appear: run the release again, and if the version is there by then with the tested content, it is
+done. A token that may push but not read only warns, because then nothing can be compared.
+
+`--dry-run` does all of that except the push and what follows it, and there a 401 or 403 is red. **The write itself is
+not rehearsed**: a green rehearsal does not prove that the
 token may write: a 404 and a search say nothing about that. The search is there because GitHub answers 404 to an invalid
 token too, and the search with 401 (measured 2026-12-23). What it answers a valid token without `read:packages` is not
 measured.
@@ -135,12 +144,13 @@ The `<apikeys>` section of a `nuget.config` cannot hold a key on Linux at all. M
 `error: Encryption is not supported on non-Windows platforms.` So you cannot move a key out of the
 command line by putting it in the config.
 
-A push against a source that already carries credentials needs **no** api key. Measured: it warns
-`No API Key was provided` and pushes. That is why `release:nuget` puts nothing secret on a command line -
-there is nothing it has to put there.
+A `dotnet nuget push` against a source that carries credentials sends the **whole package without them first**, and
+repeats it with them only after a 401. Measured: a feed that does not read the package before it answers holds that push
+until its time limit. That is why `release:nuget` does not use `dotnet` and uploads the package itself (si#1340).
 {{< /callout >}}
 
-The token itself reaches the container as a `--env-file` that is created 0600, used, and deleted in a
+The token itself reaches the container of a pack, a test or a restore as a `--env-file` that is
+created 0600, used, and deleted in a
 `finally` - never as `-e GITHUB_TOKEN=<value>`, which `docker inspect` keeps and `ps` shows.
 
 ### Consuming, which is a coordinate and not a toolchain command

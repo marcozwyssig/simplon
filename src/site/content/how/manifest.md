@@ -835,7 +835,7 @@ artifacts:
 Each kind's keys and their shapes are checked when the manifest loads - a list where a list belongs, a
 string or a number where a string does (`tag: 25` is the tag `25`) - and a key the kind does not take is
 refused by name, with the nearest key it does take, because otherwise it would be ignored without a word.
-What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry`, `image` and
+What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry` and
 `path`; `build:nuget-pack` needs `image`, `project` and `path`; `test:nuget` needs `image` and `path`; `build:nuget-config` only `registry`, so one entry
 can serve both. The refusal of an unknown key
 lists the keys the kind does take; your own code asks `simplon.manifest.artifactsection.is_a(kind, "image")` rather
@@ -1777,15 +1777,14 @@ ci:
 `build:msi` (Chocolatey 2.8 is on the windows-2025 runner). The package is a plain **`kind: nuget`** entry, so the
 existing `release:nuget` pushes it to GitHub Packages in the release job: the package directory and the install
 test's record cross to that job through the hand-off, and a dry run rehearses the push. `release:nuget` needs the
-entry's `registry:`, `image:` (the pinned .NET SDK image it pushes with) and `path:`, and the committed
-`nuget.config` that `build:nuget-config` writes.
+entry's `registry:` and `path:`. Since si#1340 it needs no `image:` and no committed `nuget.config`; an entry that has
+them stays valid.
 
 ```yaml
 artifacts:
   firn-choco:
     kind: nuget
     registry: nuget.pkg.github.com/marcozwyssig
-    image: "mcr.microsoft.com/dotnet/sdk:9.0@sha256:<digest>"
     path: build/choco
   firn-choco-check: { kind: test-result, path: build/test/firn-choco.json }
 

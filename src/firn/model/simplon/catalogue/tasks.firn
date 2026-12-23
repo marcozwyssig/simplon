@@ -2281,10 +2281,8 @@ release_asset typeOf simplon.pipeline.CatalogueTask {
 // registry, the SDK image, the project and the tag, so a command declared here would die on its first
 // line in a product that publishes nothing.
 //
-// THE TOKEN NEVER REACHES A COMMAND LINE, and that is measured rather than careful: an api key alone
-// does not authenticate against a feed that wants an Authorization header, the `<apikeys>` config
-// section cannot hold one on Linux at all, and a push against a source that already carries
-// credentials needs no key. See src/simplon/tasks/nuget.py for the transcripts.
+// THE TOKEN NEVER REACHES A COMMAND LINE: a pack and a restore read it from an env file, and the kernel sends the
+// package itself (si#1340). See src/simplon/tasks/nuget.py for the measurements.
 // si#344 C.3: PACK AND PUSH ARE TWO TASKS, so the package exists between them and a test can consume it.
 // The release rule (spec C.3) asks for a test result about what a release publishes, and a package that
 // first existed inside its own push could not have one. `build:nuget-pack` writes it to the entry's
@@ -2393,7 +2391,7 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
   input nuget typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.nuget
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.nuget.f_image, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.artifact.f_path
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
@@ -2457,7 +2455,7 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
 // possible. For Maven there is a registry (see that same comment's list), so conan's reason does not
 // reach here.
 //
-// IT READS THE REGISTRY BACK, which nuget does not, because a `gradle publish` with no `maven-publish`
+// IT READS THE REGISTRY BACK, because a `gradle publish` with no `maven-publish`
 // publication configured has NO WORK TO DO AND DOES NOT FAIL FOR IT - a green publish that uploaded
 // nothing. That is `release:image`'s rule ("a push nobody verifies is the same defect as a report nobody
 // reads") meeting a tool that really can exit 0 having done nothing. The verification has three

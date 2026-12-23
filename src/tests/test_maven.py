@@ -5,7 +5,7 @@ python) and, before this, published two. It has pinned a Gradle image since si#3
 result to anybody. GitHub Packages serves this kind - `release:conan`'s own comment lists Maven and Gradle
 among them, which is also why conan took the other shape: for Conan there was no registry to publish TO.
 
-WHY IT READS BACK. `release:nuget` trusts `dotnet nuget push`'s rc; `release:image` asks the registry
+WHY IT READS BACK. `release:image` asks the registry
 whether the tag arrived, because "a push nobody verifies is the same defect as a report nobody reads". This
 takes the stronger shape, and the verification distinguishes THREE outcomes rather than two - present,
 absent, and could-not-ask - for the reason si#327 paid for three days earlier.

@@ -370,15 +370,16 @@ once origin carries the tag. A question GitHub did not answer is red in each of 
 whether the tag is there*, because a push nobody verifies is the same defect as a report nobody reads.
 
 `release:nuget` had a false green of its own: `dotnet nuget push --skip-duplicate` answers a version that is taken with
-exit code 0. Since si#1315 it asks the feed before it pushes, and compares.
+exit code 0. Since si#1315 it asks the feed before it pushes, and compares, and since si#1340 it
+uploads the package itself and asks again afterwards.
 
 `release:nuget` and `release:conan` are two different answers to one question, and the difference is not
 this kernel's taste - it is what GitHub Packages serves. **`release:maven` is the third answer, and it lands on
 NuGet's side** (si#329): GitHub does serve a Maven registry, so there is somewhere to publish *to* and a
-transport would have been the weaker shape. What it adds beyond `release:nuget` is `release:image`'s rule -
+transport would have been the weaker shape. It follows `release:image`'s rule -
 it reads the coordinates back out of the registry - and the reason is specific to this tool: a
 `gradle publish` with no `maven-publish` publication configured has **no work to do and does not fail for
-it**, so a green publish that uploaded nothing is reachable here in a way it is not for `dotnet nuget push`.
+it**, so a green publish that uploaded nothing is reachable here.
 Its verification has three outcomes rather than two, because a `401` means the token may not look and is not
 the same answer as a missing jar.
 

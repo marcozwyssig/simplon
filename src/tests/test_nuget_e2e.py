@@ -1,8 +1,8 @@
 """si#1315: `build:nuget-pack`, `test:nuget` and `release:nuget` DRIVEN with a real `dotnet` against a real feed.
 
 THE FEED IS BAGET, a NuGet v3 server in a container of its own, because no test pushes to GitHub Packages. So two things
-stand in for GitHub's: the committed `nuget.config` names BaGet as its source `github`, which is what `dotnet nuget push`
-and a restore read (so `index_url` answers BaGet's too), and the file GitHub serves under `/download/` is fetched from
+stand in for GitHub's: the committed `nuget.config` names BaGet as its source `github`, which is what a restore reads, and
+the push address is BaGet's, over plain http (si#1340); and the file GitHub serves under `/download/` is fetched from
 BaGet's own path for it, as is its search. The answers (the file, 404, 409) are BaGet's; what GitHub answers was
 measured by hand and stands in `tasks/nuget.py`'s head.
 
@@ -73,6 +73,7 @@ def product(tmp_path, monkeypatch, baget):
         '<add key="Username" value="o" /><add key="ClearTextPassword" value="%GITHUB_TOKEN%" />'
         "</github></packageSourceCredentials></configuration>\n", encoding="utf-8")
     monkeypatch.setattr(nuget, "index_url", lambda registry: f"{baget}/v3/index.json")
+    monkeypatch.setattr(nuget, "_publish_address", lambda registry, token: (f"{baget}/api/v2/package/", ""))
     monkeypatch.setattr(maven, "_get", lambda url, token: GET(url.replace(
         "https://nuget.pkg.github.com/o/download", f"{baget}/v3/package").replace(
         "https://nuget.pkg.github.com/o/query", f"{baget}/v3/search"), token))

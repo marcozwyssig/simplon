@@ -10,9 +10,9 @@ WHEN TO CAPTURE, decided once here rather than per call site (si#143).
 
 The second half is the one that goes wrong quietly, because capturing never fails - it only makes a
 long step silent, and silence looks the same as speed until somebody is four minutes into it wondering
-whether the process is alive. This kernel uploads no bytes itself: every upload is `oras push`,
-`gh release upload`, `docker push` or `dotnet nuget push`, so the tool's own reporting is the ONLY
-thing there is, and capturing it leaves the user with nothing while the tool talks to a string.
+whether the process is alive. An upload by a tool is `oras push`, `gh release upload` or
+`docker push`, so the tool's own reporting is the ONLY thing there is, and capturing it leaves the
+user with nothing while the tool talks to a string.
 
 There is a second reason, and it is the one that rules out the clever middle - `run_stream` below, which
 looks like it would give live output AND a captured reason. It gives neither, measured on one child

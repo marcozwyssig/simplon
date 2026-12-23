@@ -117,7 +117,7 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
         "build:nuget-pack": ("image", "project", "path"),
         "build:vsix-pack": ("path", "image", "extension"),
         "test:nuget": ("image", "path"),   # si#1315
-        "release:nuget": ("registry", "image", "path"),
+        "release:nuget": ("registry", "path"),
         "release:open-vsx": ("path", "image", "extension"),
         "release:notes": ("path",),
         "release:github-draft": ("path",),

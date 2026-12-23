@@ -375,20 +375,20 @@ def test_the_push_takes_the_record_of_the_install_test_and_no_other_package(monk
     made = _package(root)
     made.write_bytes(nupkg("demo", "1.2.3", None, extra=[("tools/demo.msi", MSI_BYTES)]))
     assert _check() == 0
-    (root / "nuget.config").write_text(nuget.config_text(
-        "github", "https://nuget.pkg.github.com/marcozwyssig/index.json", "marcozwyssig"), encoding="utf-8")
     monkeypatch.setenv("GITHUB_TOKEN", "placeholder")
-    monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
-    monkeypatch.setattr(maven, "_get", lambda url, token: (200 if "/query?" in url else 404, b""))
+    index = b'{"resources":[{"@id":"https://nuget.pkg.github.com/marcozwyssig","@type":"PackagePublish/2.0.0"}]}'
+    monkeypatch.setattr(maven, "_get", lambda url, token: (200, index) if url.endswith("/index.json") else
+                        (200 if "/query?" in url else 404, b""))
     pushed: list = []
-    monkeypatch.setattr(nuget, "stream", lambda argv, cwd=None: pushed.append(argv[argv.index("push") + 1]) or 0)
+    monkeypatch.setattr(nuget, "_publish", lambda registry, address, package, version, token:
+                        pushed.append(package.reference) or 0)
 
     def release() -> int:
         return results.guarded(["demo-choco-check"], lambda: nuget.push("demo-choco", tag="v1.2.3"))
 
     # act / assert
     assert release() == 0
-    assert pushed == [f"/work/{PKG_DIR}/demo.1.2.3.nupkg"]
+    assert pushed == [f"{PKG_DIR}/demo.1.2.3.nupkg"]
     made.write_bytes(nupkg("demo", "1.2.3", None, extra=[("tools/demo.msi", b"another")]))
     assert release() == 1
     assert len(pushed) == 1
