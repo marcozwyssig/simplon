@@ -52,6 +52,10 @@ This release closes M2.2 (the model as an interface). A product can write its ma
   `info.zwyssig.simplon:simplon-m2` in this repository's Maven registry, at the kernel's version. It is read with firn's
   `-cp`, and every reader needs a token with `read:packages`. `build:m2-library` is new and writes the same jar from the
   installed kernel, and `test:manifest-model` takes it as `library` and is red when it is another kernel's.
+- **`deploy up` on an existing Portainer stack deploys the `repository:` the manifest names** (si#1337, reported by
+  biz-cockpit). Until now a changed `ref:` ran the old one while the message named the new. A changed `url:` or
+  `compose:` is written to the stack first: Portainer 2.45.0 takes it, 2.27.0 and 2.33.0 do not, and there `deploy up`
+  refuses before deploying and says what to do. The closing line names what Portainer reports it used.
 - **A stop while a child process is being started no longer leaves it running** (si#1330).
 - **A derived lab job can publish the container logs of each test phase as it ends** (si#1324): `suites:
   logs_command:` names the command that writes `suites: logs:`. Without the key nothing changes. The logs are published as

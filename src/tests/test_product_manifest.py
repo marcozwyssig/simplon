@@ -220,4 +220,7 @@ def test_release_all_hands_the_tag_to_every_member_that_takes_one(product):
     handed = cli.leaf_arguments(takers, {"tag": "v9.9.9"})
 
     # assert: in each leaf's own form - `release tag`'s tag is required, so it is a positional
-    assert handed == {"check": ("--", "v9.9.9"), "notes": ("--tag=v9.9.9",), "tag": ("--", "v9.9.9")}
+    # ... and since si#1272 the four that build, test and publish the metamodel at the release's version
+    assert handed == {"check": ("--", "v9.9.9"), "notes": ("--tag=v9.9.9",), "tag": ("--", "v9.9.9"),
+                      "m2-library": ("--tag=v9.9.9",), "maven-pack": ("--tag=v9.9.9",),
+                      "maven-m2": ("--tag=v9.9.9",), "maven": ("--tag=v9.9.9",)}

@@ -896,8 +896,8 @@ def test_an_artifacts_section_the_loader_would_refuse_is_cannot_migrate_not_curr
 NEW_IN_EVERY_PRODUCT = {"support.manifest": ["migrate", "model"],
                         # si#867: the claude helpers and the workflows verb, in subgroups of their own.
                         "support.claude": ["plugins", "md"], "support.github": ["workflows"],
-                        # si#1333: the manifest a start works with, printed.
-                        "support.model": ["show"]}
+                        # si#1333: the manifest a start works with, printed; si#1219: the YAML one made a model.
+                        "support.model": ["show", "migrate"]}
 
 #: A command si#525 placed in an EXISTING group, `support claude-plugins`, so it is not a new group to pop.
 #: The catalogue places it first after `install`; a product that declared its own (netctl) keeps its own
