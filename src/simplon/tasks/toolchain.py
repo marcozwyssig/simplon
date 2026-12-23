@@ -285,11 +285,14 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
 def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, env: object, caches: object,
                network: str | None, cwd: str | None, extra: list[str],
                mounts: object = None, entrypoint: str = "",
-               uv_environment: str = "", tree: Callable[[], Path] | None = None) -> tuple[list[str], str] | None:
+               uv_environment: str = "", tree: Callable[[], Path] | None = None,
+               launcher_env: bool = True) -> tuple[list[str], str] | None:
     """The `docker run` line for one toolchain invocation and its container's name, or None when the
     output tree is not the caller's (the fault is logged). Shared by `run_toolchain` and `firngen.generate`
     (si#400 4b), which needs the same line and firn's stdout back. `tree` answers the directory mounted as the
-    product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root."""
+    product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root.
+    `launcher_env=False` leaves the manifest's `launcher: env: pass:` out of the container: for a tool that has no
+    use for it (si#1328)."""
     # HANDED OVER RAW, not coerced on the way in, and that is not tidiness. `declared` is the gate that
     # decides what is legal and refuses in a command's voice; a `dict(env)` here would meet a stray
     # `--env foo` FIRST and hand the caller `ValueError: dictionary update sequence element #0 has
@@ -335,7 +338,7 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
                        home=outputs.home_in_container(cfg.workdir),
                        build_root=layout.declared(context.current().manifest_data()).build_root,
                        extra=list(extra or []), network=network, name=name,
-                       passes=launcherenv.running(), entrypoint=entrypoint, cache_dirs=cache_dirs,
+                       passes=launcherenv.running() if launcher_env else (), entrypoint=entrypoint, cache_dirs=cache_dirs,
                        uv_environment=outputs.in_container(cfg.workdir, *outputs.UV_ENVIRONMENTS, uv_environment)
                        if uv_environment else "")
     return line, name

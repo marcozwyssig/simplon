@@ -616,6 +616,34 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#1328 (cleon-firn): a diagram with a syntax error becomes an error picture in the rendered document, and no gate
+// said so. Under `test:` because it gives a verdict and leaves no file. The image is the product's pin, like firn's.
+// DECLARED, NOT PLACED: a product without diagrams has nothing to check, and "no diagram found" is red.
+test_plantuml typeOf simplon.pipeline.CatalogueTask {
+  key = "test:plantuml"
+  body = "simplon.tasks.plantuml:check"
+  help = "Check that every PlantUML diagram renders"
+  details = "Renders each .puml file and each [plantuml] block of the .adoc files, and names the ones PlantUML refuses with file and line. No diagram found is red. An edge to an alias nobody defined is no error to PlantUML and is not found."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned PlantUML image, one whose entrypoint is plantuml.jar (plantuml/plantuml)"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root below which .puml and .adoc files are looked for (a plain relative path; default the root)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network PlantUML runs on (default 'none', no networking; an !include of a URL needs one)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds PlantUML may run (default 300); a run past it is red and its container removed"
+  }
+}
+
 // --- support: host and tooling upkeep ---------------------------------------------------------------
 support_nexus typeOf simplon.pipeline.CatalogueTask {
   key = "support:nexus"

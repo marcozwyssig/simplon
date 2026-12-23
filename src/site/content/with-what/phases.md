@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 20 |
-| `test` | phase, agnostic | 28 |
+| `test` | phase, agnostic | 29 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and eleven coordinates: ninety-seven carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and twelve coordinates: ninety-eight carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -246,7 +246,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 28 tasks.**
+**In the catalogue today: 29 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -267,6 +267,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:manifest-model`
 - `test:model`
 - `test:model-format`
+- `test:plantuml`
 - `test:report`
 - `test:release-notes`
 - `test:kernel-pins`
@@ -308,6 +309,31 @@ each with its reason, are the command's `with:` values; a word can be given in p
 names it does not trip the check, and can carry an `allow` pattern for the identifiers that may keep it. Its verdict is an equality: above the ceiling is red and names the files
 with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
 never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
+
+`test:plantuml` (si#1328) renders every PlantUML diagram and names each one that does not render, with its
+file, its line and PlantUML's message. A diagram with a syntax error otherwise turns into an error picture in
+the rendered document, and nothing goes red. The image is the product's pin:
+
+```yaml
+ci:
+  test:
+    commands:
+      plantuml:
+        task: test:plantuml
+        with:
+          image: plantuml/plantuml:1.2026.10
+          cwd: docs
+```
+
+- It reads every `.puml` file and every `[plantuml]` block of the `.adoc` files below `cwd`, the root when left out.
+  Hidden directories and the output root are left out.
+- A `[plantuml]` block that never closes is a finding of its own, at the line of the block.
+- `!include` resolves as from the diagram's own directory. Files are read below the
+  product root only; one that leads elsewhere is a finding.
+- The container has no network unless `network` names one, which an `!include` of a URL needs, and it gets none of
+  the environment the launcher passes on.
+- No diagram found is red, and so is a run that did not account for every diagram.
+- It cannot find what PlantUML does not call an error: an edge to an alias nobody defined draws a new element.
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so

@@ -508,6 +508,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_stalebranch typeOf simplon.architecture.Module {
     path = "tasks.stalebranch"
   }
+  module m_tasks_plantuml typeOf simplon.architecture.Module {
+    path = "tasks.plantuml"
+  }
   module m_tasks_kernelpins typeOf simplon.architecture.Module {
     path = "tasks.kernelpins"
   }
