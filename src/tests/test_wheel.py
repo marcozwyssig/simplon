@@ -18,6 +18,7 @@ The generated-CLI check below goes one step further: it renders a scaffolded pro
 `test:typecheck-python` runs. A product's own sources passing that gate proves nothing about the file
 the kernel hands it - see the regression this guards (generated-typeclean-report.md).
 """
+import hashlib
 import re
 import subprocess
 import sys
@@ -166,6 +167,26 @@ def test_the_wheel_carries_the_editor_aggregates_m2_and_template(wheel):
     # assert
     expected = {f"simplon/templates/firn-editor/{path.name}": path.read_bytes() for path in sorted(source.iterdir())}
     assert len(expected) == 2 and shipped == expected, sorted(set(shipped) ^ set(expected))
+
+
+def test_the_installed_kernel_hands_out_the_files_of_a_delivery_model(installed, tmp_path):
+    """si#1219: the M2 and the template a product's model is generated with come out of an installed wheel, the same
+    bytes the checkout hands out."""
+    # arrange
+    py = installed / ("python.exe" if sys.platform == "win32" else "python")
+    digest = ("import hashlib; from simplon.manifest import modelfiles as m; k = m.kernel_files();"
+              "print(m.__file__); print(len(k.files), hashlib.sha256(repr(sorted(k.files.items())).encode()).hexdigest())")
+
+    # act
+    out = _installed([str(py), "-c", digest], tmp_path)
+
+    # assert
+    from simplon.manifest import modelfiles
+    files = modelfiles.kernel_files().files
+    assert out.returncode == 0, out.stderr
+    where, said = out.stdout.strip().splitlines()
+    assert "site-packages" in where, where
+    assert said == f"{len(files)} {hashlib.sha256(repr(sorted(files.items())).encode()).hexdigest()}"
 
 
 def test_the_catalogue_in_the_wheel_is_readable_by_everyone(wheel):

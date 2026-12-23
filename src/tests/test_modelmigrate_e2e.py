@@ -1,0 +1,267 @@
+"""si#1219: `support model migrate` against the real firn image - the manifest comes back the same, or nothing is
+written.
+
+Each manifest is a product of its own in `tmp_path`, so stage, mount and start directory are a product's. AAA
+throughout.
+"""
+import re
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from conftest import ROOT, docker_is_usable
+from firnrun import FIRN_IMAGE, firn_result, said
+from simplon.cli import bootstrap
+from simplon.manifest import catalogue, context, deliverymodel, load, modelfiles, yamlkeys
+from simplon.tasks import modelmigrate
+from test_deliverymodel import SHAPES
+
+needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
+
+
+def _product(monkeypatch, root: Path, name: str, text: str) -> Path:
+    monkeypatch.setattr(context, "_current", None)
+    manifest = root / f"{name}.yaml"
+    manifest.write_text(text, encoding="utf-8")
+    context.set_current(context.ProductContext(name=name, root=root, manifest_path=manifest))
+    return manifest
+
+
+def _migrate() -> int:
+    return modelmigrate.migrate(SimpleNamespace(command_path="support model migrate"))
+
+
+def _project(root: Path, model: str) -> Path:
+    """A firn project of the kernel's files and `model`, as a start puts it together."""
+    for path, content in {**modelfiles.kernel_files().files, "model/demo.firn": model.encode()}.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(content)
+    return root
+
+
+def _generated(root: Path, model: str) -> str:
+    result = firn_result(_project(root, model), "gen")
+    assert result.rc == 0, said(result)
+    return (root / modelfiles.OUTPUT).read_text(encoding="utf-8")
+
+
+def test_a_migration_runs_the_firn_the_gates_run():
+    assert modelmigrate.FIRN_IMAGE == FIRN_IMAGE
+
+
+@needs_docker
+@pytest.mark.parametrize("name", ["simplon", "shapes"])
+def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
+    # arrange
+    text = SHAPES if name == "shapes" else (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    source = _product(monkeypatch, tmp_path, name, text)
+
+    # act
+    rc = _migrate()
+
+    # assert: the YAML is gone, and what a start would do with the model gives the same manifest
+    model = tmp_path / "delivery" / "model" / f"{name}.firn"
+    assert rc == 0 and not source.exists()
+    assert model_comment_count(model) == len(deliverymodel.yaml_comments(text))
+    again = _generated(tmp_path / "start", model.read_text(encoding="utf-8"))
+    old, new = (deliverymodel.written_out(yaml.load(t, Loader=yamlkeys.UniqueKeyLoader)) for t in (text, again))
+    assert deliverymodel.difference(old, new, deliverymodel.export(text, old, catalogue.load()).ordered) == ""
+    assert load.load(again, catalogue=catalogue.load()) == load.load(text, catalogue=catalogue.load())
+    # the same model gives the same bytes, in a project built anew
+    assert _generated(tmp_path / "second", model.read_text(encoding="utf-8")) == again
+    # and it is in firn's canonical form
+    checked = firn_result(tmp_path / "second", "fmt", "--check")
+    assert checked.rc == 0, said(checked)
+
+
+def model_comment_count(model: Path) -> int:
+    return len(deliverymodel.model_comments(model.read_text(encoding="utf-8")))
+
+
+@needs_docker
+@pytest.mark.parametrize("old, new, reason", [
+    ('path = "build/dist"', 'path = "build/other"', "first at artifacts.dist.path: 'build/dist' in the YAML"),
+    ("// above an element", "", "comments and the model"),
+    ("number = 42", "number = 42\n    flag = true", "E025"),
+])
+def test_a_model_that_says_something_else_is_named_and_nothing_is_written(tmp_path, monkeypatch, capfd, old, new,
+                                                                          reason):
+    # arrange: an exporter that gets one thing wrong
+    source = _product(monkeypatch, tmp_path, "shapes", SHAPES)
+    export = deliverymodel.export
+
+    def wrong(*args):
+        right = export(*args)
+        assert right.text.count(old) == 1
+        return right._replace(text=right.text.replace(old, new))
+
+    monkeypatch.setattr(deliverymodel, "export", wrong)
+
+    # act
+    rc = _migrate()
+
+    # assert
+    out = "".join(capfd.readouterr())
+    assert rc == 1 and reason in out and "nothing written" in out
+    assert source.read_text(encoding="utf-8") == SHAPES and not (tmp_path / "delivery").exists()
+
+
+@needs_docker
+def test_two_elements_in_another_order_are_a_difference(tmp_path, monkeypatch, capfd):
+    # arrange
+    source = _product(monkeypatch, tmp_path, "shapes", SHAPES)
+    export = deliverymodel.export
+
+    def swapped(*args):
+        right = export(*args)
+        gates = re.search(r"    gates unit \{\n(?:      .*\n)*    \}\n", right.text).group()
+        last = '      suite = "tests/deep"\n    }\n'
+        return right._replace(text=right.text.replace(gates, "").replace(last, last + gates))
+
+    monkeypatch.setattr(deliverymodel, "export", swapped)
+
+    # act
+    rc = _migrate()
+
+    # assert
+    assert rc == 1 and "first at suites.gates[0]" in "".join(capfd.readouterr()) and source.exists()
+
+
+def test_a_product_with_a_model_is_not_migrated_again(tmp_path, monkeypatch, capfd):
+    # arrange
+    source = _product(monkeypatch, tmp_path, "shapes", SHAPES)
+    model = tmp_path / "delivery" / "model" / "part.firn"
+    model.parent.mkdir(parents=True)
+    model.write_text("package product.shapes\n")
+
+    # act / assert
+    assert _migrate() == 1
+    assert "already has a model" in "".join(capfd.readouterr())
+    assert source.exists() and model.read_text() == "package product.shapes\n"
+
+
+def test_a_manifest_the_kernel_refuses_is_not_migrated(tmp_path, monkeypatch, capfd):
+    source = _product(monkeypatch, tmp_path, "shapes", SHAPES.replace("task: pack\n", "task: gone\n"))
+
+    assert _migrate() == 1
+    assert "gone" in "".join(capfd.readouterr()) and source.exists() and not (tmp_path / "delivery").exists()
+
+
+# --- a value has one shape ------------------------------------------------------------------------------------
+
+DEMO = "package product.demo\n\ndemo typeOf simplon.manifest.Product {{\n  data theme {{\n{body}\n  }}\n}}\n"
+
+
+@needs_docker
+@pytest.mark.parametrize("body, name", [
+    ('entry size { text = "a" number = 1 }', "theme.size"),
+    ('entry size { text = "" flag = false }', "theme.size"),
+    ('entry size { entry a { number = 1 } texts = "a" }', "theme.size"),
+    ('entry size { }', "theme.size"),
+    ('item { text = "a" number = 1 }', "theme"),
+    ('entry deep { item { entry size { flag = false empty = simplon.pipeline.Empty.map } } }', "size"),
+    ('text = "a" number = 1', "theme"),
+])
+def test_a_value_with_two_shapes_or_none_is_refused_by_name(tmp_path, body, name):
+    # act
+    result = firn_result(_project(tmp_path, DEMO.format(body=body)), "gen")
+
+    # assert: E025, with the resource and its line, and no manifest
+    out = result.out + result.err
+    assert result.rc == 1 and "E025" in out and name in out and "--> model/demo.firn:" in out, said(result)
+    assert not (tmp_path / modelfiles.OUTPUT).exists()
+
+
+@needs_docker
+@pytest.mark.parametrize("shape", ['text = ""', "flag = false", "number = 0", "empty = simplon.pipeline.Empty.null"])
+def test_a_value_that_counts_as_nothing_is_one_shape(tmp_path, shape):
+    # arrange: the near miss of the check above - firn reads each of these as false in a condition
+    text = _generated(tmp_path, DEMO.format(body=f"entry size {{ {shape} }}"))
+
+    assert "size" in yaml.safe_load(text)["theme"]
+
+
+@needs_docker
+def test_a_port_is_one_name_and_a_list_for_evidence_or_several(tmp_path):
+    # arrange
+    two = "product.demo.demo.a, product.demo.demo.b"
+    model = (f"package product.demo\n\ndemo typeOf simplon.manifest.Product {{\n  artifacts a {{ kind = simplon.vocabulary.file }}\n"
+             f"  artifacts b {{ kind = simplon.vocabulary.file }}\n"
+             f"  ci build {{ run go {{ output one {{ artifact = product.demo.demo.a }} output two {{ artifact = {two} }}\n"
+             f"    output evidence {{ artifact = product.demo.demo.b }} }} }}\n}}\n")
+
+    # act
+    command = yaml.safe_load(_generated(tmp_path, model))["ci"]["build"]["commands"]["go"]
+
+    # assert
+    assert command == {"produces": {"one": "a", "two": ["a", "b"], "evidence": ["b"]}}
+
+
+@needs_docker
+def test_the_template_writes_two_shapes_as_one_key_twice(tmp_path):
+    # arrange: a firn without the check above, which is what an older M2 would be
+    pipeline = "m2/model/simplon/pipeline/pipeline.firn"
+    project = _project(tmp_path, DEMO.format(body='entry size { text = "a" number = 1 }'))
+    checked = (project / pipeline).read_text()
+    level = "firn.core.validation.InconsistencyType."
+    without = checked.replace(f"{level}Error", f"{level}Warning")
+    assert without != checked
+    (project / pipeline).write_text(without)
+
+    # act
+    result = firn_result(project, "gen")
+
+    # assert: the loader's own refusal, by name
+    assert result.rc == 0, said(result)
+    with pytest.raises(yamlkeys.DuplicateKeyError, match="`size:` a second time"):
+        yaml.load((project / modelfiles.OUTPUT).read_text(), Loader=yamlkeys.UniqueKeyLoader)
+
+
+@needs_docker
+def test_the_pages_example_is_a_manifest(tmp_path):
+    # arrange
+    page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
+    model = re.search(r"^```firn\n(package product\.myctl\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+
+    # act
+    manifest = load.load(_generated(tmp_path, model), catalogue=catalogue.load())
+
+    # assert
+    assert manifest.spec_by_name("wheel").task == "pack" and manifest.plan_for("all", group="build") == ("wheel",)
+
+
+# --- the scaffold's words -------------------------------------------------------------------------------------
+
+def test_a_paragraph_of_the_scaffold_is_listed_until_somebody_changes_it():
+    # arrange
+    scaffold = bootstrap.manifest_yaml("demo")
+    model = deliverymodel.export(scaffold, yaml.safe_load(scaffold), catalogue.load()).text
+
+    # act
+    listed = modelmigrate.scaffold_paragraphs(model, "demo")
+    first = listed[0]
+    lines = model.splitlines()
+    lines[first.first - 1] += " and our own word"
+    changed = modelmigrate.scaffold_paragraphs("\n".join(lines), "demo")
+
+    # assert
+    assert len(listed) > 5 and "demo delivery manifest" in first.text
+    assert all(line.lstrip().startswith("//") for line in lines[first.first - 1:first.last])
+    assert first.text not in {paragraph.text for paragraph in changed} and len(changed) == len(listed) - 1
+
+
+@needs_docker
+def test_a_fresh_scaffold_migrates_and_lists_its_words(tmp_path, monkeypatch, capfd):
+    # arrange
+    _product(monkeypatch, tmp_path, "demo", bootstrap.manifest_yaml("demo"))
+
+    # act
+    rc = _migrate()
+
+    # assert
+    out = "".join(capfd.readouterr())
+    assert rc == 0 and "still the text of `simplon init`" in out
+    assert re.search(r"delivery/model/demo\.firn:\d+-\d+  demo delivery manifest", out)

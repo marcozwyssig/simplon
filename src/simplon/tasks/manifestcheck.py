@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import shutil
 from importlib.resources.abc import Traversable
-from importlib.resources import as_file, files
+from importlib.resources import as_file
 from pathlib import Path
 
 import typer
@@ -28,27 +28,11 @@ from simplon import __version__
 from simplon.adapters import docker
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs
+from simplon.manifest.modelfiles import M2_PACKAGES, M2_PROJECT, m2_source
 from simplon.tasks import firngen, manifestmodel, toolchain
 
-#: What a product's exported manifest model references (measured over the export of simplon.yaml).
-M2_PACKAGES = ("catalogue", "manifest", "pipeline", "vocabulary")
 #: Where the stage lives, below the output root.
 STAGE = "manifest-check"
-
-
-def m2_source() -> Traversable:
-    """The M2: in an installed simplon the package data the wheel carries (`setup.py` copies it there); in
-    a source checkout, which is what an editable install runs, its one source in simplon's firn project."""
-    shipped = files("simplon") / "m2" / "simplon"
-    if shipped.is_dir():
-        return shipped
-    checkout = Path(str(files("simplon"))).parent / "firn" / "model" / "simplon"
-    return checkout if checkout.is_dir() else shipped
-
-
-#: The staged M2 project's `name`, and so the check project's dependency key: since firn v0.5.0 a key that
-#: is not the dependency's own name is refused with E183 before a statement is validated (si#565).
-M2_PROJECT = "simplon-m2"
 
 
 def stage(directory: Path, name: str, text: str, m2: Traversable, version: str) -> str:

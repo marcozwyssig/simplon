@@ -297,19 +297,27 @@ simplon typeOf simplon.manifest.Product {
         task = simplon.catalogue.support_model
       }
     }
+    group model typeOf simplon.pipeline.Group {
+      key = "model"
+      area = simplon.pipeline.Area.support
+      command migrate typeOf simplon.pipeline.TaskCommand {
+        key = "migrate"
+        task = simplon.catalogue.support_model_migrate
+      }
+    }
   }
-  tasks t_wheel typeOf simplon.pipeline.Task {
+  tasks t_wheel typeOf simplon.pipeline.ProductTask {
     key = "wheel"
     body = "orchestrator.cli:build_wheel"
     output directory typeOf simplon.pipeline.Port {
       accepts = simplon.vocabulary.directory
     }
   }
-  tasks t_suite typeOf simplon.pipeline.Task {
+  tasks t_suite typeOf simplon.pipeline.ProductTask {
     key = "suite"
     body = "orchestrator.cli:test_suite"
   }
-  tasks t_doctor typeOf simplon.pipeline.Task {
+  tasks t_doctor typeOf simplon.pipeline.ProductTask {
     key = "doctor"
     body = "orchestrator.cli:doctor"
   }

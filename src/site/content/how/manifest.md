@@ -29,6 +29,7 @@ website:                  # ... and any other product data section a catalogue t
 | declare the environments a product deploys to | [Environments](#environments) |
 | give a catalogue task its values | [Product data sections](#product-data-sections) |
 | find out whether a name is already taken | [The names the kernel has claimed](#the-names-the-kernel-has-claimed) |
+| replace the YAML with a firn model | [From YAML to a firn model](#from-yaml-to-a-firn-model) |
 | move an old flat manifest onto the tree | [The flat form](#the-flat-form-and-how-to-leave-it) |
 
 Two rules hold everywhere below, and most load errors are one of them: **a command never writes
@@ -4440,6 +4441,63 @@ wanted, and then the walk carries on: the refusals stay in the record and the ru
 why none of it raises. The sitting has a person's afternoon behind it, and a manifest typo must not throw
 it away.
 {{< /callout >}}
+
+## From YAML to a firn model
+
+`support model migrate` (si#1219) replaces `<product>.yaml` with `delivery/model/<product>.firn`. It runs firn on the new
+model first and compares: the same document, the same order of commands, artifacts and every list, the same loaded
+manifest, and as many comments as before. Then it writes the model and removes the YAML. Where the two differ it names
+the first difference and writes nothing. Commit the model, `delivery/.gitignore` and the removal; everything else below
+`delivery/` is the kernel's and ignored.
+
+```firn
+package product.myctl
+
+myctl typeOf simplon.manifest.Product {
+  ci build {
+    run wheel {
+      task = product.myctl.myctl.pack
+      output directory { artifact = product.myctl.myctl.dist }
+    }
+    plan all {
+      help = "Build everything"
+      depends_on = product.myctl.myctl.build.wheel
+    }
+  }
+  tasks pack {
+    body = "myctl.build:pack"
+    help = "Pack the files"
+    output directory { accepts = simplon.vocabulary.directory }
+  }
+  artifacts dist {
+    kind = simplon.vocabulary.directory
+    path = "build/dist"
+  }
+  data theme {
+    entry colour { text = "blue" }
+    entry sizes { texts = "s", "m" }
+  }
+}
+```
+
+| in the YAML | in the model |
+|---|---|
+| a group under `ci:` or `cd:`, and `support:` | `ci build { ... }`, `cd deploy { ... }`, `support support { ... }`; a group below it is a `group` |
+| a command with a `task:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
+| `produces:` and `consumes:` | `output` and `input`, named after the port |
+| `depends_on:` | references to the commands; the bare word is written while it names one command, else the path |
+| a section the kernel reads | the section's own name, `suites { ... }` |
+| a section only the product reads | `data <name> { ... }` |
+| a key the metamodel has no property for | `entry <name> { ... }` |
+| a name firn cannot spell, or one used twice under one owner | any free name, with `key = "the/name"` |
+
+An `entry` and a `data` section hold one value: `text`, `number`, `flag`, `texts` (a list of texts), `item` (a list of
+anything), `entry` (a mapping) or `empty` (`map`, `list` or `null`). Two of them in one place are an error that names the
+place.
+
+**Comments are carried**, each above the entry it stood at; one behind a value moves above it. The migration lists the
+paragraphs that are still the text of `simplon init`, which describe the YAML: delete them by hand if they no longer
+help. Anchors are written out, because firn has none.
 
 ## The flat form, and how to leave it
 

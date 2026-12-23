@@ -668,6 +668,10 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#1328: a diagram cut out of the product's own .puml or .adoc file
     ("simplon.tasks.plantuml", "stage"): _GENERATED,
     ("simplon.tasks.manifestmodel", "_write"): _GENERATED,
+    # si#1219: the kernel's own M2 and template, and the product's manifest as a model
+    ("simplon.manifest.modelfiles", "stage"): _GENERATED,
+    ("simplon.tasks.modelmigrate", "_checked"): _GENERATED,
+    ("simplon.tasks.modelmigrate", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
     ("simplon.tasks.nuget", "_env_file"): _HANDOVER,

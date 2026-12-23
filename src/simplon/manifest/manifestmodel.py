@@ -253,7 +253,7 @@ class _Export:
                 if port.param:
                     fields.append(f"param = {_q(port.param)}")
                 body += _block(f"{port.direction} {mangle(port.name)} typeOf simplon.pipeline.Port", fields)
-            lines += _block(f"tasks {name} typeOf simplon.pipeline.Task", body)
+            lines += _block(f"tasks {name} typeOf simplon.pipeline.ProductTask", body)
         return lines
 
     def environments(self, document: Mapping[str, object]) -> list[str]:

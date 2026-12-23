@@ -1,7 +1,7 @@
 // simplon.manifest (spec D.1): the manifest's top level, as far as the kernel reads it. Each property is
 // one section `test_firn_manifest_coverage` derived from the census - add a reader and this file has to
 // follow, delete one and it has to shrink. A section only a product reads is never here; it is a
-// ProductData entry holding its key and nothing else.
+// ProductData entry: its key and nothing else in the one-way export, its values in a delivery model (si#1219).
 package simplon.manifest
 
 // A section the kernel reads (si#346). Since si#1021 every section has a class of its own, named as the bridge
@@ -9,29 +9,19 @@ package simplon.manifest
 // kernel reader reads inside it: `test_firn_manifest_coverage` walks the readers (src/tests/nestedreads.py) and is
 // red on a key with no property. A section a reader reads whole (`assets:`) or as a scalar (`merge: auto`) has a
 // class with no property of its own.
-KernelSection typeOf firn.core.Class extends firn.core.NamedResource {
+//
+// It extends Value (si#1219): a section may be a scalar (`output: build`), and what its class has no property for is
+// an `entry` of it.
+KernelSection typeOf firn.core.Class extends simplon.pipeline.Value {
   modifier = firn.core.InheritanceModifier.Abstract
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
 }
 
 // A section only the product reads (asbundle's jdk:, netctl's topology:, ...). The model does not claim
 // to understand it.
-ProductData typeOf firn.core.Class extends firn.core.NamedResource {
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
-}
+ProductData typeOf firn.core.Class extends simplon.pipeline.Value {}
 
-Product typeOf firn.core.Class extends firn.core.NamedResource {
+Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
   allowRoot = true
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
   property data typeOf firn.core.Composition {
     range = simplon.manifest.ProductData
     subjectCardinality = 0..N
@@ -214,7 +204,7 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
     objectCardinality = 0..1
   }
   property tasks typeOf firn.core.Composition {
-    range = simplon.pipeline.Task
+    range = simplon.pipeline.ProductTask
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -258,7 +248,7 @@ Build typeOf firn.core.Class extends simplon.manifest.KernelSection {
 
 // `carriers:` (si#781): the machines an environment is deployed onto, by name.
 Carriers typeOf firn.core.Class extends simplon.manifest.KernelSection {
-  property carrier typeOf firn.core.Composition {
+  property entry typeOf firn.core.Composition extends simplon.pipeline.Keyed.entry {
     range = simplon.manifest.Carrier
     subjectCardinality = 0..N
     objectCardinality = 0..1
@@ -267,7 +257,7 @@ Carriers typeOf firn.core.Class extends simplon.manifest.KernelSection {
 
 // One carrier: the Proxmox host it is created on, the Portainer that drives it, the runner registered on it.
 // Each block's keys are `carrierspec`'s PROXMOX_KEYS, PORTAINER_KEYS and RUNNER_KEYS, refused when unknown.
-Carrier typeOf firn.core.Class extends firn.core.NamedResource {
+Carrier typeOf firn.core.Class extends simplon.pipeline.Value {
   property proxmox typeOf firn.core.Composition {
     range = simplon.manifest.CarrierProxmox
     subjectCardinality = 0..1
@@ -286,7 +276,7 @@ Carrier typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // `carriers: <name>: proxmox:`.
-CarrierProxmox typeOf firn.core.Class extends firn.core.NamedResource {
+CarrierProxmox typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property endpoint typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -334,7 +324,7 @@ CarrierProxmox typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // `carriers: <name>: portainer:`.
-CarrierPortainer typeOf firn.core.Class extends firn.core.NamedResource {
+CarrierPortainer typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property url_from typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -350,7 +340,7 @@ CarrierPortainer typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // `carriers: <name>: runner:` (si#781): the repository its runner registers on.
-CarrierRunner typeOf firn.core.Class extends firn.core.NamedResource {
+CarrierRunner typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property repository typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -391,7 +381,7 @@ Claude typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // One `claude: marketplaces:` entry, by name: where it is fetched from.
-ClaudeMarketplace typeOf firn.core.Class extends firn.core.NamedResource {
+ClaudeMarketplace typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property source typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -424,7 +414,7 @@ Deploy typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // `deploy: source:`: the artifacts a deployment takes, by name.
-DeploySource typeOf firn.core.Class extends firn.core.NamedResource {
+DeploySource typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property artifacts typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
@@ -442,7 +432,7 @@ Generate typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `generated:` (si#525): each generated file, by name, and the command that writes it.
 Generated typeOf firn.core.Class extends simplon.manifest.KernelSection {
-  property entry typeOf firn.core.Composition {
+  property entry typeOf firn.core.Composition extends simplon.pipeline.Keyed.entry {
     range = simplon.manifest.GeneratedEntry
     subjectCardinality = 0..N
     objectCardinality = 0..1
@@ -450,7 +440,7 @@ Generated typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // One `generated:` entry: the file and the command that writes it, as a person types it.
-GeneratedEntry typeOf firn.core.Class extends firn.core.NamedResource {
+GeneratedEntry typeOf firn.core.Class extends simplon.pipeline.Value {
   property path typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -534,11 +524,7 @@ Nexus typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // One proxied repository: its name, its format and the upstream it proxies.
-NexusRepository typeOf firn.core.Class extends firn.core.NamedResource {
-  property name typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
+NexusRepository typeOf firn.core.Class extends simplon.pipeline.ListEntry {
   property format typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -600,9 +586,10 @@ Sources typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `suites:`: the test gates and where their reports go.
 Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
-  property gates typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+  property gates typeOf firn.core.Composition {
+    range = simplon.manifest.SuiteGate
     subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
   property report typeOf firn.core.Composition {
     range = simplon.manifest.SuitesReport
@@ -625,8 +612,40 @@ Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
   }
 }
 
+// One `suites: gates:` entry, a list element: a kind of test, the suite or command behind it and its report.
+SuiteGate typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+  property suite typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property command typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property junit typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property results typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property results_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property args typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property announce typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
 // `suites: report:`.
-SuitesReport typeOf firn.core.Class extends firn.core.NamedResource {
+SuitesReport typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property merge typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
@@ -671,7 +690,7 @@ Tracker typeOf firn.core.Class extends simplon.manifest.KernelSection {
     subjectCardinality = 0..N
   }
   property preamble typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+    range = firn.core.TextLiteral
     subjectCardinality = 0..1
   }
 }
@@ -698,16 +717,11 @@ Website typeOf firn.core.Class extends simplon.manifest.KernelSection {
 
 // One `website: include:` entry (si#995), by the directory below the site's output: the `artifacts:` entry fetched
 // into it once hugo has built the site.
-WebsiteInclude typeOf firn.core.Class extends firn.core.NamedResource {
-  property artifact typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
-}
+WebsiteInclude typeOf firn.core.Class extends simplon.pipeline.Value {}
 
 // `workflows:` (si#857): each declared workflow, by name; one that writes jobs or `on:` is an Exception (si#864).
 Workflows typeOf firn.core.Class extends simplon.manifest.KernelSection {
-  property workflow typeOf firn.core.Composition {
+  property entry typeOf firn.core.Composition extends simplon.pipeline.Keyed.entry {
     range = simplon.manifest.DeclaredWorkflow
     subjectCardinality = 0..N
     objectCardinality = 0..1
@@ -715,7 +729,7 @@ Workflows typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // One `workflows:` entry.
-DeclaredWorkflow typeOf firn.core.Class extends firn.core.NamedResource {
+DeclaredWorkflow typeOf firn.core.Class extends simplon.pipeline.Value {
   property name typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -725,12 +739,12 @@ DeclaredWorkflow typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   property note typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+    range = firn.core.TextLiteral
     subjectCardinality = 0..1
   }
   // si#864: why the entry writes its own workflow; without jobs, the file is the product's own.
   property exception typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+    range = firn.core.TextLiteral
     subjectCardinality = 0..1
   }
   property on typeOf firn.core.Attribute {
@@ -753,7 +767,7 @@ DeclaredWorkflow typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // One job of a declared workflow. `runs_on` is GitHub's `runs-on`, either spelling.
-DeclaredJob typeOf firn.core.Class extends firn.core.NamedResource {
+DeclaredJob typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property runs_on typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -782,7 +796,7 @@ Taxonomy typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `cd: estates:` (si#883, F9): where each estate's file stands, by name, and the variable naming the operator's
 // directory they stand in (optional: a product whose estates are its own reads them from its root).
-Estates typeOf firn.core.Class extends firn.core.NamedResource {
+Estates typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property env_var typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -795,9 +809,4 @@ Estates typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // One `cd: estates: paths:` entry: the estate's name and the path of its file.
-EstatePath typeOf firn.core.Class extends firn.core.NamedResource {
-  property path typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
-}
+EstatePath typeOf firn.core.Class extends simplon.pipeline.Value {}
