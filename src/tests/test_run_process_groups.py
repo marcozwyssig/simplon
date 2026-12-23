@@ -293,6 +293,35 @@ def test_what_ignores_the_stop_behind_a_child_that_ends_on_it_is_killed(tmp_path
 
 
 @pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
+def test_a_closed_terminal_leaves_no_child_even_when_nothing_can_be_said_any_more(tmp_path, code):
+    """An SSH session that closes: the kernel gets a SIGHUP, and every line it writes from then on fails."""
+    # arrange: a child that ignores the hangup, so only the kill after the grace ends it
+    pidfile = tmp_path / "child.pid"
+    deaf = ["sh", "-c", "trap '' HUP; echo $$ > \"$SI739_PIDFILE\"; sleep 60 >/dev/null 2>&1"]
+    pid, fd = pty.fork()
+    if pid == 0:                                                  # the kernel, on the pty
+        os.execve(sys.executable, [sys.executable, "-c", code.replace("5.0", "0.5"), *deaf], _kernel_env(pidfile))
+    child = 0
+    try:
+        deadline = time.monotonic() + 30
+        while not (pidfile.exists() and pidfile.read_text().strip()):
+            assert time.monotonic() < deadline, "the child never came up"
+            time.sleep(0.05)
+        child = int(pidfile.read_text())
+
+        # act
+        os.close(fd)
+        _, status = os.waitpid(pid, 0)
+
+        # assert
+        assert os.waitstatus_to_exitcode(status) == -signal.SIGHUP
+        assert _gone_within([child], 2), "the child outlived the closed terminal"
+    finally:
+        if child:
+            kill_if_alive(child)
+
+
+@pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
 def test_a_ctrl_c_typed_at_the_terminal_still_reaches_a_child_in_its_own_group(tmp_path, code):
     """Measured for si#739: the terminal sends Ctrl-C to its FOREGROUND group only, and a child in a group of
     its own is not in it. So `run` hands the stop on itself, always, where it used to skip a Ctrl-C the

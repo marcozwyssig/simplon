@@ -95,7 +95,9 @@ _CLOSE_WAITS_FOR_A_READER = os.name == "nt"
 _LIMIT_STARTS_AFTER_THE_WRITE = os.name == "nt"
 
 #: The stop signals `run` and `run_stream` hand on to their child (si#649, si#1310).
-_STOPS = ("SIGINT", "SIGTERM")
+#: SIGHUP is the terminal going away, an SSH session that closed under a release. `nohup` ignores it, and a signal this
+#: process ignores is left ignored (`_Stops.install`). Windows has none.
+_STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 
 #: How long both wait, after the first stop signal, for the child they handed the stop to - then they kill
 #: the child themselves. Bounded because a run that hangs is neither green nor red. Under 10 s because that is
@@ -129,6 +131,9 @@ class _Stops:
 
     Only on POSIX and on the main thread, the one place Python lets a handler be installed. Elsewhere `install` does
     nothing, `received` stays empty, and a stop ends this process without reaching the child.
+
+    A GAP REMAINS between the child's start and `install`: a stop in it ends this process with the child just started.
+    The handler needs the child to hand the stop to, so it cannot be there first.
     """
 
     def __init__(self, proc: subprocess.Popen, group: bool, *, waiting: bool) -> None:
@@ -333,7 +338,19 @@ def _say_left_running(argv: list[str], held: bool, job: _Job | None) -> None:
     """The same, said where no `Result` carries it: a stopped or an abandoned run (si#1302)."""
     left = _left_running(held, job)
     if left:
-        log.warn(f"`{shown(argv)}` was stopped{left}")
+        _say(f"`{shown(argv)}` was stopped{left}")
+
+
+def _say_stopping(argv: list[str]) -> None:
+    """Why nothing seems to happen after a stop. Said by the wait, never by the signal handler, which may have
+    interrupted a print."""
+    _say(f"stopping `{shown(argv)}`, which has up to {_STOP_GRACE:g} s to end")
+
+
+def _say(text: str) -> None:
+    """A line that must not cost the kill or the stop's delivery: after a hangup the terminal takes no more output."""
+    with contextlib.suppress(OSError):
+        log.warn(text)
 
 
 def _kill(proc: subprocess.Popen, group: bool, job: _Job | None) -> None:
@@ -412,7 +429,7 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     A STOP THAT REACHES THIS PROCESS REACHES THE CHILD (si#649). `subprocess.run` hands neither SIGINT nor
     SIGTERM on, and measured with a sleeping pytest as the child: a SIGTERM killed this python at once and
     left pytest running, reparented to init, with no junit; a SIGINT became a KeyboardInterrupt here and a
-    SIGKILL to pytest 0.25 s later, again with no junit. So while the child runs, a SIGINT or SIGTERM is
+    SIGKILL to pytest 0.25 s later, again with no junit. So while the child runs, a SIGINT, SIGTERM or SIGHUP is
     passed to it (a terminal's Ctrl-C excepted, see `_terminal_sent_it`), the child gets `_STOP_GRACE` to
     finish - for pytest, to write its junit - and is killed if it has not. Then the signal is delivered
     HERE, to whatever handler was in place before, so the caller unwinds exactly as it did: SIGINT as a
@@ -472,6 +489,7 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         except _Stopped:
             stops.waiting = False
             # The child has the stop. Wait for it - bounded - and kill it only if it does not end.
+            _say_stopping(argv)
             try:
                 out, err = proc.communicate(timeout=_STOP_GRACE)
             except subprocess.TimeoutExpired:
@@ -687,12 +705,15 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     does the same for every child (si#1302).
 
     A STOP REACHES THE CHILD AS `run`'s DOES (si#1310, `_Stops`). A SIGTERM to this python alone used to end it at
-    once and leave the child running. Now a SIGINT or SIGTERM is handed on, what the child still says goes to
+    once and leave the child running. Now a SIGINT, SIGTERM or SIGHUP is handed on, what the child still says goes to
     `on_line` while it has `_STOP_GRACE` to end, it is killed if it has not, and then the signal is delivered here to
     whatever handler was in place before. Two limits:
 
     - OFF THE MAIN THREAD nothing is handed on, because Python lets no handler be installed there: the TUI's worker
-      and the branches of a `parallel:` fan. A SIGTERM then ends this python and leaves the child, as before.
+      and the branches of a `parallel:` fan. A SIGTERM then ends this python and leaves the child, as before. To be
+      reopened when a reachable product declares `parallel:`; measured 2026-12-23, none does.
+    - A background process that still holds the output after the child has ended is waited for until the grace is over,
+      as `run` does. The loop does not end with the child, because that process may still be writing its last lines.
     - The grace is looked at between calls of `on_line`, so an `on_line` that never returns holds the stop up.
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
@@ -752,6 +773,7 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         now = time.monotonic()
         if until is None:
             until = now + _STOP_GRACE
+            _say_stopping(argv)
         if now < until:
             return False
         if killed:

@@ -341,22 +341,23 @@ def slow_pytest(tmp_path):
 
 @posix_only
 @_HOW
-def test_a_SIGTERM_to_the_kernel_does_not_leave_its_child_running(tmp_path, slow_pytest, how):
+@pytest.mark.parametrize("stop", ["SIGTERM", "SIGHUP"])
+def test_a_stop_of_the_kernel_does_not_leave_its_child_running(tmp_path, slow_pytest, how, stop):
     """si#649, the orphan. Measured before the fix: the kernel's python died on SIGTERM at once and its
     pytest child ran on, reparented to init, with no junit - the shape of the two orphans netctl's runner
     terminated at job cleanup. The stop has to reach the child, and the kernel still has to end BY the
-    signal: a run that was cancelled must look cancelled."""
+    signal: a run that was cancelled must look cancelled. A SIGHUP is an SSH session that closed."""
     # arrange
     argv, _ = slow_pytest
     kernel, child = _kernel_with_child(tmp_path, argv, how=how)
     try:
         # act
-        kernel.send_signal(signal.SIGTERM)
+        kernel.send_signal(getattr(signal, stop))
         rc = kernel.wait(30)
 
         # assert
         assert _gone_within(child, 5), "the kernel ended and its child is still running"
-        assert rc == -signal.SIGTERM
+        assert rc == -getattr(signal, stop)
     finally:
         kill_if_alive(child)
 
@@ -402,6 +403,48 @@ def test_a_child_that_ignores_the_stop_is_killed_once_the_grace_is_over(tmp_path
         assert not alive(child)
         assert time.monotonic() - started < 10
         assert rc == -signal.SIGTERM
+    finally:
+        kill_if_alive(child)
+
+
+@posix_only
+@_HOW
+def test_a_stop_says_once_what_is_waited_for_and_how_long(tmp_path, how):
+    # arrange
+    (tmp_path / "deaf.py").write_text(_DEAF_CHILD)
+    kernel, child = _kernel_with_child(tmp_path, [sys.executable, "deaf.py"], how=how, grace=1.5)
+    try:
+        # act: a runner sends more than one
+        kernel.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        kernel.send_signal(signal.SIGTERM)
+        said, _ = kernel.communicate(timeout=30)
+
+        # assert
+        tool = os.path.basename(sys.executable)
+        assert said.count(f"stopping `{tool} deaf.py`, which has up to 1.5 s to end") == 1
+        assert said.count("stopping") == 1
+    finally:
+        kill_if_alive(child)
+
+
+@posix_only
+@_HOW
+def test_a_hangup_the_kernel_ignores_stops_nothing(tmp_path, monkeypatch, how):
+    # arrange: what `nohup` does
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        kernel, child = _kernel_with_child(tmp_path, ["sh", "-c", 'echo $$ > "$SI649_PIDFILE"; sleep 1.5; exit 3'],
+                                           how=how)
+    finally:
+        signal.signal(signal.SIGHUP, before)
+    try:
+        # act
+        kernel.send_signal(signal.SIGHUP)
+        said, _ = kernel.communicate(timeout=30)
+
+        # assert: it ran to its end
+        assert kernel.returncode == 0 and "stopping" not in said
     finally:
         kill_if_alive(child)
 
