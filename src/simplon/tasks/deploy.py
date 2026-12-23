@@ -293,9 +293,9 @@ def version(ctx: typer.Context) -> int:
     return 0
 
 
-def run_once(ctx: typer.Context, service: str = "", argv: "list[str] | None" = None, cwd: str = "",
-             stopped: "list[str] | None" = None, timeout: float = portainer.RUN_TIMEOUT_S,
-             extra: "list[str] | None" = None) -> int:
+def run_once(ctx: typer.Context, service: str = "", argv: list[str] | None = None, cwd: str = "",
+             stopped: list[str] | None = None, timeout: float = portainer.RUN_TIMEOUT_S,
+             extra: list[str] | None = None) -> int:
     """Run a one-off command in a new container of one service of the environment's stack.
 
     THE SHAPE OF `docker compose run --rm --no-deps`: the image, environment and mounts the deployed

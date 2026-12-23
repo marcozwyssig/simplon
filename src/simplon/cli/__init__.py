@@ -226,9 +226,9 @@ def _annotation(param: signatures.Parameter) -> object:
 
     An unrenderable parameter is not lost - `with:` still binds it, which is how such a parameter is
     meant to be supplied. Left on the command line it renders exactly as the generated module renders
-    it, as a text option, and the body's own validation refuses whatever text a caller puts there.
+    it, as a text option, and `signatures.handed` refuses a text its annotation does not take (si#1336).
     """
-    return param.annotation if signatures.annotation(param) is not None else inspect.Parameter.empty
+    return signatures.typed(param)
 
 
 def _bound(fn: Callable[..., object], spec: TaskCommand,
@@ -260,12 +260,14 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
     keep = [p for p in sig.parameters.values()
             if p.name not in pinned and not (p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD))]
     by_name = {p.name: p for p in params}
-    stripped = {p.name for p in keep
-                if p.name in by_name and _annotation(by_name[p.name]) is inspect.Parameter.empty
-                and p.annotation is not inspect.Parameter.empty}
+    annotations = {p.name: _annotation(by_name[p.name]) for p in keep if p.name in by_name}
+    # si#1336: what the command line offers only as a text goes through `signatures.handed` before the body.
+    handing = {name: by_name[name] for name in annotations if signatures.needs_handing(by_name[name])}
     new_params = [
-        p.replace(annotation=_annotation(by_name[p.name]),
-                  default=_declaration(p.name, by_name[p.name], presentation.get(p.name)))
+        p.replace(annotation=annotations[p.name],
+                  default=_declaration(p.name, by_name[p.name]._replace(default=None)
+                                       if signatures.default_as_text(by_name[p.name]) else by_name[p.name],
+                                       presentation.get(p.name)))
         if p.name in by_name else p
         for p in keep
     ]
@@ -286,6 +288,9 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
     def _wrapped(*args: object, **kwargs: object) -> None:
         # si#1126: a plan's step mark ends here, so nothing this body starts inherits it.
         planned_step()
+        for name, param in handing.items():
+            if name in kwargs:
+                kwargs[name] = signatures.handed(kwargs[name], param, impl=spec.impl)
 
         def body() -> int:
             if not produced:
@@ -325,11 +330,10 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
     # parameter's type from `get_type_hints()` and only falls back to the signature, and
     # `functools.wraps` copied the body's whole annotation dict onto this wrapper - so an annotation
     # dropped from the signature above came straight back in through that door and Typer raised on it
-    # anyway. Only the dropped names are removed; every other annotation, the return one included, is
-    # left exactly as `wraps` copied it.
-    if stripped:
-        callback.__annotations__ = {name: ann for name, ann in callback.__annotations__.items()
-                                    if name not in stripped}
+    # anyway. So every parameter's annotation is the one decided above (si#1336: a quoted one is replaced by
+    # its type); the return annotation is left exactly as `wraps` copied it.
+    callback.__annotations__ = {name: annotations.get(name, ann) for name, ann in callback.__annotations__.items()
+                                if annotations.get(name) is not inspect.Parameter.empty}
     return callback
 
 

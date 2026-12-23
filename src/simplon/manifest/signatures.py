@@ -6,9 +6,12 @@ context the wrapper supplies), and whether a default value can be written into P
 """
 from __future__ import annotations
 
+import ast
 import inspect
 import keyword
 from typing import Callable, Mapping, NamedTuple
+
+import click
 
 # Parameter names a body uses for the CLI context (a `typer.Context`). Recognised BY NAME rather than
 # by position: the kernel's own command bodies do not all take one (simplon.tasks.vcs:push takes
@@ -30,49 +33,86 @@ class Parameter(NamedTuple):
     annotation: object = inspect.Parameter.empty
 
 
-# The annotations the generator may write into a wrapper's signature. Narrow on purpose: anything wider
-# would need an import the generated module does not have. Rendering NO annotation is not the safe
-# fallback it looks like - Typer infers a parameter's type from its annotation, and an UNANNOTATED
+# The annotations the generator may write into a wrapper's signature, each alone or with `| None`. Narrow on
+# purpose: anything wider would need an import the generated module does not have. Rendering NO annotation is
+# not the safe fallback it looks like - Typer infers a parameter's type from its annotation, and an UNANNOTATED
 # `dry_run=False` becomes a text option rather than a boolean flag, silently replacing `--dry-run` with
-# `--dry-run TEXT`. Whatever falls outside this set turns netctl's CLI-surface golden red, which is where
-# it should be dealt with rather than here.
-_ANNOTATIONS = {bool: "bool", int: "int", float: "float", str: "str"}
+# `--dry-run TEXT`. `list[str]` is what makes Typer render `nargs=-1`; read as a text, `[*argv, *extra]` takes
+# the caller's one word apart into letters (si#1336). What falls outside this set is refused where a caller
+# hands it a text (`handed`), and turns netctl's CLI-surface golden red.
+_ANNOTATIONS: dict[object, str] = {bool: "bool", int: "int", float: "float", str: "str"}
+_TYPES: dict[str, object] = {"bool": bool, "int": int, "float": float, "str": str, "list[str]": list[str],
+                             "bool | None": bool | None, "int | None": int | None, "float | None": float | None,
+                             "str | None": str | None, "list[str] | None": list[str] | None}
 
-# Composite annotations recognised by their SOURCE SPELLING, mapped to the spelling the generator emits.
-# A body written under `from __future__ import annotations` hands `inspect.signature` a string, so both
-# the text and the object form are matched. `Optional[...]` normalises to the `| None` form, which needs
-# no import in the generated module.
-#
-# Narrow on purpose, extended only when a body needs it: a variadic `list[str]` is what makes Typer
-# render `nargs=-1`, and getting it wrong silently turns a positional argument list into a single
-# `--message TEXT`. The golden is the oracle.
-_COMPOSITES = {
-    "list[str]": "list[str]",
-    "list[str] | None": "list[str] | None",
-    "Optional[list[str]]": "list[str] | None",
-    "typing.Optional[list[str]]": "list[str] | None",
-    "str | None": "str | None",
-    "Optional[str]": "str | None",
-    "typing.Optional[str]": "str | None",
-}
+# The spellings of a list of words, as the subscripted name reads once `typing.`/`collections.abc.` is off it.
+# `Sequence[str]` is one of them: the list Typer hands over is a sequence.
+_LISTS = frozenset({"list", "List", "Sequence"})
+_MODULES = frozenset({"typing", "t", "abc", "collections.abc"})
+# What a text satisfies by itself, so a caller's text is no mistake: `Sequence[str] | str` reads both.
+_TAKES_TEXT = frozenset({"str", "object", "Any"})
 
 
-# The scalar annotations a pinned `with:` value is checked against (si#578), by their source spelling: a
-# body under `from __future__ import annotations` hands `inspect.signature` a string, the others the type
-# itself, and `str | None` both as `types.UnionType` and as text. Anything else - a list, an unannotated
-# parameter, a type nobody spelt here - is not checked: a refusal that guesses is worse than none.
-_SCALAR = {"str": "str", "bool": "bool", "int": "int", "float": "float",
-           "str | None": "str | None", "Optional[str]": "str | None", "typing.Optional[str]": "str | None"}
+def _name(node: ast.expr) -> str:
+    if isinstance(node, ast.Attribute) and ast.unparse(node.value) in _MODULES:
+        return node.attr
+    return ast.unparse(node)
+
+
+def _members(node: ast.expr) -> list[str]:
+    """The members of the union `node` spells (one for a plain type), each in the spelling `_TYPES` uses where
+    it has one. A quoted annotation, whole or in part and however often quoted, reads as what it quotes."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return _parsed(node.value)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _members(node.left) + _members(node.right)
+    if isinstance(node, ast.Call) and _name(node.func) == "ForwardRef" and node.args:   # the repr of a quoted part
+        return _members(node.args[0])
+    if isinstance(node, ast.Subscript):
+        of, inside = _name(node.value), node.slice
+        if of == "Optional":
+            return [*_members(inside), "None"]
+        if of == "Union":
+            return [m for each in (inside.elts if isinstance(inside, ast.Tuple) else [inside]) for m in _members(each)]
+        if of in _LISTS and _members(inside) == ["str"]:
+            return ["list[str]"]
+    return [_name(node)]
+
+
+def _parsed(text: str) -> list[str]:
+    try:
+        return _members(ast.parse(text.strip(), mode="eval").body)
+    except SyntaxError:
+        return [text]
+
+
+def source(annotation: object) -> str:
+    """An annotation as its source text: a body under `from __future__ import annotations` hands
+    `inspect.signature` a string, the others the type itself."""
+    return annotation if isinstance(annotation, str) else inspect.formatannotation(annotation)
+
+
+def _spelling(annotation: object) -> str | None:
+    """The `_TYPES` spelling of an annotation however it is written - quoted, `Optional[...]`, `None | ...`,
+    `typing.List[str]` - or None when it is none of them. The one reading every consumer shares (si#1336)."""
+    if annotation is inspect.Parameter.empty:
+        return None
+    members = _parsed(source(annotation))
+    kinds = sorted(set(members) - {"None"})
+    text = " | ".join([*kinds, *(["None"] if "None" in members else [])])
+    return text if len(kinds) == 1 and text in _TYPES else None
+
+
+# The scalar annotations a pinned `with:` value is checked against (si#578). Anything else - a list, an
+# unannotated parameter, a type nobody spelt here - is not checked: a refusal that guesses is worse than none.
+_SCALAR = frozenset({"str", "bool", "int", "float", "str | None"})
 _ARTICLE = {"bool": "a bool", "int": "an int", "float": "a float", "str": "a str", "NoneType": "a null"}
 
 
 def _scalar(annotation: object) -> str | None:
     """The `_SCALAR` spelling of an annotation, or None when it is not one this check rules on."""
-    if isinstance(annotation, str):
-        return _SCALAR.get(annotation.strip())
-    if isinstance(annotation, type):
-        return _SCALAR.get(annotation.__name__)
-    return _SCALAR.get(repr(annotation))     # `str | None` and `typing.Optional[str]` as objects
+    spelling = _spelling(annotation)
+    return spelling if spelling in _SCALAR else None
 
 
 def _fits(value: object, want: str) -> bool:
@@ -179,19 +219,70 @@ def annotation(param: Parameter) -> str | None:
     """The wrapper's type annotation for `param`, or None when none can be written.
 
     Preferred source is the body's own annotation; a body without one is typed from the RUNTIME TYPE of
-    its default, which is the same fact stated less explicitly. A body whose module uses
-    `from __future__ import annotations` yields the annotation as a STRING, so both forms are matched.
+    its default, which is the same fact stated less explicitly.
     """
-    for form, spelling in _ANNOTATIONS.items():
-        if param.annotation is form or param.annotation == spelling:
-            return spelling
-    if param.annotation is not inspect.Parameter.empty:
-        text = param.annotation if isinstance(param.annotation, str) else str(param.annotation)
-        if text in _COMPOSITES:
-            return _COMPOSITES[text]
-    if not param.required and type(param.default) in _ANNOTATIONS:
-        return _ANNOTATIONS[type(param.default)]
-    return None
+    spelling = _spelling(param.annotation)
+    if spelling is None and not param.required:
+        return _ANNOTATIONS.get(type(param.default))
+    return spelling
+
+
+def typed(param: Parameter) -> object:
+    """`annotation` as the live type Typer is handed, or `Parameter.empty`. The type and not the body's own
+    text: Typer evaluates a text once, and a quoted annotation is then still a text (si#1336). An annotation
+    the generator cannot write but whose default types the parameter (`Literal["a"] = "a"`) stays the body's."""
+    spelling = _spelling(param.annotation)
+    if spelling is not None:
+        return _TYPES[spelling]
+    return param.annotation if annotation(param) is not None else inspect.Parameter.empty
+
+
+def is_flag(param: Parameter) -> bool:
+    """Whether the CLI reads `param` as a flag when it is an option."""
+    return annotation(param) in ("bool", "bool | None")
+
+
+def unwritable(param: Parameter) -> str | None:
+    """The annotation of a parameter whose value a command line cannot write - a mapping, a list of mappings, a
+    type nobody spelt in `_TYPES` - or None where it can: recognised, unannotated, or satisfied by a text."""
+    if param.annotation is inspect.Parameter.empty or annotation(param) is not None:
+        return None
+    text = source(param.annotation)
+    found = _parsed(text)
+    if _TAKES_TEXT.intersection(found) or any(m.partition("[")[0].endswith("Annotated") for m in found):
+        return None
+    return text
+
+
+def needs_handing(param: Parameter) -> bool:
+    """Whether a value from the command line has to go through `handed` before the body gets it."""
+    return unwritable(param) is not None or default_as_text(param)
+
+
+def default_as_text(param: Parameter) -> bool:
+    """Whether Typer would hand the body its own default as a TEXT, `"()"` for `()`, measured on 0.12.5: a
+    container default on a parameter no type can be written for."""
+    return isinstance(param.default, (list, tuple, dict, set, frozenset)) and annotation(param) is None
+
+
+def handed(value: object, param: Parameter, *, impl: str) -> object:
+    """What the body gets for a parameter the CLI can offer only as a text (si#1336).
+
+    Not typed (None) is the body's own default where `default_as_text` holds. A typed text is REFUSED where
+    the annotation does not take one. A DIAGNOSIS: the body would read it as what it declares - a list takes a
+    word apart into letters - and nothing would say so. Click's own usage error, so it is a message and a red
+    exit in every product's app, with or without `simplon.cli.run_app` above it.
+    """
+    if value is None and default_as_text(param):
+        return param.default
+    declared = unwritable(param)
+    if declared is None or not isinstance(value, str):
+        return value
+    raise click.UsageError(f"`{param.name}` got the text {value!r} from the command line, and {impl} declares it "
+                           f"`{declared}`, which a command line cannot write - bind it with `with: "
+                           f"{{ {param.name}: ... }}` in the manifest, or, in a function of your own, annotate it "
+                           f"as one of {', '.join(t for t in _TYPES if 'None' not in t)}",
+                           ctx=click.get_current_context(silent=True))
 
 
 class Shape(NamedTuple):
