@@ -29,7 +29,7 @@ import pytest
 import yaml
 
 from simplon.tasks import site as site_task
-from simplon.tasks import releasepipeline, workflowgen, workflows
+from simplon.tasks import cipipeline, releasepipeline, workflowgen, workflows
 
 from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
@@ -126,6 +126,30 @@ def _old_release_jobs() -> dict:
 UNDER_THE_ANSWER = "${{ %s }}" % releasepipeline.NEWEST_IN_STEP
 
 
+#: si#1272: the release's commands for the metamodel, in order.
+METAMODEL = ("simplon.sh build m2-library", "simplon.sh build maven-pack", "simplon.sh test maven-m2",
+             "simplon.sh release maven")
+
+
+def test_the_metamodel_is_built_checked_and_uploaded_before_the_tag_is_pushed(workflow):
+    """si#1272: at the release's version, and a rehearsal runs everything but the upload."""
+    # arrange
+    runs = [(str(step.get("run", "")), step.get("if")) for step in workflow["jobs"]["release"]["steps"]]
+
+    # act
+    found = [(run.removeprefix("exec ./simplon.sh "), when) for run, when in runs
+             if any(line in run for line in (*METAMODEL, "simplon.sh release tag"))]
+
+    # assert
+    assert found == [
+        ('build m2-library --tag "$RELEASE_VERSION"', None),
+        ('build maven-pack --tag "$RELEASE_VERSION"', None),
+        ('test maven-m2 --tag "$RELEASE_VERSION"', None),
+        ('release maven --tag "$RELEASE_VERSION" --dry-run', "${{ inputs.dry_run }}"),
+        ('release maven --tag "$RELEASE_VERSION"', "${{ !inputs.dry_run }}"),
+        ('release tag -- "$RELEASE_VERSION"', "${{ !inputs.dry_run }}")]
+
+
 def test_simplons_release_yml_is_derived():
     """si#862: simplon declares no `release:` under `workflows: release:` and no `docs` or `pages` job there; the
     release job and the three declared jobs render as they did with the site hand-written, and the derived `docs`
@@ -155,8 +179,9 @@ def test_simplons_release_yml_is_derived():
     assert "release" not in entry and "jobs" not in entry   # si#916: every job is derived
     # si#789: the derived release job also reads main's CI runs, so it alone gains `actions: read`
     old["release"]["permissions"] = {**old["release"]["permissions"], "actions": "read"}
-    # si#984: its scopes are its tasks' (check, notes, tag); none pushes a package, so `packages: write` is gone
-    del old["release"]["permissions"]["packages"]
+    # si#984: its scopes are its tasks'. `packages: write` went with the image push and is back since si#1272, for the
+    # metamodel's upload
+    assert old["release"]["permissions"]["packages"] == "write"
     # si#1170: the release job fixes its commit before the launcher is provisioned, and hands it on as its output
     # si#1193: and decides right after it whether the version is the newest release, which it hands on too
     old["release"] = {"runs-on": old["release"]["runs-on"],
@@ -176,6 +201,13 @@ def test_simplons_release_yml_is_derived():
     at = next(i for i, step in enumerate(old["release"]["steps"]) if "simplon.sh release tag" in str(step.get("run", "")))
     old["release"]["steps"][at] = next(step for step in new if "simplon.sh release tag" in str(step.get("run", "")))
     old["release"]["steps"].insert(at, next(step for step in new if step.get("id") == releasepipeline.APP_TOKEN_ID))
+    # si#1272: the metamodel's four commands, whose order and conditions are the next test's, and the pull of firn's image
+    metamodel = [step for step in new if any(line in str(step.get("run", "")) for line in METAMODEL)]
+    assert len(metamodel) == 5
+    old["release"]["steps"][at:at] = metamodel
+    pull = next(step for step in new if step.get("name") == cipipeline.REGISTRY_PULL_NAME)
+    old["release"]["steps"].insert(1 + next(i for i, step in enumerate(old["release"]["steps"])
+                                            if step.get("name") == PROVISION), pull)
     # si#1311: it can publish, so it starts from an empty workspace, right after the two steps every job starts with
     old["release"]["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
         step for step in new if step.get("name") == workflowgen.EMPTY_NAME))
@@ -572,10 +604,10 @@ def _mints_a_token(step) -> bool:
     return str(step.get("uses", "")).startswith(workflowgen.APP_TOKEN_ACTION.split("@")[0])
 
 
-def test_the_release_job_runs_no_test_leaf(workflow):
+def test_the_release_job_runs_no_test_leaf_ci_has_run(workflow):
     """si#789: the green `ci.yml` run on `main` (`release check` looks it up) stands in for the tests, so the
-    release aggregate runs none of them and nothing archives a report: no test step, no report upload, and
-    the order is check, notes, tag."""
+    release aggregate runs none of them and nothing archives a report: no report upload, and the order is check,
+    notes, tag. The one test step checks what the job itself stages at the release's version (si#1272)."""
     # Arrange
     steps = workflow["jobs"]["release"]["steps"]
     runs = [str(step.get("run", "")) for step in steps]
@@ -586,7 +618,7 @@ def test_the_release_job_runs_no_test_leaf(workflow):
              for leaf in ("check", "notes", "tag")]
 
     # Assert
-    assert tests == []
+    assert tests == ['exec ./simplon.sh test maven-m2 --tag "$RELEASE_VERSION"']
     assert order == sorted(order)
     assert not any(str(step.get("uses", "")).startswith("actions/upload-artifact@") for step in steps)
 
@@ -623,8 +655,9 @@ def test_in_the_release_job_only_a_token_github_step_can_reach_the_token(workflo
             seen.append((run, handed))
             wanted.append((run, declares))
         else:
+            # the pull of the images the job runs is the kernel's own and leaves no login (si#1135)
             seen.append((step.get("name") or step.get("uses"), handed))
-            wanted.append((step.get("name") or step.get("uses"), False))
+            wanted.append((step.get("name") or step.get("uses"), step.get("name") == cipipeline.REGISTRY_PULL_NAME))
 
     # assert
     assert checkout["with"].get("persist-credentials") is False

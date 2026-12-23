@@ -400,6 +400,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_firnaggregate typeOf simplon.architecture.Module {
     path = "tasks.firnaggregate"
   }
+  module m_tasks_m2library typeOf simplon.architecture.Module {
+    path = "tasks.m2library"
+  }
   module m_tasks_env typeOf simplon.architecture.Module {
     path = "tasks.env"
   }

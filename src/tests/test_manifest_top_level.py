@@ -129,6 +129,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     # - the same shape as tasks.deploy; it declares no key of its own
     # si#522: reads `layout`'s build root through `layout.declared` and hands the document on; no key of its own
     "tasks.manifestcheck": (),
+    # si#1272: hands the document to `imagefile.file_entry` for the jar's `path:`; no key of its own
+    "tasks.m2library": (),
     "tasks.manifestmodel": (),
     # si#936: fetches the document and hands it to `layout.declared` and `outputs.declared`; no key of its own
     "tasks.layoutreport": (),

@@ -952,6 +952,40 @@ the build's name would be a second source beside `settings.gradle`. Reopen it if
 build's publications kept OUT of the staging path. Reading `settings.gradle(.kts)` in the kernel is rejected
 too: a Kotlin settings script computes its includes (firn's does), and Gradle answers the question itself.
 
+### The metamodel, for a firn project that builds on it
+
+simplon's metamodel (its packages `manifest`, `pipeline`, `vocabulary` and `catalogue`) is published with every release
+as a firn library, `info.zwyssig.simplon:simplon-m2` at the kernel's version, in the Maven registry of the simplon
+repository (si#1272). A firn project that extends it reads the jar on the classpath, `firn validate -cp <jar>` or
+Gradle's: `firn.toml` can name a dependency by path only (firn's E106).
+
+GitHub's Maven registry answers no reader without a token, for a public package too, so a build that fetches the jar
+needs one with `read:packages`, and the network. A container that runs firn with `network: none` reads a jar an earlier
+step fetched.
+
+`test:manifest-model` with the jar bound to `library` validates the manifest against it instead of the installed
+kernel's copy. The jar has to be the installed kernel's: another version is red with both versions named, and so is a
+jar of the same version whose files differ. A jar that is not there is red too, never skipped.
+
+```yaml
+artifacts:
+  m2: { kind: file, path: build/m2/simplon-m2.jar }
+ci:
+  build:
+    commands:
+      m2: { task: "build:m2-library", with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }, produces: { library: m2 } }
+  test:
+    commands:
+      manifest-model:
+        task: "test:manifest-model"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }
+        consumes: { library: m2 }
+```
+
+`build:m2-library` writes the same jar from the installed kernel, with no registry in between; simplon's own release
+publishes what it wrote. Without `library` the check stages the installed kernel's metamodel as before, so there the two
+are one version by construction.
+
 ### `tag_from:`: a tag the build computes
 
 A product whose version falls out of its own build has no constant `tag:`, and nobody to type `--tag`. Its
@@ -3068,7 +3102,7 @@ any of them.
   workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the
   runner's home) stays.
 - **The kernel's container builds run in a throwaway copy of the tree.** These are `build:maven-pack`,
-  `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary` and `toolchain:run`. The copy holds everything the tree
+  `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary`, `build:m2-library` and `toolchain:run`. The copy holds everything the tree
   holds, `.git` and what earlier steps built included. Only the declared output comes back: the entry's `path:`, the
   editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. What git does not track at that
   path is not in the copy, and a command that changed nothing there is red. The workflow switches this on

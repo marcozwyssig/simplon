@@ -212,9 +212,9 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # `editor-binary` (si#930) builds the firn editor's product binary over the aggregate project. `compile` (si#447)
     # takes the toolchains pinned by url and sha256 too since si#1233, which retired `native` (si#686). `msi` (si#547)
     # builds a Windows installer for one binary with the pinned WiX 3.14. `choco-pack` (si#530) packs a Chocolatey
-    # package around that installer.
+    # package around that installer. `m2-library` (si#1272) writes the kernel's metamodel as a firn library jar.
     assert sorted(cat.namespace("build")) == ["choco-pack", "cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
-                                              "homebrew-binary-formula", "homebrew-formula", "image", "image-file", "maven-pack", "model", "model-binary", "model-decorate",
+                                              "homebrew-binary-formula", "homebrew-formula", "image", "image-file", "m2-library", "maven-pack", "model", "model-binary", "model-decorate",
                                               "msi", "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
     # publish what a build produced and both read a manifest section, while `tag` publishes NOTHING - it

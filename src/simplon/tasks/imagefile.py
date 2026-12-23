@@ -102,13 +102,14 @@ PULL_TIMEOUT = 300
 MOUNTED = "/run/file"
 
 
-def file_entry(document: Mapping[str, object], name: str, coordinate: str) -> tuple[artifactschema.FileEntry, Path]:
-    """The `kind: file` entry `name` (bound through the `file` param of `coordinate`) with its `path`
+def file_entry(document: Mapping[str, object], name: str, coordinate: str,
+               param: str = "file") -> tuple[artifactschema.FileEntry, Path]:
+    """The `kind: file` entry `name` (bound through the param `param` of `coordinate`) with its `path`
     validated, and the product root; a ValueError names a missing entry, a wrong kind or a bad path. Handed
     the DOCUMENT, so the refusal census walks it (si#928)."""
     if not name:
-        raise ValueError(f"which file? bind one with `produces: {{ file: ... }}` from the `{SECTION}:` "
-                         f"section, or pass --file")
+        raise ValueError(f"which file? bind one with `produces: {{ {param}: ... }}` from the `{SECTION}:` "
+                         f"section, or pass --{param}")
     ctx = context.current()
     section = document.get(SECTION)
     section = section if isinstance(section, Mapping) else {}
@@ -116,7 +117,7 @@ def file_entry(document: Mapping[str, object], name: str, coordinate: str) -> tu
     if name not in section:
         raise ValueError(f"{source}: no artifact '{name}' in the `{SECTION}:` section; declared are: "
                          f"{', '.join(sorted(str(k) for k in section)) or '(none)'}")
-    entry = artifactsection.entry(section, name, FILE_ENTRY, source, coordinate, param="file")
+    entry = artifactsection.entry(section, name, FILE_ENTRY, source, coordinate, param=param)
     # `or ""` is for the type checker: every coordinate that reads a file entry NEEDS `path`.
     path = validate_relative_dir(entry.path or "", f"{source}: '{SECTION}.{name}': 'path'",
                                  "give the file's path under the product root, e.g. 'build/firn-linux-amd64'",
