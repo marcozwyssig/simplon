@@ -1772,7 +1772,8 @@ def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
     """`command`, with `token: github` where it fetches one of `mirrored` and declares no token (si#1299). Derived and
     not the catalogue's, so a fetch of a public file runs without a token it has no use for."""
     if (isinstance(command, TaskCommand) and command.task == FETCH and not command.token
-            and command.with_.get("name") in mirrored):
+            and any(isinstance(name, str) and name in mirrored
+                    for name in (command.with_.get("name"), command.ci.params.get("name")))):
         return replace(command, token="github")
     return command
 

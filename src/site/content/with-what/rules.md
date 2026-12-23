@@ -72,8 +72,15 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 620 | nothing - the declaration had no working meaning |
-| expression rule | 83 | something it could otherwise have said |
-| **all load-time refusals** | **703** | |
+| expression rule | 85 | something it could otherwise have said |
+| **all load-time refusals** | **705** | |
+
+si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
+list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
+included. The expression rules: `url:` written again as a mirror, which might deliver on the second try and is
+the retry decided against (si#1265); and beside `version_from:` a mirror without `{version}`, which works until the
+version moves and then delivers the old archive as the new version (the si#493 defect). Both bind the kernel's own
+manifest with the product's.
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -632,7 +639,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 75 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 77 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

@@ -2079,11 +2079,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("fetchfile", "declared", "takes exactly"): DIAGNOSIS,
     # a version read and written nowhere: inert, so refusing it takes nothing away
     ("fetchfile", "declared", "the version would reach nothing"): DIAGNOSIS,
-    # si#1299: a mirror that delivers one version whatever the version says is the old archive under a new name, green.
-    ("fetchfile", "declared", "deliver the old file for a moved version"): DIAGNOSIS,
-    # si#1299: each says a second source that is not there - none written, the first one again, one never fetched.
+    # si#1299, EXPRESSION: it works until the version moves. Then the mirror delivers the old archive under the new
+    # version, matching the old sha256, green: the si#493 defect through another door.
+    ("fetchfile", "declared", "deliver the old file for a moved version"): EXPRESSION,
+    ("fetchfile", "_refuse_malformed", "is a malformed url"): DIAGNOSIS,
+    # si#1299: a second source that is not there - none written, one written twice, one never fetched.
     ("fetchfile", "_mirrors", "is an empty list"): DIAGNOSIS,
-    ("fetchfile", "_mirrors", "is no second source"): DIAGNOSIS,
+    ("fetchfile", "_mirrors", "write each mirror once"): DIAGNOSIS,
+    # si#1299, EXPRESSION: `url:` again would be asked a second time and might deliver. That is a retry, which Marco
+    # decided against (si#1265).
+    ("fetchfile", "_mirrors", "names the entry's own `url:` again"): EXPRESSION,
     ("fetchfile", "_mirrors", "it could never stand in"): DIAGNOSIS,
     # si#447: `build:compile`'s binary entry. The platform outside `<os>/<arch>` of linux|darwin|windows and
     # amd64|arm64 is a diagnosis, not an expression rule: the body holds the produced file to the declared platform
@@ -2368,6 +2373,10 @@ REACH: dict[tuple[str, str, str], str] = {
     # since si#530 a nuget package too (`nuget._version`, for `build:nuget-pack` and `release:nuget`).
     ("vsix", "release_version", "is no release tag vX.Y.Z"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
+    # si#1299. MERGED as a claim about the reader: simplon's own `kind: file` entry would be held to both. It fetches
+    # none, so it is not a placement.
+    ("fetchfile", "declared", "deliver the old file for a moved version"): REACH_MERGED,
+    ("fetchfile", "_mirrors", "names the entry's own `url:` again"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
     # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.yaml

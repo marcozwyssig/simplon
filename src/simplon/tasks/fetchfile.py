@@ -56,8 +56,8 @@ A HOSTED RUNNER STARTS EMPTY, SO CI CARRIES THE CACHE ACROSS RUNS (si#1265). On 
 `$RUNNER_TOOL_CACHE` is empty on every run, so the cache above never hit there, and one stalled GraalVM transfer
 turned a host cell red (firn run 50295149501). Marco chose a cache keyed by the pinned sha256 over a retry:
 a derived job on a platform cell restores `<cache>/<sha256>/` with actions/cache before its leaves and saves it
-after them (`workflowgen.dist_cache_steps`), keyed by the sha256 and a hash of the url and file name, so a key that
-hits names an entry `_restore` takes; a restored entry is still checked like any other hit, on the copy. A job on
+after them (`workflowgen.dist_cache_steps`), keyed by the sha256 and a hash of the url, the file name and the
+mirrors, so a key that hits names an entry `_restore` takes; a restored entry is still checked like any other hit, on the copy. A job on
 another GitHub-hosted kind (`github-ubuntu`) starts empty too and is not cached: reopened by a stalled download
 turning one red. A cold cache still
 downloads once, unretried, and a failure says the url, the attempt and the seconds it took. REJECTED: retry with
@@ -68,7 +68,8 @@ measured missing on runs where it should hit (eviction after seven days unused, 
 A SECOND SOURCE IS DECLARED, NOT GUESSED (si#1299). `mirrors:` lists where the same file is fetched when `url` does
 not deliver; `url` is asked first, then the mirrors in the order written, each once.
   - NOT DELIVERED GOES ON, OTHER BYTES STOP. Every `DownloadError` (a 404, another HTTP error, no connection, a stall,
-    a truncated body) asks the next source. A file that arrives with another sha256 ends the run red, mirrors left or
+    a truncated body) asks the next source, but one this machine caused (a full disk, no permission) is red at once:
+    another source could not be written either. A file that arrives with another sha256 ends the run red, mirrors left or
     not: an outage says nothing about the bytes, other content under a declared url does, and it is the one signal
     that a version moved without its sha256 (si#493) or that an asset was replaced. REJECTED: going on with a warning,
     because the run would be green over that finding. Reopened by a host that answers a pruned file with a 200 page.
@@ -80,8 +81,9 @@ not deliver; `url` is asked first, then the mirrors in the order written, each o
     the url: a key that hits must name an entry `_restore` takes.
   - A MIRROR STEPPING IN IS A WARNING, on the run that downloads. A later hit asks nobody, so it only names the source.
 
-THE PRODUCT'S OWN RELEASE MAY BE A MIRROR, AND ONLY `build:fetch` MAY READ IT (si#1299, Marco 2026-12-23). A mirror that
-is a release asset of the product's own repository is read with the run's token; no other source gets one, `url` included.
+THE PRODUCT'S OWN RELEASE MAY BE A MIRROR, AND ONLY `build:fetch` MAY READ IT (si#1299, Marco 2026-12-23). A mirror
+that is a release asset of the product's own repository is read with the run's token; no other source gets one, `url`
+included.
   - THE MANIFEST WRITES THE BROWSER URL, THE BODY ASKS THE API. Measured 2026-12-23 on netctl's private release
     `vyos-2026.12.22-0014`: the browser url answers 404 with a valid token too, and the asset's API url answers 302 to
     object storage. The token goes to the API unredirected (`fetch.download(headers=...)`), never to the storage.
@@ -91,7 +93,8 @@ is a release asset of the product's own repository is read with the run's token;
     credential of the host's is not theirs either (si#1309). A file `build:fetch` left in place or in the cache is a hit
     for them.
   - NO TOKEN IS NOT "GONE". Such a mirror is then asked without one, which serves a public repository, and a 404 is
-    reported with why no token was sent, because GitHub answers 404 for a private asset that is there.
+    reported with why no token was sent, because GitHub answers 404 for a private asset that is there. So is a 404 for a
+    github.com url that is not quite an asset's (`www.`, a query, `latest`), with the form that is.
 The step's token is derived by the loader for an entry with such a mirror (`artifactsection.mirrored_on_github`), not
 declared in the catalogue. REJECTED: `token: github` on the task, which would hand it to every fetch of a public file.
 """
@@ -104,6 +107,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from simplon.adapters import checksum, githubpackages
@@ -155,6 +159,18 @@ class File:
         return tuple(each.replace(VERSION, version) if version else each for each in (self.url, *self.mirrors))
 
 
+def _refuse_malformed(url: str, where: str) -> None:
+    """A url nothing can be asked at, refused here, where the entry is known: `urlsplit` names neither."""
+    try:
+        parts = urlsplit(url)
+        _ = parts.port      # read for its refusal: a port that is no number is found out here and not before
+        fault = "it has no host" if parts.scheme.lower() in transfer.ALLOWED_SCHEMES and not parts.hostname else ""
+    except ValueError as raised:
+        fault = str(raised)
+    if fault:
+        raise ValueError(f"{where}: {url!r} is a malformed url ({fault}) - write it as the browser shows it")
+
+
 def _mirrors(section: Mapping[str, object], name: str, url: str, where: str) -> tuple[str, ...]:
     """The entry's `mirrors:` (si#1299), read as WRITTEN: the schema has ruled on the shape and drops a repeated item,
     and a repeated source is what is judged here."""
@@ -163,13 +179,17 @@ def _mirrors(section: Mapping[str, object], name: str, url: str, where: str) -> 
     if written is None:
         return ()
     mirrors = tuple(str(each).strip() for each in written)
+    for each in mirrors:
+        _refuse_malformed(each, where)
     if not mirrors:
         raise ValueError(f"{where}: `mirrors:` is an empty list, so nothing stands in for the url - name a second "
                          f"source, or delete the key")
-    repeated = sorted({each for each in mirrors if (url, *mirrors).count(each) > 1})
+    repeated = sorted({each for each in mirrors if mirrors.count(each) > 1})
     if repeated:
-        raise ValueError(f"{where}: `mirrors:` names a source the entry already has ({', '.join(repeated)}), which "
-                         f"is no second source - each url once, and `url:` not again")
+        raise ValueError(f"{where}: `mirrors:` names {', '.join(repeated)} more than once - write each mirror once")
+    if url in mirrors:
+        raise ValueError(f"{where}: `mirrors:` names the entry's own `url:` again ({url}), which would be a retry, and "
+                         f"a download is not retried (si#1265) - name another source, or delete it")
     # `fetch.download` refuses it anyway, but only on the day `url` is gone, which is when the mirror is needed.
     cleartext = [each for each in mirrors if urlsplit(each).scheme.lower() not in transfer.ALLOWED_SCHEMES]
     if cleartext:
@@ -195,6 +215,7 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
         raise ValueError(f"{where}: 'sha256' is {entry.sha256!r}, not 64 hexadecimal characters - give the "
                          f"checksum the publisher states for this exact file")
     url = (entry.url or "").strip()
+    _refuse_malformed(url, where)
     mirrors = _mirrors(section, name, url, where)
     version_from = entry.version_from
     if version_from is None:
@@ -441,20 +462,32 @@ def _from_mirror(url: str, staged: Path, label: str, credential: Credential) -> 
     """Download the mirror `url`, with the run's token where it is a release asset of the product's own repository.
     `DownloadError` and nothing else, as `fetch.download`."""
     asset = artifactsection.release_asset(url)
-    if asset is None:
-        transfer.download(url, staged, label=label)
-        return
-    token, why = "", _not_ours(asset)
-    if not why:
-        token, why = credential()
-    if token:
-        _asset_with(token, asset, url, staged, label)
-        return
+    token, why = "", ""
+    if asset is not None:
+        why = _not_ours(asset)
+        if not why:
+            token, why = credential()
+        if token:
+            _asset_with(token, asset, url, staged, label)
+            return
+    elif _on_github(url):
+        why = (f"only a release asset is read with one, and its url is {artifactsection.RELEASE_ASSET_FORM}, with that "
+               f"host, no query and no `latest`")
     try:
         transfer.download(url, staged, label=label)
     except transfer.DownloadError as failure:
-        raise transfer.DownloadError(f"{failure}\n  asked without a token, and GitHub answers 404 for an asset of a "
-                                     f"private repository that is there: {why}") from failure
+        # Only a 404 is what GitHub answers for something private that is there; a stall or a 503 says its own.
+        cause = failure.__cause__
+        if not why or not isinstance(cause, HTTPError) or cause.code != 404:
+            raise
+        raise transfer.DownloadError(f"{failure}\n  asked without a token, and GitHub answers 404 for what is there in "
+                                     f"a private repository too: {why}") from failure
+
+
+def _on_github(url: str) -> bool:
+    """Whether `url` is on github.com or a host below it (`www.`, `api.`), as a near miss of an asset's url is."""
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    return host == "github.com" or host.endswith(".github.com")
 
 
 def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, staged: Path, label: str) -> None:
@@ -474,11 +507,13 @@ def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, stage
         raise transfer.DownloadError(f"could not download {url}: release {asset.tag} of {asset.repository} carries no "
                                      f"{asset.name} (it carries {carried})")
     if not found.url.startswith(f"{GITHUB_API}/"):
-        raise transfer.DownloadError(f"could not download {url}: GitHub names {found.url} for it, which is not its API, "
-                                     f"so no token is sent there")
+        raise transfer.DownloadError(f"could not download {url}: GitHub names {found.url} for it, which is not its "
+                                     f"API, so no token is sent there")
     try:
         transfer.download(found.url, staged, label=label,
                           headers={"Accept": "application/octet-stream", "Authorization": f"token {token}"})
+    except transfer.LocalFault:
+        raise
     except transfer.DownloadError as failure:
         raise transfer.DownloadError(f"could not download {url}: {failure}") from failure
 
@@ -496,6 +531,11 @@ def _verified(name: str, spec: File, sources: tuple[str, ...], version: str, des
             else:
                 _from_mirror(url, staged, dest.name, credential)
             break
+        except (transfer.LocalFault, OSError) as fault:
+            # A plain OSError is this machine's too: `download` creates its file before it asks anybody.
+            log.error(f"{name}: {fault}\n  this machine could not write the file, which is no fault of {url}, so no "
+                      f"other source is asked and nothing was stored")
+            return 1
         except transfer.DownloadError as failure:
             # si#1265: the attempts, the time and what the cache held as well as the url, so a stall reads as one.
             failures.append(f"{failure}\n  1 attempt, {time.monotonic() - started:.1f} s")

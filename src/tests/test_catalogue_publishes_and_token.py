@@ -364,6 +364,33 @@ def test_a_fetch_with_a_release_asset_for_a_mirror_is_handed_the_token_and_no_ot
     assert len(holders) == 1 and " build leaf" in holders[0]
 
 
+def test_a_fetch_whose_name_only_the_ci_binds_is_handed_the_token_too(tmp_path):
+    commands, file, key = JOB_KINDS["the main job"]
+
+    job = _rendered(MIRRORED.replace("%s", OWN_ASSET) + commands % (
+        "build:fetch", "ci: { params: { name: iso } }"), tmp_path)[file]["jobs"][key]
+
+    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    assert "GITHUB_TOKEN" in step["env"]
+
+
+def test_an_aggregate_with_the_fetch_and_the_compile_runs_both_in_each_platforms_job(tmp_path):
+    """The form how/manifest.md shows: the fetch first, with the token, and the compile after it without."""
+    text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
+                                                      "darwin/arm64 }\n  iso:")
+            + '      sdk: { task: "build:fetch", with: { name: iso } }\n'
+            + '      app: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
+            + "      native: { depends_on: [sdk, app], stop_on_failure: true, help: n, "
+            + "ci: { platforms: [macos-arm64, windows-x64] } }\n" + _PLAIN)
+
+    steps = _rendered(text, tmp_path)["ci.yml"]["jobs"]["build-native-platforms"]["steps"]
+
+    ours = [("sdk" if " build sdk" in step["run"] else "app", "GITHUB_TOKEN" in step.get("env", {})) for step in steps
+            if " build sdk" in str(step.get("run")) or " build app" in str(step.get("run"))]
+    assert [name for name, _ in ours] == sorted((name for name, _ in ours), key=["sdk", "app"].index)
+    assert set(ours) == {("sdk", True), ("app", False)}
+
+
 @pytest.mark.parametrize("mirror", ["mirror.example.org/a.iso", "github.com/o/r/raw/main/a.iso",
                                     "github.com.example.org/o/r/releases/download/a-1/a.iso"])
 def test_a_fetch_whose_mirrors_are_no_release_asset_is_handed_no_token(mirror, tmp_path):

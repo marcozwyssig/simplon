@@ -12,8 +12,10 @@ import io
 import os
 import re
 import stat
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 
 import pytest
 
@@ -444,6 +446,11 @@ ASSET = "https://github.com/o/own/releases/download/tool-1/plain.bin"
 API_ASSET = "https://api.github.com/repos/o/own/releases/assets/7"
 
 
+def _refused(url, cause):
+    """What `fetch.download` raises for `cause`."""
+    raise transfer.DownloadError(f"could not download {url}: {type(cause).__name__}: {cause}") from cause
+
+
 @pytest.fixture
 def released(product, monkeypatch):
     """`plain` mirrored in the release `tool-1` of the private `o/own`, which this product is: the browser url answers
@@ -460,7 +467,7 @@ def released(product, monkeypatch):
     def download(url, dest, *, headers=None, **kwargs):
         state.sent.append((url, headers))
         if url != API_ASSET:
-            raise transfer.DownloadError(f"could not download {url}: HTTPError: HTTP Error 404: Not Found")
+            _refused(url, HTTPError(url, 404, "Not Found", Message(), None))
         dest.write_bytes(ARCHIVE)
         return dest
 
@@ -573,6 +580,88 @@ def test_an_asset_the_release_does_not_serve_is_red_and_says_which_part_is_missi
     assert said in capsys.readouterr().err
 
 
+def _mirror_is(product, url):
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(ASSET, url), encoding="utf-8")
+
+
+@pytest.mark.parametrize("url", ["https://www.github.com/o/own/releases/download/tool-1/plain.bin", f"{ASSET}?raw=1",
+                                 "https://github.com/o/own/releases/latest/download/plain.bin", API_ASSET + "0"])
+def test_a_github_url_that_is_not_quite_an_assets_gets_no_token_and_its_404_says_which_form_does(
+        product, released, monkeypatch, capsys, url):
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: pytest.fail("the token was read"))
+    _mirror_is(product, url)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert released.sent == [(PRIMARY, None), (url, None)]
+    err = capsys.readouterr().err
+    assert "asked without a token" in err
+    assert "https://github.com/<owner>/<repo>/releases/download/<tag>/<name>" in err
+
+
+def test_a_404_from_a_host_that_only_looks_like_github_says_nothing_about_tokens(product, released, capsys):
+    _mirror_is(product, "https://github.com.example.org/o/own/releases/download/tool-1/plain.bin")
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert "token" not in capsys.readouterr().err
+
+
+def test_the_case_of_scheme_and_host_does_not_matter(product, released):
+    _mirror_is(product, ASSET.replace("https://github.com", "HTTPS://GitHub.com"))
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert released.asked == [("o/own", "t0k")]
+
+
+@pytest.mark.parametrize("cause", [HTTPError(ASSET, 503, "Unavailable", Message(), None), TimeoutError("timed out")])
+def test_the_hint_about_a_private_asset_stands_on_a_404_only(released, monkeypatch, capsys, cause):
+    monkeypatch.setattr(fetchfile.gitops, "origin_url", lambda: "git@github.com:o/fork.git")
+    monkeypatch.setattr(transfer, "download", lambda url, dest, **kwargs: _refused(url, cause))
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    err = capsys.readouterr().err
+    assert type(cause).__name__ in err and "asked without a token" not in err
+
+
+@pytest.mark.parametrize("fault", [transfer.LocalFault("could not download x: OSError: No space left on device"),
+                                   PermissionError(13, "Permission denied")])
+@pytest.mark.parametrize("at", [0, 1])
+def test_a_fault_of_this_machine_is_red_at_once_and_asks_no_other_source(product, mirrored, monkeypatch, capsys, fault,
+                                                                        at):
+    calls: list[str] = []
+
+    def download(url, dest, **kwargs):
+        calls.append(url)
+        if len(calls) > at:
+            raise fault
+        raise transfer.DownloadError(f"could not download {url}: 404")
+    monkeypatch.setattr(transfer, "download", download)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert calls == [PRIMARY, FIRST, SECOND][:at + 1]
+    err = capsys.readouterr().err
+    assert str(fault) in err and "this machine could not write the file" in err
+
+
+def test_a_fault_of_this_machine_while_the_asset_is_read_with_the_token_stays_one(released, monkeypatch, capsys):
+    plain = transfer.download
+
+    def download(url, dest, **kwargs):
+        if url == API_ASSET:
+            raise transfer.LocalFault("could not download it: OSError: No space left on device")
+        return plain(url, dest, **kwargs)
+    monkeypatch.setattr(transfer, "download", download)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert "this machine could not write the file" in capsys.readouterr().err
+
+
 def test_github_not_answering_is_a_source_that_does_not_deliver(released, monkeypatch, capsys):
     def unanswered(name, token):
         raise github.Unanswered("could not reach https://api.github.com")
@@ -587,6 +676,8 @@ def test_github_not_answering_is_a_source_that_does_not_deliver(released, monkey
     (ASSET, ("o/own", "tool-1", "plain.bin")),
     ("https://github.com/o/r.x/releases/download/a%2Fb/c%20d", ("o/r.x", "a/b", "c d")),
     ("https://github.com/o/r/releases/download/a/b/c", ("o/r", "a/b", "c")),
+    ("HTTPS://GitHub.COM/O/r/releases/download/A/C", ("O/r", "A", "C")),
+    ("https://github.com/o/r/Releases/download/a/c", None),
     ("https://github.com/o/r/releases/download/..%2F..%2F..%2Fx/c", None),
     ("https://github.com/o/../releases/download/a/c", None),
     ("https://github.com/o/r/releases/download/a/b%2F..%2Fc", None),
@@ -853,8 +944,11 @@ def _entry(**body) -> dict:
     ({"path": "../outside.zip"}, "is not a directory name"),
     # si#1299
     ({"mirrors": []}, "`mirrors:` is an empty list"),
-    ({"mirrors": ["https://m.org/f.zip", " https://m.org/f.zip"]}, "is no second source"),
-    ({"mirrors": ["https://e.org/f.zip"]}, "is no second source"),
+    ({"mirrors": ["https://m.org/f.zip", " https://m.org/f.zip"]}, "write each mirror once"),
+    ({"mirrors": ["https://e.org/f.zip"]}, "names the entry's own `url:` again"),
+    ({"url": "https://[e.org/f.zip"}, "demo.yaml: 'artifacts.f': 'https://[e.org/f.zip' is a malformed url"),
+    ({"mirrors": ["https://m.org:x/f.zip"]}, "demo.yaml: 'artifacts.f': 'https://m.org:x/f.zip' is a malformed url"),
+    ({"mirrors": ["https:///f.zip"]}, "is a malformed url (it has no host)"),
     ({"mirrors": ["http://m.org/f.zip"]}, "it could never stand in"),
     ({"mirrors": "https://m.org/f.zip"}, "'mirrors' must be a list of non-empty strings"),
     ({"mirrors": ["https://m.org/f-{version}.zip"]}, "the url https://m.org/f-{version}.zip writes {version}"),

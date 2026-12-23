@@ -1178,8 +1178,15 @@ ci:
   is asked after it: other content under a declared url is a finding, not an outage. When a mirror steps
   in, the run is green with a warning that names it. A later run that finds the file in place or in the
   download cache asks no source and only says where the file came from. With `version_from:` every mirror
-  writes `{version}`, as `url:` does. An empty list, a url named twice and a mirror that is not https are
-  refused.
+  writes `{version}`, as `url:` does. An empty list, a url named twice, a malformed url and a mirror that is not
+  https are refused. A fault of this machine (a full disk, a directory it may not write) is red at once and
+  asks no mirror.
+
+  **A mirror is not tested while `url:` delivers**: a wrong tag or name in it shows on the day it is needed.
+  So test it by hand once, when you write it: put a name that does not exist into `url:`, keep only the
+  mirror to be tested, delete the file under `path:`, and run the command that places `build:fetch` without the
+  download cache, `DELIVERY_DIST_CACHE=off ./<product>.sh build <command>`. The run has to be green and say `the
+  mirror ... stepped in`. Then restore the entry.
 
   **A mirror may be an asset of the product's own release**, a private repository's too. Write the url the
   browser shows, `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: `build:fetch` reads it
@@ -1187,12 +1194,27 @@ ci:
   `GITHUB_REPOSITORY`, else origin's; no other source gets a token, not `url:` either, and none follows a
   redirect. A derived step gets `GITHUB_TOKEN` only where the entry names such a mirror, and its job needs no
   more than `contents: read`. Without a token the mirror is asked anonymously, which is enough for a public
-  repository, and a 404 is reported with why no token was sent.
+  repository, and a 404 is reported with why no token was sent. Any other spelling (`www.`, a query,
+  `releases/latest/download/`) is no asset to the kernel and gets none; its 404 says so.
 
   **Only `build:fetch` holds that token.** `build:compile`, `test:host-gradle` and `build:msi` fetch what
   `toolchains:` names in the step that runs your build, so they read none, not even one the host has. With
   such a mirror, place a `build:fetch` of the entry before them in the same job: the file it leaves in place or in the
-  download cache is a hit for them. A `ci: prepare:` command gets no token either.
+  download cache is a hit for them. For a `build:compile` with cells of its own, the `platforms:` (or `cadence:` with
+  `runner:`) moves to an aggregate that holds both, because a cell of the leaf alone runs only the leaf:
+
+  ```yaml
+  sdk: { task: "build:fetch", with: { name: sdk } }
+  app: { task: "build:compile", with: { name: app, tool: gradle, target: nativeCompile, toolchains: [sdk] } }
+  native:
+    depends_on: [sdk, app]
+    stop_on_failure: true
+    help: "Fetch the SDK and compile the app on each platform."
+    ci: { platforms: [macos-arm64, windows-x64] }
+  ```
+
+  **Not covered**, so such a mirror is asked without a token there: a `ci: prepare:` command, and a `build:fetch`
+  inside the aggregate `website: by:` names, which the `docs` job runs as one step.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.

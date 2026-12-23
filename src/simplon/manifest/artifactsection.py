@@ -170,8 +170,11 @@ class ReleaseAsset(NamedTuple):
     name: str
 
 
-#: The one spelling: https, github.com and nothing else as the host, no query. `releases/latest/download/` is not it.
-_RELEASE_ASSET = re.compile(r"https://github\.com/(?P<repository>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)/releases/download/"
+#: The one form, as a person writes it.
+RELEASE_ASSET_FORM = "https://github.com/<owner>/<repo>/releases/download/<tag>/<name>"
+
+#: Nothing else as the host, no query; the case of scheme and host says nothing. `releases/latest/download/` is not it.
+_RELEASE_ASSET = re.compile(r"(?i:https://github\.com)/(?P<repository>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)/releases/download/"
                             r"(?P<tag>[^?#]+)/(?P<name>[^/?#]+)")
 
 
