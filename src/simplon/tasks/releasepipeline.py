@@ -720,9 +720,12 @@ formula's comparison with PyPI's sha256 before the tap."""
 DOCS_PUSH = ("It runs after a green CI on the default branch and on dispatch (`website: pages: push`, F3: never on "
              "a raw push, and not after a pull request's CI), with no `paths:` filter and no tag: the site follows "
              "the repository, not the release.")
-#: si#1320: the docs job's order where a job publishes what the site includes.
-DOCS_INCLUDED = ("It waits for {jobs} too, for what `website: include:` fetches (si#1320), so the site is never built "
-                 "with what the release before this one published.")
+#: si#1320: the docs job's order where a job publishes what the site includes, and what the order is worth: where the
+#: publish moves the tag the site fetches, and where it does not (`UNMOVED_PARAM`).
+DOCS_INCLUDED = "It waits for {jobs} too, for what `website: include:` fetches (si#1320), {so}."
+DOCS_INCLUDED_MOVED = "so the site is never built with what the release before this one published"
+DOCS_INCLUDED_UNMOVED = ("but this release does not move the tag of {unmoved}: the site is built with what that tag "
+                         "names already, and a step says so")
 #: si#995: said where `website: include:` hands the command the run's token.
 DOCS_INCLUDE = ("The command fetches each `website: include:` from its registry into the site before the upload, "
                 "with the run's GITHUB_TOKEN and `packages: read`; a failed fetch is red, so no site is deployed "
@@ -2348,18 +2351,24 @@ def refresh_job(data: Mapping[str, object], publishers: Sequence[IncludePublishe
     cannot tell them apart."""
     if not publishers or not _refreshes(data):
         return ()
-    moved = {artifact for publisher in publishers for artifact in publisher.moved}
-    unmoved = [f"{item.artifact} ({item.reference})" for item in site.includes(data) if item.artifact not in moved
-               and any(item.artifact in publisher.unmoved for publisher in publishers)]
-    steps = ([workflowschema.Step(kernel_step=REFRESH_DISPATCH)] if moved else []) + (
-        [workflowschema.Step(kernel_step=REFRESH_NOTHING, params=(
-            workflowschema.StepParam(param_name=UNMOVED_PARAM, param_value=", ".join(unmoved)),))] if unmoved else [])
+    moved = any(publisher.moved for publisher in publishers)
+    steps = ((workflowschema.Step(kernel_step=REFRESH_DISPATCH),) if moved else ()) + _unmoved_steps(data, publishers)
     return (workflowschema.Job(
         key=REFRESH_JOB, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS["github-ubuntu"],
                                                       labels=tuple(runners.TABLE["github-ubuntu"].labels)),
         needs=tuple(needs), needs_declared=tuple(needs_declared), condition=condition,
         timeout_minutes=ROLLOUT_TIMEOUT_MINUTES, no_checkout=True, starts_no_container=True,
-        permission=_permissions({"actions": "write"}), step=tuple(steps)),)
+        permission=_permissions({"actions": "write"}), step=steps),)
+
+
+def _unmoved_steps(data: Mapping[str, object], publishers: Sequence[IncludePublisher], *, condition: str = ""
+                   ) -> tuple[workflowschema.Step, ...]:
+    """The step that names each include `publishers` push under other tags than the one the site fetches, or none."""
+    moved = {artifact for publisher in publishers for artifact in publisher.moved}
+    unmoved = [f"{item.artifact} ({item.reference})" for item in site.includes(data) if item.artifact not in moved
+               and any(item.artifact in publisher.unmoved for publisher in publishers)]
+    return (workflowschema.Step(kernel_step=REFRESH_NOTHING, condition=condition, params=(
+        workflowschema.StepParam(param_name=UNMOVED_PARAM, param_value=", ".join(unmoved)),)),) if unmoved else ()
 
 
 def _pages_refresh(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
@@ -2428,7 +2437,9 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
                      needs=(release, *(job for job in promoted if job.key in publishing or job in including)),
                      env=(_VERSION_ENV,),
                      opening=(workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
-                              workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)))
+                              workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
+                              # a rehearsal publishes nothing, so there is no tag to have moved
+                              *_unmoved_steps(data, publishers, condition=_NOT_DRY_RUN)))
     docs = replace(docs, needs_declared=_declared_that_publish(publishers))
     return docs, _pages_job(docs, condition=_NOT_DRY_RUN)
 
@@ -2784,7 +2795,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         elif step.kernel_step == REFRESH_DISPATCH:
             steps.append(_refresh_step())
         elif step.kernel_step == REFRESH_NOTHING:
-            steps.append(_not_refreshed_step(next(p.param_value for p in step.params if p.param_name == UNMOVED_PARAM)))
+            steps.append(_not_refreshed_step(_unmoved_of(step), docs=job.key == DOCS_JOB, condition=step.condition))
         elif step.kernel_step == RELEASE_APP:
             steps.append(workflowgen.Step(verbatim={
                 "name": "Name the GitHub App secrets of this repository", "id": APP_PREFIX_ID,
@@ -2981,13 +2992,21 @@ def _refresh_step() -> workflowgen.Step:
         DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}"}, "run": script})
 
 
-def _not_refreshed_step(unmoved: str) -> workflowgen.Step:
-    """si#1223: the run's word on the includes this release publishes under other tags than the one the site fetches.
-    What they are reaches the shell through `env:` (si#488)."""
+def _unmoved_of(step: workflowschema.Step) -> str:
+    return next(p.param_value for p in step.params if p.param_name == UNMOVED_PARAM)
+
+
+def _not_refreshed_step(unmoved: str, *, docs: bool = False, condition: str = "") -> workflowgen.Step:
+    """si#1223: the run's word on the includes this release publishes under other tags than the one the site fetches,
+    in `REFRESH_JOB` or, with `pages: release`, in the `docs` job. What they are reaches the shell through `env:`
+    (si#488)."""
+    follows = ("The site is built with what that tag names already" if docs else
+               f"{PAGES_KEY}.yml is not started for it, and the site keeps what that tag names")
     said = ("this release publishes what the website includes, but not under the tag the website fetches: $UNMOVED. "
-            f"{PAGES_KEY}.yml is not started for it, and the site keeps what that tag names. To move the tag with every "
-            "release, name it in the publishing command: with: { also: [<tag>] }")
+            f"{follows}. To move the tag with every release, name it in the publishing command: "
+            "with: { also: [<tag>] }")
     return workflowgen.Step(verbatim={"name": "Say which include this release leaves unchanged",
+                                      **({"if": condition} if condition else {}),
                                       "env": {"UNMOVED": unmoved},
                                       "run": f'said="{said}"\necho "::warning::$said"\n'
                                              'echo "- **website**: $said" >> "$GITHUB_STEP_SUMMARY"\n'})
@@ -3003,7 +3022,10 @@ def _docs_note(job: workflowschema.Job) -> str:
     waits = DOCS_PUSH if not job.needs else DOCS_PUBLISHED.format(jobs=jobs) if jobs else (
         "It waits for `release`." if including else DOCS_ALONE)
     if including:
-        waits += " " + DOCS_INCLUDED.format(jobs=" and ".join(f"`{name}`" for name in including))
+        unmoved = [_unmoved_of(step) for step in job.step if step.kernel_step == REFRESH_NOTHING]
+        waits += " " + DOCS_INCLUDED.format(
+            jobs=" and ".join(f"`{name}`" for name in including),
+            so=DOCS_INCLUDED_UNMOVED.format(unmoved=unmoved[0]) if unmoved else DOCS_INCLUDED_MOVED)
     if command.env:
         waits += " " + DOCS_INCLUDE
     return "\n".join(textwrap.wrap(DOCS_NOTE.format(by=command.command_words, waits=waits).replace("\n", " "), 104,

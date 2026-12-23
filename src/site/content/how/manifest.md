@@ -629,7 +629,13 @@ ci:
   release job says in the run's summary. An include whose tag the release does not move is named in a warning
   instead, because a new build of the site would fetch the same bytes. The dispatch builds the default branch as it
   is at that moment; it does not wait for that commit's CI.
-- With `pages: release`, the `docs` job waits for every job that publishes an included artifact.
+- With `pages: release`, the `docs` job waits for every job that publishes an included artifact. It gives the same
+  warning about a tag the release does not move, because the site is then built with what that tag names already.
+- `also:` is a list. `also: latest` is refused when the manifest is loaded.
+- **A job of your own that is skipped takes the site with it.** Where the publishing job is one you declare under
+  `workflows: release:` and its `if:` skips it, GitHub skips every job that needs it: `docs` and `pages`, or
+  `refresh-pages`. The run stays green and the site keeps what it had. Put the condition on the job's publishing step
+  instead if the site has to be deployed anyway.
 - Both find the publish by its task: a `release:artifact` whose entry names the same `registry:` and `repository:` as
   the include. A task of your own that pushes the artifact is not recognised, so nothing waits for it and nothing
   starts pages.yml.
@@ -643,8 +649,9 @@ would create the tag is then the one that cannot run. So do it in two steps:
 
 A product that cannot wait for a release builds and tests the artifact and publishes it once by hand, under any
 tag that is not `vX.Y.Z`: `./<product>.sh release updatesite --tag bootstrap` pushes `bootstrap` and sets `latest`
-on it. `--tag latest` is refused beside `also: [latest]`, and without the test's result nothing is published. A package pushed by hand may not belong to the repository yet: check in its package
-settings that the repository's Actions may write to it, or the next release cannot push.
+on it. `--tag latest` is refused beside `also: [latest]`, and without the test's result nothing is published. A
+package pushed by hand may not belong to the repository yet: check in its package settings that the repository's
+Actions may write to it, or the next release cannot push.
 
 {{< callout type="warning" >}}
 **`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
