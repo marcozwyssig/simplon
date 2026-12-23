@@ -11,6 +11,7 @@ AAA; the name states the behaviour under test.
 """
 import os
 
+import click
 import pytest
 import typer
 import yaml
@@ -311,11 +312,12 @@ def test_a_stray_caches_on_the_command_line_is_refused_the_same_way(product, doc
     result = CliRunner().invoke(_app(product), ["build", "compile", "--caches", "bar"])
 
     # assert: the shape it wanted, not a report about one CHARACTER of the string it was handed - a
-    # coerced value reached `_caches` as a sequence of letters and the refusal then named 'b'
+    # coerced value reached `_caches` as a sequence of letters and the refusal then named 'b'. Since si#1336
+    # the CLI refuses it before the body, for every parameter a command line cannot write
     assert result.exit_code != 0
     assert docker_lines == []
     assert isinstance(result.exception, SystemExit)
-    assert "must be a list of" in result.output
+    assert "list[dict[str, str]] | None" in " ".join(click.unstyle(result.output).replace("│", " ").split())
 
 
 # --- si#319: a home the calling uid owns, and a tree that is still somebody else's ----------------------

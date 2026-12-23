@@ -49,6 +49,7 @@ class _Param(NamedTuple):
     presentation: object = None   # the manifest's `params:` entry, or None when it declares nothing
     type_hint: str | None = None  # the annotation the wrapper carries; None when none can be written
     pinned: bool = False          # fixed by `with:`, so it is not a command-line parameter at all
+    declared: str | None = None   # si#1336: its `signatures.Parameter` as source, where the call goes through `handed`
 
 
 def _params(body: Callable[..., object], overrides: Mapping[str, object], presentation: Mapping,
@@ -78,10 +79,20 @@ def _params(body: Callable[..., object], overrides: Mapping[str, object], presen
             out.append(_Param(param.name, signatures.literal(overrides[param.name], where=where),
                               shown, hint, pinned=True))
         elif param.required:
-            out.append(_Param(param.name, None, shown, hint))
+            out.append(_Param(param.name, None, shown, hint, declared=_declared(param, "None")))
         else:
-            out.append(_Param(param.name, signatures.literal(param.default, where=where), shown, hint))
+            default = signatures.literal(param.default, where=where)
+            out.append(_Param(param.name, "None" if signatures.default_as_text(param) else default, shown, hint,
+                              declared=_declared(param, default)))
     return out
+
+
+def _declared(param: signatures.Parameter, default: str) -> str | None:
+    """`param` as source for `signatures.handed`, or None where its value needs no handing (si#1336)."""
+    if not signatures.needs_handing(param):
+        return None
+    text = "" if param.annotation is inspect.Parameter.empty else f", {signatures.source(param.annotation)!r}"
+    return f"_signatures.Parameter({param.name!r}, {default}, {param.required}{text})"
 
 
 def _signature(params: list[_Param], *, takes_context: bool) -> str:
@@ -102,15 +113,19 @@ def _signature(params: list[_Param], *, takes_context: bool) -> str:
     return ", ".join(parts)
 
 
-def _call(impl: str, params: list[_Param], *, takes_context: bool) -> str:
+def _call(target: str, params: list[_Param], *, takes_context: bool, impl: str) -> str:
     """The delegation into the body: the context positionally if it wants one, the payload by keyword.
 
     A PINNED parameter is passed as its literal - it never reached the command line, so there is no
-    variable in scope to forward.
+    variable in scope to forward. `target` is what is called, `impl` the function as the manifest names it.
     """
     args = ["ctx"] if takes_context else []
-    args += [f"{p.name}={p.literal if p.pinned else p.name}" for p in params]
-    return f"{impl}({', '.join(args)})"
+    for p in params:
+        value = p.literal if p.pinned else p.name
+        if p.declared:
+            value = f"_signatures.handed({p.name}, {p.declared}, impl={impl!r})"
+        args.append(f"{p.name}={value}")
+    return f"{target}({', '.join(args)})"
 
 
 def _docstring(spec, body: object) -> str:
@@ -171,7 +186,7 @@ def receivers(mf: Manifest, group: str, name: str,
         for param in params:
             if param.name not in out or param.name in (leaf_spec.with_ or {}):
                 continue
-            if param.annotation in (bool, "bool") or isinstance(param.default, bool):
+            if signatures.is_flag(param):
                 raise ManifestRefused(f"{where}: passes `{param.name}`, which `{leaf.path}` takes as a flag - "
                                       f"`passes:` hands on a value, and a flag has none to hand")
             if isinstance(param.default, (typer.models.OptionInfo, typer.models.ArgumentInfo)):
@@ -344,6 +359,7 @@ def render(manifest: Manifest, *, source: str, product: str,
     uses_sources = False
     uses_plan_args = False
     uses_rehearsal = False
+    uses_signatures = False
 
     # Every function first, so the module reads as a list of what a task IS before how it is wired.
     funcs = _function_names(manifest)
@@ -364,7 +380,8 @@ def render(manifest: Manifest, *, source: str, product: str,
                 # an instance and run nothing, with rc 0 - so the generated call goes through its `run`
                 is_class = isinstance(resolve_ref(spec.impl, where), type)
                 target = f"{module}.{attribute}().run" if is_class else f"{module}.{attribute}"
-                call = _call(target, params, takes_context=takes_ctx)
+                call = _call(target, params, takes_context=takes_ctx, impl=spec.impl)
+                uses_signatures = uses_signatures or any(p.declared for p in params)
                 # si#344 C.3: a command bound to produce an artifact has its call wrapped in the result
                 # check - `before` is the first argument, so it is evaluated before the body runs, and
                 # `held` turns an rc 0 that wrote no test result into 1 (`simplon.manifest.results`).
@@ -560,7 +577,7 @@ def render(manifest: Manifest, *, source: str, product: str,
                                                 has_aggregate=has_aggregate, uses_results=uses_results, uses_bound=uses_bound,
                                                 uses_env_pass=uses_env_pass, uses_derived=uses_derived,
                                                 uses_sources=uses_sources, uses_plan_args=uses_plan_args,
-                                                uses_rehearsal=uses_rehearsal)
+                                                uses_rehearsal=uses_rehearsal, uses_signatures=uses_signatures)
 
 
 def _confined_plan(manifest: Manifest, name: str, group: str, call: str) -> tuple[str, bool, bool]:

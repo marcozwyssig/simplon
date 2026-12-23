@@ -1452,7 +1452,7 @@ def _parameters(manifest: Manifest, group: str, name: str,
     # the flag and `false` leaves it out; `--dry-run true` would be a usage error on the runner. A bool the CLI reads
     # positionally - one the body takes without a default - is no flag: its value is the argument (si#681).
     flags = {key for key in params if key in signature and key not in reads_positionally
-             and signatures.annotation(signature[key]) == "bool"}
+             and signatures.is_flag(signature[key])}
     negated: set[str] = set()
     for key in flags:
         if isinstance(params[key], EnvValue) or str(params[key]).lower() not in ("true", "false"):
