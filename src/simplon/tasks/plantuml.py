@@ -17,8 +17,15 @@ whose last line is a component spelt exactly `[plantuml]` is misread by that rul
 `!include` WORKS AS IN PLACE. PlantUML resolves a relative path against the directory of the file that says it, so
 each diagram is staged in a mirror of its own directory, where every other entry is a symlink to the real one: `../`,
 a name from a variable, a nested include and a relative image all resolve. `<library/...>` comes from the image; a
-URL needs a `network`. Of an error in an included file PlantUML names that file, spelt as its `!include` line spells
-it, and not the diagram; the diagram is then known by its missing image.
+URL needs a `network`, which is `none` unless the manifest names one. Of an error in an included file PlantUML names
+that file, spelt as its `!include` line spells it, and not the diagram; the diagram is then known by its missing image.
+
+READS STAY BELOW THE PRODUCT ROOT, links resolved. A source file, an AsciiDoc `include::` or an `!include` that leads
+elsewhere is a finding with file and line. What only PlantUML can see (a name from a variable, a nested include) its
+own security profile holds to the same root: ALLOWLIST with the root as its one path, or INTERNET, the same plus
+http(s), when a `network` is named. Measured: both resolve every relative include the default profile does. The
+container gets none of the environment the launcher passes on. Staging writes new files only: it never writes to a
+name that is there already.
 
 WHAT PLANTUML DOES NOT CALL AN ERROR, and this cannot find: an edge to an alias nobody defined (it draws a new
 element), an image it cannot load (it draws "Cannot decode"), broken JSON in `@startjson` (it draws a sentence).
@@ -45,6 +52,8 @@ COORDINATE = "test:plantuml"
 #: Seconds the container may run when the command names no `timeout`; the pull of a missing image counts. Measured on
 #: 2026-12-23: cleon-firn's arc42-sample, the largest set at hand, takes about 2 s.
 TIMEOUT = 300
+#: The network the container joins when the command names none.
+NETWORK = "none"
 #: Where the diagrams are staged, under the output root; each run has a directory of its own there.
 STAGE = "plantuml"
 _WORKDIR = "/workspace"
@@ -61,10 +70,13 @@ _BETWEEN = re.compile(r"^(?:\[.*\]|\.[^\s.].*|//(?!/).*|)\s*$")
 _VERBATIM = re.compile(r"^(?:-{4,}|\.{4,}|\+{4,}|/{4,}|```.*)\s*$")
 _DIRECTIVE = re.compile(r"^(?:include|ifdef|ifndef|ifeval|endif)::")
 _INCLUDE = re.compile(r"^include::([^\[{]+)\[\]\s*$")
+#: A PlantUML include of a file whose name is written out: no `<library>`, no URL, no variable or function in it.
+_PLANTUML_INCLUDE = re.compile(r"^\s*!include(?:_many|_once|sub)?\s+(?!<|https?://)([^$%]+?)\s*$")
 #: PlantUML takes a start line behind comment characters as well (measured: `' @startuml`).
 _START = re.compile(r"^([^\w@]*@start[a-z0-9]+)")
 _END = re.compile(r"^[^\w@]*@end[a-z0-9]+")
-#: One error as `-stdrpt:2` prints it: the bare name of a file handed over, or an included file as its `!include` spells it.
+#: One error as `-stdrpt:2` prints it: the bare name of a file handed over, or an included file
+#: as its `!include` spells it.
 _ERROR = re.compile(r"^(?P<file>.+?):(?P<line>\d+):error:(?P<message>.*)$")
 
 
@@ -101,6 +113,12 @@ class Note:
 
 
 Cut = Diagram | Finding | Note
+_OUTSIDE = "it leads out of the product root, and no file there is read"
+
+
+def outside(path: Path, root: Path) -> bool:
+    """Whether `path`, every link resolved, is not below the product root."""
+    return not path.resolve().is_relative_to(root.resolve())
 
 
 def _read(path: Path) -> list[Line]:
@@ -142,7 +160,7 @@ def _split(lines: list[Line], block: Line | None) -> Iterator[Diagram | Finding]
                 begun = []
 
 
-def cut_adoc(path: Path) -> Iterator[Cut]:
+def cut_adoc(path: Path, root: Path) -> Iterator[Cut]:
     """The diagrams of the `[plantuml...]` blocks of an `.adoc` file."""
     lines = _read(path)
     at = 0
@@ -169,7 +187,7 @@ def cut_adoc(path: Path) -> Iterator[Cut]:
                                              f"ends it{_near_miss(lines, opened)}")
             at = opened + 1
             continue
-        yield from _block(line, lines[opened + 1:close])
+        yield from _block(line, lines[opened + 1:close], root)
         at = close + 1
 
 
@@ -224,7 +242,7 @@ def _verbatim_end(lines: list[Line], at: int) -> int:
     return at if end is None else end
 
 
-def _block(block: Line, body: list[Line]) -> Iterator[Diagram | Finding]:
+def _block(block: Line, body: list[Line], root: Path) -> Iterator[Diagram | Finding]:
     """The diagram (or the diagrams) of one block, a file it takes in with `include::` put in its place."""
     lines: list[Line] = []
     for line in body:
@@ -233,9 +251,10 @@ def _block(block: Line, body: list[Line]) -> Iterator[Diagram | Finding]:
             continue
         target = _INCLUDE.match(line.text)
         included = line.file.parent / target.group(1) if target else None
-        if included is None or not included.is_file():
+        if included is None or outside(included, root) or not included.is_file():
             yield Finding(line.file, line.number, f"`{line.text.strip()}` in a [plantuml] block: "
-                          + ("no such file" if included else "this task resolves `include::<path>[]` and no other "
+                          + (_OUTSIDE if included and outside(included, root) else
+                             "no such file" if included else "this task resolves `include::<path>[]` and no other "
                                                              "AsciiDoc directive")
                           + f", so the diagram of the block on line {block.number} is not checked")
             return
@@ -263,10 +282,22 @@ def sources(base: Path, skipped: set[Path]) -> Iterator[Path]:
         yield from (Path(top, name) for name in sorted(files) if name.endswith((".puml", ".adoc")))
 
 
-def stage(diagrams: list[Diagram], root: Path, mirror: Path) -> dict[str, Diagram]:
+def includes_outside(diagram: Diagram, root: Path) -> Iterator[Finding]:
+    """A finding for each `!include` in `diagram` that names a file which is not below the product root. PlantUML
+    resolves the name against the directory of the file the diagram stands in; `file!part` names a part of a file."""
+    for line in diagram.lines:
+        named = _PLANTUML_INCLUDE.match(line.text)
+        if named and outside(diagram.file.parent / named[1].partition("!")[0], root):
+            yield Finding(line.file, line.number, f"`{line.text.strip()}`: {_OUTSIDE}, so the diagram on line "
+                                                  f"{diagram.number} is not checked")
+
+
+def stage(diagrams: list[Diagram], root: Path, mirror: Path, run: str) -> dict[str, Diagram]:
     """Write each diagram to a file of its own in the mirror of its directory, and return them by path relative to
-    `mirror`. In every mirrored directory the other entries are relative symlinks to the real ones, so what a diagram
-    names by a relative path is found from there as from its own place."""
+    `mirror`. The files are named after the `run`, and each is created new: a name that is there raises
+    `FileExistsError`, so a link in the mirror is never written through. In every mirrored directory the other
+    entries are relative symlinks to the real ones, so what a diagram names by a relative path is found from there as
+    from its own place."""
     parents = {d.file.parent.relative_to(root) for d in diagrams}
     mirrored = {each for parent in parents for each in (parent, *parent.parents)}
     for directory in sorted(mirrored):
@@ -278,8 +309,9 @@ def stage(diagrams: list[Diagram], root: Path, mirror: Path) -> dict[str, Diagra
                 (here / entry).symlink_to(os.path.relpath(root / directory / entry, here))
     staged: dict[str, Diagram] = {}
     for n, diagram in enumerate(diagrams, 1):
-        name = (diagram.file.parent.relative_to(root) / f"simplon-diagram-{n:05d}.puml").as_posix()
-        (mirror / name).write_text("\n".join(line.text for line in diagram.lines) + "\n", encoding="utf-8")
+        name = (diagram.file.parent.relative_to(root) / f"simplon-{run}-{n:05d}.puml").as_posix()
+        with (mirror / name).open("x", encoding="utf-8") as file:
+            file.write("\n".join(line.text for line in diagram.lines) + "\n")
         staged[name] = diagram
     return staged
 
@@ -337,8 +369,8 @@ def check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: 
         return 1
     root = context.current().root
     base = root / toolchain._cwd(cwd, where)
-    if not base.is_dir():
-        log.error(f"{where}: `cwd: {cwd}` is no directory under {root}")
+    if not base.is_dir() or outside(base, root):
+        log.error(f"{where}: `cwd: {cwd}` is no directory below {root}")
         return 1
     work = outputs.root() / STAGE
     diagrams: list[Diagram] = []
@@ -347,14 +379,19 @@ def check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: 
     try:
         for path in sources(base, {outputs.root(), work}):
             files += 1
+            if outside(path, root):
+                findings.append(Finding(path, 1, f"{_OUTSIDE}, so its diagrams are not checked"))
+                continue
             try:
-                cut = list(cut_puml(path) if path.suffix == ".puml" else cut_adoc(path))
+                cut = list(cut_puml(path) if path.suffix == ".puml" else cut_adoc(path, root))
             except (OSError, UnicodeDecodeError) as unread:
                 findings.append(Finding(path, 1, f"cannot be read, so its diagrams are not checked: {unread}"))
                 continue
             for each in cut:
                 if isinstance(each, Diagram):
-                    diagrams.append(each)
+                    led_out = list(includes_outside(each, root))
+                    findings += led_out
+                    diagrams += [] if led_out else [each]
                 elif isinstance(each, Finding):
                     findings.append(each)
                 else:
@@ -377,10 +414,12 @@ def check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: 
     try:
         drawn = run / "images"
         drawn.mkdir()
-        staged = stage(diagrams, root, run / "tree")
+        staged = stage(diagrams, root, run / "tree", run.name)
         inside = outputs.in_container(_WORKDIR, STAGE, run.name)
         got = toolchain.invocation(
-            where, image=image, workdir=_WORKDIR, env=None, caches=None, network=network, cwd=None, extra=[],
+            where, image=image, workdir=_WORKDIR, caches=None, network=network or NETWORK, cwd=None, extra=[],
+            env={"PLANTUML_SECURITY_PROFILE": "ALLOWLIST" if (network or NETWORK) == NETWORK else "INTERNET",
+                 "PLANTUML_ALLOWLIST_PATH": _WORKDIR}, launcher_env=False,
             argv=["-charset", "UTF-8", "-tsvg", "-stdrpt:2", "--no-error-image", "-o", f"{inside}/images",
                   *(f"{inside}/tree/{name}" for name in staged)])
         if got is None:

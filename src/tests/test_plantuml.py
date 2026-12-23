@@ -20,7 +20,7 @@ class _Ctx:
 def adoc(tmp_path: Path, text: str) -> list[plantuml.Cut]:
     path = tmp_path / "doc.adoc"
     path.write_text(text)
-    return list(plantuml.cut_adoc(path))
+    return list(plantuml.cut_adoc(path, tmp_path))
 
 
 def said(cut: list[plantuml.Cut]) -> list[tuple[str, int]]:
@@ -71,6 +71,12 @@ def test_an_open_block_or_a_two_line_title_above_hides_no_diagram(tmp_path, abov
     cut = adoc(tmp_path, above + "[plantuml]\n....\nA -> B\n....\n\n[plantuml]\n----\nA -> B\n----\n")
 
     assert [name for name, _ in said(cut)] == ["Diagram", "Diagram"]
+
+
+def test_the_lines_under_two_titles_do_not_enclose_the_diagram_between_them(tmp_path):
+    cut = adoc(tmp_path, "Test\n----\n\n[plantuml]\n....\nA -> B\n....\n\nNext\n----\n")
+
+    assert said(cut) == [("Diagram", 4)]
 
 
 def test_an_included_file_stands_in_the_block_with_its_own_lines(tmp_path):
@@ -131,8 +137,8 @@ def fake(monkeypatch, *, rc=0, err="", draws=lambda n: True, timed_out=False):
         images = root / argv[argv.index("-o") + 1].removeprefix("/workspace/")
         for n, _ in enumerate(argv[argv.index("-o") + 2:], 1):
             if draws(n):
-                (images / f"simplon-diagram-{n:05d}.svg").write_text("<svg/>")
-        return Result(rc, "", err, timed_out=timed_out)
+                (images / f"simplon-{images.parent.name}-{n:05d}.svg").write_text("<svg/>")
+        return Result(rc, "", err.replace("RUN", images.parent.name), timed_out=timed_out)
 
     monkeypatch.setattr(plantuml.docker, "run_container", run_container)
     return lines
@@ -147,15 +153,14 @@ def test_all_rendered_is_green_counted_and_leaves_nothing_behind(product, monkey
     two(product)
     lines = fake(monkeypatch)
 
-    assert plantuml.check(_Ctx(), image=IMAGE, network="none") == 0
+    assert plantuml.check(_Ctx(), image=IMAGE) == 0
     assert "all 2 diagram(s) rendered, from 2 file(s)" in capsys.readouterr().out
-    assert "--network" in lines[0] and IMAGE in lines[0]
     assert list((product / "build" / "plantuml").iterdir()) == []
 
 
 def test_an_error_is_named_at_its_line_in_the_source_with_its_block(product, monkeypatch, capsys):
     two(product)
-    fake(monkeypatch, rc=200, err="simplon-diagram-00002.puml:3:error:Syntax Error?\n", draws=lambda n: n == 1)
+    fake(monkeypatch, rc=200, err="simplon-RUN-00002.puml:3:error:Syntax Error?\n", draws=lambda n: n == 1)
 
     assert plantuml.check(_Ctx(), image=IMAGE) == 1
     err = capsys.readouterr().err
@@ -251,11 +256,93 @@ def test_a_mirror_finds_what_stands_beside_and_above_a_diagram(product):
     (product / "src" / "common" / "c.iuml").write_text("x")
     (product / "src" / "sub" / "a.puml").write_text(GOOD)
 
-    staged = plantuml.stage(list(plantuml.cut_puml(product / "src" / "sub" / "a.puml")), product, product / "build" / "m")
+    staged = plantuml.stage(list(plantuml.cut_puml(product / "src" / "sub" / "a.puml")), product, product / "build" / "m", "r")
 
     here = product / "build" / "m" / next(iter(staged))
     assert here.parent == product / "build" / "m" / "src" / "sub" and here.read_text() == GOOD
     assert (here.parent / "../common/c.iuml").read_text() == "x"
+
+
+def test_staging_never_writes_to_a_name_that_is_there(product):
+    """A mirrored entry is a link to the product's own file, so a staged file may not land on one."""
+    own = product / "simplon-r-00001.puml"
+    own.write_text("the product's own\n")
+    (product / "a.puml").write_text(GOOD)
+
+    with pytest.raises(FileExistsError):
+        plantuml.stage(list(plantuml.cut_puml(product / "a.puml")), product, product / "build" / "m", "r")
+
+    assert own.read_text() == "the product's own\n"
+
+
+def test_a_file_with_a_staged_files_name_stays_and_the_run_is_green(product, monkeypatch):
+    names = [f"simplon-diagram-{n:05d}.puml" for n in (1, 2)]
+    for name in names:
+        (product / name).write_text(f"@startuml {name}\nA -> B\n@enduml\n")
+    before = [(product / name).read_text() for name in names]
+    fake(monkeypatch)
+
+    assert plantuml.check(_Ctx(), image=IMAGE) == 0
+    assert [(product / name).read_text() for name in names] == before
+
+
+@pytest.fixture
+def elsewhere(tmp_path_factory) -> Path:
+    path = tmp_path_factory.mktemp("elsewhere") / "x.puml"
+    path.write_text(GOOD)
+    return path
+
+
+@pytest.mark.parametrize("name, text, at", [
+    ("a.puml", "@startuml\n!include {there}\nA -> B\n@enduml\n", "a.puml:2"),
+    ("a.puml", "@startuml\n!includesub {there}!part\nA -> B\n@enduml\n", "a.puml:2"),
+    ("a.puml", "@startuml\n!include link.puml\nA -> B\n@enduml\n", "a.puml:2"),
+    ("a.adoc", "[plantuml]\n----\nA -> B\n!include {there}\n----\n", "a.adoc:4"),
+    ("a.adoc", "[plantuml]\n----\ninclude::{there}[]\n----\n", "a.adoc:3"),
+    ("a.adoc", "[plantuml]\n----\ninclude::link.puml[]\n----\n", "a.adoc:3")])
+def test_an_include_that_leads_out_of_the_product_root_is_a_finding(product, monkeypatch, capsys, elsewhere, name, text,
+                                                                    at):
+    (product / "link.puml").symlink_to(elsewhere)
+    (product / name).write_text(text.replace("{there}", str(elsewhere)))
+    lines = fake(monkeypatch)
+
+    assert plantuml.check(_Ctx(), image=IMAGE) == 1 and not lines
+    err = capsys.readouterr().err
+    assert any(line.startswith(f"{at}: ") and "leads out of the product root" in line for line in err.splitlines()), err
+
+
+@pytest.mark.parametrize("name", ["link.puml", "link.adoc"])
+def test_a_source_that_leads_out_of_the_product_root_is_a_finding_and_is_not_read(product, monkeypatch, capsys,
+                                                                                  elsewhere, name):
+    two(product)
+    (product / name).symlink_to(elsewhere)
+    fake(monkeypatch)
+
+    assert plantuml.check(_Ctx(), image=IMAGE) == 1
+    err = capsys.readouterr().err
+    assert f"{name}:1: it leads out of the product root" in err and "2 diagram(s) rendered, 0 did not, and 1" in err
+
+
+def test_an_include_inside_the_root_a_library_and_a_url_are_no_findings(product):
+    (product / "a.puml").write_text("@startuml\n!include ./b.iuml\n!include <C4/C4_Context>\n!include https://x.test/y\n"
+                                    "!include $x/../../y.iuml\nA -> B\n@enduml\n")
+
+    assert list(plantuml.includes_outside(next(plantuml.cut_puml(product / "a.puml")), product)) == []
+
+
+@pytest.mark.parametrize("network, joined, profile", [
+    (None, "none", "ALLOWLIST"), ("", "none", "ALLOWLIST"), ("none", "none", "ALLOWLIST"), ("lab", "lab", "INTERNET")])
+def test_the_container_has_no_network_unless_one_is_named_and_none_of_the_launchers_environment(
+        product, monkeypatch, network, joined, profile):
+    two(product)
+    lines = fake(monkeypatch)
+    monkeypatch.setattr(plantuml.toolchain.launcherenv, "running", lambda: ("PASSED_ON",))
+
+    assert plantuml.check(_Ctx(), image=IMAGE, network=network) == 0
+    line = lines[0]
+    assert line[line.index("--network") + 1] == joined and IMAGE in line
+    assert f"PLANTUML_SECURITY_PROFILE={profile}" in line and "PLANTUML_ALLOWLIST_PATH=/workspace" in line
+    assert "PASSED_ON" not in line
 
 
 @pytest.mark.parametrize("given, says", [

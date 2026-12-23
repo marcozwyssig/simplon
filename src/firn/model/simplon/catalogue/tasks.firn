@@ -632,7 +632,7 @@ test_plantuml typeOf simplon.pipeline.CatalogueTask {
   }
   params p_network typeOf simplon.pipeline.TaskParam {
     key = "network"
-    help = "the docker network PlantUML runs on ('none' for no networking; an !include of a URL needs one)"
+    help = "the docker network PlantUML runs on (default 'none', no networking; an !include of a URL needs one)"
   }
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"

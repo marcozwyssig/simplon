@@ -39,7 +39,7 @@ def product(tmp_path: Path, monkeypatch) -> Path:
 
 
 def check() -> int:
-    return plantuml.check(_Ctx(), image=IMAGE, cwd="doc", network="none")
+    return plantuml.check(_Ctx(), image=IMAGE, cwd="doc")
 
 
 def test_diagrams_of_one_name_an_include_and_a_block_without_a_start_line_all_render(product, capsys):
@@ -79,3 +79,11 @@ def test_an_edge_to_an_alias_nobody_defined_is_no_error_to_plantuml(product, cap
     (product / "doc/undef.puml").write_text("@startuml\ncomponent A\nA --> Undefined\n@enduml\n")
 
     assert check() == 0, capsys.readouterr().err
+
+
+def test_plantuml_itself_reads_below_the_product_root_only(product, capsys):
+    """A name from a variable is only known to PlantUML. The image holds this file; the profile refuses it."""
+    (product / "doc/x.puml").write_text('@startuml\n!$n = "release"\n!include /opt/java/openjdk/$n\nA -> B\n@enduml\n')
+
+    assert check() == 1
+    assert "doc/x.puml:3: cannot include /opt/java/openjdk/release" in capsys.readouterr().err

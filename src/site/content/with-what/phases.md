@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 20 |
-| `test` | phase, agnostic | 28 |
+| `test` | phase, agnostic | 29 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and eleven coordinates: ninety-seven carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and twelve coordinates: ninety-eight carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -323,13 +323,15 @@ ci:
         with:
           image: plantuml/plantuml:1.2026.10
           cwd: docs
-          network: none
 ```
 
 - It reads every `.puml` file and every `[plantuml]` block of the `.adoc` files below `cwd`, the root when left out.
   Hidden directories and the output root are left out.
 - A `[plantuml]` block that never closes is a finding of its own, at the line of the block.
-- `!include` resolves as from the diagram's own directory. An include of a URL needs a `network`.
+- `!include` resolves as from the diagram's own directory. Files are read below the
+  product root only; one that leads elsewhere is a finding.
+- The container has no network unless `network` names one, which an `!include` of a URL needs, and it gets none of
+  the environment the launcher passes on.
 - No diagram found is red, and so is a run that did not account for every diagram.
 - It cannot find what PlantUML does not call an error: an edge to an alias nobody defined draws a new element.
 
