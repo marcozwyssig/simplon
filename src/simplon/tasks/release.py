@@ -59,6 +59,9 @@ VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 #: pointer (`releasepipeline.HANDS_NEWEST`): `true` when the version is the highest release version on origin,
 #: `false` when it is not. `newest` reads it.
 NEWEST_ENV = "RELEASE_NEWEST"
+#: The tasks whose `also:` names tags every release moves (si#994, si#1163). They are handed `NEWEST_ENV` only where a
+#: command sets `also:`: under its version alone, a publish moves no pointer.
+TAKES_ALSO: tuple[str, ...] = ("release:image", "release:artifact")
 
 
 #: si#1170 (Marco, 2026-12-13, binding for every product, no manifest key): a release LINE `vX.Y` has a branch of
@@ -124,7 +127,7 @@ def newest(tag: str) -> bool | None:
     has no answer: a failed look at origin is never "newest".
 
     The derived release job decides it once and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`),
-    which wins; the container route carries it because the name is derived for both tasks that read it
+    which wins; the container route carries it because the name is derived for the tasks that read it
     (`newest_roles`), and a launcher rendered without it is told it is stale. Without it - a run by hand - origin's
     tags are asked here, by the same rule. A value that is neither `true` nor `false`
     is a broken hand-over and refused, not read as either."""
@@ -530,7 +533,7 @@ def variable_roles() -> dict[str, str]:
 
 
 def newest_roles() -> dict[str, str]:
-    """si#1193: what `release:image` and `release:github-publish` read out of their environment that the release job
+    """si#1193: what the tasks `releasepipeline.HANDS_NEWEST` names read out of their environment that the release job
     hands them - its decision whether the version is the newest release, plain. Derived onto the launcher's list and
     those commands' keep-lists as `variable_roles` is for `release:tag`, so the container route carries it."""
     return {NEWEST_ENV: secrets.PLAIN}

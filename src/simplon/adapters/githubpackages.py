@@ -42,6 +42,7 @@ from typing import Sequence
 
 from simplon.kernel import limits, log, run, secrets
 from simplon.adapters import oras
+from simplon.manifest.artifactsection import GITHUB_PACKAGE_HOSTS, is_github_packages, registry_host
 from simplon.manifest.context import TaskRefused
 
 # The scopes `gh auth login` does not request, and every package operation needs.
@@ -49,14 +50,6 @@ PACKAGE_SCOPES: tuple = ("read:packages", "write:packages")
 
 # The scopes a READ needs (si#1235, si#1276): a build resolving its base image, a copy out of a published one.
 READ_SCOPES: tuple = ("read:packages",)
-
-# The hosts that ARE GitHub Packages, and therefore the only ones this module's credential may be sent
-# to. A set rather than one string since si#127, because GitHub does not serve every package kind from
-# one name: OCI artifacts and container images live on ghcr.io, NuGet packages on nuget.pkg.github.com.
-# One credential reaches both, so the check WIDENS by a row rather than a caller opting out of it - and
-# an opt-out is exactly the second token story this module exists to prevent.
-GITHUB_PACKAGE_HOSTS: frozenset = frozenset({"ghcr.io", "nuget.pkg.github.com",
-                                             "maven.pkg.github.com"})
 
 
 class PackageError(TaskRefused):
@@ -145,27 +138,6 @@ def require_oras() -> None:
 def reference(registry: str, repository: str, tag: str) -> str:
     """`ghcr.io/owner/repo:tag`, with no doubled or missing slash. Pure."""
     return f"{registry.rstrip('/')}/{repository.strip('/')}:{tag}"
-
-
-def registry_host(registry: str) -> str:
-    """The host to log in to: `ghcr.io` out of `ghcr.io/owner`. Pure."""
-    return registry.split("/")[0]
-
-
-def is_github_packages(registry: str) -> bool:
-    """Whether `registry` is GitHub's own, and therefore the only kind of host this module's credential
-    may be sent to. Pure.
-
-    Asked because `registry:` is a MANIFEST KEY. Without this, a product writing
-    `registry: registry.example.com/team` would have a GitHub PAT minted and handed to a third party, and
-    the resulting 401 answered with `gh auth refresh` - advice that means nothing there. This module's
-    own head records a token that leaked into a repository's history; posting one to whatever host a YAML
-    file happens to name is the same mistake by a longer route.
-
-    Membership, never a prefix or a suffix: `ghcr.io.evil.example` and `nuget.pkg.github.com.evil.example`
-    are hosts somebody else owns, and either test would hand them the token.
-    """
-    return registry_host(registry).lower() in GITHUB_PACKAGE_HOSTS
 
 
 def _login(command: Sequence[str], registry: str, username: str, *, secret: str = "",

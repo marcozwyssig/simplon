@@ -633,16 +633,16 @@ but nothing that moves a pointer every release moves:
   version on origin, from origin's tags (`git ls-remote --tags`). A listing that fails is red, never "newest";
   an equal version (a re-run) and a repository with no tag yet are newest;
 - not newest: the jobs that only move a pointer are skipped by their `if:` - the website (`docs`, and `pages`
-  with it), the Homebrew formula (`release homebrew-tap`), the pin pull request (`release pin-pr`) - and a step
-  that publishes a versioned thing beside a pointer is handed the decision as `RELEASE_NEWEST`: an image's
-  `also:` tags are not set (the version tag is pushed), and the GitHub Release is published without GitHub's
+  with it, or `refresh-pages`, which starts pages.yml), the Homebrew formula (`release homebrew-tap`), the pin pull request (`release pin-pr`) - and a step
+  that publishes a versioned thing beside a pointer is handed the decision as `RELEASE_NEWEST`: the
+  `also:` tags of an image or an artifact are not set (the version tag is pushed), and the GitHub Release is published without GitHub's
   "Latest" mark;
 - the run says which, and why, as a notice in the release job's log and a line in the run's summary.
 
-A product whose release moves no pointer gets no such step. Run by hand, `release github-publish` and `release
-image` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
-`RELEASE_NEWEST` to `release github-publish` and to a `release image` that sets `also:` tags (it is derived
-for them as `release tag`'s names are; an image published under its version alone is handed nothing); a
+A product whose release moves no pointer gets no such step. Run by hand, `release github-publish`, `release
+image` and `release artifact` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
+`RELEASE_NEWEST` to `release github-publish` and to a `release image` or `release artifact` that sets `also:` tags (it is derived
+for them as `release tag`'s names are; one published under its version alone is handed nothing); a
 launcher rendered before this is told it is stale and re-rendered once with `simplon init --dir .
 --launchers-only`.
 
@@ -650,8 +650,8 @@ launcher rendered before this is told it is stale and re-rendered once with `sim
 jobs the kernel derives (`release`, the promotion jobs, `docs`/`pages`), not a job written by the product beside
 them. Measured on 2026-12-15 over the ten reachable manifests: the one declared release job, firn's `builder`,
 runs `release:image` without `also:`, which is versioned, so nothing is missed today. It reopens when a product
-declares a release job that runs `release:homebrew-tap`, `release:pin-pr`, `release:github-publish` or
-`release:image` with `also:`.
+declares a release job that runs `release:homebrew-tap`, `release:pin-pr`, `release:github-publish`, or
+`release:image` or `release:artifact` with `also:`.
 
 The releases page follows the same line. On an older line's branch, the page is held to the tags that branch's
 history carries, and the patch being prepared there is the next one above them; on the default branch, the next

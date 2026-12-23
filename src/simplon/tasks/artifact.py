@@ -13,12 +13,17 @@ falls back to the section's own `tag:`, or to `tag_from: { file:, key: }` (si#12
 wrote it on. A task that only supported the manifest would have excluded the
 product that asked for this.
 
+A MOVING TAG BESIDE THE VERSION (si#1163). `with: { also: [latest] }` names further tags of the same bytes, by
+`release:image`'s own mechanism (`image.movable_aliases`, `image.set_aliases`): set on the digest just pushed, read
+back, and moved by the newest line only (si#1193). It is what lets a consumer with one fixed `tag:`, such as
+`website: include:`, follow a product whose version is only known after its build.
+
 WHAT IT DOES NOT DO: decide the version, name the media type, or know what a p2 repository is. Those are
 the product's, and a kernel task guessing any of them would be simplon's layout imposed on everyone.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +31,7 @@ from simplon.manifest import artifactsection, context
 from simplon.model import artifactschema
 from simplon.adapters import githubpackages
 from simplon.kernel import log
+from simplon.tasks import image
 
 #: The manifest section this task reads: a mapping of NAME -> the four things publishing a directory
 #: needs. A section rather than flat keys, because a product may publish several.
@@ -58,11 +64,14 @@ def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[artif
     return spec, resolved
 
 
-def publish(name: str = "", tag: str = "") -> int:
+def publish(name: str = "", tag: str = "", also: list[str] | None = None) -> int:
     """Publish the artifact `name` declares, under `tag`.
 
     `name` is normally pinned per command with `with: { name: ... }`, the same shape `test:gate` uses -
     a product with two artefacts declares two commands rather than making the caller remember a string.
+
+    `also` (si#1163) names further tags set on the digest just pushed, after its read-back: the same bytes, not a
+    second push. A tag vX.Y.Z of an older line leaves them where they are (si#1193); any other tag always moves them.
     """
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
@@ -77,12 +86,15 @@ def publish(name: str = "", tag: str = "") -> int:
     if not directory.is_dir():
         raise ValueError(f"nothing to publish: {path} does not exist under the product root. "
                          f"the artifact is built by the product, not by this task")
+    aliases = image.movable_aliases("release:artifact", name, resolved, also)
+    if aliases is None or not image.aliases_hold("release:artifact", name, resolved, aliases):
+        return 1
     reference = githubpackages.reference(registry, repository, resolved)
     if githubpackages.is_github_packages(registry):
         # si#443: the login lives as long as this push, not in the runner's own docker config.
         with githubpackages.scoped_credentials():
             githubpackages.login(registry)
-            _push(reference, directory, media_type, spec)
+            aliased = _push(reference, directory, media_type, spec, aliases)
     else:
         # si#983: a GITHUB token goes to GITHUB and nowhere else. `registry:` is a manifest key, so any
         # other host would otherwise be handed the run's token; `release:conan` and `release:image` already
@@ -90,12 +102,17 @@ def publish(name: str = "", tag: str = "") -> int:
         host = githubpackages.registry_host(registry)
         log.info(f"{host} is not GitHub Packages, so no GitHub token is minted for it - the push uses "
                  f"the credential `oras login {host}` has already stored")
-        _push(reference, directory, media_type, spec)
+        aliased = _push(reference, directory, media_type, spec, aliases)
+    if aliased != 0:
+        return aliased
     log.ok(f"published {reference}")
     return 0
 
 
-def _push(reference: str, directory: Path, media_type: str, spec: artifactschema.DirectoryEntry) -> None:
+def _push(reference: str, directory: Path, media_type: str, spec: artifactschema.DirectoryEntry,
+          aliases: Sequence[str]) -> int:
+    """The push, then its `also:` tags, inside the caller's credential scope; 1 when a tag could not be set."""
     # `archive:` is optional: without it the archive is named after the directory, which is right when
     # that name says what it holds and misleading when it says where it was built.
     githubpackages.push_directory(reference, directory, media_type, archive_name=spec.archive or "")
+    return image.set_aliases(reference, aliases)

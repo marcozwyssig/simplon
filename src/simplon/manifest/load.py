@@ -1086,7 +1086,9 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # counted towards ambiguity. A typo in a nested path has to fail at load, not disable a gate.
     taxonomy = CommandTaxonomy.from_tree(tree)
     mirrored = artifactsection.mirrored_on_github(data)
-    commands = {group: {name: _reads_its_mirror(_command(spec, group, name, taxonomy, areas, product_tasks), mirrored)
+    included = artifactsection.included_from_github(data)
+    commands = {group: {name: _reads_its_includes(_reads_its_mirror(
+                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), included)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1784,6 +1786,8 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
 
 #: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
 FETCH = "build:fetch"
+#: The coordinate that builds the website, and the only one an include's token is derived for (si#1298).
+SITE = "docs:site"
 
 
 def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
@@ -1792,6 +1796,16 @@ def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
     if (isinstance(command, TaskCommand) and command.task == FETCH and not command.token
             and any(isinstance(name, str) and name in mirrored
                     for name in (command.with_.get("name"), command.ci.params.get("name")))):
+        return replace(command, token="github")
+    return command
+
+
+def _reads_its_includes(command: Command, included: bool) -> Command:
+    """`command`, with `token: github` where it builds the site, the site includes an artifact from GitHub Packages
+    (`included`) and the command declares no token (si#1298). Derived and not the catalogue's, as a mirror's token
+    is: a site that includes nothing is built without a token it has no use for. `cipipeline.scopes_of` gives the
+    job `packages: read` beside it."""
+    if isinstance(command, TaskCommand) and command.task == SITE and included and not command.token:
         return replace(command, token="github")
     return command
 

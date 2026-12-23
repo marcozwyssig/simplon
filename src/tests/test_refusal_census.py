@@ -1913,6 +1913,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("site", "includes", "and an include unpacks a"): DIAGNOSIS,
     ("site", "includes", "so there is no reference to fetch"): DIAGNOSIS,
     ("releasepipeline", "_website", "derives a job named '{name}' - rename yours"): DIAGNOSIS,
+    # si#1223: the same collision for the derived job that starts pages.yml, where GitHub would keep one of the two.
+    ("releasepipeline", "_pages_refresh", "the name of the derived job that starts"): DIAGNOSIS,
     # si#916 F10 (Marco, 2026-12-08): `website: after:` is retired - the `published` kind is the one way to order the
     # site after a publish. An EXPRESSION rule: an `after:` naming a declared job would have worked. Measured before
     # it shipped: only simplon wrote one, and none of the other nine reachable manifests declares `pages:`.

@@ -68,6 +68,19 @@ def test_a_release_image_without_also_is_handed_nothing_and_its_launcher_unchang
     assert deploy.variable_roles(document, "release:image") == {}
 
 
+def test_a_release_artifact_is_handed_it_only_with_also():
+    """si#1163: by its own `also:`, not by the image's beside it."""
+    document = _document()
+    commands = document["ci"]["release"]["commands"]
+    commands["site"] = {"task": "release:artifact", "with": {"name": "site"}}
+
+    assert deploy.variable_roles(document, "release:artifact") == {}
+    commands["site"]["with"]["also"] = ["latest"]
+    commands["push-image"].pop("with")
+    assert deploy.variable_roles(document, "release:artifact") == {NEWEST: secrets.PLAIN}
+    assert deploy.variable_roles(document, "release:image") == {}
+
+
 def test_the_launchers_list_carries_it_with_nothing_on_env_pass():
     document = _document()
 
