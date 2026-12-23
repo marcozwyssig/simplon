@@ -43,6 +43,7 @@ import re
 
 from simplon.adapters import github
 from simplon.manifest import context, launcherenv
+from simplon.manifest import load as manifest_load
 from simplon.manifest.load import MAIN_QUEUE_SINGLE
 from simplon.kernel import log, secrets
 from simplon.tasks import gitops, workflowgen
@@ -59,6 +60,9 @@ VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 #: pointer (`releasepipeline.HANDS_NEWEST`): `true` when the version is the highest release version on origin,
 #: `false` when it is not. `newest` reads it.
 NEWEST_ENV = "RELEASE_NEWEST"
+#: The tasks whose `also:` names tags every release moves (si#994, si#1163). They are handed `NEWEST_ENV` only where a
+#: command sets `also:`: under its version alone, a publish moves no pointer.
+TAKES_ALSO: tuple[str, ...] = manifest_load.TAKES_ALSO
 
 
 #: si#1170 (Marco, 2026-12-13, binding for every product, no manifest key): a release LINE `vX.Y` has a branch of
@@ -123,15 +127,16 @@ def newest(tag: str) -> bool | None:
     what it publishes beside its versioned artifacts may move a "latest" pointer. None, after saying why, when that
     has no answer: a failed look at origin is never "newest".
 
-    The derived release job decides it once and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`),
-    which wins; the container route carries it because the name is derived for both tasks that read it
+    The derived release job decides it and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`). A handed
+    `false` is final, because a higher version does not go away. A handed `true` is asked again here (si#1322):
+    "Re-run failed jobs" hands over the first attempt's answer, and a newer release may be out since. The container route carries it because the name is derived for the tasks that read it
     (`newest_roles`), and a launcher rendered without it is told it is stale. Without it - a run by hand - origin's
     tags are asked here, by the same rule. A value that is neither `true` nor `false`
     is a broken hand-over and refused, not read as either."""
     handed = os.environ.get(NEWEST_ENV, "")
-    if handed in ("true", "false"):
-        return handed == "true"
-    if handed:
+    if handed == "false":
+        return False
+    if handed and handed != "true":
         log.error(f"{NEWEST_ENV} is {handed!r}, neither `true` nor `false`, so whether {tag} is the newest release has "
                   f"no answer and none is assumed (si#1193)")
         return None
@@ -148,7 +153,10 @@ def newest(tag: str) -> bool | None:
     above = sorted((tuple(int(part) for part in found.groups()), name) for name in listed
                    for found in (VERSION.fullmatch(name),) if found is not None
                    and tuple(int(part) for part in found.groups()) > own)
-    if above:
+    if above and handed:
+        log.warn(f"{tag} was the newest release when the release job decided it, and origin has {above[-1][1]} since, "
+                 f"so it moves nothing that names the newest release (si#1322)")
+    elif above:
         log.info(f"{tag} is not the newest release: origin has {above[-1][1]} (si#1193)")
     return not above
 
@@ -530,7 +538,7 @@ def variable_roles() -> dict[str, str]:
 
 
 def newest_roles() -> dict[str, str]:
-    """si#1193: what `release:image` and `release:github-publish` read out of their environment that the release job
+    """si#1193: what the tasks `releasepipeline.HANDS_NEWEST` names read out of their environment that the release job
     hands them - its decision whether the version is the newest release, plain. Derived onto the launcher's list and
     those commands' keep-lists as `variable_roles` is for `release:tag`, so the container route carries it."""
     return {NEWEST_ENV: secrets.PLAIN}

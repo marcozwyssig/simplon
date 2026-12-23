@@ -1086,7 +1086,9 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # counted towards ambiguity. A typo in a nested path has to fail at load, not disable a gate.
     taxonomy = CommandTaxonomy.from_tree(tree)
     mirrored = artifactsection.mirrored_on_github(data)
-    commands = {group: {name: _reads_its_mirror(_command(spec, group, name, taxonomy, areas, product_tasks), mirrored)
+    included = artifactsection.included_from_github(data)
+    commands = {group: {name: _reads_its_includes(_reads_its_mirror(
+                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), included)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1097,6 +1099,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
             raise ValueError(
                 f"groups entry '{name}' names a nested group the `taxonomy:` block does not declare - "
                 f"declare it there, or move its commands to a top-level group")
+    _check_also(commands)
     if validate_with:
         _validate_param_bindings(commands)
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
@@ -1766,6 +1769,10 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
 
 #: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
 FETCH = "build:fetch"
+#: The coordinate that builds the website, and the only one an include's token is derived for (si#1298).
+SITE = "docs:site"
+#: The coordinates whose `with: also:` names further tags of the digest they push (si#994, si#1163).
+TAKES_ALSO: tuple[str, ...] = ("release:image", "release:artifact")
 
 
 def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
@@ -1774,6 +1781,16 @@ def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
     if (isinstance(command, TaskCommand) and command.task == FETCH and not command.token
             and any(isinstance(name, str) and name in mirrored
                     for name in (command.with_.get("name"), command.ci.params.get("name")))):
+        return replace(command, token="github")
+    return command
+
+
+def _reads_its_includes(command: Command, included: bool) -> Command:
+    """`command`, with `token: github` where it builds the site, the site includes an artifact from GitHub Packages
+    (`included`) and the command declares no token (si#1298). Derived and not the catalogue's, as a mirror's token
+    is: a site that includes nothing is built without a token it has no use for. `cipipeline.scopes_of` gives the
+    job `packages: read` beside it."""
+    if isinstance(command, TaskCommand) and command.task == SITE and included and not command.token:
         return replace(command, token="github")
     return command
 
@@ -1974,6 +1991,21 @@ def _enforce_the_catalogue_owns_the_groups(members: dict[str, tuple[str, ...]],
               f"tasks are there in every product. Available: {', '.join(sorted(catalogue_taxonomy))}. "
               f"Either put these commands in one of those, or declare the new group in the catalogue's "
               f"`groups:` - once, for everybody")
+
+
+def _check_also(commands: dict[str, dict[str, Command]]) -> None:
+    """Refuse a `with: also:` that is no list of tags (si#1163). A DIAGNOSIS: `also: latest` is a string, and the
+    publish would go through it letter by letter and set the tags l, a, t, e and s, green. An empty list names no
+    further tag, which is what it says."""
+    for group, members in commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, TaskCommand) or spec.task not in TAKES_ALSO or "also" not in (spec.with_ or {}):
+                continue
+            also = spec.with_["also"]
+            if not isinstance(also, list) or not all(isinstance(tag, str) and tag.strip() for tag in also):
+                raise ValueError(
+                    f"`{group} {name}` declares `with: also: {json.dumps(also, default=str)}`, and `also:` is a list "
+                    f"of tags, each a non-empty string - write `with: {{ also: [latest] }}`")
 
 
 def _validate_param_bindings(commands: dict[str, dict[str, Command]]) -> None:

@@ -197,6 +197,50 @@ def mirrored_on_github(document: Mapping[str, object]) -> frozenset[str]:
                      if any(release_asset(mirror) for mirror in entry.mirrors))
 
 
+# The hosts that ARE GitHub Packages, and therefore the only ones GitHub's credential may be sent
+# to. A set rather than one string since si#127, because GitHub does not serve every package kind from
+# one name: OCI artifacts and container images live on ghcr.io, NuGet packages on nuget.pkg.github.com.
+# One credential reaches both, so the check WIDENS by a row rather than a caller opting out of it - and
+# an opt-out is exactly the second token story `adapters.githubpackages` exists to prevent.
+GITHUB_PACKAGE_HOSTS: frozenset = frozenset({"ghcr.io", "nuget.pkg.github.com",
+                                             "maven.pkg.github.com"})
+
+
+def registry_host(registry: str) -> str:
+    """The host to log in to: `ghcr.io` out of `ghcr.io/owner`. Pure."""
+    return registry.split("/")[0]
+
+
+def is_github_packages(registry: str) -> bool:
+    """Whether `registry` is GitHub's own, and therefore the only kind of host GitHub's credential
+    may be sent to. Pure.
+
+    Asked because `registry:` is a MANIFEST KEY. Without this, a product writing
+    `registry: registry.example.com/team` would have a GitHub PAT minted and handed to a third party, and
+    the resulting 401 answered with `gh auth refresh` - advice that means nothing there. `adapters.githubpackages`'
+    own head records a token that leaked into a repository's history; posting one to whatever host a YAML
+    file happens to name is the same mistake by a longer route.
+
+    Membership, never a prefix or a suffix: `ghcr.io.evil.example` and `nuget.pkg.github.com.evil.example`
+    are hosts somebody else owns, and either test would hand them the token.
+    """
+    return registry_host(registry).lower() in GITHUB_PACKAGE_HOSTS
+
+
+def website_includes(document: Mapping[str, object]) -> tuple[str, ...]:
+    """The `artifacts:` entries `website: include:` names, in the order written; () for none. The names only, for a
+    question asked before the site is built: what an include must be is refused by its reader, `site.includes`."""
+    website = document.get("website")
+    include = website.get("include") if isinstance(website, Mapping) else None
+    return tuple(name for name in include.values() if isinstance(name, str)) if isinstance(include, Mapping) else ()
+
+
+def included_from_github(document: Mapping[str, object]) -> bool:
+    """si#1298: whether the site declares an include that GitHub Packages serves. Only then does the step that builds
+    the site read a package, and only then is it handed the run's token and `packages: read`."""
+    return any(is_github_packages(image_coordinates(document, name)[0]) for name in website_includes(document))
+
+
 def image_coordinates(document: Mapping[str, object], name: str) -> tuple[str, str, str]:
     """The `registry:`, `repository:` and `tag:` the `artifacts:` entry `name` writes, each "" where it writes
     none or no such entry is there (si#1153). The reader only; the joining is `githubpackages.reference`'s."""

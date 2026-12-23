@@ -122,6 +122,10 @@ def _old_release_jobs() -> dict:
     return jobs
 
 
+#: si#1322: the `if:` of a step that runs only where origin, asked again, still has no newer release.
+UNDER_THE_ANSWER = "${{ %s }}" % releasepipeline.NEWEST_IN_STEP
+
+
 def test_simplons_release_yml_is_derived():
     """si#862: simplon declares no `release:` under `workflows: release:` and no `docs` or `pages` job there; the
     release job and the three declared jobs render as they did with the site hand-written, and the derived `docs`
@@ -188,6 +192,14 @@ def test_simplons_release_yml_is_derived():
     checkout = next(i for i, step in enumerate(expected_docs["steps"])
                     if str(step.get("uses", "")).startswith("actions/checkout"))
     expected_docs["steps"].insert(checkout, guard)
+    # si#1322: `docs` asks again whether the release is the newest once the tag is checked, builds and uploads under
+    # that answer, and hands it to `pages`
+    (again,) = [step for step in jobs["docs"]["steps"] if step.get("id") == releasepipeline.NEWEST_OUTPUT]
+    at = next(i for i, step in enumerate(expected_docs["steps"])
+              if step.get("name") == "The tag is on origin at this commit") + 1
+    expected_docs["steps"][at:] = [again, *(dict(step, **{"if": UNDER_THE_ANSWER}) for step in expected_docs["steps"][at:])]
+    expected_docs["outputs"] = {"newest": "${{ steps.newest.outputs.newest }}"}
+    expected_pages["if"] = releasepipeline.NEWEST_IN_DOCS
     assert len(expected_pages["steps"]) == len(old["pages"]["steps"]) - len(workflowgen.PRE_CHECKOUT_NAMES)
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
@@ -227,7 +239,8 @@ def test_a_release_that_changes_no_documentation_still_rebuilds_the_site(workflo
     # the one command and uploaded from the build directory as its last step
     assert docs["needs"] == ["release", "pypi"]
     assert THE_ONE_COMMAND in _runs(docs)
-    assert docs["steps"][-1] == {"uses": "actions/upload-pages-artifact@v3", "with": {"path": "build/site"}}
+    assert docs["steps"][-1] == {"if": UNDER_THE_ANSWER, "uses": "actions/upload-pages-artifact@v3",
+                                 "with": {"path": "build/site"}}
 
 
 def test_nothing_in_the_workflow_asks_which_files_changed(workflow):
@@ -241,10 +254,11 @@ def test_nothing_in_the_workflow_asks_which_files_changed(workflow):
 
 
 def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
-    """On their steps only the rehearsal guard on the deploy (si#491): a dry run builds the site and uploads it into
+    """On their steps only the rehearsal guard on the deploy (si#491) and si#1322's answer on the build and the upload,
+    which a re-run after a newer release must not repeat: a dry run builds the site and uploads it into
     the run, and only the deploy waits for a real release. `needs:` is a different thing - it orders the job after
-    the upload, it does not decide whether it happens. The one `if:` is si#1193's on `docs`: only the newest line
-    publishes the website, and `pages`, which needs `docs`, is skipped with it."""
+    the upload, it does not decide whether it happens. The jobs' `if:` is si#1193's: only the newest line
+    publishes the website, and `pages` reads the answer `docs` got when it asked again."""
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",  # held below
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
@@ -253,9 +267,10 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
                   if "if" in step and step.get("name") not in opening]
 
     # Assert
-    assert conditions == [("actions/deploy-pages@v4", "${{ !inputs.dry_run }}")]
+    assert conditions == [(None, UNDER_THE_ANSWER), ("actions/upload-pages-artifact@v3", UNDER_THE_ANSWER),
+                          ("actions/deploy-pages@v4", "${{ !inputs.dry_run }}")]
     assert docs_job["if"] == releasepipeline.NEWEST_IN_JOB
-    assert "if" not in pages_job and pages_job["needs"] == "docs"
+    assert pages_job["if"] == releasepipeline.NEWEST_IN_DOCS and pages_job["needs"] == "docs"
 
 
 # --- one command, and the same one a human types ---------------------------------------------------------
@@ -269,7 +284,8 @@ def test_the_documentation_job_runs_exactly_one_build_command(docs_job):
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
                workflowgen.EMPTY_REF_NAME)  # si#1170, held in test_release_line.py
     commands = [str(step["run"]).strip() for step in docs_job["steps"]
-                if "run" in step and step.get("name") not in opening]
+                if "run" in step and step.get("name") not in opening
+                and step.get("id") != releasepipeline.NEWEST_OUTPUT]  # si#1322, held in test_release_newest.py
 
     # Assert
     assert commands == [THE_ONE_COMMAND]
@@ -777,7 +793,9 @@ def test_a_dry_run_reads_nothing_from_pypi_and_commits_nothing(workflow):
 
     # Assert: the build and the test on each side, the tap on the real side only
     assert len(real) == 3 and len(rehearsal) == 2
-    assert {s.get("if") for s in real} == {"${{ !inputs.dry_run }}"}
+    # si#1322: the tap moves the formula everyone installs, so it also waits for the answer asked again
+    assert {s.get("if") for s in real} == {
+        "${{ !inputs.dry_run }}", "${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}"}
     assert {s.get("if") for s in rehearsal} == {"${{ inputs.dry_run }}"}
 
 
@@ -793,7 +811,8 @@ def test_the_tap_step_has_its_app_token(workflow):
     assert token["uses"] == workflowgen.APP_TOKEN_ACTION
     assert token["with"]["client-id"] == "${{ secrets.HOMEBREW_TAP_CLIENT_ID }}"
     assert token["with"]["private-key"] == "${{ secrets.HOMEBREW_TAP_APP_KEY }}"
-    assert token.get("if") == "${{ !inputs.dry_run }}"
+    assert token.get("if") == steps[_tap_step(steps)]["if"]
+    assert token["if"] == "${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}"
 
 
 def test_no_aggregate_runs_homebrew(product):

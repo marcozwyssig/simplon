@@ -46,6 +46,7 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
+from simplon.adapters import githubpackages
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
 from simplon.manifest import artifactsection, runners, signatures, sources, vsixregistry
 from simplon.manifest import load as manifest_load
@@ -188,6 +189,16 @@ WORKFLOW_PARAM = "workflow"
 #: same reason: a short step that must end.
 ROLLOUT_TIMEOUT_MINUTES = 5
 
+#: si#1223: the job of a release that starts pages.yml once the release has published what the site includes, its
+#: kernel steps - the dispatch, and the word on an include this release leaves where it is - and the latter's
+#: parameter. Its limit is the rollout's, for the same reason.
+REFRESH_JOB = "refresh-pages"
+REFRESH_DISPATCH = "refresh-pages-dispatch"
+REFRESH_NOTHING = "refresh-pages-nothing"
+UNMOVED_PARAM = "unmoved"
+#: si#1223, si#1320: the task that pushes what `website: include:` fetches, and the port that names it.
+INCLUDE_PUBLISHER, INCLUDE_PORT = "release:artifact", "directory"
+
 #: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
 #: a command, and the step's one parameter, the command words. Not in a host job (`_host_job`): a platform cell runs
 #: none of them (si#1247, `cipipeline.UNPREPARED_NOTE`).
@@ -292,7 +303,11 @@ RELEASE_NEWEST = "release-newest"
 NEWEST_OUTPUT = "newest"
 #: The decision as a job's `if:` reads it.
 NEWEST_IN_JOB = f"needs.{workflowgen.RELEASE_JOB}.outputs.{NEWEST_OUTPUT} == 'true'"
-#: The newest step's parameter: what it says is skipped, one line each.
+#: The decision asked again in the same job (`_asked_again`), as a step's `if:` reads it.
+NEWEST_IN_STEP = f"steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} == 'true'"
+#: ... and as `pages` reads it off `docs`.
+NEWEST_IN_DOCS = f"needs.{DOCS_JOB}.outputs.{NEWEST_OUTPUT} == 'true'"
+#: The newest step's parameter: what it says is skipped, one line each. The step without it asks again.
 MOVERS_PARAM = "movers"
 NEWEST_ENV = release_task.NEWEST_ENV
 #: The tasks whose whole job, or step, moves a "latest" pointer and publishes nothing versioned: the tap's formula is
@@ -301,9 +316,10 @@ NEWEST_ENV = release_task.NEWEST_ENV
 MOVES_LATEST: Mapping[str, str] = {"release:homebrew-tap": "the Homebrew formula",
                                    "release:pin-pr": "the image pin"}
 #: The tasks that publish a versioned thing and, beside it, a pointer: they run on every release and are handed
-#: `NEWEST_ENV`. `release:image` sets its `also:` tags (constant names, so each is a pointer every release moves) only
-#: when newest; `release:github-publish` marks the GitHub Release "Latest" only when newest.
-HANDS_NEWEST: Mapping[str, str] = {"release:image": "sets no `also:` tag",
+#: `NEWEST_ENV`. `release:image` and `release:artifact` (si#1163) set their `also:` tags (constant names, so each is a
+#: pointer every release moves) only when newest; `release:github-publish` marks the GitHub Release "Latest" only when
+#: newest.
+HANDS_NEWEST: Mapping[str, str] = {**dict.fromkeys(release_task.TAKES_ALSO, "sets no `also:` tag"),
                                    "release:github-publish": "marks no GitHub Release Latest"}
 
 NEWEST_NOTE = """si#1193 (Marco, 2026-12-14, nothing in the manifest): only the newest line publishes "latest".
@@ -316,15 +332,37 @@ how/releasing.md):
 {movers}"""
 
 
+NEWEST_AGAIN_NOTE = """si#1322: asked again. "Re-run failed jobs" keeps the answer the `release` job gave in the first
+attempt, and a newer release may be out since. Then the job says so, moves nothing and stays green, because the
+versioned artifacts are right. A listing that fails is red."""
+
 #: The newest step's environment variable that carries what is skipped, so no product word is read by the shell.
 MOVERS_ENV = "RELEASE_LATEST_MOVERS"
 
 
-def _newest_script() -> str:
+def _newest_script(*, again: bool = False) -> str:
     """si#1193: the release job's step that decides whether the version is the newest release (`NEWEST_NOTE`). Every
     input reaches the shell through `env:` (si#488), what is skipped too (`MOVERS_ENV`); the token reaches git through
     its `GIT_CONFIG_*` environment, as `gitops.remote_auth` hands it, never through argv. A failed listing is red:
-    "could not ask" is not "newest"."""
+    "could not ask" is not "newest". `again` (si#1322) is the same question in a later job, which `_asked_again` puts
+    there: only a changed answer is worth a line in the summary."""
+    if again:
+        yes = '  echo "$RELEASE_VERSION is still the newest release: origin has no higher version tag"\n'
+        said = ("$RELEASE_VERSION was the newest release when the release job decided it, and origin has $above since, so "
+                "this job moves nothing that names the newest release (si#1322)")
+        no = (f'  said="{said}"\n'
+              '  echo "::warning::$said"\n'
+              '  echo "- **newest**: $said" >> "$GITHUB_STEP_SUMMARY"\n')
+    else:
+        yes = ('  echo "$RELEASE_VERSION is the newest release: origin has no higher version tag, so what moves a latest '
+               'pointer runs"\n'
+               '  echo "- **newest**: $RELEASE_VERSION is the newest release, so what moves a latest pointer runs" >> '
+               '"$GITHUB_STEP_SUMMARY"\n')
+        no = ('  echo "::notice::$RELEASE_VERSION is not the newest release - origin has $above - so only the newest line '
+              'publishes latest (si#1193): its versioned artifacts publish, and what moves a latest pointer does not: '
+              f'${MOVERS_ENV}"\n'
+              '  echo "- **newest**: $RELEASE_VERSION is not the newest release (origin has \\`$above\\`), so what moves a '
+              f'latest pointer does not (si#1193): ${MOVERS_ENV}" >> "$GITHUB_STEP_SUMMARY"\n')
     return (
         "pattern='^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$'\n"
         'if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then\n'
@@ -349,8 +387,8 @@ def _newest_script() -> str:
         "  git ls-remote --tags --refs origin\n"
         ')"; then\n'
         '  echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no '
-        'answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Start the '
-        'release again"\n'
+        'answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). '
+        f'{"Re-run this job" if again else "Start the release again"}"\n'
         "  exit 1\n"
         "fi\n"
         'above=""\n'
@@ -364,17 +402,10 @@ def _newest_script() -> str:
         'done <<< "$listed"\n'
         'if [ -z "$above" ]; then\n'
         f'  echo "{NEWEST_OUTPUT}=true" >> "$GITHUB_OUTPUT"\n'
-        '  echo "$RELEASE_VERSION is the newest release: origin has no higher version tag, so what moves a latest '
-        'pointer runs"\n'
-        '  echo "- **newest**: $RELEASE_VERSION is the newest release, so what moves a latest pointer runs" >> '
-        '"$GITHUB_STEP_SUMMARY"\n'
+        f"{yes}"
         "else\n"
         f'  echo "{NEWEST_OUTPUT}=false" >> "$GITHUB_OUTPUT"\n'
-        '  echo "::notice::$RELEASE_VERSION is not the newest release - origin has $above - so only the newest line '
-        'publishes latest (si#1193): its versioned artifacts publish, and what moves a latest pointer does not: '
-        f'${MOVERS_ENV}"\n'
-        '  echo "- **newest**: $RELEASE_VERSION is not the newest release (origin has \\`$above\\`), so what moves a '
-        f'latest pointer does not (si#1193): ${MOVERS_ENV}" >> "$GITHUB_STEP_SUMMARY"\n'
+        f"{no}"
         "fi\n")
 
 
@@ -390,16 +421,29 @@ def _task_of(step: workflowschema.Step) -> str:
 
 
 def _hands_newest(step: workflowschema.Step) -> bool:
-    """Whether `step` publishes a versioned thing beside a pointer (`HANDS_NEWEST`): `release:image` only with
-    `also:`."""
+    """Whether `step` publishes a versioned thing beside a pointer (`HANDS_NEWEST`): a task that takes
+    `also:` only with it."""
     command = step.command
     if not isinstance(command, TaskCommand) or command.task not in HANDS_NEWEST:
         return False
-    return command.task != "release:image" or bool(command.with_.get("also"))
+    return command.task not in release_task.TAKES_ALSO or bool(command.with_.get("also"))
 
 
 def _moves_latest(step: workflowschema.Step) -> bool:
     return _task_of(step) in MOVES_LATEST
+
+
+def _asked_again(job: workflowschema.Job) -> workflowschema.Job:
+    """si#1322: `job`, which GitHub starts only where `release` said "newest", with the question asked again and what
+    moves a pointer in it under the new answer: a `MOVES_LATEST` step (its rehearsal moves nothing), and in `docs` the build, its warning and the
+    upload. Asked right after the tag is checked, before a step of the product runs."""
+    moving = ({PAGES_UPLOAD, REFRESH_NOTHING} if job.key == DOCS_JOB else set())
+    steps = [replace(step, condition=_with_newest(step.condition, NEWEST_IN_STEP))
+             if (_moves_latest(step) and step.condition != _DRY_RUN) or step.kernel_step in moving or (job.key == DOCS_JOB and step.command is not None)
+             else step for step in job.step]
+    at = next(index for index, step in enumerate(steps) if step.kernel_step == RELEASE_ON_ORIGIN) + 1
+    steps.insert(at, workflowschema.Step(kernel_step=RELEASE_NEWEST, step_id=NEWEST_OUTPUT))
+    return replace(job, step=tuple(steps))
 
 
 def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.Job]
@@ -407,16 +451,22 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
     """si#1193: `release` and the jobs after it with the decision handed on, and nothing changed where nothing moves a
     latest pointer (no step then, so a release with nothing to protect asks origin nothing more).
 
-    A later job that runs a `MOVES_LATEST` task, and `docs` (whose `pages` needs it, and is skipped with it), gets
+    A later job that runs a `MOVES_LATEST` task, `docs` (whose `pages` needs it, and is skipped with it) and
+    `REFRESH_JOB` (si#1223), which starts pages.yml, get
     `if: needs.release.outputs.newest == 'true'` beside its own condition; such a step in `release` gets it in its own
-    `if:`. A `HANDS_NEWEST` step gets `NEWEST_ENV` in its `env:`."""
+    `if:`. A `HANDS_NEWEST` step gets `NEWEST_ENV` in its `env:`.
+
+    si#1322: a later job may run long after the decision ("Re-run failed jobs"), so it asks again: the task does where
+    it is handed "true" (`release.newest`), and a gated job in a step of its own (`_asked_again`). Two jobs do not.
+    `REFRESH_JOB` moves no pointer: pages.yml builds the default branch with what the included tags name by then. And
+    `pages` follows `docs`, so its own re-run alone keeps the answer `docs` got. Neither has a checkout, and in a
+    private repository listing its tags takes `contents: read`, which neither has."""
     movers: list[str] = []
-    step_newest = f"steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} == 'true'"
 
     def handed(step: workflowschema.Step, value: str, where: str) -> workflowschema.Step:
         if _moves_latest(step):
             movers.append(f"'{step.command_words}' in `{where}` is skipped ({MOVES_LATEST[_task_of(step)]})")
-            return replace(step, condition=_with_newest(step.condition, step_newest))
+            return replace(step, condition=_with_newest(step.condition, NEWEST_IN_STEP))
         if _hands_newest(step):
             movers.append(f"'{step.command_words}' in `{where}` {HANDS_NEWEST[_task_of(step)]}")
             return replace(step, env=(*step.env, workflowschema.RunnerEnv(env_name=NEWEST_ENV, env_value=value)))
@@ -426,13 +476,17 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
     jobs: list[workflowschema.Job] = []
     for job in later:
         moving = [step for step in job.step if _moves_latest(step)]
-        if job.key == DOCS_JOB or moving:
-            why = "the website" if job.key == DOCS_JOB else ", ".join(
+        if job.key in (DOCS_JOB, REFRESH_JOB) or moving:
+            why = "the website" if job.key in (DOCS_JOB, REFRESH_JOB) else ", ".join(
                 dict.fromkeys(MOVES_LATEST[_task_of(step)] for step in moving))
             movers.append(f"`{job.key}`" + (f" and `{PAGES_JOB}` are" if job.key == DOCS_JOB else " is")
                           + f" skipped ({why})")
-            jobs.append(replace(job, condition=f"{job.condition} && {NEWEST_IN_JOB}" if job.condition
-                                else NEWEST_IN_JOB))
+            job = job if job.key == REFRESH_JOB else _asked_again(job)
+            jobs.append(replace(job, condition=_with_newest(job.condition, NEWEST_IN_JOB)
+                                if job.condition.startswith("${{") else
+                                f"{job.condition} && {NEWEST_IN_JOB}" if job.condition else NEWEST_IN_JOB))
+        elif job.key == PAGES_JOB:
+            jobs.append(replace(job, condition=NEWEST_IN_DOCS))
         else:
             jobs.append(replace(job, step=tuple(handed(step, in_job, job.key) for step in job.step)))
     steps = [handed(step, f"${{{{ steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} }}}}", release.key)
@@ -706,6 +760,12 @@ formula's comparison with PyPI's sha256 before the tap."""
 DOCS_PUSH = ("It runs after a green CI on the default branch and on dispatch (`website: pages: push`, F3: never on "
              "a raw push, and not after a pull request's CI), with no `paths:` filter and no tag: the site follows "
              "the repository, not the release.")
+#: si#1320: the docs job's order where a job publishes what the site includes, and what the order is worth: where the
+#: publish moves the tag the site fetches, and where it does not (`UNMOVED_PARAM`).
+DOCS_INCLUDED = "It waits for {jobs} too, for what `website: include:` fetches (si#1320), {so}."
+DOCS_INCLUDED_MOVED = "so the site is never built with what the release before this one published"
+DOCS_INCLUDED_UNMOVED = ("but this release does not move the tag of {unmoved}: the site is built with what that tag "
+                         "names already, and a step says so")
 #: si#995: said where `website: include:` hands the command the run's token.
 DOCS_INCLUDE = ("The command fetches each `website: include:` from its registry into the site before the upload, "
                 "with the run's GITHUB_TOKEN and `packages: read`; a failed fetch is red, so no site is deployed "
@@ -796,6 +856,18 @@ NO_NIGHTLY_NOTE = """si#1167: no complete test runs before the publishing jobs: 
 the release can run, an aggregate under `ci build` or `ci test` with `ci: { cadence: nightly }` and no `gate:`.
 A leaf's own `cadence: nightly` (ci-nightly.yml) is not one: it runs single leaves, not the complete test.
 Declare such an aggregate, and release.yml runs its file here, after the tag and before anything it publishes."""
+
+REFRESH_NOTE = """si#1223: the website includes what this release publishes, and pages.yml runs after a green CI on the
+default branch, which a release does not start. So this job starts it, once every job that publishes an
+included artifact is done; without it the site would serve what the release before this one published until
+the next CI run. On the default branch, not on a tag: the site follows the repository, and only the
+included artifact comes from the release. An include whose tag this release does not move would be fetched
+unchanged, which is said here instead of dispatched for. The token may start workflows (`actions: write`)
+and nothing else; no checkout, no container."""
+#: Added where the job's `if:` says so: on a rehearsal, and for a patch of an older line.
+REFRESH_REHEARSED = "A rehearsal publishes nothing and skips it."
+REFRESH_NEWEST = """A patch of an older line moves no `latest` and skips it too (si#1193); the release job says so in the
+log and in the run's summary."""
 
 ROLLOUT_NOTE = """si#786: the rollout starts after the release has published. GitHub starts no workflow for an
 event this run's GITHUB_TOKEN created - the tag push, a GitHub Release - except `workflow_dispatch`
@@ -1079,7 +1151,7 @@ def _host_job(host: Hosted, commit: workflowschema.Job, where: str,
         step=tuple(steps), needs=(commit,), checkout_ref=HOST_COMMIT_REF, env=(_VERSION_ENV,),
         timeout_minutes=host.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
         permission=(*_permissions({"contents": "read"}),
-                    *cipipeline.read_scopes(leaf.task for _, leaf in host.leaves)))
+                    *cipipeline.read_scopes(leaf for _, leaf in host.leaves)))
 
 
 def derive(manifest: Manifest, data: Mapping[str, object],
@@ -1204,7 +1276,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         step=tuple(steps), timeout_minutes=spec.ci.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
         # si#1170: `actions: read`, for the commit step's question to the runs of ci.yml.
         permission=_permissions(_raised({"contents": "read", **workflow_scopes}, {"actions": "read"},
-                                        *(artifactschema.PERMISSIONS.get(leaf.task, {}) for _, leaf in leaves))),
+                                        *(cipipeline.scopes_of(leaf) for _, leaf in leaves))),
         env=(_VERSION_ENV,))
     early: tuple[workflowschema.Job, ...] = ()
     if hosts:
@@ -1240,7 +1312,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     promoted = _promotion_jobs(manifest, data, entry, job, leaves, built, rollouts)
     tested = _nightly_jobs(nightlies, job)
     later = (*built, *(_after_the_test(later_job, tested) for later_job in (
-        *promoted, *_website(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
+        *promoted, *_website(manifest, data, entry, job, promoted),
+        *_pages_refresh(manifest, data, entry, job, promoted), *_rollout_dispatch(entry, job, rollouts))))
     # si#1193: decided once in `release`, handed to what moves a latest pointer.
     job, later = _newest_handed(job, later)
     return logged_in(workflowschema.Workflow(
@@ -1720,7 +1793,7 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
                                # si#1235: the scopes the catalogue gives the leaves it runs - `build:image`
                                # resolves a base image on GitHub Packages with the run's token (`packages: read`).
                                permission=_permissions(_raised({"contents": "read"}, *(
-                                   artifactschema.PERMISSIONS.get(leaf.spec.task, {}) for leaf in selected))),
+                                   cipipeline.scopes_of(leaf.spec) for leaf in selected))),
                                env=(_VERSION_ENV,)),)
 
 
@@ -2025,6 +2098,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
              **{derived.key: "runs the release's producers on the tag" for derived in built},
              **({DOCS_JOB: "builds the website", PAGES_JOB: "deploys the website"} if site.pages(data) is not None
                 else {}),
+             **({REFRESH_JOB: "starts pages.yml"} if _refreshes(data) else {}),
              **({ROLLOUT_JOB: "dispatches the rollout"} if rollouts else {})}
     taken = set(declared)
     made: dict[str, list[workflowschema.Job]] = {}
@@ -2087,7 +2161,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
                                                for name in made_declared.get(artifact, ()))),
             step=tuple(steps), timeout_minutes=leaf.spec.ci.timeout_minutes or release.timeout_minutes,
             permission=_permissions(_raised({"contents": "read"},
-                                            *(artifactschema.PERMISSIONS.get(each.spec.task, {}) for each in runs))),
+                                            *(cipipeline.scopes_of(each.spec) for each in runs))),
             environment=(workflowschema.DeployEnvironment(environment_name=environment)
                          if environment else None),
             env=(_VERSION_ENV,), condition=_gate_condition(gate) if gate else "")
@@ -2199,6 +2273,132 @@ def refuse_a_release_no_ci_speaks_for(workflows: Sequence[workflowgen.Workflow],
         f"own first step on every dispatch. {way}")
 
 
+class IncludePublisher(NamedTuple):
+    """si#1223, si#1320: a command of a release workflow that pushes an artifact the site includes, in the job `job`
+    (one `declared` under `workflows: release:`, or a derived one). `moved` are the included artifacts whose `tag:`
+    it sets, so that a fetch finds the new bytes there, and `unmoved` those it publishes under other tags only."""
+
+    job: str
+    declared: bool
+    moved: tuple[str, ...]
+    unmoved: tuple[str, ...]
+
+
+def include_publishers(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
+                       derived: Sequence[workflowschema.Job]) -> tuple[IncludePublisher, ...]:
+    """Every `release:artifact` that pushes what `website: include:` fetches: a step of a `derived` job, whatever its
+    name, or of a job the `entry` declares, by a `command:` step or a verbatim `run:` that invokes the launcher with
+    the command's words (`_runs_verbatim`). () where the site includes nothing or none of these publishes it.
+
+    An include and a publish meet at the package, `<registry>/<repository>`, not at the entry's name: two entries may
+    name one package. The tags a publish sets are its `also:` and its `with: tag:`, else the release's version
+    in a derived job and, in a declared step that passes no `tag`, the entry's own. What a verbatim step passes is
+    not read, so its publish counts as moving the tag."""
+    includes = [(item.artifact, *item.reference.rsplit(":", 1)) for item in site.includes(data)]
+    if not includes:
+        return ()
+    out: list[IncludePublisher] = []
+
+    def found(spec: TaskCommand, job: str, *, declared: bool = False, own_tag: bool = False,
+              verbatim: bool = False) -> None:
+        name = next(iter(spec.consumes.get(INCLUDE_PORT, ())), spec.with_.get("name"))
+        registry, repository, own = artifactsection.image_coordinates(data, str(name))
+        package = githubpackages.reference(registry, repository, "").removesuffix(":")
+        also = spec.with_.get("also")
+        tags = {str(spec.with_.get("tag") or (own if own_tag else "")),
+                *(map(str, also) if isinstance(also, (list, tuple)) else ())}
+        mine = [(artifact, verbatim or tag in tags) for artifact, fetched, tag in includes if fetched == package]
+        if mine:
+            out.append(IncludePublisher(job, declared, tuple(artifact for artifact, moves in mine if moves),
+                                        tuple(artifact for artifact, moves in mine if not moves)))
+
+    for job in derived:
+        for step in job.step:
+            if isinstance(step.command, TaskCommand) and step.command.task == INCLUDE_PUBLISHER:
+                found(step.command, job.key)
+    commands = [(cipipeline._words(group, name), spec) for group, members in manifest.commands.items()
+                for name, spec in members.items() if isinstance(spec, TaskCommand) and spec.task == INCLUDE_PUBLISHER]
+    for written, run in _declared_steps(manifest, entry):
+        where = f"workflow '{workflowgen.RELEASE_KEY}', job '{written.name}'"
+        for _, leaf in workflowgen._leaves(manifest, run, where):
+            if leaf.task == INCLUDE_PUBLISHER:
+                found(leaf, written.name, declared=True, own_tag="tag" not in run.params)
+        if run.verbatim is not None and "run" in run.verbatim:
+            for words, spec in commands:
+                if _runs_verbatim(str(run.verbatim["run"]), words):
+                    found(spec, written.name, declared=True, verbatim=True)
+    return tuple(out)
+
+
+def _refreshes(data: Mapping[str, object]) -> bool:
+    """Whether a release may have to start pages.yml: the site is deployed by it and includes an artifact."""
+    pages = site.pages(data)
+    return pages is not None and pages.on == site.PAGES_PUSH and bool(site.includes(data))
+
+
+def refresh_job(data: Mapping[str, object], publishers: Sequence[IncludePublisher],
+                needs: Sequence[workflowschema.Job], *, needs_declared: Sequence[str] = (),
+                condition: str = "") -> tuple[workflowschema.Job, ...]:
+    """si#1223 (Marco, 2026-12-23): the `REFRESH_JOB` of a release workflow whose `publishers` push what a `pages: push`
+    site includes, or none. It needs the jobs `needs` and `needs_declared` and runs under `condition`; it asks for no
+    job by name, no version and no "newest", which are the caller's (`_pages_refresh` for the derived release). It
+    starts pages.yml where a publish moves the tag the include fetches, and says so where none does, because a
+    dispatch would then fetch what the site has already.
+
+    As `_rollout_dispatch`: on GitHub-hosted Ubuntu, with no checkout, no container and `actions: write` alone.
+
+    REJECTED: `workflow_run` on the release, which also rebuilds after rehearsals and patches of older lines and
+    cannot tell them apart."""
+    if not publishers or not _refreshes(data):
+        return ()
+    moved = any(publisher.moved for publisher in publishers)
+    steps = ((workflowschema.Step(kernel_step=REFRESH_DISPATCH),) if moved else ()) + _unmoved_steps(data, publishers)
+    return (workflowschema.Job(
+        key=REFRESH_JOB, runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS["github-ubuntu"],
+                                                      labels=tuple(runners.TABLE["github-ubuntu"].labels)),
+        needs=tuple(needs), needs_declared=tuple(needs_declared), condition=condition,
+        timeout_minutes=ROLLOUT_TIMEOUT_MINUTES, no_checkout=True, starts_no_container=True,
+        permission=_permissions({"actions": "write"}), step=steps),)
+
+
+def _unmoved_steps(data: Mapping[str, object], publishers: Sequence[IncludePublisher], *, condition: str = ""
+                   ) -> tuple[workflowschema.Step, ...]:
+    """The step that names each include `publishers` push under other tags than the one the site fetches, or none."""
+    moved = {artifact for publisher in publishers for artifact in publisher.moved}
+    unmoved = [f"{item.artifact} ({item.reference})" for item in site.includes(data) if item.artifact not in moved
+               and any(item.artifact in publisher.unmoved for publisher in publishers)]
+    return (workflowschema.Step(kernel_step=REFRESH_NOTHING, condition=condition, params=(
+        workflowschema.StepParam(param_name=UNMOVED_PARAM, param_value=", ".join(unmoved)),)),) if unmoved else ()
+
+
+def _pages_refresh(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
+                   release: workflowschema.Job, promoted: Sequence[workflowschema.Job]
+                   ) -> tuple[workflowschema.Job, ...]:
+    """`refresh_job` for the derived release: after `release` and every job that publishes an included artifact,
+    skipped on a rehearsal and, by `_newest_handed`, for a patch of an older line. A DIAGNOSIS: a declared job of
+    this name, where GitHub would keep one of the two."""
+    publishers = include_publishers(manifest, data, entry, (release, *promoted))
+    jobs = refresh_job(data, publishers, (release, *_that_publish(publishers, promoted)),
+                       needs_declared=_declared_that_publish(publishers), condition=_NOT_DRY_RUN)
+    if jobs and entry is not None and any(job.name == REFRESH_JOB for job in entry.jobs):
+        raise ValueError(
+            f"workflow '{entry.key}': declares a job '{REFRESH_JOB}', the name of the derived job that starts "
+            f"{PAGES_KEY}.yml once the release has published what the website includes (si#1223) - rename yours")
+    return jobs
+
+
+def _that_publish(publishers: Sequence[IncludePublisher], jobs: Sequence[workflowschema.Job]
+                  ) -> tuple[workflowschema.Job, ...]:
+    """The jobs among `jobs` that publish what the site includes."""
+    keys = {publisher.job for publisher in publishers if not publisher.declared}
+    return tuple(job for job in jobs if job.key in keys)
+
+
+def _declared_that_publish(publishers: Sequence[IncludePublisher]) -> tuple[str, ...]:
+    """The names of the declared jobs that publish what the site includes, each once."""
+    return tuple(dict.fromkeys(publisher.job for publisher in publishers if publisher.declared))
+
+
 def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
              release: workflowschema.Job, promoted: Sequence[workflowschema.Job] = ()
              ) -> tuple[workflowschema.Job, ...]:
@@ -2206,9 +2406,11 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
 
     `docs` runs on the release job's machine and needs `release`, every promotion job (`promoted`) that writes a
     `published` artefact (si#916, Marco 2026-12-08, decision 6: simplon's `pypi`, so the site never documents a
-    version nobody can install); F10 retired `website: after:`, so that is the only way to order it. A job that writes
-    none cannot skip the site by failing for its own reason (si#638's missing tap secret), and neither can a job
-    declared beside the release. `pages` runs on GitHub-hosted Ubuntu whatever the release's machine (plan decision 2): it takes no checkout and starts no container, so it needs none of a
+    version nobody can install), and every job that publishes an artifact the site includes (si#1320,
+    `include_publishers`), a declared one too, or it would fetch what the last release published; F10 retired
+    `website: after:`, so those are the only ways to order it. Any other job, derived
+    or declared beside the release, cannot skip the site by failing for its own reason (si#638's missing tap secret).
+    `pages` runs on GitHub-hosted Ubuntu whatever the release's machine (plan decision 2): it takes no checkout and starts no container, so it needs none of a
     self-hosted kind's steps and gets no reap step beside its `pages: write`.
 
     Every refusal is a DIAGNOSIS: `by:` naming nothing (`workflowgen.resolve_command`), a leaf of it that would
@@ -2228,11 +2430,17 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
     publishing = {_job_key(leaf) for leaf in promotions(manifest, data)
                   if any(kinds[a].kind == PUBLISHED_KIND for names in leaf.spec.produces.values() for a in names
                          if a in kinds)}
+    publishers = include_publishers(manifest, data, entry, (release, *promoted))
+    including = _that_publish(publishers, promoted)
     # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
     docs = _docs_job(manifest, data, pages, runner=release.runner, timeout_minutes=release.timeout_minutes,
-                     needs=(release, *(job for job in promoted if job.key in publishing)), env=(_VERSION_ENV,),
+                     needs=(release, *(job for job in promoted if job.key in publishing or job in including)),
+                     env=(_VERSION_ENV,),
                      opening=(workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
-                              workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN)))
+                              workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
+                              # a rehearsal publishes nothing, so there is no tag to have moved
+                              *_unmoved_steps(data, publishers, condition=_NOT_DRY_RUN)))
+    docs = replace(docs, needs_declared=_declared_that_publish(publishers))
     return docs, _pages_job(docs, condition=_NOT_DRY_RUN)
 
 
@@ -2241,7 +2449,7 @@ def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages,
               env: tuple[workflowschema.RunnerEnv, ...], opening: tuple[workflowschema.Step, ...]
               ) -> workflowschema.Job:
     """The `docs` job of release.yml (si#862) and of pages.yml (si#995): `opening`, the `website: by:` command, and
-    the upload of the declared output LAST (si#851). With `website: include:` (si#995) the command step gets the
+    the upload of the declared output LAST (si#851). With a `website: include:` from GitHub Packages (si#995) the command step gets the
     run's GITHUB_TOKEN and the job `packages: read`, which `docs:site` fetches the included artifacts with; without
     one, neither. The refusals are `_website`'s, which it documents."""
     where = f"'{site.SECTION}: by: {pages.by}'"
@@ -2260,7 +2468,8 @@ def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages,
             f"directory nothing built - name the command that builds the site (a `{DocsSite.KEY}` leaf, "
             f"or an aggregate that plans one)")
     output = site.declared(data).output
-    fetching = bool(site.includes(data))
+    # si#1298: the run's token opens GitHub Packages only, so only an include from there needs it.
+    fetching = any(githubpackages.is_github_packages(include.registry) for include in site.includes(data))
     token = (workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
     return workflowschema.Job(
         key=DOCS_JOB, runner=runner, needs=needs, timeout_minutes=timeout_minutes,
@@ -2302,7 +2511,7 @@ def derive_pages(manifest: Manifest, data: Mapping[str, object], ci: workflowgen
     any other `pages:`. On `workflow_run` of the CI workflow `ci` (derived or declared; a hand-written one's `name:`
     is read by `read`, as auto-merge reads it), completed on the default branch, and on dispatch, with no `paths:`
     filter: the site follows the repository after a green CI, and a dispatch is how a publish of an included
-    artifact brings it up to date. A `docs` job on the product runner under `AFTER_GREEN_CI`, bounded as
+    artifact brings it up to date - release.yml's own, where the release publishes it (`refresh_job`, si#1223). A `docs` job on the product runner under `AFTER_GREEN_CI`, bounded as
     release.yml's is by default, then `pages` as `_website` builds them; no tag is cut or required, because no
     version is documented. The refusals are `_website`'s (`_docs_job`), and a DIAGNOSIS where there is no CI
     workflow to follow."""
@@ -2406,7 +2615,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     early = tuple(job for job in fixed if job.name == COMMIT_JOB and hosts) + tuple(
         job for job in fixed if job.name in hosts) + tuple(
         job for job in fixed if job.name == ACROSS_CELLS_JOB and hosts)
-    website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB))
+    website = tuple(job for job in fixed if job.name in (DOCS_JOB, PAGES_JOB, REFRESH_JOB))
     rollout = tuple(job for job in fixed if job.name == ROLLOUT_JOB)
     # si#920: what nothing on the tag builds is said on the job that would have built it, or on `release` where
     # no `artifacts` job is derived, so "nothing to build" and "cannot build" do not look alike.
@@ -2543,7 +2752,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                           else ON_ORIGIN_NOTE))
         elif step.kernel_step == PAGES_UPLOAD:
             path = next(p.param_value for p in step.params if p.param_name == PATH_PARAM)
-            steps.append(workflowgen.Step(verbatim={"uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": path}}))
+            steps.append(workflowgen.Step(verbatim={**({"if": step.condition} if step.condition else {}),
+                                                    "uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": path}}))
         elif step.kernel_step == PAGES_CONFIGURE:
             steps.append(workflowgen.Step(verbatim={"uses": workflowgen.CONFIGURE_PAGES_ACTION,
                                                     "with": {"enablement": True}}))
@@ -2579,6 +2789,10 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(cipipeline._registry_pull_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))
         elif step.kernel_step == ROLLOUT_DISPATCH:
             steps.append(_dispatch_step(next(p.param_value for p in step.params if p.param_name == WORKFLOW_PARAM)))
+        elif step.kernel_step == REFRESH_DISPATCH:
+            steps.append(_refresh_step())
+        elif step.kernel_step == REFRESH_NOTHING:
+            steps.append(_not_refreshed_step(_unmoved_of(step), docs=job.key == DOCS_JOB, condition=step.condition))
         elif step.kernel_step == RELEASE_APP:
             steps.append(workflowgen.Step(verbatim={
                 "name": "Name the GitHub App secrets of this repository", "id": APP_PREFIX_ID,
@@ -2598,6 +2812,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                          "repositories": "${{ github.event.repository.name }}", "permission-contents": "write",
                          "permission-workflows": "write"}}
             steps.append(workflowgen.Step(verbatim=body, note=APP_TOKEN_NOTE))
+        elif step.kernel_step == RELEASE_NEWEST and not step.params:
+            steps.append(workflowgen.Step(verbatim={
+                "name": "Ask again whether this release is the newest", "id": step.step_id, **bash,
+                "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN)}, "run": _newest_script(again=True)},
+                note=NEWEST_AGAIN_NOTE))
         elif step.kernel_step == RELEASE_NEWEST:
             movers = [p.param_value for p in step.params if p.param_name == MOVERS_PARAM]
             steps.append(workflowgen.Step(verbatim={
@@ -2670,7 +2889,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     for step in job.step:
         if step.kernel_step == RELEASE_COMMIT:
             outputs[COMMIT_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{COMMIT_OUTPUT} }}}}"
-        if step.kernel_step == RELEASE_NEWEST:
+        if step.kernel_step == RELEASE_NEWEST and job.key in (workflowgen.RELEASE_JOB, DOCS_JOB):
             outputs[NEWEST_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{NEWEST_OUTPUT} }}}}"
     if outputs:
         extras["outputs"] = outputs
@@ -2692,6 +2911,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             DOCS_JOB: _docs_note(job) if job.key == DOCS_JOB else "",
             PAGES_JOB: PAGES_NOTE if spec is not None else PAGES_NOTE.replace("the release's machine",
                                                                               "the docs job's machine"),
+            REFRESH_JOB: "\n".join((REFRESH_NOTE, *((REFRESH_REHEARSED,) if "inputs.dry_run" in job.condition else ()),
+                                    *((REFRESH_NEWEST,) if NEWEST_IN_JOB in job.condition else ()))),
             ROLLOUT_JOB: ROLLOUT_NOTE}
     # si#997: the product runner's interpreter, for a job that checks out the launcher it builds the venv for.
     said = note.get(job.key, "") or (HOST_JOB_NOTE.format(kind=kind, words=job.key) if cell is not None else "")
@@ -2751,12 +2972,56 @@ def _dispatch_step(workflow: str) -> workflowgen.Step:
                                       "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN)}, "run": script})
 
 
+def _refresh_step() -> workflowgen.Step:
+    """si#1223: pages.yml started on the default branch, as `_dispatch_step` starts a rollout on the tag: red with the way
+    out when the dispatch fails, because the artifact is then published and the site does not serve it."""
+    script = (f'if ! gh workflow run {PAGES_KEY}.yml --repo "$GITHUB_REPOSITORY" --ref "${DEFAULT_BRANCH_ENV}"; then\n'
+              f'  echo "::error::the release has published what the website includes, but starting {PAGES_KEY}.yml '
+              f'failed, so the website does not serve it yet. Run: gh workflow run {PAGES_KEY}.yml --ref '
+              f'${DEFAULT_BRANCH_ENV}"\n'
+              f"  exit 1\n"
+              f"fi\n"
+              f'echo "- **website**: {PAGES_KEY}.yml started on \\`${DEFAULT_BRANCH_ENV}\\`, to include what its '
+              f'tags name now." >> "$GITHUB_STEP_SUMMARY"\n')
+    return workflowgen.Step(verbatim={"name": f"Start {PAGES_KEY}.yml on the default branch", "env": {
+        "GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN),
+        DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}"}, "run": script})
+
+
+def _unmoved_of(step: workflowschema.Step) -> str:
+    return next(p.param_value for p in step.params if p.param_name == UNMOVED_PARAM)
+
+
+def _not_refreshed_step(unmoved: str, *, docs: bool = False, condition: str = "") -> workflowgen.Step:
+    """si#1223: the run's word on the includes this release publishes under other tags than the one the site fetches,
+    in `REFRESH_JOB` or, with `pages: release`, in the `docs` job. What they are reaches the shell through `env:`
+    (si#488)."""
+    follows = ("The site is built with what that tag names already" if docs else
+               f"{PAGES_KEY}.yml is not started for it, and the site keeps what that tag names")
+    said = ("this release publishes what the website includes, but not under the tag the website fetches: $UNMOVED. "
+            f"{follows}. To move the tag with every release, name it in the publishing command: "
+            "with: { also: [<tag>] }")
+    return workflowgen.Step(verbatim={"name": "Say which include this release leaves unchanged",
+                                      **({"if": condition} if condition else {}),
+                                      "env": {"UNMOVED": unmoved},
+                                      "run": f'said="{said}"\necho "::warning::$said"\n'
+                                             'echo "- **website**: $said" >> "$GITHUB_STEP_SUMMARY"\n'})
+
+
 def _docs_note(job: workflowschema.Job) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
     command = next(step for step in job.step if step.command is not None)
-    jobs = ", ".join(f"`{need.key}`" for need in job.needs[1:])
+    including = [need.key for need in job.needs[1:] if any(_task_of(step) == INCLUDE_PUBLISHER for step in need.step)
+                 ] + list(job.needs_declared)
+    jobs = ", ".join(f"`{need.key}`" for need in job.needs[1:] if need.key not in including)
     # si#995: pages.yml's docs job needs nothing; release.yml's needs `release` at least.
-    waits = DOCS_PUSH if not job.needs else DOCS_PUBLISHED.format(jobs=jobs) if jobs else DOCS_ALONE
+    waits = DOCS_PUSH if not job.needs else DOCS_PUBLISHED.format(jobs=jobs) if jobs else (
+        "It waits for `release`." if including else DOCS_ALONE)
+    if including:
+        unmoved = [_unmoved_of(step) for step in job.step if step.kernel_step == REFRESH_NOTHING]
+        waits += " " + DOCS_INCLUDED.format(
+            jobs=" and ".join(f"`{name}`" for name in including),
+            so=DOCS_INCLUDED_UNMOVED.format(unmoved=unmoved[0]) if unmoved else DOCS_INCLUDED_MOVED)
     if command.env:
         waits += " " + DOCS_INCLUDE
     return "\n".join(textwrap.wrap(DOCS_NOTE.format(by=command.command_words, waits=waits).replace("\n", " "), 104,

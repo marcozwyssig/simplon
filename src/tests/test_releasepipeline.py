@@ -452,7 +452,8 @@ def test_pages_release_derives_docs_after_the_release_and_pages_after_docs():
     assert docs["runs-on"] == jobs["release"]["runs-on"]
     assert docs["permissions"] == {"contents": "read"}
     assert docs["env"] == {"RELEASE_VERSION": "${{ inputs.version }}"}
-    assert docs["steps"][-1] == {"uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": "build/site"}}
+    assert docs["steps"][-1] == {"if": "${{ %s }}" % releasepipeline.NEWEST_IN_STEP,
+                                 "uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": "build/site"}}
     assert "exec ./app.sh build docs" in [step.get("run") for step in docs["steps"]]
     assert pages["runs-on"] == "ubuntu-latest" and pages["needs"] == "docs"
     assert pages["permissions"] == {"pages": "write", "id-token": "write"}
@@ -599,7 +600,7 @@ def test_only_the_deploy_is_skipped_on_a_dry_run():
 
     # assert
     (upload,) = [s for s in jobs["docs"]["steps"] if s.get("uses") == workflowgen.UPLOAD_PAGES_ACTION]
-    assert "if" not in upload
+    assert "dry_run" not in upload["if"]
     conditions = [(s.get("uses"), s.get("if")) for s in jobs["pages"]["steps"]]
     assert conditions == [(workflowgen.CONFIGURE_PAGES_ACTION, None),
                           (workflowgen.DEPLOY_PAGES_ACTION, "${{ !inputs.dry_run }}")]
@@ -613,10 +614,11 @@ def test_the_docs_job_cuts_on_a_rehearsal_and_requires_the_pushed_tag_on_a_real_
     # assert
     opening = [s for s in steps if s.get("name") not in (*workflowgen.KERNEL_STEP_NAMES, workflowgen.EMPTY_REF_NAME)
                and not str(s.get("uses", "")).startswith("actions/")]
-    cut, origin, build = opening[:3]
+    cut, origin, again, build = opening[:4]
     assert (cut["run"], cut["if"]) == (workflowgen.RELEASE_CUT, "${{ inputs.dry_run }}")
     assert (origin["run"], origin["if"]) == (workflowgen.RELEASE_ON_ORIGIN, "${{ !inputs.dry_run }}")
     assert origin["name"] == "The tag is on origin at this commit"
+    assert again["id"] == releasepipeline.NEWEST_OUTPUT   # si#1322, held in test_release_newest.py
     assert build["run"] == "exec ./app.sh build docs"
 
 

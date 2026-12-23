@@ -22,6 +22,7 @@ import yaml
 from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
 from simplon.model import artifactschema
+from simplon.model.command import TaskCommand
 from simplon.tasks import cipipeline, workflowgen, workflows
 from conftest import ROOT
 from test_refusal_census import _module
@@ -371,6 +372,28 @@ def test_a_fetch_with_a_release_asset_for_a_mirror_is_handed_the_token_and_no_ot
     assert len(holders) == 1 and " build leaf" in holders[0]
 
 
+SITE_INCLUDES = PACKAGE_READERS.replace("artifacts:\n", """\
+website: { image: "hugomods/hugo:exts-0.148.2", include: { p2: updates } }
+artifacts:
+  updates: { kind: directory, registry: ghcr.io/o, repository: u, tag: latest }
+""", 1)
+
+
+@pytest.mark.parametrize("kind", JOB_KINDS)
+def test_a_site_that_includes_a_package_is_built_with_the_token_and_the_scope(kind, tmp_path):
+    """si#1298: in every kind of derived job, as a task the catalogue gives the read."""
+    # arrange
+    commands, file, key = JOB_KINDS[kind]
+
+    # act
+    job = _rendered(SITE_INCLUDES + commands % ("docs:site", "help: s"), tmp_path)[file]["jobs"][key]
+
+    # assert
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    assert step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+
+
 def test_a_fetch_whose_name_only_the_ci_binds_is_handed_the_token_too(tmp_path):
     commands, file, key = JOB_KINDS["the main job"]
 
@@ -435,7 +458,7 @@ def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
 
 
 def test_a_matrix_or_host_job_is_never_given_a_write():
-    scopes = cipipeline.read_scopes(artifactschema.PERMISSIONS)
+    scopes = cipipeline.read_scopes(TaskCommand(help="h", impl="x:y", task=task) for task in artifactschema.PERMISSIONS)
 
     assert {scope.scope: scope.access for scope in scopes} == {"packages": "read", "actions": "read"}
 
