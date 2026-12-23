@@ -21,6 +21,7 @@ import sys
 
 import pytest
 
+import scaffolds
 from conftest import ROOT
 from simplon.cli import bootstrap
 from simplon.manifest import launcherenv, load as manifest
@@ -184,13 +185,10 @@ def test_a_broken_section_stops_launchers_only_with_the_loaders_sentence(tmp_pat
 
 def _kernel(root, env):
     """The scaffolded product's CLI, in THIS worktree's kernel, as the launcher's `inside` branch runs it."""
-    pythonpath = os.pathsep.join([str(root / "deploy" / "provision" / "orchestrator"),
-                                  str(ROOT / "src")])
-    return subprocess.run([sys.executable, "-m", "orchestrator", "--help"], cwd=root, capture_output=True,
-                          text=True, env={**_env_without("DELIVERY_ENV_PASS", "DELIVERY_ROUTE"),
-                                          # a launcher of this kernel's: its fixed names agree (si#1156)
-                                          launcherenv.FORWARDED_EXPORTED: " ".join(launcherenv.FORWARDED),
-                                          "PYTHONPATH": pythonpath, **env})
+    return scaffolds.run(root, "democtl", ["--help"], env={
+        **{name: "" for name in ("DELIVERY_ENV_PASS", "DELIVERY_ROUTE")},
+        # a launcher of this kernel's: its fixed names agree (si#1156)
+        launcherenv.FORWARDED_EXPORTED: " ".join(launcherenv.FORWARDED), **env})
 
 
 def test_a_launcher_rendered_before_the_list_changed_is_refused_on_the_container_route(tmp_path):

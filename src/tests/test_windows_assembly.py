@@ -141,8 +141,12 @@ def _product(target: Path) -> Path:
 
 def test_a_product_cli_with_host_and_platform_tasks_assembles_without_the_unix_only_modules(tmp_path):
     orch = _product(tmp_path)
-    probe = ("import orchestrator.cli\n"
-             "mf = orchestrator.cli._MANIFEST\n"
+    probe = ("import os\n"
+             f"os.environ.update(LAUNCH_PRODUCT='demo', LAUNCH_ROOT={str(tmp_path)!r})\n"
+             "from simplon.cli import product\n"
+             "ctx = product.product_context()\n"
+             "product.app_for(ctx)\n"
+             "mf = ctx.manifest()\n"
              "print([getattr(mf.spec_for(g, n), 'impl', '') for g, names in mf.groups.items() for n in names])\n")
     done = _run_blocked(probe, cwd=tmp_path, pythonpath=[orch])
     assert done.returncode == 0, done.stderr

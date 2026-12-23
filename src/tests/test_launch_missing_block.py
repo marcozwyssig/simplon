@@ -27,13 +27,15 @@ import subprocess
 
 import pytest
 
+import scaffolds
 from simplon.cli import bootstrap
+from simplon.tasks import launchers
 
 PRODUCT = "democtl"
 ORCH_DIR = "deploy/orchestrator"
 
 #: The three paths the launcher needs, relative to the scaffold target: the block itself, the
-#: requirements file it installs from, and the package directory PYTHONPATH points at. Each one absent
+#: requirements file it installs from, and - when it runs the product's own package - that package. Each one absent
 #: is a different way for the same thing to be untrue, and each has to arrive as its own message.
 NEEDED = [
     ORCH_DIR,
@@ -43,7 +45,10 @@ NEEDED = [
 
 
 def _scaffold(tmp_path):
+    """A product with an entry package of its own, the one kind whose launcher needs all three (si#671)."""
     bootstrap.write(PRODUCT, tmp_path, orch_dir=ORCH_DIR)
+    scaffolds.own_package(tmp_path, PRODUCT, ORCH_DIR)
+    bootstrap.main(["init", PRODUCT, "--dir", str(tmp_path), "--launchers-only"])
     return tmp_path / f"{PRODUCT}.sh"
 
 
@@ -103,11 +108,43 @@ def test_the_check_runs_before_the_venv_is_touched():
     assert sh.index("no orchestrator here") < sh.index('rm -rf "$VENV"')
 
 
+def _render(template, orch_dir=ORCH_DIR, *, templated=True, module=launchers.PACKAGE_ENTRY):
+    return launchers._render_launcher(PRODUCT, template, orch_dir, templated=templated, module=module)
+
+
+def test_a_launcher_that_runs_the_kernels_entry_needs_no_package():
+    """si#671: no package is no missing path - and neither message sends the reader looking for one."""
+    for template in ("launch.sh.j2", "launch.cmd.j2"):
+        # act
+        text = _render(template, module=launchers.KERNEL_ENTRY)
+
+        # assert
+        assert "LAUNCH_MODULE=simplon.cli.product" in text
+        assert "LAUNCH_MODULE%\\" not in text and '/$LAUNCH_MODULE"' not in text
+        assert "the block holds requirements.txt. If it moved" in text
+        assert "deleted on purpose" not in text
+
+
+def test_a_launcher_whose_package_was_deleted_says_how_to_do_without_one(tmp_path):
+    # arrange
+    shim = _scaffold(tmp_path)
+    _remove(tmp_path / ORCH_DIR / "orchestrator")
+
+    # act
+    res = subprocess.run([str(shim), "help"], cwd=tmp_path, capture_output=True, text=True)
+
+    # assert: still a failure, and the way out for the reader who meant it - in the batch file's text too
+    assert res.returncode == 1
+    way_out = f"simplon init {PRODUCT} --dir . --launchers-only"
+    assert way_out in res.stderr and launchers.KERNEL_ENTRY in res.stderr
+    assert way_out in _render("launch.cmd.j2")
+
+
 def test_the_windows_launcher_checks_the_same_three_paths():
     # Held by text: see the module docstring. What must not drift is WHICH paths are checked - a .cmd
     # that guarded two of the three would be the half-parametrised shim si#4 warns about, wearing a
     # diagnostic.
-    cmd = bootstrap.render(PRODUCT, orch_dir=ORCH_DIR)[f"{PRODUCT}.cmd"]
+    cmd = _render("launch.cmd.j2")
 
     assert 'if not exist "%LAUNCH_ORCH_DIR%\\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%"' in cmd
     assert 'if not exist "%REQ%" set "ORCH_MISSING=%REQ%"' in cmd
@@ -119,8 +156,8 @@ def test_the_windows_launcher_checks_the_same_three_paths():
 def test_the_guard_does_not_move_with_the_block_dir():
     # The check derives from LAUNCH_ORCH_DIR rather than spelling a path, so it is the same text at
     # every layout - which is also why it costs the default nothing.
-    default = bootstrap.render(PRODUCT)[f"{PRODUCT}.sh"]
-    relocated = bootstrap.render(PRODUCT, orch_dir="deploy/provision/orchestrator")[f"{PRODUCT}.sh"]
+    default = _render("launch.sh.j2", launchers.TEMPLATE_ORCH_DIR)
+    relocated = _render("launch.sh.j2", "deploy/provision/orchestrator")
     guard = '''for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR/$LAUNCH_MODULE"; do'''
 
     assert guard in default
@@ -131,8 +168,8 @@ def test_a_product_that_predates_the_template_keeps_the_old_guard_paths():
     """si#936: `templated=False` (what `--launchers-only` picks for a manifest without `template: 1`)
     still guards `<block>/src/python/<module>` in both launchers, byte for byte."""
     # arrange / act
-    files = bootstrap.render(PRODUCT, orch_dir=ORCH_DIR, templated=False)
+    sh, cmd = (_render(template, templated=False) for template in ("launch.sh.j2", "launch.cmd.j2"))
 
     # assert
-    assert '"$LAUNCH_ORCH_DIR/src/python/$LAUNCH_MODULE"; do' in files[f"{PRODUCT}.sh"]
-    assert '%LAUNCH_ORCH_DIR%\\src\\python\\%LAUNCH_MODULE%\\" set "ORCH_MISSING=' in files[f"{PRODUCT}.cmd"]
+    assert '"$LAUNCH_ORCH_DIR/src/python/$LAUNCH_MODULE"; do' in sh
+    assert '%LAUNCH_ORCH_DIR%\\src\\python\\%LAUNCH_MODULE%\\" set "ORCH_MISSING=' in cmd

@@ -81,7 +81,7 @@ def test_the_container_route_runs_the_pinned_image_with_the_product_module(tmp_p
     assert done.returncode == 0, done.stderr
     last = done.docker[-1]
     assert PINNED in last
-    assert "python -u -m orchestrator support doctor" in last
+    assert "python -u -m simplon.cli.product support doctor" in last
 
 
 def test_the_tree_is_mounted_at_src_and_the_host_path_travels_with_it(tmp_path):

@@ -210,6 +210,8 @@ PACKAGES = frozenset({"tasks"})
 #: `bootstrap` is the one that needs a word: it carries the `simplon` console script
 #: (`[project.scripts]` in pyproject.toml), so `simplon.cli.bootstrap:main` IS a promised entry point. What
 #: is not promised is importing the module for its other functions, which is why it sits here.
+#: `product` (si#671) is the same shape: the entry point a launcher runs for a product with no package of its
+#: own, and `placeholder` the bodies a fresh scaffold's example tasks name. A product imports neither.
 #: `runners` is the newest, and it is INTERNAL on purpose although `workflowgen` beside it is LIBRARY
 #: (si#267). It is a TABLE of facts about kinds of CI machine, and a product reaches those facts by
 #: naming a kind in its manifest - never by importing the table. That is the whole point of carrying it
@@ -235,7 +237,7 @@ PACKAGES = frozenset({"tasks"})
 #: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
 #: `vsixregistry` (si#1122) reads a vsix entry's `open_vsx:` for the load and that task; a product writes the key.
 INTERNAL = frozenset({
-    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.treearchive", "adapters.uvtool", "cli.bootstrap",
+    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.treearchive", "adapters.uvtool", "cli.bootstrap", "cli.placeholder", "cli.product",
     "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.vsixregistry", "model.automerge", "model.workflowschema",
     "manifest.signatures", "manifest.taskkeys", "manifest.yamlkeys", "manifest.yamllines", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",

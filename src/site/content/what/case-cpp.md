@@ -76,6 +76,9 @@ orchestrator/src/python/orchestrator/  five .py files - five scaffolded, zero wr
 the manifest path, the environment provider, the composition root - and this product added nothing to
 them and named none of their placeholder bodies.
 
+That is the scaffold of that day. Since si#671 `simplon init` writes no Python at all, and the kernel
+runs the product from its manifest: built today, this product would hold no `.py` file.
+
 ## The labels, and why they are on the page
 
 Same rule as the other two cases, for the same reason: a page describing a pipeline nobody has driven is

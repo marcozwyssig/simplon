@@ -61,6 +61,9 @@ orchestrator/src/python/orchestrator/          six .py files - five scaffolded, 
 
 The one module written here is the deployment body. Nothing in `orchestrator/` knows what `dotnet` is.
 
+The five scaffolded files are the scaffold of that day. Since si#671 `simplon init` writes no Python at all, and the
+kernel runs the product from its manifest: built today, this product would hold the one written here.
+
 ## The labels, and why they are on the page
 
 Same rule as the two chapters before it, for the same reason: a page describing a pipeline nobody has

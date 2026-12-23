@@ -7,8 +7,8 @@ whether it was `unchanged`, `replaced` or `written`.
 
 AAA; the name states the behaviour under test.
 """
-import shutil
 
+import scaffolds
 from simplon.cli import bootstrap
 
 
@@ -53,7 +53,8 @@ def test_a_second_run_says_both_launchers_are_unchanged(tmp_path, capsys):
     # assert: nothing to do is said as such, and the batch file's CRLF is compared, not mistaken for a change
     assert rc == 0
     assert capsys.readouterr().out.splitlines() == ["simplon init: fooctl.sh unchanged",
-                                                    "simplon init: fooctl.cmd unchanged"]
+                                                    "simplon init: fooctl.cmd unchanged",
+                                                    "simplon init: both run simplon.cli.product"]
 
 
 def test_the_block_dir_is_read_off_the_existing_launcher(tmp_path):
@@ -134,14 +135,15 @@ def test_launchers_only_keeps_the_old_orchestrator_default(tmp_path):
 
 # --- si#936 R9: the orchestrator dir IS the python project dir under the template ----------------------
 
-def test_a_fresh_templated_init_puts_the_package_at_the_project_root(tmp_path):
-    """Templated: `<orch>/orchestrator/cli.py`, a unit-test placeholder, and no `src/` below the block."""
+def test_a_fresh_templated_init_makes_the_block_the_project_root(tmp_path):
+    """Templated: requirements, a unit-test placeholder, no `src/` below the block and no Python (si#671)."""
     # arrange / act
     target = _scaffold(tmp_path)
 
     # assert
     block = target / bootstrap.TEMPLATE_ORCH_DIR
-    assert (block / "orchestrator" / "cli.py").is_file(), "the package is not at the project root"
+    assert (block / "requirements.txt").is_file(), "the requirements are not at the project root"
+    assert not list(block.rglob("*.py")), "init wrote Python into a product that needs none"
     assert (block / "tests" / "unit" / ".gitkeep").is_file(), "no unit-test placeholder dir"
     assert not (block / "src").exists(), "a src/ dir was written below the templated block"
 
@@ -167,8 +169,7 @@ def test_the_untemplated_launchers_keep_src_python_on_pythonpath(tmp_path):
     manifest = (target / "fooctl.yaml")
     manifest.write_text(manifest.read_text().replace("  template: 1", "  # template: 1"), encoding="utf-8")
     # the OLD shape on disk, for real: the launcher follows the block it finds, so this is what makes it `/src/python`
-    shutil.rmtree(target / bootstrap.TEMPLATE_ORCH_DIR / "orchestrator")
-    (target / bootstrap.TEMPLATE_ORCH_DIR / "src/python/orchestrator").mkdir(parents=True)
+    scaffolds.own_package(target, "fooctl", bootstrap.TEMPLATE_ORCH_DIR, templated=False)
 
     # act
     rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only"])
@@ -205,7 +206,7 @@ def test_a_templated_manifest_over_the_old_on_disk_shape_keeps_src_python(tmp_pa
     """netctl sets `template: 1` before it moves its orchestrator: the launcher must not break meanwhile."""
     # arrange: manifest says templated, the block still holds `src/python/orchestrator`
     target = tmp_path / "fooctl"
-    (target / bootstrap.TEMPLATE_ORCH_DIR / "src/python/orchestrator").mkdir(parents=True)
+    scaffolds.own_package(target, "fooctl", bootstrap.TEMPLATE_ORCH_DIR, templated=False)
     (target / "fooctl.yaml").write_text("layout:\n  template: 1\n", encoding="utf-8")
     (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
 
@@ -224,7 +225,7 @@ def test_a_templated_manifest_over_the_old_on_disk_shape_keeps_src_python(tmp_pa
 def test_an_untemplated_manifest_over_the_new_on_disk_shape_gets_the_templated_root(tmp_path):
     # arrange: no `template: 1`, but the block already holds `orchestrator/` at its root
     target = tmp_path / "fooctl"
-    (target / bootstrap.TEMPLATE_ORCH_DIR / "orchestrator").mkdir(parents=True)
+    scaffolds.own_package(target, "fooctl", bootstrap.TEMPLATE_ORCH_DIR)
     (target / "fooctl.yaml").write_text("name: fooctl\n", encoding="utf-8")
     (target / "fooctl.sh").write_text(f'LAUNCH_ORCH_DIR="$ROOT/{bootstrap.TEMPLATE_ORCH_DIR}"\n', encoding="utf-8")
 

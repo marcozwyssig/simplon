@@ -167,6 +167,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     # si#492: the container-route check reads the commands' `env: pass:` lists out of the command areas,
     # which are the loader's keys (`COMMAND_SECTIONS`), not a data section of its own.
     "cli.__init__": (),
+    # si#671: hands the document to `environments.declared_backends`, which `manifest.environments` answers for.
+    "cli.product": (),
     "tasks.artifact": ("artifacts",),
     "tasks.asset": ("assets",),
     "tasks.githubrelease": ("artifacts",),

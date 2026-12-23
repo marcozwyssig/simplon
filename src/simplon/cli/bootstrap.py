@@ -21,25 +21,19 @@ It renders, mirroring the shape netctl's own `netctl.yaml` + `netctl.sh` use but
                                                      tree the Pydantic loader accepts)
     <orch-dir>/requirements.txt                      the host-venv deps: the kernel pinned by version
                                                      (`simplon==...`) + product-only pins
-    <orch-dir>/orchestrator/                         (a product that predates the directory template keeps
-                                                     <orch-dir>/src/python/orchestrator/)
     <orch-dir>/tests/unit/.gitkeep                   the project's unit-test level (si#936)
-        __init__.py                                  the product package
-        __main__.py                                  `python -m orchestrator` entry
-        cli.py                                       composition root: root Typer app + assemble
-                                                     (step_context binds the `all` aggregate) + main
-        paths.py                                     the ProductContext wiring (simplon.manifest.context); repo root
-                                                     found by walking up to the manifest marker, not a depth
-        environments.py                              the EnvironmentProvider (its three product values)
+
+No Python (si#671): the launchers run `simplon.cli.product`, which builds the CLI from the manifest. What a
+package used to hold - the name, the root, the environment variable, the backends - is derived there.
 
 `<orch-dir>` is `src/python/orchestrator` for a fresh init unless `--orch-dir` says otherwise (#4, si#936);
 `deploy/provision/orchestrator` is the pre-template default (si#130) that existing products keep. It is the
 block LAUNCH_ORCH_DIR points at, and both shims derive their venv, their requirements file and PYTHONPATH
-from that one variable, so the whole block moves together. The package name stays `orchestrator` under any
-layout - it is an identifier on PYTHONPATH, not a location.
+from that one variable, so the whole block moves together. A module of the product's
+own goes to `<orch-dir>/orchestrator/` and is named by an `impl:`; that name is an identifier on PYTHONPATH, not
+a location.
 
-The generated manifest VALIDATES through `simplon.manifest.load.load`; the generated `paths.py`
-registers a `ProductContext` exactly as netctl's adapter does, so the new product has a working,
+The generated manifest VALIDATES through `simplon.manifest.load.load`, so the new product has a working,
 manifest-driven CLI right away (`./<product>.sh help`) - the launcher provisions its own venv and installs
 the pinned kernel from PyPI on first run; nothing needs vendoring.
 
@@ -53,7 +47,6 @@ Design / scope (best-effort MINIMAL slice; netctl#651 strand 4 is under-specifie
         `support install`), a WORKING aggregate (`all` is an impl-less `depends_on: [build, up]` command
         the kernel binds via assemble(step_context=...), so `<product> all` runs build->up, not a dead
         placeholder) and the env matrix;
-      - the full product-adapter wiring (paths/environments/cli/__main__) so the CLI actually assembles;
       - the two launchers (`.sh` + `.cmd`) + requirements (the kernel pinned by version), so
         `./<product>.sh help` runs on a fresh clone with nothing to vendor;
       - PURE render (text only, no I/O, no yaml/pydantic import) split from the file-writing, so the manifest
@@ -67,8 +60,6 @@ Design / scope (best-effort MINIMAL slice; netctl#651 strand 4 is under-specifie
         to a repo-root wrapper script, deferred here;
       - schema-per-section docs, includes/anchors and a `--profile` menu (network-lab vs plain-service) that
         seeds a richer manifest;
-      - product-name -> package-name derivation (the package is the fixed identifier `orchestrator`, as in
-        netctl, so any product slug incl. hyphens works without sanitisation);
       - a post-scaffold `verify` that boots the generated CLI headless and asserts the surface.
 """
 from __future__ import annotations
@@ -86,7 +77,7 @@ from simplon.tasks import gitops
 # scaffold and `--launchers-only` use it from there, under the names they always had.
 from simplon.tasks.launchers import (DEFAULT_ORCH_DIR, LF, TEMPLATE_ORCH_DIR, USERBASE_CHECK,  # noqa: F401
                                      VENV_CHECK,  # noqa: F401
-                                     _render_launcher, env_var_name, launcher_bytes, launcher_env_pass,
+                                     _render_launcher, entry_module, env_var_name, launcher_bytes, launcher_env_pass,
                                      launcher_left_out, launcher_orch_dir, launcher_templated, newline_for,
                                      pkg_dir_for, python_root, shim_relpath, validate_orch_dir,
                                      validate_product_name, write_launchers)
@@ -329,7 +320,7 @@ def released_pin(version: str) -> str:
     return peeled
 
 
-# --- file templates (PURE text; @@PRODUCT@@ / @@ENV_VAR@@ / @@PKG_DIR@@ / @@KERNEL_PIN@@ substitute) ------
+# --- file templates (PURE text; @@PRODUCT@@ / @@PKG_DIR@@ / @@KERNEL_PIN@@ substitute) ------
 # Kept as literal strings with sentinel placeholders (not str.format) so the embedded shell/python braces
 # stay verbatim and free of escaping. render() substitutes both tokens.
 
@@ -392,25 +383,31 @@ layout:
 # artifacts:
 #   app: { kind: image, local: @@PRODUCT@@:local }
 
-# --- product build data (read RAW by your paths adapter, IGNORED by the CLI engine) ---
+# --- product build data (read RAW by your own bodies, IGNORED by the CLI engine) ---
 # The CLI engine reads only tasks/ci/cd/support and ignores any other top-level section, so your product's
 # own build data lives here. Uncomment + extend as the pipeline grows.
 # volumes:
 #   build_cache: @@PRODUCT@@-build-cache
 
-# THE BODIES. A task is a TEMPLATE: it names a "module:function" this product's own package exports,
-# and it is declared exactly once no matter how many commands run it. Two commands that differ only in
-# the data they run with (`test unit` and `test system`) are two commands over ONE task, each pinning
-# its own values with `with:` - which is why the body is here and the placement is below.
+# THE BODIES. A task is a TEMPLATE: it names a "module:function" the run can import, and it is
+# declared exactly once no matter how many commands run it. Two commands that differ only in the data
+# they run with (`test unit` and `test system`) are two commands over ONE task, each pinning its own
+# values with `with:` - which is why the body is here and the placement is below.
 #
-# These five are placeholders wired to the generated `orchestrator.cli` callbacks, one per phase, so a
-# fresh product has a CLI that runs before it has anything to run. Replace them.
+# These five are placeholders, one per phase, so a fresh product has a CLI that runs before it has anything
+# to run. Each fails and says so. Replace them, in one of two ways:
+#
+#   - a body the KERNEL has: drop the task here and let the command below name a catalogue coordinate
+#     (`task: "test:gate"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
+#   - a body of YOUR OWN: write a function that returns an exit code into a module under
+#     @@PKG_DIR@@/, e.g. `build` in tasks.py there, and name it: `impl: "orchestrator.tasks:build"`.
+#     That module is also where a deployment backend of your own is registered (`simplon.adapters.backend`).
 tasks:
-  build:   { impl: "orchestrator.cli:build",   help: "Build the product artefacts (placeholder)" }
-  check:   { impl: "orchestrator.cli:check",   help: "Verify the artefacts (placeholder)" }
-  up:      { impl: "orchestrator.cli:up",      help: "Deploy the product to the target environment (placeholder)" }
-  down:    { impl: "orchestrator.cli:down",    help: "Tear the deployment down (placeholder)" }
-  status:  { impl: "orchestrator.cli:status",  help: "Report what is running in the target environment (placeholder)" }
+  build:   { impl: "simplon.cli.placeholder:build",   help: "Build the product artefacts (placeholder)" }
+  check:   { impl: "simplon.cli.placeholder:check",   help: "Verify the artefacts (placeholder)" }
+  up:      { impl: "simplon.cli.placeholder:up",      help: "Deploy the product to the target environment (placeholder)" }
+  down:    { impl: "simplon.cli.placeholder:down",    help: "Tear the deployment down (placeholder)" }
+  status:  { impl: "simplon.cli.placeholder:status",  help: "Report what is running in the target environment (placeholder)" }
 
 # THE COMMAND TREE, and it is not this file's invention: the kernel's catalogue declares the CI/CD loop
 # - build -> test -> release -> deploy -> monitor, plus support - and every product hangs its commands
@@ -455,8 +452,8 @@ ci:
       tag: { task: "release:tag" }
 cd:
   # The deployment environment matrix (#15, folded into the one manifest per #651 strand 1): one env per
-  # row, `backend` decides HOW it is realised (`local` today; add a cloud backend and widen
-  # _VALID_BACKENDS in environments.py later). An env-first command runs against ONE env, selected as the
+  # row, `backend` decides HOW it is realised (`local` today, a cloud backend
+  # later). An env-first command runs against ONE env, selected as the
   # outer token; `default` is the implicit one.
   default: dev
   environments:
@@ -468,8 +465,7 @@ cd:
       # no env and refuses one.
       up:   { task: up }
       down: { task: down }
-      # An AGGREGATE: no body at all, only a plan. The kernel binds it at assembly time
-      # (assemble(step_context=...) in orchestrator/cli.py) and runs its dependency plan build->up as
+      # An AGGREGATE: no body at all, only a plan. The kernel binds it at assembly time and runs its dependency plan build->up as
       # live-streamed `./@@PRODUCT@@.sh <cmd>` steps - a live example, not a dead placeholder. A command
       # is either an instance of a task or a plan over other commands, never both. `stop_on_failure:
       # false` (the default) runs every planned step and takes the worst rc.
@@ -509,186 +505,6 @@ simplon==@@KERNEL_PIN@@
 # --- @@PRODUCT@@-product-only deps ---
 """
 
-_INIT = '''\
-"""@@PRODUCT@@ - the host-Python delivery orchestrator, scaffolded on Simplon (netctl#651 strand 4).
-
-The CLI is assembled from @@PRODUCT@@.yaml by Simplon's binding layer; see cli.py for the composition
-root and paths.py for the ProductContext wiring. Grow the CLI by editing the manifest, not this package.
-"""
-
-__version__ = "0.1.0"
-'''
-
-_MAIN = '''\
-"""`python -m orchestrator ...` entry point - hands argv to the assembled Typer CLI (matches the shim's
-LAUNCH_MODULE=orchestrator target `python -u -m orchestrator "$@"`)."""
-from .cli import main
-
-if __name__ == "__main__":
-    main()
-'''
-
-_CLI = '''\
-"""The @@PRODUCT@@ host CLI (Typer), assembled from @@PRODUCT@@.yaml by Simplon.
-
-Scaffolded by `simplon init` (netctl#651 strand 4). This is the product's composition root:
-it creates the root Typer app, ships the command-impl callables the manifest's "module:function" refs
-resolve to, and hands the app + product context + environments + aliases to Simplon's binding layer
-(simplon.cli). The generic assembly (a sub-app per group, hidden flat aliases, the flat-group collapse,
-the CI/CD panels) and the env-first dispatch live in the kernel, driven entirely by the manifest - so a
-fresh product adds commands in @@PRODUCT@@.yaml and impl callables HERE, and nowhere else.
-
-Replace the placeholder bodies (build/check/up/down/status - one per phase of the loop) with your own;
-keep them as module-level callables so the manifest's task refs resolve
-(simplon.manifest.load.resolve_impl imports THIS module and getattrs the function named after
-the `:`). Note where they are NAMED: a body is declared once under `tasks:` in @@PRODUCT@@.yaml and a
-command instantiates it with `task:` - a command never carries an `impl:` of its own, so there is one
-place a body is written down and one place it is placed. The `all` command in @@PRODUCT@@.yaml is a
-WORKING example of an impl-less AGGREGATE (#895/#896): it carries only `depends_on: [build, up]` and the
-kernel binds it at assembly time via the step context below, so a fresh product sees the pattern live
-instead of a dead placeholder - grow it by adding dependencies to that command in the manifest.
-"""
-from __future__ import annotations
-
-import typer
-
-from simplon import cli as simplon_cli
-from simplon.kernel import log
-from simplon.kernel.product import StepFactoryContext
-
-from . import environments
-from . import paths
-
-app = typer.Typer(add_completion=False, no_args_is_help=True,
-                  help="Build, test, release, deploy and monitor @@PRODUCT@@.")
-
-# Back-compat command aliases (old token -> canonical), passed IN so the kernel hardcodes none. Empty for a
-# fresh product; add entries here as you rename commands and want the old muscle memory to keep working.
-_ALIASES: dict[str, str] = {}
-
-
-def _placeholder(phase: str) -> int:
-    """What every scaffolded body below does until it is replaced: say so, and FAIL (si#663).
-
-    A placeholder that returned 0 made a fresh product's pipeline green doing nothing - `deploy all` passed
-    over five bodies that had each only logged a line. "Nothing was done" is not "succeeded", so the
-    exit code says which: non-zero, with the file that holds the body to fill in.
-    """
-    log.error(f"@@PRODUCT@@: {phase} is still the scaffold's placeholder and did nothing - "
-              f"replace its body in @@PKG_DIR@@/cli.py")
-    return 1
-
-
-def build() -> int:
-    """Build the product artefacts (placeholder). Replace with your real build pipeline."""
-    # The generated wrapper's exit code IS this return value (cli.py.j2's `_rc` reads it), not a
-    # raise - a framework-free body reports success by what it returns, and 0 is success.
-    return _placeholder("build")
-
-
-def check() -> int:
-    """Verify the artefacts (placeholder). Replace with your real checks.
-
-    One command per LEVEL rather than one that runs everything: the kernel's `test:gate` runs a declared
-    pytest suite and `test:typecheck-python` runs mypy, so a real product usually replaces this with a
-    `suites:` section and one command per gate - and keeps each verdict its own.
-    """
-    return _placeholder("check")
-
-
-def up() -> int:
-    """Deploy the product to the target environment (placeholder)."""
-    return _placeholder("up")
-
-
-def down() -> int:
-    """Tear the deployment down (placeholder)."""
-    return _placeholder("down")
-
-
-def status() -> int:
-    """Report what is running in the target environment (placeholder)."""
-    return _placeholder("status")
-
-
-# The parsed manifest, read ONCE: the CLI is assembled from it below, and the step factory resolves each
-# planned command's dotted identity through it.
-_MANIFEST = paths.CONTEXT.manifest()
-
-# The step-factory seam (#895/#896): a command NAME becomes a live-streamed `./@@PRODUCT@@.sh <cmd>` step,
-# so the manifest's impl-less aggregates (`all`: depends_on build->up) run as DATA through the shared
-# runner - no product Python per aggregate. Built once; StepFactoryContext is
-# simplon.kernel.product's step-factory seam (kept distinct from the identity context in
-# simplon.manifest.context, netctl#737).
-#
-# `for_shim` is the kernel's own factory for this shape, and using it is not a style choice: it STAMPS
-# each step with the planned command's exact-command identity (`build.build`, `deploy.up`), which is what
-# lets the kernel verify that step i really is the step for plan leaf i. A factory that does not stamp
-# leaves that pairing unverifiable, and the kernel then drops the whole plan tree - taking every subtree's
-# `stop_on_failure` with it, so a failing gate no longer stops the chain that declared it (#42).
-_STEP_CONTEXT = StepFactoryContext.for_shim("@@PRODUCT@@", paths.ROOT / "@@PRODUCT@@.sh", _MANIFEST)
-
-
-# Assemble the CLI from the manifest via Simplon's binding layer. Runs at import (like netctl's cli.py):
-# resolve_impl imports this module and binds each leaf command's callback, so every command above must
-# already be defined; step_context lets the kernel synthesize the callback for each impl-less aggregate
-# (`all` runs its build->up dependency plan, reachable as `@@PRODUCT@@ all` or `@@PRODUCT@@ <env> deploy
-# all`). The product name only shapes the usage hints.
-simplon_cli.assemble(app, _MANIFEST, product=paths.CONTEXT.name, step_context=_STEP_CONTEXT)
-
-
-def main() -> None:
-    """Entry point (`python -m orchestrator`): env-first dispatch via Simplon's binding layer. The
-    product context, the environments module and the alias map are injected, so simplon.cli hardcodes
-    nothing product-specific."""
-    simplon_cli.main(app=app, context=paths.CONTEXT, environments=environments.PROVIDER,
-                      aliases=_ALIASES)
-'''
-
-_PATHS = '''\
-"""@@PRODUCT@@'s product adapter onto Simplon: derive the repo ROOT + the manifest path and
-register ONE ProductContext at import, so kernel code reads them back product-agnostically via
-simplon.manifest.context.current() and never hardcodes "@@PRODUCT@@".
-
-The walk up to the marker, the DELIVERY_* overrides and the fail-loud on a broken checkout are the
-KERNEL's (simplon.manifest.context.bootstrap). What only this product knows is its name and where this file
-sits, so that is all this module says. Extend it to read the manifest's raw sections the kernel does
-not model - your own top-level keys - through CONTEXT.manifest_data() as your pipeline grows.
-"""
-from __future__ import annotations
-
-from pathlib import Path
-
-from simplon.manifest import context
-
-CONTEXT = context.bootstrap("@@PRODUCT@@", Path(__file__).resolve().parent)
-ROOT = CONTEXT.root
-MANIFEST = CONTEXT.manifest_path
-'''
-
-_ENVIRONMENTS = '''\
-"""@@PRODUCT@@'s named, isolated deployment environments. The matrix itself lives in @@PRODUCT@@.yaml
-(the `environments:`/`default:` sections); this adapter supplies the three things that are @@PRODUCT@@'s
-own and lets simplon.manifest.environments.Provider do the rest.
-
-  * the process variable the active environment rides in (set by simplon.cli.main);
-  * the backends this product IMPLEMENTS - `local` today; add your cloud backend (e.g. a VM-per-site
-    provider) here and gate a command on it with PROVIDER.require_backend();
-  * how this product's shim spells a command, so an error message can hand an operator a line that
-    actually dispatches.
-
-PROVIDER satisfies the simplon.cli EnvironmentProvider protocol structurally, so nothing named is
-imported by the kernel - the coupling flows product -> kernel, never the reverse.
-"""
-from __future__ import annotations
-
-from simplon.manifest.environments import LOCAL, Provider
-
-ENV_VAR = "@@ENV_VAR@@"
-
-PROVIDER = Provider(ENV_VAR, shim="./@@PRODUCT@@.sh", valid_backends=(LOCAL,))
-'''
-
 #: The file the block below goes into. Named rather than spelled inline, because three things key on it:
 #: the template map, the one branch in `write` that treats it unlike every other scaffolded file, and the
 #: test that drives a real `git check-ignore` over a scaffold.
@@ -712,9 +528,8 @@ GITIGNORE_MARKER = "# --- written by simplon ---"
 #:     ?? src/pydemo/__pycache__/
 #:
 #: - 80 MB of it the python profile's user base, and three of the four entries produced by a run nobody
-#: would call a build. The FIRST of them arrives from `./<product>.sh help`: the launcher puts the
-#: product's own orchestrator package on PYTHONPATH and the kernel imports it, so a product has an
-#: untracked directory before it has a command of its own.
+#: would call a build. The one under the orchestrator block arrives from `./<product>.sh help` as soon as a
+#: product has a module of its own there: the kernel imports every body the manifest names.
 #:
 #: THE RULE IS NOT "IGNORE EVERYTHING THE KERNEL WRITES". Three populations are deliberately absent, and
 #: each absence was checked rather than reasoned about.
@@ -809,9 +624,8 @@ allure-report/
 # no host python.
 .venv/
 
-# The kernel imports the product's orchestrator package on EVERY run, so `./<product>.sh help` leaves
-# one of these behind before the product has a command of its own. A containerised `build unit` adds one
-# per package it collects.
+# The kernel imports every module your tasks name on EVERY run, so `./<product>.sh help` leaves one of these
+# beside your own first body. A containerised `build unit` adds one per package it collects.
 __pycache__/
 """
 
@@ -858,18 +672,12 @@ Sources sit under `src/<technology>/<project>`, tests under `tests/<level>`, out
 
 def _templates(name: str, orch_dir: str, env_pass: tuple[str, ...] = (), templated: bool = True) -> dict[str, str]:
     """The (relative POSIX path -> template) map for a product, BEFORE placeholder substitution."""
-    pkg_dir = pkg_dir_for(orch_dir, templated)
     return {
         f"{name}.sh": _render_launcher(name, "launch.sh.j2", orch_dir, env_pass, templated),
         f"{name}.cmd": _render_launcher(name, "launch.cmd.j2", orch_dir, env_pass, templated),
         f"{name}.yaml": _MANIFEST,
         GITIGNORE: _GITIGNORE,
         f"{orch_dir}/requirements.txt": _REQUIREMENTS,
-        f"{pkg_dir}/__init__.py": _INIT,
-        f"{pkg_dir}/__main__.py": _MAIN,
-        f"{pkg_dir}/cli.py": _CLI,
-        f"{pkg_dir}/paths.py": _PATHS,
-        f"{pkg_dir}/environments.py": _ENVIRONMENTS,
         f"{layout.DEFAULT_TESTS}/README.md": _TESTS_README,
         f"{layout.DEFAULT_TESTS}/acceptance/.gitkeep": "",
         f"{layout.DEFAULT_TESTS}/system/.gitkeep": "",
@@ -882,22 +690,21 @@ def _templates(name: str, orch_dir: str, env_pass: tuple[str, ...] = (), templat
 def render(name: str, *, orch_dir: str = DEFAULT_ORCH_DIR, env_pass: tuple[str, ...] = (),
            templated: bool = True) -> dict[str, str]:
     """PURE: the product skeleton as a {relative POSIX path -> file content} map, with @@PRODUCT@@,
-    @@ENV_VAR@@, @@PKG_DIR@@ and @@KERNEL_PIN@@ substituted. No I/O, no yaml/pydantic import - so a test can validate the
+    @@PKG_DIR@@ and @@KERNEL_PIN@@ substituted. No I/O, no yaml/pydantic import - so a test can validate the
     rendered manifest through the real loader and assert the exact file set without a filesystem or the
     product's deps.
 
     `orch_dir` moves the whole block: the requirements file, the package source, both shims' LAUNCH_ORCH_DIR
-    and the one place the generated cli.py tells the reader which file to edit. The function default is
+    and the place the manifest tells the reader to put a body of the product's own. The function default is
     the pre-template `deploy/provision/orchestrator` (si#130) that existing products keep; `simplon init`
     itself passes `src/python/orchestrator` (`TEMPLATE_ORCH_DIR`) when `--orch-dir` is absent.
 
     `templated` is the shape of the python import root below the block dir (si#936 R9): True, the default,
-    is the directory template where the block dir IS the project (`<orch>/orchestrator/`, `<orch>/tests/unit/`);
-    False is the pre-template `<orch>/src/python/orchestrator/`, and only `--launchers-only` asks for it, for a
+    is the directory template where the block dir IS the project (own modules in `<orch>/orchestrator/`, tests in
+    `<orch>/tests/unit/`); False is the pre-template `<orch>/src/python/orchestrator/`, and only `--launchers-only` asks for it, for a
     product whose manifest does not declare `template: 1`. The manifest text itself is always the template's."""
     product = validate_product_name(name)
     block = validate_orch_dir(orch_dir)
-    env_var = env_var_name(product)
     pkg_dir = pkg_dir_for(block, templated)
     # Still pure - a module constant read, no I/O - and it raises BEFORE any of the other files are
     # rendered, so a kernel that cannot name a released version scaffolds nothing at all rather than a
@@ -905,7 +712,6 @@ def render(name: str, *, orch_dir: str = DEFAULT_ORCH_DIR, env_pass: tuple[str, 
     kernel_pin = released_pin(simplon.__version__)
     return {
         rel: (template.replace("@@PRODUCT@@", product)
-                      .replace("@@ENV_VAR@@", env_var)
                       .replace("@@PKG_DIR@@", pkg_dir)
                       .replace("@@KERNEL_PIN@@", kernel_pin))
         for rel, template in _templates(product, block, env_pass, templated).items()
@@ -933,8 +739,8 @@ def manifest_yaml(name: str) -> str:
 def apply_ignore_block(path: Path, block: str) -> bool:
     """Put `block` into the `.gitignore` at `path` if the marker is not there yet; return whether it wrote.
 
-    THE ONE SCAFFOLDED FILE THAT IS NOT THE SCAFFOLD'S. `<product>.yaml`, the two launchers and the
-    generated package are the kernel's output, so `write` may refuse to clobber them and `--force` may
+    THE ONE SCAFFOLDED FILE THAT IS NOT THE SCAFFOLD'S. `<product>.yaml` and the two launchers
+    are the kernel's output, so `write` may refuse to clobber them and `--force` may
     overwrite them. A `.gitignore` is a file the wider world already maintains - `simplon init` lands at
     the repository ROOT now (si#129), and a repository being adopted onto simplon usually has one - so
     both of those answers are wrong here: refusing would fail the whole scaffold over a file the scaffold
@@ -1040,7 +846,7 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
     """The post-scaffold guidance printed after a successful write: nothing to vendor, just run the CLI -
     the launcher provisions its own venv and installs the pinned kernel from PyPI on first run."""
     product = validate_product_name(name)
-    pkg_dir = pkg_dir_for(validate_orch_dir(orch_dir))
+    block = validate_orch_dir(orch_dir)
     return "\n".join([
         f"Scaffolded '{product}' under {target}",
         "",
@@ -1049,8 +855,8 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
         "  2. git init  (if this is a fresh repo)",
         f"  3. fill in {product}.yaml with your real commands, under `ci:` / `cd:` / `support:`",
         f"  4. run the CLI:  ./{product}.sh help",
-        f"  5. grow it: add commands in {product}.yaml and impl callables in",
-        f"       {pkg_dir}/cli.py",
+        f"  5. grow it: add commands in {product}.yaml, and a body of your own as a function in a module under",
+        f"       {block}/",
     ])
 
 
@@ -1106,8 +912,7 @@ def main(argv: list[str] | None = None) -> int:
 
     The last row is the only new placement, and it is not a second default falling out of the first by
     accident. Reading the name from the repository IS the statement that the repository is the product,
-    so `./<repo>/` inside that same repository contradicts the fact just used to name it - and it would
-    put the launcher one directory below the manifest marker its own `paths.py` walks up to. The run
+    so `./<repo>/` inside that same repository contradicts the fact just used to name it. The run
     prints the name it read, where it read it and where the skeleton is going.
 
     The name is read from the repository the command RUNS in, never from `--dir`. One rule rather than
@@ -1198,13 +1003,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"simplon init: writing it to {target}, as --dir asks", file=sys.stderr)
     if args.launchers_only:
         try:
-            outcome = write_launchers(product, target, launcher_orch_dir(product, target, args.orch_dir))
+            orch_dir_read = launcher_orch_dir(product, target, args.orch_dir)
+            outcome = write_launchers(product, target, orch_dir_read)
             left = launcher_left_out(product, target)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
         for rel, what in outcome.items():
             print(f"simplon init: {rel} {what}")
+        print(f"simplon init: both run {entry_module(target, orch_dir_read)}")
         # si#824: a derived name off the list is said here, not discovered as "not set" on a later run.
         for name in left:
             print(f"simplon init: {launcherenv.cannot_carry(name)}", file=sys.stderr)

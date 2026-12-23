@@ -6,13 +6,12 @@ not clobbered). No Typer, no product deps; AAA throughout, incl. negative cases.
 from simplon.model.command import AggregateCommand
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 import yaml
 
+import scaffolds
 import simplon
 from simplon.cli import bootstrap
 from simplon.manifest import catalogue as catalogue_mod
@@ -33,29 +32,9 @@ def _load_scaffold(name: str = "fooctl"):
     return manifest.load(bootstrap.manifest_yaml(name), catalogue=catalogue_mod.load())
 
 
-def _kernel_src() -> Path:
-    """The kernel's python source dir (…/src), the parent of the `simplon` package - so a subprocess can
-    import the kernel exactly as the product shim's PYTHONPATH does."""
-    return Path(simplon.__file__).resolve().parents[1]
-
-
-def _run_generated(pkg_src: Path, argv: list[str], *, code: str | None = None) -> subprocess.CompletedProcess:
-    """Run the SCAFFOLDED product package in a SUBPROCESS - so its import-time context.set_current() +
-    marker-walk never leak into the test process - with the kernel + the generated package on PYTHONPATH,
-    the exact seam `<product>.sh` sets. PYTHONSAFEPATH keeps CWD off sys.path (no namespace-package
-    shadowing). `code` runs `python -c code`; else `python -m orchestrator <argv>`."""
-    env = dict(os.environ, PYTHONSAFEPATH="1",
-               PYTHONPATH=os.pathsep.join([str(_kernel_src()), str(pkg_src)]))
-    args = ([sys.executable, "-c", code] if code is not None
-            else [sys.executable, "-m", "orchestrator", *argv])
-    return subprocess.run(args, env=env, capture_output=True, text=True)
-
 #: The block dir a scaffold with no `--orch-dir` writes (si#130). Read off the constant rather than
 #: retyped, because every path below hangs off it and the value is stated once, in `bootstrap`.
 BLOCK = bootstrap.DEFAULT_ORCH_DIR
-
-#: The generated package's directory under that block - `<block>/orchestrator`.
-PKG = bootstrap.pkg_dir_for(BLOCK)
 
 _EXPECTED_FILES = {
     "fooctl.sh",
@@ -66,11 +45,6 @@ _EXPECTED_FILES = {
     # and holds the block itself to git's verdict; here it is only part of the file set.
     bootstrap.GITIGNORE,
     f"{BLOCK}/requirements.txt",
-    f"{PKG}/__init__.py",
-    f"{PKG}/__main__.py",
-    f"{PKG}/cli.py",
-    f"{PKG}/paths.py",
-    f"{PKG}/environments.py",
     # si#250: a directory with a README beats a convention nobody reads. It is the one scaffolded file
     # that is NOT part of the orchestrator block - it belongs to the product's own tree, which is why
     # `--orch-dir` does not move it.
@@ -88,9 +62,10 @@ def test_render_produces_the_expected_minimal_file_set():
     # arrange / act
     rendered = bootstrap.render("fooctl")
 
-    # assert: exactly the two launchers (sh + cmd) + manifest + .gitignore + the orchestrator package
-    # wiring, nothing more
+    # assert: exactly the two launchers (sh + cmd) + manifest + .gitignore + the block's
+    # requirements and the levels, and no Python at all (si#671)
     assert set(rendered) == _EXPECTED_FILES
+    assert not [rel for rel in rendered if rel.endswith(".py")]
 
 
 def test_generated_manifest_validates_through_the_delivery_loader():
@@ -110,19 +85,19 @@ def test_generated_manifest_validates_through_the_delivery_loader():
     assert mf.spec_for("deploy", "all").depends_on == ("build", "up")
 
 
-def test_generated_manifest_impls_reference_the_scaffolded_orchestrator_package():
+def test_generated_manifest_impls_reference_the_kernels_placeholders():
     # arrange / act
     mf = _load_scaffold()
 
-    # assert: each leaf impl is a resolvable "module:function" into the generated package (the wiring
-    # contract), resolved from the `tasks:` block the command instantiates rather than written on the
-    # command; `all` is the impl-less aggregate the kernel binds itself, and `release tag` is the
-    # catalogue's own body, which is why its impl points into the KERNEL and not into the product
-    assert mf.spec_for("build", "build").impl == "orchestrator.cli:build"
-    assert mf.spec_for("test", "check").impl == "orchestrator.cli:check"
-    assert mf.spec_for("deploy", "up").impl == "orchestrator.cli:up"
-    assert mf.spec_for("deploy", "down").impl == "orchestrator.cli:down"
-    assert mf.spec_for("monitor", "status").impl == "orchestrator.cli:status"
+    # assert: each leaf impl is a resolvable "module:function", resolved from the `tasks:` block the command
+    # instantiates rather than written on the command - the kernel's placeholders, because a fresh product has no
+    # package (si#671); `all` is the impl-less aggregate the kernel binds itself, and `release tag` is the
+    # catalogue's own body
+    assert mf.spec_for("build", "build").impl == "simplon.cli.placeholder:build"
+    assert mf.spec_for("test", "check").impl == "simplon.cli.placeholder:check"
+    assert mf.spec_for("deploy", "up").impl == "simplon.cli.placeholder:up"
+    assert mf.spec_for("deploy", "down").impl == "simplon.cli.placeholder:down"
+    assert mf.spec_for("monitor", "status").impl == "simplon.cli.placeholder:status"
     assert isinstance(mf.spec_for("deploy", "all"), AggregateCommand)   # runs no body (si#400 4d)
     assert mf.spec_for("release", "tag").impl == "simplon.tasks.release_tag:ReleaseTag"   # its class (si#400 4c)
 
@@ -156,16 +131,15 @@ def test_generated_env_matrix_parses_with_the_local_backend():
     assert registry.environments["dev"].backend == "local"
 
 
-def test_render_substitutes_the_product_into_the_shim_and_the_wiring():
+def test_render_substitutes_the_product_into_both_shims():
     # arrange / act
     rendered = bootstrap.render("fooctl")
 
-    # assert: the product name is threaded through the shim params and the ProductContext wiring
+    # assert: the product name is threaded through the shim params, which is where the entry point reads it
     assert "LAUNCH_PRODUCT=fooctl" in rendered["fooctl.sh"]
-    assert 'context.bootstrap("fooctl"' in rendered[f"{PKG}/paths.py"]
-    env_src = rendered[f"{PKG}/environments.py"]
-    assert 'ENV_VAR = "FOOCTL_ENV"' in env_src
-    assert 'shim="./fooctl.sh"' in env_src
+    assert 'set "LAUNCH_PRODUCT=fooctl"' in rendered["fooctl.cmd"]
+    assert "LAUNCH_MODULE=simplon.cli.product" in rendered["fooctl.sh"]
+    assert 'set "LAUNCH_MODULE=simplon.cli.product"' in rendered["fooctl.cmd"]
 
 
 def test_no_placeholder_tokens_survive_the_render():
@@ -175,7 +149,7 @@ def test_no_placeholder_tokens_survive_the_render():
     # assert: every sentinel was substituted in every file (a missed placeholder is a template bug)
     for rel, content in rendered.items():
         assert "@@PRODUCT@@" not in content, rel
-        assert "@@ENV_VAR@@" not in content, rel
+        assert "@@PKG_DIR@@" not in content and "{{ " not in content, rel
 
 
 def test_write_creates_every_file_and_marks_only_the_shim_executable(tmp_path):
@@ -210,8 +184,8 @@ def test_write_force_refuses_every_file_that_differs_and_writes_nothing(tmp_path
     # arrange
     bootstrap.write("fooctl", tmp_path)
     (tmp_path / "fooctl.yaml").write_text("# grown\n", encoding="utf-8")
-    cli = tmp_path / bootstrap.pkg_dir_for(bootstrap.DEFAULT_ORCH_DIR) / "cli.py"
-    cli.write_text(cli.read_text(encoding="utf-8") + "def mine(): pass\n", encoding="utf-8")
+    pins = tmp_path / BLOCK / "requirements.txt"
+    pins.write_text(pins.read_text(encoding="utf-8") + "mine==1\n", encoding="utf-8")
     (tmp_path / "fooctl.cmd").unlink()
 
     # act
@@ -220,10 +194,10 @@ def test_write_force_refuses_every_file_that_differs_and_writes_nothing(tmp_path
 
     # assert: both named, the way out named, and nothing touched - not even the missing launcher
     said = str(refused.value)
-    assert "fooctl.yaml" in said and f"{bootstrap.pkg_dir_for(bootstrap.DEFAULT_ORCH_DIR)}/cli.py" in said
+    assert "fooctl.yaml" in said and f"{BLOCK}/requirements.txt" in said
     assert "--launchers-only" in said
     assert (tmp_path / "fooctl.yaml").read_text(encoding="utf-8") == "# grown\n"
-    assert cli.read_text(encoding="utf-8").endswith("def mine(): pass\n")
+    assert pins.read_text(encoding="utf-8").endswith("mine==1\n")
     assert not (tmp_path / "fooctl.cmd").exists()
 
 
@@ -482,8 +456,9 @@ def test_scaffolded_aggregate_actually_runs_through_the_shared_runner(tmp_path):
         "    return 0\n"
         "product.dispatch = _record\n"           # run_command calls the module-level dispatch
         "from typer.testing import CliRunner\n"
-        "from orchestrator import cli\n"         # import assembles the app (step_context binds `all`)
-        "result = CliRunner().invoke(cli.app, ['all'])\n"
+        "from simplon.cli import product as entry\n"
+        "app = entry.app_for(entry.product_context())\n"     # assembles the app (step_context binds `all`)
+        "result = CliRunner().invoke(app, ['all'])\n"
         "assert result.exit_code == 0, result.output\n"
         "assert seen['name'] == 'all', seen\n"
         "assert seen['labels'] == ['build', 'up'], seen\n"
@@ -491,7 +466,7 @@ def test_scaffolded_aggregate_actually_runs_through_the_shared_runner(tmp_path):
     )
 
     # act
-    res = _run_generated(tmp_path / BLOCK, [], code=probe)
+    res = scaffolds.run(tmp_path, "fooctl", [], code=probe)
 
     # assert: the `all` command ran its dependency plan through run_command (leaves build -> up)
     assert res.returncode == 0, res.stderr
@@ -518,8 +493,9 @@ def test_scaffolded_aggregate_keeps_the_plan_tree_and_with_it_every_stop_scope(t
         "    return 0\n"
         "product.dispatch = _record\n"           # run_command calls the module-level dispatch
         "from typer.testing import CliRunner\n"
-        "from orchestrator import cli\n"         # import assembles the app (step_context binds `all`)
-        "result = CliRunner().invoke(cli.app, ['all'])\n"
+        "from simplon.cli import product as entry\n"
+        "app = entry.app_for(entry.product_context())\n"     # assembles the app (step_context binds `all`)
+        "result = CliRunner().invoke(app, ['all'])\n"
         "assert result.exit_code == 0, result.output\n"
         "assert seen['commands'] == ['build.build', 'deploy.up'], seen\n"
         "assert seen['usable'], seen\n"
@@ -527,32 +503,11 @@ def test_scaffolded_aggregate_keeps_the_plan_tree_and_with_it_every_stop_scope(t
     )
 
     # act
-    res = _run_generated(tmp_path / BLOCK, [], code=probe)
+    res = scaffolds.run(tmp_path, "fooctl", [], code=probe)
 
     # assert: each step names its planned leaf's dotted path, so the kernel keeps the tree it was given
     assert res.returncode == 0, res.stderr
     assert "PLAN_TREE_VERIFIED" in res.stdout
-
-
-# --- gap #737-3: root detection is a marker-walk, robust to relocating the orchestrator dir -----------
-
-def test_root_detection_survives_relocating_the_orchestrator_dir(tmp_path):
-    # arrange: scaffold at the SHORT layout, then RELOCATE the orchestrator package deep (as netctl did to
-    # deploy/provision/…), leaving the manifest at the repo root - the exact layout change that forced
-    # netctl's parents[6] edit. The starting point is passed explicitly since si#130: the deep layout is
-    # the default now, so a scaffold with no flag has nowhere left to be relocated TO.
-    bootstrap.write("fooctl", tmp_path, orch_dir="orchestrator")
-    relocated = tmp_path / "deploy" / "provision" / "orchestrator"
-    relocated.parent.mkdir(parents=True)
-    (tmp_path / "orchestrator").rename(relocated)
-
-    # act: import paths from the relocated tree and read the derived ROOT
-    res = _run_generated(relocated, [],
-                         code="import orchestrator.paths as p; print(p.ROOT)")
-
-    # assert: the walk-up-to-manifest-marker still finds the true repo root - no hand-edited parent depth
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == str(tmp_path)
 
 
 # --- gap #737 end-to-end: the assembled CLI boots + `help` runs (#740's verify step) ------------------
@@ -563,7 +518,7 @@ def test_generated_cli_help_runs_end_to_end(tmp_path):
 
     # act: boot the assembled CLI headless - this resolves every manifest impl and binds the `all`
     # aggregate at assembly
-    res = _run_generated(tmp_path / BLOCK, ["help"])
+    res = scaffolds.run(tmp_path, "fooctl", ["help"])
 
     # assert: help renders and exits clean, so a freshly-scaffolded product's `./<name>.sh help` works
     assert res.returncode == 0, res.stderr
@@ -583,11 +538,11 @@ def test_a_scaffolded_placeholder_body_exits_non_zero_naming_the_file_to_fill_in
     bootstrap.write("fooctl", tmp_path)
 
     # act
-    res = _run_generated(tmp_path / BLOCK, argv)
+    res = scaffolds.run(tmp_path, "fooctl", argv)
 
-    # assert: not green, and the way out is the file that holds the body
+    # assert: not green, and the way out is the file that names the body
     assert res.returncode != 0, res.stdout + res.stderr
-    assert f"{PKG}/cli.py" in res.stdout + res.stderr
+    assert f"tasks: {argv[-1]}:` in fooctl.yaml" in res.stdout + res.stderr
     assert "placeholder" in res.stdout + res.stderr
 
 

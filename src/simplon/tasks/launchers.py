@@ -36,8 +36,8 @@ INIT_ROUTE = "simplon init --launchers-only"
 # identifier `orchestrator` (as in netctl), so a hyphenated slug never has to be a Python identifier.
 _PRODUCT_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 
-# The generated product package is always `orchestrator` (LAUNCH_MODULE), mirroring netctl. The BLOCK DIR
-# below it is LAUNCH_ORCH_DIR: it holds `.venv`, `requirements.txt` and the package (`<block>/orchestrator`
+# A product that has a package of its own calls it `orchestrator` (`entry_module`). The BLOCK DIR
+# above it is LAUNCH_ORCH_DIR: it holds `.venv`, `requirements.txt` and the package (`<block>/orchestrator`
 # under the template, `<block>/src/python/orchestrator` before it, si#936), and it is the part
 # that MOVES (#4). The package NAME does not move with it: it is an identifier resolved on PYTHONPATH,
 # which the shim points at `$LAUNCH_ORCH_DIR` (templated) or `$LAUNCH_ORCH_DIR/src/python` wherever that is. `paths.py` finds the repo root
@@ -68,8 +68,33 @@ def python_root(templated: bool) -> str:
     return "" if templated else "/src/python"
 
 
+#: What the launcher runs for a product with no entry package (si#671), and for one that has its own.
+KERNEL_ENTRY = "simplon.cli.product"
+PACKAGE_ENTRY = "orchestrator"
+
+
+def entry_package(block: Path) -> Path | None:
+    """The product's own entry package under the block dir, or None when it has none (si#671).
+
+    ITS `__main__.py` DECIDES, not the directory: `python -m orchestrator` needs exactly that file. A
+    directory alone is what git leaves behind (`__pycache__/`) when the package is deleted, and also where a
+    product with no entry point of its own keeps the modules its `impl:`s name."""
+    for root in ("src/python", ""):
+        package = block / root / PACKAGE_ENTRY
+        if (package / "__main__.py").is_file():
+            return package
+    return None
+
+
+def entry_module(target: Path, orch_dir: str) -> str:
+    """The module the launchers of the product at `target` run. DECIDED AT RENDER TIME and written into the
+    launcher, so at run time a package that is missing or fails to import stays a failure: a launcher that
+    looked for itself could not tell a deleted package from a broken checkout."""
+    return PACKAGE_ENTRY if entry_package(target / orch_dir) else KERNEL_ENTRY
+
+
 def pkg_dir_for(orch_dir: str, templated: bool = True) -> str:
-    """The generated package's directory, relative to the scaffold target, for a given block dir. A fresh
+    """The directory of the product's own package, relative to the scaffold target, for a given block dir. A fresh
     scaffold is templated, so that is the default; `templated=False` is the pre-template shape."""
     return f"{orch_dir}{python_root(templated)}/orchestrator"
 
@@ -194,8 +219,25 @@ def retired_check(shell: str, product: str) -> str:
     return "\n".join(lines)
 
 
+#: The parts of the "no orchestrator here" check only a launcher that runs the product's own package has
+#: (si#671). The message's last lines are the way out for a product that deleted the package on purpose.
+_PACKAGE_NEEDED_CMD = (
+    'if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%{{ python_root_win }}\\%LAUNCH_MODULE%\\" '
+    'set "ORCH_MISSING=%LAUNCH_ORCH_DIR%{{ python_root_win }}\\%LAUNCH_MODULE%"\n')
+_WITHOUT_PACKAGE_SH = """\
+        printf '%s: If the package was deleted on purpose, render the launchers again; they then run %s\\n' \\
+            "$LAUNCH_PRODUCT" '""" + KERNEL_ENTRY + """:' >&2
+        printf '%s:   simplon init %s --dir . --launchers-only\\n' "$LAUNCH_PRODUCT" "$LAUNCH_PRODUCT" >&2
+"""
+_WITHOUT_PACKAGE_CMD = """\
+    >&2 echo {{ product }}: If the package was deleted on purpose, render the launchers again; they then run
+    >&2 echo {{ product }}: """ + KERNEL_ENTRY + """:
+    >&2 echo {{ product }}:   simplon init {{ product }} --dir . --launchers-only
+"""
+
+
 def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
-                     templated: bool = True, estates_var: str = "") -> str:
+                     templated: bool = True, estates_var: str = "", module: str = KERNEL_ENTRY) -> str:
     """Read a launcher template from package data and fill in the product name + the block dir.
 
     Package data rather than a string constant: the launchers are read by
@@ -233,11 +275,22 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
     (the block dir is the python project dir), `/src/python` otherwise, so a product that predates the
     template re-renders to the launcher it already has. `_win` is the backslash spelling, `_hint` the
     prose one the "no orchestrator here" message prints.
+
+    `module` is what the launcher runs (`entry_module`). The package is one of the paths the launcher needs
+    only when it is what it runs, so the check and its message carry it only then (si#671).
     """
     # files("simplon") and then joinpath -- not files("simplon.templates"):
     # the templates directory is not a package and has no __init__.py.
     raw = files("simplon").joinpath("templates", template).read_text(encoding="utf-8")
-    return (raw.replace("{{ userbase_check }}", USERBASE_CHECK)
+    own = module == PACKAGE_ENTRY
+    return (raw.replace("{{ package_needed_sh }}", ' "$LAUNCH_ORCH_DIR{{ python_root }}/$LAUNCH_MODULE"' if own else "")
+               .replace("{{ package_needed_cmd }}", _PACKAGE_NEEDED_CMD if own else "")
+               .replace("{{ block_holds }}", " and {{ python_root_hint }}" + module if own else "")
+               .replace("{{ block_holds_win }}", " and {{ python_root_hint_win }}" + module if own else "")
+               .replace("{{ without_package_sh }}", _WITHOUT_PACKAGE_SH if own else "")
+               .replace("{{ without_package_cmd }}", _WITHOUT_PACKAGE_CMD if own else "")
+               .replace("{{ module }}", module)
+               .replace("{{ userbase_check }}", USERBASE_CHECK)
                .replace("{{ venv_check }}", VENV_CHECK)
                .replace("{{ product }}", name)
                .replace("{{ product_env_prefix }}", env_var_name(name).removesuffix("_ENV"))
@@ -389,8 +442,10 @@ def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> s
 def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, who: str = INIT_ROUTE) -> bool:
     """Whether the launchers `--launchers-only` renders take the templated python root (si#936 R9, R10).
 
-    THE BLOCK ON DISK WINS when `orch_dir` is given and it holds one shape: `<orch>/src/python/orchestrator`
-    is the untemplated shape, `<orch>/orchestrator` the templated one. A product sets `template: 1` before it
+    THE BLOCK ON DISK WINS when `orch_dir` is given and it holds one shape: Python under `<orch>/src/python` is
+    the untemplated shape (any package: one that names its own modules by `impl:` may have deleted
+    `orchestrator`, si#671), `<orch>/orchestrator` the templated one. Files decide, not directories, so a
+    `__pycache__` git left behind does not make this checkout render differently from a fresh clone. A product sets `template: 1` before it
     moves its orchestrator (netctl does), and a re-render in between must not break the launcher. With neither
     on disk the manifest decides.
 
@@ -403,10 +458,9 @@ def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, 
     from simplon.manifest import yamlkeys
 
     if orch_dir is not None:
-        if (target / orch_dir / "src" / "python" / "orchestrator").is_dir():
-            return False
-        if (target / orch_dir / "orchestrator").is_dir():
-            return True
+        for shape, templated in (("src/python", False), ("orchestrator", True)):
+            if any((target / orch_dir / shape).rglob("*.py")):
+                return templated
     path = target / f"{name}.yaml"
     if not path.is_file():
         return False
@@ -421,7 +475,7 @@ def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, 
 def write_launchers(name: str, target: Path, orch_dir: str, *, who: str = INIT_ROUTE) -> dict[str, str]:
     """Write ONLY the two launchers (si#407) and say, per file, what happened: `unchanged`, `replaced` or
     `written`. Overwrites without `force` - re-rendering them is the whole request - and touches nothing
-    else, the manifest, `cli.py` and `requirements.txt` above all, which is what `--force` costs today.
+    else, the manifest and `requirements.txt` above all, which is what `--force` costs today.
     The union of the commands' `env: pass:` lists is read and rendered into both (si#467, si#492)."""
     shim = shim_relpath(name)
     outcome: dict[str, str] = {}
@@ -449,7 +503,8 @@ def launcher_bytes(name: str, target: Path, orch_dir: str, *, who: str = INIT_RO
     env_pass = launcher_env_pass(product, target, who=who)
     templated = launcher_templated(product, target, orch_dir, who=who)
     estates_var = launcher_estates_var(product, target, who=who)
-    return {rel: _render_launcher(product, template, block, env_pass, templated, estates_var)
+    module = entry_module(target, block)
+    return {rel: _render_launcher(product, template, block, env_pass, templated, estates_var, module)
                  .replace("\n", newline_for(rel)).encode("utf-8")
             for rel, template in ((shim_relpath(product), "launch.sh.j2"), (f"{product}.cmd", "launch.cmd.j2"))}
 

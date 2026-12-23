@@ -42,7 +42,7 @@ def _own_shim(template: str) -> str:
     # si#936: the kernel predates the template; si#1170: its manifest derives names, read as `support launchers` reads them
     from simplon.tasks import launchers
     return bootstrap._render_launcher("simplon", template, OWN_ORCH_DIR, launchers.launcher_env_pass("simplon", ROOT),
-                                      templated=False)
+                                      templated=False, module=launchers.entry_module(ROOT, OWN_ORCH_DIR))
 
 
 def _counts_out_a_parent(rel: str) -> bool:
@@ -185,10 +185,13 @@ def test_the_kernels_block_is_what_its_scaffolder_would_have_written_there(tmp_p
 
     # act: every path the scaffolder places under the block, relative to the block
     block = tmp_path / "deploy" / "orchestrator"
+    # the kernel keeps a package of its own (it has bodies and gates there), which a scaffold does not write (si#671)
+    package = {rel for rel in (f"src/python/orchestrator/{p.name}" for p in
+                               (ROOT / OWN_ORCH_DIR / "src/python/orchestrator").glob("*.py"))}
     scaffolded = sorted(p.relative_to(block).as_posix() for p in block.rglob("*") if p.is_file())
     own_block = ROOT / "deploy" / "orchestrator"
     own = sorted(p.relative_to(own_block).as_posix() for p in own_block.rglob("*")
                  if p.is_file() and ".venv" not in p.parts and "__pycache__" not in p.parts)
 
     # assert
-    assert scaffolded == own
+    assert scaffolded == [rel for rel in own if rel not in package]

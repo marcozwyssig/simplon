@@ -7,19 +7,16 @@ only a real call shows what wins.
 
 AAA; the name states the behaviour under test.
 """
-import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-import simplon
+import scaffolds
 from simplon.cli import bootstrap
 from simplon.manifest.context import TaskRefused
 
-PKG = bootstrap.pkg_dir_for(bootstrap.DEFAULT_ORCH_DIR)
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 SAID = "the refusal is the whole diagnosis - bind `source` to go on"
 
@@ -28,24 +25,15 @@ SAID = "the refusal is the whole diagnosis - bind `source` to go on"
 def product(tmp_path):
     """A scaffolded product whose `build` refuses and whose `check` has a bug that raises ValueError."""
     bootstrap.write("fooctl", tmp_path)
-    cli = tmp_path / PKG / "cli.py"
-    text = cli.read_text()
-    build = '    return _placeholder("build")\n'
-    check = '    return _placeholder("check")\n'
-    assert build in text and check in text
-    text = text.replace(build, "    from simplon.manifest.context import TaskRefused\n"
-                               f"    secret = 'hun' + 'ter2'\n    raise TaskRefused({SAID!r})\n")
-    text = text.replace(check, "    secret = 'hun' + 'ter2'\n    int('x')\n")
-    cli.write_text(text)
+    scaffolds.bodies(tmp_path, "fooctl",
+                     build="    from simplon.manifest.context import TaskRefused\n"
+                           f"    secret = 'hun' + 'ter2'\n    raise TaskRefused({SAID!r})\n",
+                     check="    secret = 'hun' + 'ter2'\n    int('x')\n")
     return tmp_path
 
 
 def _run(root: Path, *argv: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ, PYTHONSAFEPATH="1", COLUMNS="100",
-               PYTHONPATH=os.pathsep.join([str(Path(simplon.__file__).resolve().parents[1]),
-                                           str(root / bootstrap.DEFAULT_ORCH_DIR)]))
-    ran = subprocess.run([sys.executable, "-m", "orchestrator", *argv], env=env, capture_output=True,
-                         text=True, cwd=root, timeout=120)
+    ran = scaffolds.run(root, "fooctl", list(argv))
     # A runner that sets FORCE_COLOR (GitHub-hosted does) makes rich colour the traceback, splitting
     # "int('x')" with escape codes; the assertions are about the text, so they read it without them.
     ran.stdout, ran.stderr = ANSI.sub("", ran.stdout), ANSI.sub("", ran.stderr)
@@ -85,12 +73,8 @@ def a_product_that_needs_a_token(tmp_path):
     """A scaffolded product whose `build` asks `githubpackages.token()` - the first line every nuget and
     maven body that needs a credential runs - on a host with no token and no `gh`."""
     bootstrap.write("fooctl", tmp_path)
-    cli = tmp_path / PKG / "cli.py"
-    text = cli.read_text()
-    build = '    return _placeholder("build")\n'
-    assert build in text
-    cli.write_text(text.replace(build, "    from simplon.adapters import githubpackages\n"
-                                       "    githubpackages.token()\n"))
+    scaffolds.bodies(tmp_path, "fooctl", build="    from simplon.adapters import githubpackages\n"
+                                               "    githubpackages.token()\n")
     (tmp_path / "no-gh").mkdir()
     return tmp_path
 
@@ -139,16 +123,11 @@ def a_deployable_product(tmp_path):
     bootstrap.write("fooctl", tmp_path)
     manifest = tmp_path / "fooctl.yaml"
     manifest.write_text(manifest.read_text() + _DEPLOYABLE)
-    cli = tmp_path / PKG / "cli.py"
-    text = cli.read_text()
-    build = '    return _placeholder("build")\n'
-    check = '    return _placeholder("check")\n'
-    assert build in text and check in text
-    text = text.replace(build, "    from simplon.tasks import deploy\n    return deploy.up('')\n")
-    text = text.replace(check, "    from simplon.manifest import deployment\n"
-                               "    deployment.resolve('9.9.9', deployment.declared(), newest=lambda s: '',\n"
-                               "                       serves=lambda s, t: False)\n")
-    cli.write_text(text)
+    scaffolds.bodies(tmp_path, "fooctl",
+                     build="    from simplon.tasks import deploy\n    return deploy.up('')\n",
+                     check="    from simplon.manifest import deployment\n"
+                           "    deployment.resolve('9.9.9', deployment.declared(), newest=lambda s: '',\n"
+                           "                       serves=lambda s, t: False)\n")
     return tmp_path
 
 

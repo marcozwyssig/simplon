@@ -20,7 +20,9 @@ set "LAUNCH_PRODUCT={{ product }}"
 set "LAUNCH_ROOT=%~dp0"
 if "%LAUNCH_ROOT:~-1%"=="\" set "LAUNCH_ROOT=%LAUNCH_ROOT:~0,-1%"
 set "LAUNCH_ORCH_DIR=%LAUNCH_ROOT%\{{ orch_dir_win }}"
-set "LAUNCH_MODULE=orchestrator"
+rem What both routes run: the product's own package, or `simplon.cli.product`, the kernel's entry point for a
+rem product that has none (si#671). Written by the render, never decided here.
+set "LAUNCH_MODULE={{ module }}"
 rem The PUBLISHED KERNEL IMAGE this checkout runs on the container route (si#200), as a plain
 rem line a shell can read before any Python exists. A checkout with no such file, or one whose
 rem file carries no reference, has no container route.
@@ -50,15 +52,14 @@ rem block below is parsed - no delayed expansion needed.
 set "ORCH_MISSING="
 if not exist "%LAUNCH_ORCH_DIR%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%"
 if not defined ORCH_MISSING if not exist "%REQ%" set "ORCH_MISSING=%REQ%"
-if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%{{ python_root_win }}\%LAUNCH_MODULE%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%{{ python_root_win }}\%LAUNCH_MODULE%"
-if defined ORCH_MISSING (
+{{ package_needed_cmd }}if defined ORCH_MISSING (
     >&2 echo {{ product }}: no orchestrator here.
     >&2 echo {{ product }}:   LAUNCH_ORCH_DIR = %LAUNCH_ORCH_DIR%
     >&2 echo {{ product }}:   missing         = %ORCH_MISSING%
-    >&2 echo {{ product }}: the block holds requirements.txt and {{ python_root_hint_win }}%LAUNCH_MODULE%. If it moved,
+    >&2 echo {{ product }}: the block holds requirements.txt{{ block_holds_win }}. If it moved,
     >&2 echo {{ product }}: point LAUNCH_ORCH_DIR ^(above, in this file^) at it, or write it again with
     >&2 echo {{ product }}:   simplon init {{ product }} --dir . --orch-dir ^<dir^> --force
-    exit /b 1
+{{ without_package_cmd }}    exit /b 1
 )
 
 

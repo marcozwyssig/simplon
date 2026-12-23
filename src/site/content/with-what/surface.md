@@ -211,7 +211,7 @@ no product manifest, command or import is affected either way.
 
 Short enough to state, and the half you most need, because everything else is yours:
 
-`adapters.brew` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` ·
+`adapters.brew` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.placeholder` · `cli.product` ·
 `manifest.catalogue` · `manifest.clitaxonomy` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` ·
 `manifest.ports` · `manifest.runners` · `manifest.sources` · `manifest.vsixregistry` · `manifest.signatures` · `manifest.taskkeys` · `manifest.yamlkeys` · `manifest.yamllines` · `model.automerge` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`
@@ -241,6 +241,10 @@ a promise it broke.
 
 `bootstrap` needs a word. It carries the `simplon` console script, so `simplon.cli.bootstrap:main` **is** a
 promised entry point — what is not promised is importing the module for its other functions.
+
+`product` is the same case: `python -m simplon.cli.product` is what the launcher of a product without a package
+runs, and the module is not for importing. `placeholder` holds the bodies a fresh scaffold's example tasks name
+until the product replaces them.
 
 ## When something moves
 

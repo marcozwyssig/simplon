@@ -28,6 +28,9 @@ cd "$ROOT"
 LAUNCH_PRODUCT=simplon
 LAUNCH_ROOT="$ROOT"
 LAUNCH_ORCH_DIR="$ROOT/deploy/orchestrator"
+# What both routes run: the product's own package, or `simplon.cli.product`, the kernel's entry point for a
+# product that has none (si#671). Written by the render, never decided here, so a package that is missing
+# or does not import is a failure and not a product without one.
 LAUNCH_MODULE=orchestrator
 # The PUBLISHED KERNEL IMAGE this checkout runs on the container route, as a plain line a shell can read
 # (si#200). It is a parameter like the four above: move the file and point this at it. A checkout with no
@@ -67,10 +70,12 @@ for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR/src/python/$LAUNCH_MO
         printf '%s: no orchestrator here.\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   LAUNCH_ORCH_DIR = %s\n' "$LAUNCH_PRODUCT" "$LAUNCH_ORCH_DIR" >&2
         printf '%s:   missing         = %s\n' "$LAUNCH_PRODUCT" "$_needed" >&2
-        printf '%s: the block holds requirements.txt and src/python/%s. If it moved, point\n' \
-            "$LAUNCH_PRODUCT" "$LAUNCH_MODULE" >&2
+        printf '%s: the block holds requirements.txt and src/python/orchestrator. If it moved, point\n' "$LAUNCH_PRODUCT" >&2
         printf '%s: LAUNCH_ORCH_DIR (above, in this file) at it, or write it again with\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   simplon init %s --dir . --orch-dir <dir> --force\n' "$LAUNCH_PRODUCT" "$LAUNCH_PRODUCT" >&2
+        printf '%s: If the package was deleted on purpose, render the launchers again; they then run %s\n' \
+            "$LAUNCH_PRODUCT" 'simplon.cli.product:' >&2
+        printf '%s:   simplon init %s --dir . --launchers-only\n' "$LAUNCH_PRODUCT" "$LAUNCH_PRODUCT" >&2
         exit 1
     }
 done

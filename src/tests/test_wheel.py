@@ -41,7 +41,7 @@ PROBE = (
 
 # Renders demo.yaml's CLI exactly the way `support tasks generate` would (taskgen.render, fed by
 # manifest.load + catalogue.load - the entry point netctl's defect was reproduced through), from inside
-# the scaffolded product so `orchestrator.cli`'s impls resolve. Run with the product dir as cwd.
+# the scaffolded product. Run with the product dir as cwd.
 _GENERATE_CLI = (
     "import sys; sys.path.insert(0, 'src/python/orchestrator');"
     "from simplon.tasks import taskgen; from simplon.manifest import catalogue;"
@@ -49,6 +49,7 @@ _GENERATE_CLI = (
     "text = open('demo.yaml', encoding='utf-8').read();"
     "m = manifest.load(text, catalogue=catalogue.load());"
     "src = taskgen.render(m, source='demo.yaml', product='demo');"
+    "import os; os.makedirs('src/python/orchestrator/orchestrator');"
     "open('src/python/orchestrator/orchestrator/_generated_cli.py', 'w', "
     "encoding='utf-8').write(src)"
 )

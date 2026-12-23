@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+import scaffolds
 import simplon
 from conftest import docker_is_usable
 from simplon.cli import bootstrap
@@ -76,12 +77,11 @@ def product(tmp_path):
     bootstrap.write(name, tmp_path)
     (tmp_path / "deploy" / "image").mkdir(parents=True, exist_ok=True)
     (tmp_path / "deploy" / "image" / "image.pin").write_text(f"{KERNEL}\n", encoding="utf-8")
-    # the module the launcher runs, wherever the scaffold put it: `src/python/orchestrator` before the templated
-    # layout (si#936), `deploy/provision/orchestrator/orchestrator` since - the old glob found nothing and every
-    # test here errored in setup with StopIteration once the images were present
-    module = next(path.parent for path in tmp_path.rglob("orchestrator/__main__.py"))
+    # the stand-in is the product's own entry package, so the launcher is rendered to run it (si#671)
+    module = scaffolds.own_package(tmp_path, name, bootstrap.DEFAULT_ORCH_DIR)
     (module / "__init__.py").write_text("", encoding="utf-8")
     (module / "__main__.py").write_text(STAND_IN, encoding="utf-8")
+    assert bootstrap.main(["init", name, "--dir", str(tmp_path), "--launchers-only"]) == 0
     shutil.copytree(Path(simplon.__file__).parent, tmp_path / "kernel-under-test" / "simplon",
                     ignore=shutil.ignore_patterns("__pycache__"))
     # the dependency install is not what is under test: a stamp newer than requirements.txt skips it
