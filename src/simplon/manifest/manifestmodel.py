@@ -122,8 +122,25 @@ class _Names:
         return name
 
 
+def _joined(body: list[str]) -> list[str]:
+    """`body` with neighbouring assignments to one property written as one, `depends_on = a, b`: firn's canonical
+    form, which `firn verify` holds every model file to (si#1242). A nested block's lines are indented, so none
+    of them is taken for an assignment of this block."""
+    out: list[str] = []
+    last = ""
+    for line in body:
+        name, assigns, value = line.partition(" = ")
+        prop = name if assigns and name.isidentifier() else ""
+        if prop and prop == last:
+            out[-1] += f", {value}"
+        else:
+            out.append(line)
+        last = prop
+    return out
+
+
 def _block(head: str, body: list[str]) -> list[str]:
-    return [head + " {", *("  " + line for line in body), "}"]
+    return [head + " {", *("  " + line for line in _joined(body)), "}"]
 
 
 def _tree(manifest: Manifest) -> dict[str, dict]:

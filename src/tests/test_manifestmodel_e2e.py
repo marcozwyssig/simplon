@@ -48,9 +48,12 @@ def test_a_reachable_manifest_exports_to_a_model_firn_accepts(tmp_path, name):
 
     # act
     result = firn_result(tmp_path, "validate")
+    form = firn_result(tmp_path, "fmt", "--check")
 
     # assert
     assert result.rc == 0, said(result)
+    # si#1242: `firn verify` holds the committed model to the canonical form, so the bridge has to write it
+    assert form.rc == 0, said(form)
 
 
 @needs_docker
