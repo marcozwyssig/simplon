@@ -1,57 +1,21 @@
-"""The five-phases chapter, held against the catalogue it describes (si#35).
+"""The five-phases chapter, and the generated coordinates page beside it, held against the catalogue (si#35, si#562).
 
-WHY A TEST AND NOT PROOFREADING. The chapter prints a number per namespace - "In the catalogue today: 4
-tasks." - and lists the coordinates behind it. Those are a SECOND source for something `catalogue.yaml`
-already states, and a second source is a thing that drifts: the day a task lands the page is wrong and
-nobody finds out, because a wrong sentence on a website fails nothing. So the page is read back and
-compared with the catalogue, the way si#34's `test_the_website_quotes_the_refusal_word_for_word` reads
-its block quote back and compares it with the real load error. Same construction, different source.
+THE LISTS ARE GENERATED (si#562). Until then phases.md printed a count per namespace and the coordinates behind
+it, a second source for what `catalogue.yaml` states, and most of this file existed to compare the two. firn
+now writes them to coordinates.md from the model the catalogue itself is generated from. What is left to hold:
 
-WHAT IS COMPARED, and why all three rather than one:
+  * the GENERATED page against the LOADED catalogue: the template decides what a phase, a shelf and a family
+    is, the loader decides it too (`treeform`), and one page is where the two could part;
+  * phases.md against itself: a section for every namespace, pointing at its list, and no copy coming back;
+  * the opening table and the DIAGRAM, which stay hand-written: a page that draws an empty rib as filled is
+    worse than no page.
 
-  * the OVERVIEW table - one row per namespace, its kind and its count - because that is the number a
-    reader takes away;
-  * each SECTION's own coordinate list, because the overview could be right while the list under it is
-    stale;
-  * the DIAGRAM, because the two empty ribs are marked as empty in it, and a marker on the wrong node is
-    exactly the lie the ticket exists to prevent ("a page that draws an empty rib as filled is worse
-    than no page").
+THE DESCRIPTIONS ARE GONE, AND THAT IS THE FIX (si#46). The sections used to carry a sentence beside each
+coordinate, an unchecked paraphrase of the catalogue's `help:`, and several had drifted before anybody compared
+them. The sentences live in the generated command reference and nowhere else.
 
-THE DESCRIPTIONS ARE GONE, AND THAT IS THE FIX (si#46). The sections used to carry a sentence beside
-each of the twenty-two coordinates, and `_section_coordinates` read only the FIRST cell, so the
-sentences were an unchecked second source for something `catalogue.yaml` already states. si#46 offered
-three ways out: quote the `help:` sentences word for word, accept a DERIVED form (imperative -> third
-person) and refuse anything else, or drop the descriptions and point at the generated command
-reference. The third was taken, and measurement is what settled it rather than taste: the drift the
-ticket predicted had ALREADY happened, in paraphrases nobody had compared. `docs:render` had grown the
-word "architecture"; `test:typecheck-python` had lost "(no Docker, no lab)"; `vcs:submodules` had lost
-"lib/platform". A derived-form check would therefore have gone red on the page it was landing on,
-forcing those rows to be rewritten, and would then have fenced in every future wording here for good -
-a rule bought at the price of the flexibility the kernel exists to offer.
-
-NO COUNT IS GIVEN, and the omission is deliberate rather than lazy. The first version of this docstring
-said "nine and thirteen"; a mechanical word-for-word measure says ten and twelve, and a stricter reading
-of what "changed in substance" means says fewer again. The number depends on the method, and the first
-one here was typed rather than run - six paragraphs under a page which says that a count typed onto a
-page is wrong on the day nobody checks it. The named examples above hold under every reading, which is
-what makes them evidence and the number not.
-
-A second source one does not have cannot drift, and it needs no rule to watch it either.
-
-What replaced it is not a wording rule but a structural one, and it is the whole of what si#46's first
-acceptance can still mean here: a coordinate in a section is a bare list item and nothing else, so a
-description put back beside one - the ticket's own
-`| build:image | Builds a wheel and uploads it to PyPI. |` included - makes this suite red. The
-sentences themselves live in the generated command reference, which carries the catalogue's own `help:`
-for every coordinate there is, and is rebuilt from it every time.
-
-Nothing here counts the page against itself: every expectation is computed from `catalogue.load()`, and
-the page is the thing being checked.
-
-RED WHEN THERE IS NOTHING. A check that cannot tell "nothing to do" from "failed" is the defect this
-repository keeps finding, so none of the helpers below returns an empty result for a missing page, a
-missing heading or a missing table - each raises, and the suite goes red. `test_the_chapter_is_not_empty`
-holds that at the top, and every count assertion is paired with the number of things it ruled on.
+RED WHEN THERE IS NOTHING. None of the helpers below returns an empty result for a missing page, heading or
+table: each raises.
 
 AAA throughout.
 """
@@ -68,6 +32,9 @@ from conftest import ROOT
 #: The chapter under test.
 CHAPTER = sitepages.chapter("phases.md")
 
+#: The page firn generates the namespaces, their kinds, counts and coordinates onto (si#562).
+COORDINATES = sitepages.chapter("coordinates.md")
+
 #: The chapter list this half of the site renders, and the place the new chapter has to appear in.
 INDEX = sitepages.index("with-what")
 
@@ -76,7 +43,7 @@ INDEX = sitepages.index("with-what")
 #: deliberately absent - it is the group that supports the five, not a sixth of them (si#34).
 PHASES = ("build", "test", "release", "deploy", "monitor")
 
-#: The kind wording the overview table uses, per namespace. The page has to say which of the three a
+#: The kind wording the generated table uses, per namespace. The page has to say which of the three a
 #: namespace is, because the three behave differently, and the wording is checked rather than trusted.
 AGNOSTIC_PHASE = "phase, agnostic"
 ENV_FIRST_PHASE = "phase, env-first"
@@ -118,7 +85,7 @@ def _catalogue_coordinates() -> dict[str, set[str]]:
 
 
 def _expected_kind(namespace: str) -> str:
-    """The wording the overview table must carry for one namespace, derived from the catalogue."""
+    """The wording the generated table must carry for one namespace, derived from the catalogue."""
     cat = catalogue_mod.load()
     if namespace in treeform.namespace_shelves(cat.groups):
         return SHELF
@@ -143,10 +110,6 @@ def _text() -> str:
 
 #: A table row whose first cell is a single backticked token: `| `build` | phase, agnostic | 1 |`.
 _ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|(.*)\|\s*$")
-
-#: The sentence each section prints its own count in.
-_COUNT = re.compile(r"^\*\*In the catalogue today: (\d+) tasks?\.\*\*")
-
 
 def _table(heading: str, header: str) -> dict[str, list[str]]:
     """One table on the page, as `first cell -> the remaining cells`.
@@ -183,12 +146,6 @@ def _groups_table() -> dict[str, list[str]]:
     return _table("## The five, and the one beside them", "| group |")
 
 
-def _overview() -> dict[str, tuple[str, int]]:
-    """The overview table: namespace -> (kind, printed count)."""
-    return {name: (cells[0], int(cells[-1]))
-            for name, cells in _table("## What the catalogue offers today", "| namespace |").items()}
-
-
 def _section(namespace: str) -> list[str]:
     """The lines of one `### `<namespace>`` section, up to the next heading of any level."""
     lines = _text().split("\n")
@@ -201,28 +158,46 @@ def _section(namespace: str) -> list[str]:
     return out
 
 
-def _section_count(namespace: str) -> int:
-    """The number that section prints for itself, or a ValueError if it prints none."""
-    for line in _section(namespace):
-        match = _COUNT.match(line)
-        if match:
-            return int(match.group(1))
-    raise ValueError(f"{CHAPTER}: section '{namespace}' prints no 'In the catalogue today: N tasks.'")
+#: A table row of the generated page: `| [`build`](#build) | phase, agnostic | 20 |`.
+_NAMESPACE = re.compile(r"^\| \[`([^`]+)`\]\(#([^)]+)\) \| (.+) \| (\d+) \|$")
+
+#: One coordinate there, with the words of the command where the catalogue places it.
+_COORDINATE = re.compile(r"^- `([^`]+)`(?:, placed as `([^`]+)`)?$")
 
 
-#: A coordinate as a section lists one: a bullet whose ENTIRE content is one backticked coordinate.
-#: Anchored at both ends on purpose - that is what makes "and nothing else" checkable, and what a
-#: description put back beside the name would break.
-_ITEM = re.compile(r"^- `([^`]+)`$")
+def _generated() -> tuple[dict[str, tuple[str, int]], dict[str, dict[str, str | None]]]:
+    """The generated page as `namespace -> (kind, count)` and `namespace -> {coordinate: placed words or None}`."""
+    kinds: dict[str, tuple[str, int]] = {}
+    listed: dict[str, dict[str, str | None]] = {}
+    here = ""
+    for line in COORDINATES.read_text(encoding="utf-8").splitlines():
+        if row := _NAMESPACE.match(line):
+            assert row[1] == row[2] and row[1] not in kinds, line
+            kinds[row[1]] = (row[3], int(row[4]))
+        elif line.startswith("## "):
+            here = line[3:].strip("`")
+            listed[here] = {}
+        elif line.startswith("- "):
+            item = _COORDINATE.match(line)
+            assert item and item[1] not in listed[here], line
+            listed[here][item[1]] = item[2]
+    if not kinds or not listed:
+        raise ValueError(f"{COORDINATES}: no table or no section")
+    return kinds, listed
 
 
-def _section_coordinates(namespace: str) -> set[str]:
-    """The coordinates that section lists. Prose mentions do not count - only a list item of its own."""
-    found = set()
-    for line in _section(namespace):
-        match = _ITEM.match(line)
-        if match and ":" in match.group(1):
-            found.add(match.group(1))
+def _placed_words(cat) -> dict[str, str]:
+    """coordinate -> the words it is typed by, for every command the catalogue places."""
+    found: dict[str, str] = {}
+
+    def walk(node: dict, words: tuple[str, ...]) -> None:
+        for name, spec in (node.get("commands") or {}).items():
+            found[spec["task"]] = " ".join((*words, name))
+        for name, child in (node.get("groups") or {}).items():
+            walk(child, (*words, name))
+
+    for name, node in _visible_groups(cat).items():
+        walk(node, (name,))
     return found
 
 
@@ -313,159 +288,65 @@ def test_the_opening_table_quotes_the_catalogues_own_wording():
         assert printed[name][-1] == ("yes" if node.get("env_first") else "no"), name
 
 
-# --- the counts, against the catalogue -----------------------------------------------------------------
+# --- the generated page, against the loaded catalogue ----------------------------------------------------
 
 
-def test_the_overview_table_lists_every_namespace_the_catalogue_has_and_no_other():
-    """Acceptance 3, the outer half: the page cannot quietly omit a namespace, which is how a count
-    stays right while the picture stops being complete."""
+def test_the_generated_page_is_the_loaded_catalogue():
+    """si#562: every namespace with its kind and count, a declared group without a task included, and every
+    coordinate under its own namespace with the words the catalogue places it by."""
     # arrange
+    cat = catalogue_mod.load()
     expected = _catalogue_coordinates()
+    placed = _placed_words(cat)
 
     # act
-    printed = _overview()
-
-    # assert: the six declared groups and the families (si#1194 added `runner`), exactly
-    assert set(printed) == set(expected)
-    assert len(printed) == 11
-
-
-def test_the_overview_counts_are_the_catalogues_own():
-    """Acceptance 3: every number in the overview is compared with the catalogue rather than read.
-
-    The paired assertion at the end is the point - a comparison that ruled on nothing returns exactly
-    like one that ruled on twenty-two, and only one of those is evidence.
-    """
-    # arrange
-    expected = _catalogue_coordinates()
-
-    # act
-    printed = _overview()
+    kinds, listed = _generated()
 
     # assert
-    ruled = 0
-    for namespace, coordinates in expected.items():
-        assert printed[namespace][1] == len(coordinates), (
-            f"the page prints {printed[namespace][1]} for '{namespace}', the catalogue has "
-            f"{len(coordinates)}: {sorted(coordinates)}")
-        ruled += len(coordinates)
+    assert kinds == {name: (_expected_kind(name), len(tasks)) for name, tasks in expected.items()}
+    assert listed == {name: {task: placed.get(task) for task in tasks} for name, tasks in expected.items()}
+    assert f"\nTasks in the catalogue: {len(cat.tasks)}.\n" in COORDINATES.read_text(encoding="utf-8")
 
-    # assert: and it ruled on the whole catalogue
-    assert ruled == len(catalogue_mod.load().tasks)
-    assert ruled > 0
+    # assert: and it ruled on every kind there is, on placed and on offered tasks, and on an empty group
+    assert {kind for kind, _ in kinds.values()} == {AGNOSTIC_PHASE, ENV_FIRST_PHASE, NOT_A_PHASE, SHELF, FAMILY}
+    assert 0 < len(placed) < len(cat.tasks) and 0 in {count for _, count in kinds.values()}
 
 
-def test_the_overview_says_which_namespaces_are_phases_env_first_and_families():
-    """The `kind` column is derived too: a group promoted to env-first, or a family that becomes a
-    group, changes the wording the page owes its reader."""
-    # act
-    printed = _overview()
-
-    # assert
-    for namespace, (kind, _count) in printed.items():
-        assert kind == _expected_kind(namespace), f"'{namespace}' is described as '{kind}'"
-
-    # assert: the split the ticket is about is really in there - five phases, one group beside them
-    kinds = [kind for kind, _ in printed.values()]
-    assert kinds.count(AGNOSTIC_PHASE) + kinds.count(ENV_FIRST_PHASE) == len(PHASES)
-    assert kinds.count(NOT_A_PHASE) == 1
+# --- the chapter points there and copies nothing ---------------------------------------------------------
 
 
 @pytest.mark.parametrize("namespace", sorted(_catalogue_coordinates()))
-def test_each_sections_own_list_names_exactly_that_namespaces_coordinates(namespace):
-    """Acceptance 3, the inner half. The overview could be right while the list under it is stale, so
-    each section is compared with the catalogue on its own - and the section's own printed count with
-    its own list, which is what keeps the two halves of the page honest with each other."""
-    # arrange
-    expected = _catalogue_coordinates()[namespace]
-
+def test_each_namespace_has_a_section_that_points_at_its_list_and_repeats_none_of_it(namespace):
+    """si#562, and si#46 with it: a list or a table of coordinates in a section is the copy coming back, with
+    or without a description beside it."""
     # act
-    listed = _section_coordinates(namespace)
-    printed = _section_count(namespace)
+    section = _section(namespace)
 
     # assert
-    assert listed == expected
-    assert printed == len(expected)
+    assert f"Its tasks: [`{namespace}`](../coordinates/#{namespace})." in section
+    copied = [line for line in section if re.match(r"^(\||[-*]) ?`[a-z]+:[a-z0-9-]+`", line)]
+    assert copied == [], f"'{namespace}' lists coordinates again; they are generated onto {COORDINATES.name}"
 
 
-def test_no_section_writes_a_description_beside_a_coordinate():
-    """si#46's acceptance 1, in the only shape it can still have: the descriptions are GONE, so what has
-    to be red is a description coming back.
+def test_the_chapter_prints_no_count_of_the_catalogue():
+    """si#562: the table, the sentence under it and the count per section are what drifted."""
+    body = _text()
 
-    The sections used to print a sentence beside each coordinate, and nothing compared those sentences
-    with the `help:` they were paraphrases of. By the time anybody measured, several had stopped saying
-    what the catalogue says - how many depends on how strictly one reads, which is why no count stands
-    here either (see the module docstring). The fix is not a rule about how a paraphrase may be
-    worded - that would fence in every future sentence on this page to catch a copy nobody needs - but
-    the removal of the copy: the coordinate is a bare list item, its sentence lives once, in the
-    generated command reference.
-
-    So this rules on SHAPE and never on wording, which is what keeps it from becoming the very thing
-    si#46 rejected.
-    """
-    # arrange: every line of every namespace section, and the ticket's own example of the shape that
-    # must not come back
-    example = "| `build:image` | Builds a wheel and uploads it to PyPI. |"
-
-    # act
-    offenders = []
-    listed = 0
-    for namespace in _catalogue_coordinates():
-        for line in _section(namespace):
-            if "`" not in line or ":" not in line:
-                continue
-            if _ITEM.match(line):
-                listed += 1
-                continue
-            if line.startswith(("|", "- `", "* `")):
-                offenders.append(f"{namespace}: {line}")
-
-    # assert
-    assert offenders == [], ("a coordinate carries a description again; the catalogue's own sentence is "
-                             f"in the generated command reference and belongs nowhere else: {offenders}")
-
-    # assert: the ticket's example really is a shape this rejects, rather than one that happens not to
-    # appear - the assertion above would pass just as happily over a page with nothing on it
-    assert not _ITEM.match(example)
-    assert listed == len(catalogue_mod.load().tasks)
-    assert listed > 0
+    assert "In the catalogue today" not in body and "| namespace |" not in body
+    assert not re.search(r"\bcoordinates: [a-z-]+ carrying a placement", body)
 
 
 def test_the_page_sends_the_reader_to_the_one_place_the_sentences_live():
-    """Dropping the descriptions is only honest if the page says where they went. The generated command
-    reference carries the catalogue's own `help:` for every coordinate and is rebuilt from it on every
-    build, so it is the single source rather than a second one.
-
-    The link is looked for in the SECTION that holds the coordinate lists, not anywhere on the page: a
-    chapter this long mentions the command reference in several places, and an assertion satisfied by
-    any of them would be satisfied by a page that had dropped the pointer where it is owed.
-    """
-    # arrange: the part of the page between the heading that introduces the lists and the first list
+    """Dropping the descriptions is only honest if the page says where they went: the generated command
+    reference, looked for in the part that introduces the sections and not anywhere on the page."""
+    # arrange
     body = _text()
     start = body.index("## What the catalogue offers today")
     intro = body[start:body.index("### `", start)]
 
     # act / assert
-    assert "../commands/" in intro, "the sections drop the descriptions and point nowhere"
-
-    # assert: and it is offered as the place the sentences live, rather than as a bare link
-    assert "help:" in intro
-
-
-def test_every_catalogue_coordinate_appears_somewhere_on_the_page():
-    """The whole catalogue is accounted for. A task added tomorrow lands in no section, and this is the
-    assertion that says so rather than a count that happens to stay right."""
-    # arrange
-    cat = catalogue_mod.load()
-
-    # act
-    listed: set[str] = set()
-    for namespace in _catalogue_coordinates():
-        listed |= _section_coordinates(namespace)
-
-    # assert
-    assert listed == set(cat.tasks)
-    assert len(listed) == 112, "the count moved - update the page, then this number"
+    assert "../commands/" in intro and "help:" in intro
+    assert "../coordinates/" in intro
 
 
 # --- the empty rib --------------------------------------------------------------------------------
@@ -477,7 +358,7 @@ def test_the_empty_phases_are_shown_as_empty():
 
     This read `{"deploy", "monitor"}` with a comment calling itself the reminder if the catalogue ever
     filled one. si#235 filled `deploy`, the reminder fired, and the set moved with the page - the diagram
-    node, the section, the overview row and the rib chapter all in one commit."""
+    node, the section and the rib chapter all in one commit."""
     # arrange
     expected = _catalogue_coordinates()
     empty = {name for name in PHASES if not expected[name]}
@@ -485,10 +366,8 @@ def test_the_empty_phases_are_shown_as_empty():
     # assert: still the reminder, now for the one that is left
     assert empty == {"monitor"}
 
-    # assert: and each says so in its own words, and in the overview
-    for name in empty:
-        assert _section_count(name) == 0
-        assert _overview()[name][1] == 0
+    # assert: and the chapter says so
+    assert "`monitor` has **no catalogue tasks**" in _text()
 
 
 def test_every_empty_rib_is_an_env_first_phase():
@@ -602,48 +481,9 @@ def test_the_diagram_puts_support_beside_the_loop_and_not_in_it():
     assert not [edge for edge in _EDGE.findall(diagram) if "support" in (edge[0], edge[2])]
 
 
-# --- the summary sentence above the table ---------------------------------------------------------------
-
-
-#: `24` -> `twenty-four`. The page spells its counts out in words, so a comparison against the catalogue
-#: has to spell them out too. It lives in `sitepages` because three suites now need it (si#66) and a
-#: number formatter copied per suite is the second source these suites exist to remove.
-_word = sitepages.number_word
-
-
-def test_the_summary_sentence_counts_the_catalogue_and_not_a_memory():
-    """The one number on this page that nothing was reading, six lines above the sentence promising it is.
-
-    The page says: "The numbers in that table and in every section below are read back out of
-    `catalogue.yaml` by the test suite". That was true of the TABLE and false of the sentence that
-    summarises it - three words spelled out by hand, checked by nothing. It had already gone stale: the
-    catalogue held twenty-three coordinates with thirteen placed while the page still said twenty-two and
-    twelve, and si#58 made it twenty-four and fourteen. A page that states a property of itself which is
-    not true of itself is the defect this project hunts, wearing the costume of prose.
-
-    The split is si#34's rule: a coordinate whose namespace is a group the catalogue DECLARES carries its
-    placement with it; anything else is a family the product files where it likes.
-    """
-    # arrange
-    cat = catalogue_mod.load()
-    bound = set(_visible_groups(cat)) | set(treeform.namespace_shelves(cat.groups))  # si#1194: and the shelves
-    placed = [c for c in cat.tasks if c.split(":", 1)[0] in bound]
-    free = [c for c in cat.tasks if c.split(":", 1)[0] not in bound]
-
-    # act
-    sentence = (f"{_word(len(cat.tasks)).capitalize()} coordinates: {_word(len(placed))} carrying a "
-                f"placement, {_word(len(free))} free to be filed.")
-
-    # assert
-    assert sentence in CHAPTER.read_text(encoding="utf-8"), f"the page must say: {sentence}"
-
-    # assert: and the split really ruled on something, rather than agreeing with an empty page
-    assert placed and free and len(placed) + len(free) == len(cat.tasks)
-
-
 # --- the namespace kind in the model (si#561) ----------------------------------------------------------
 
-#: The catalogue's command tree, which si#561 made the source of `groups:`; si#562 is to read the phase bit here.
+#: The catalogue's command tree, which si#561 made the source of `groups:`.
 GROUPS_MODEL = ROOT / "src" / "firn" / "model" / "simplon" / "catalogue" / "groups.firn"
 _GROUP_HEADER = re.compile(r"^\s*(?:group )?([a-z][a-z0-9-]*) typeOf simplon\.pipeline\.CatalogueGroup \{\s*$")
 
@@ -682,9 +522,9 @@ def _groups_marked_phase() -> tuple[set[str], set[str]]:
 
 def test_the_model_marks_exactly_the_five_phases_and_the_catalogue_declares_each():
     """si#561 widened the generated catalogue to `groups:` so the namespace kind is in the model, and the
-    phase/not-a-phase half of it is the one thing `groups:` does not write: `phase` has no YAML key. Until
-    si#562 reads it, this holds it to the PHASES this file spells out, and each to a group the loaded
-    catalogue really has."""
+    phase/not-a-phase half of it is the one thing `groups:` does not write: `phase` has no YAML key. The
+    generated coordinates page reads it (si#562); this holds it to the PHASES this file spells out, and each to
+    a group the loaded catalogue really has."""
     # act
     declared, phases = _groups_marked_phase()
 

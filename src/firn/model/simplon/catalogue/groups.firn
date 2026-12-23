@@ -204,6 +204,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // task placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).
   group runner typeOf simplon.pipeline.CatalogueGroup {
     help = "Set up and check a CI host"
+    shelf = true
   }
   group git typeOf simplon.pipeline.CatalogueGroup {
     help = "Commit, push and tidy the repository"
