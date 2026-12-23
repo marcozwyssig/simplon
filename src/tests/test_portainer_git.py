@@ -239,6 +239,17 @@ def test_a_url_is_shown_without_its_user_and_password(url, shown) -> None:
     assert portainer._shown(url) == shown
 
 
+@pytest.mark.parametrize("url", [
+    "https://git.other#@git.lab/Acme/App", "https://git.other?@git.lab/Acme/App", "https://git.other\\@git.lab/Acme/App",
+    "https://git.lab/Acme/App?x=1", "https://git.lab/Acme/App#x", "https://git.lab:port/Acme/App", "https:///Acme/App",
+])
+def test_a_url_no_two_readers_agree_on_is_another_repository_and_shown_as_it_is(url) -> None:
+    # act / assert: only the very same text counts as the same repository
+    assert not portainer._same_url(url, "https://git.lab/Acme/App")
+    assert portainer._same_url(url, url)
+    assert portainer._shown(url) == url
+
+
 @pytest.mark.parametrize("url", ["https://reader:pat@git.lab/Acme/App", "reader:pat@git.lab/Acme/App"])
 def test_no_message_of_a_deployment_carries_the_urls_user_and_password(monkeypatch, capsys, target, url) -> None:
     """Every line that names the repository: deployed, held elsewhere, another ref, a build, an unread document."""

@@ -553,8 +553,9 @@ def _repository_url(url: str) -> str:
 
 def _shown(text: str) -> str:
     """`text`, a repository url or a sentence of Portainer's that quotes one, without a url's `user:password@`
-    (si#1337). Every message that names a repository goes through here."""
-    return re.sub(r'(^|://)[^/\s"]*@', r"\1", text)
+    (si#1337). Every message that names a repository goes through here. A `?`, `#` or backslash ends the host for
+    some readers, so nothing after one is taken for it: the host shown is the one that is contacted."""
+    return re.sub(r'(^|://)[^/?#\\\s"]*@', r"\1", text)
 
 
 def _reference(ref: str) -> str:
@@ -639,11 +640,18 @@ def _same_url(one: str, other: str) -> bool:
 
     MEASURED (si#1337): 2.45.0 stores `HTTP://u:p@Git.Lab:80/Acme/App.git/` as `http://git.lab:80/Acme/App`, 2.27.0
     and 2.33.0 as written but for the trailing `/`, and none of the three changes the case of the path. So a url's
-    `user:password@` is left out as well: compared, it would differ on 2.45.0 at every deployment.
+    `user:password@` is left out as well: compared, it would differ on 2.45.0 at every deployment. A url that two
+    readers could take for two hosts, or that is none, is the same only as itself.
     """
-    def bare(url: str) -> "tuple[str, str]":
-        address, _, path = _shown(url).rstrip("/").removesuffix(".git").partition("://")[2].partition("/")
-        return f"{url.partition('://')[0]}://{address}".lower(), path
+    def bare(url: str) -> object:
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host, port = parts.hostname, parts.port
+        except ValueError:
+            return url
+        if not host or any(mark in url for mark in "?#\\"):
+            return url
+        return parts.scheme, host, port, parts.path.rstrip("/").removesuffix(".git")
     return bare(one) == bare(other)
 
 
