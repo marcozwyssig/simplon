@@ -551,11 +551,15 @@ def _repository_url(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
+#: An address whose user and host cannot be told apart: a `?`, `#` or backslash before the `@`, or a password with a `/`.
+_UNREADABLE = re.compile(r'(^|://)(?:[^/\s"]*[?#\\][^/\s"]*|[^/\s"@:]*:(?!\d+/|//)[^\s"@]*/[^\s"@]*)@[^\s"]*')
+
+
 def _shown(text: str) -> str:
     """`text`, a repository url or a sentence of Portainer's that quotes one, without a url's `user:password@`
-    (si#1337). Every message that names a repository goes through here. A `?`, `#` or backslash ends the host for
-    some readers, so nothing after one is taken for it: the host shown is the one that is contacted."""
-    return re.sub(r'(^|://)[^/?#\\\s"]*@', r"\1", text)
+    (si#1337). Every message that names a repository goes through here. An address that cannot be read is not shown
+    at all: what is left of it could be a part of the password, or a host that is not the one contacted."""
+    return re.sub(r'(^|://)[^/\s"]*@', r"\1", _UNREADABLE.sub(r"\1<unreadable address>", text))
 
 
 def _reference(ref: str) -> str:
