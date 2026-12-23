@@ -88,9 +88,9 @@ def product(tmp_path):
             "E2E_LOG": str(tmp_path / "starts")}
     (tmp_path / "starts").write_text("")
 
-    def call(*argv: str) -> tuple[subprocess.CompletedProcess, int]:
+    def call(*argv: str, **more) -> tuple[subprocess.CompletedProcess, int]:
         (tmp_path / "starts").write_text("")
-        done = subprocess.run(["./demo.sh", *argv], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+        done = subprocess.run(["./demo.sh", *argv], cwd=root, env={**env, **more}, capture_output=True, text=True, timeout=300)
         return done, (tmp_path / "starts").read_text().count("firn")
 
     return root, call
@@ -132,10 +132,7 @@ def test_a_wrong_model_is_red_with_firns_text_and_the_path_in_the_checkout(produ
 def test_a_model_that_is_no_product_is_red_too(product):
     # firn itself writes no file for an empty loop only when the template names its file per resource; the seam is
     # the output path, so a template that writes another one stages the same end.
-    root, call = product
-    env_files = dict(_FILES, **{"templates/m.firnt": _FILES["templates/m.firnt"].replace("manifest.yaml", "x.yaml")})
-    done = subprocess.run(["./demo.sh", "help"], cwd=root, capture_output=True, text=True, timeout=300,
-                          env={**os.environ, "PYTHONPATH": f"{root.parent / 'site'}{os.pathsep}{SRC}",
-                               "E2E_FILES": json.dumps(env_files), "E2E_LOG": str(root.parent / "starts"),
-                               modelstart.RESULT_ENV: ""})
+    _, call = product
+    files = {**_FILES, "templates/m.firnt": _FILES["templates/m.firnt"].replace("manifest.yaml", "x.yaml")}
+    done, _ = call("help", E2E_FILES=json.dumps(files))
     assert done.returncode == 1 and "holds no simplon.manifest.Product" in done.stderr, done.stderr
