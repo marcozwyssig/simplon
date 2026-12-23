@@ -162,9 +162,11 @@ ci:
 def _rendered(text: str) -> dict[str, dict]:
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="democtl.yaml")
     out = {}
-    for wf in cipipeline.workflows(loaded, yaml.safe_load(text), product="democtl"):
+    data = yaml.safe_load(text)
+    for wf in cipipeline.workflows(loaded, data, product="democtl"):
+        # `environments`: a step in an env-first group reads the manifest's estates, else from the registered product
         out[wf.path] = yaml.safe_load(workflowgen.render(wf, manifest=loaded, product="democtl",
-                                                         source="democtl.yaml", artifacts={},
+                                                         source="democtl.yaml", environments=data, artifacts={},
                                                          reports="tests/reports"))
     return out
 
