@@ -273,8 +273,15 @@ _KERNEL = """
 import sys
 from simplon.kernel import run as run_module
 run_module._STOP_GRACE = float(sys.argv[1])
-run_module.run(sys.argv[3:], capture=sys.argv[2] == "capture")
+argv, how = sys.argv[3:], sys.argv[2]
+if how == "lines":
+    run_module.run_stream(argv, lambda line: print(line, flush=True))
+else:
+    run_module.run(argv, capture=how == "capture")
 """
+
+#: The three ways a caller waits for a child: `run_stream` waits in a loop of its own (si#1310).
+_HOW = pytest.mark.parametrize("how", ["stream", "capture", "lines"])
 
 _SLOW_SUITE = """
 import os, time
@@ -307,16 +314,15 @@ def _gone_within(pid: int, seconds: float) -> bool:
     return True
 
 
-def _kernel_with_child(tmp_path, child: list[str], *, capture: bool = False, grace: float = 9.0):
-    """Start a kernel process whose `run` runs `child`, and return it with the child's pid once the child
+def _kernel_with_child(tmp_path, child: list[str], *, how: str = "stream", grace: float = 9.0):
+    """Start a kernel process whose `run` or `run_stream` runs `child`, and return it with the child's pid once the child
     has said it is up: a signal sent before that would measure the start, not the stop."""
     pidfile = tmp_path / "child.pid"
     src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(run_module.__file__))))
     env = {**os.environ, "SI649_PIDFILE": str(pidfile),
            "PYTHONPATH": os.pathsep.join([src, *filter(None, [os.environ.get("PYTHONPATH")])])}
-    kernel = subprocess.Popen([sys.executable, "-c", _KERNEL, str(grace), "capture" if capture else "stream",
-                               *child], cwd=tmp_path, env=env,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kernel = subprocess.Popen([sys.executable, "-c", _KERNEL, str(grace), how, *child], cwd=tmp_path,
+                              env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     deadline = time.monotonic() + 30
     while not (pidfile.exists() and pidfile.read_text()):
         assert kernel.poll() is None, "the kernel ended before its child came up"
@@ -334,36 +340,38 @@ def slow_pytest(tmp_path):
 
 
 @posix_only
-@pytest.mark.parametrize("capture", [False, True], ids=["streamed", "captured"])
-def test_a_SIGTERM_to_the_kernel_does_not_leave_its_child_running(tmp_path, slow_pytest, capture):
+@_HOW
+@pytest.mark.parametrize("stop", ["SIGTERM", "SIGHUP"])
+def test_a_stop_of_the_kernel_does_not_leave_its_child_running(tmp_path, slow_pytest, how, stop):
     """si#649, the orphan. Measured before the fix: the kernel's python died on SIGTERM at once and its
     pytest child ran on, reparented to init, with no junit - the shape of the two orphans netctl's runner
     terminated at job cleanup. The stop has to reach the child, and the kernel still has to end BY the
-    signal: a run that was cancelled must look cancelled."""
+    signal: a run that was cancelled must look cancelled. A SIGHUP is an SSH session that closed."""
     # arrange
     argv, _ = slow_pytest
-    kernel, child = _kernel_with_child(tmp_path, argv, capture=capture)
+    kernel, child = _kernel_with_child(tmp_path, argv, how=how)
     try:
         # act
-        kernel.send_signal(signal.SIGTERM)
+        kernel.send_signal(getattr(signal, stop))
         rc = kernel.wait(30)
 
         # assert
         assert _gone_within(child, 5), "the kernel ended and its child is still running"
-        assert rc == -signal.SIGTERM
+        assert rc == -getattr(signal, stop)
     finally:
         kill_if_alive(child)
 
 
 @posix_only
-def test_a_SIGINT_to_the_kernel_lets_its_pytest_child_write_the_junit(tmp_path, slow_pytest):
+@_HOW
+def test_a_SIGINT_to_the_kernel_lets_its_pytest_child_write_the_junit(tmp_path, slow_pytest, how):
     """si#649, the missing report. A runner's cancel starts with SIGINT, and a SIGINT that reached only the
     kernel became `subprocess.run`'s KeyboardInterrupt path, which SIGKILLs the child 0.25 s later -
     measured: no junit. Handed on, pytest stops the way it stops on Ctrl-C and writes its report on the way
     out, and the kernel still ends interrupted, never green."""
     # arrange
     argv, junit = slow_pytest
-    kernel, child = _kernel_with_child(tmp_path, argv)
+    kernel, child = _kernel_with_child(tmp_path, argv, how=how)
     try:
         # act
         kernel.send_signal(signal.SIGINT)
@@ -378,12 +386,13 @@ def test_a_SIGINT_to_the_kernel_lets_its_pytest_child_write_the_junit(tmp_path, 
 
 
 @posix_only
-def test_a_child_that_ignores_the_stop_is_killed_once_the_grace_is_over(tmp_path):
+@_HOW
+def test_a_child_that_ignores_the_stop_is_killed_once_the_grace_is_over(tmp_path, how):
     """The wait after a stop is BOUNDED, because a run that hangs is neither green nor red. A child deaf to
     both signals is killed by the kernel itself when the grace ends, rather than outliving it."""
     # arrange
     (tmp_path / "deaf.py").write_text(_DEAF_CHILD)
-    kernel, child = _kernel_with_child(tmp_path, [sys.executable, "deaf.py"], grace=0.5)
+    kernel, child = _kernel_with_child(tmp_path, [sys.executable, "deaf.py"], how=how, grace=0.5)
     try:
         # act
         started = time.monotonic()
@@ -396,6 +405,158 @@ def test_a_child_that_ignores_the_stop_is_killed_once_the_grace_is_over(tmp_path
         assert rc == -signal.SIGTERM
     finally:
         kill_if_alive(child)
+
+
+@posix_only
+@_HOW
+def test_a_stop_says_once_what_is_waited_for_and_how_long(tmp_path, how):
+    # arrange
+    (tmp_path / "deaf.py").write_text(_DEAF_CHILD)
+    kernel, child = _kernel_with_child(tmp_path, [sys.executable, "deaf.py"], how=how, grace=1.5)
+    try:
+        # act: a runner sends more than one
+        kernel.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        kernel.send_signal(signal.SIGTERM)
+        said, _ = kernel.communicate(timeout=30)
+
+        # assert
+        tool = os.path.basename(sys.executable)
+        assert said.count(f"stopping `{tool} deaf.py`, which has up to 1.5 s to end") == 1
+        assert said.count("stopping") == 1
+    finally:
+        kill_if_alive(child)
+
+
+@posix_only
+@_HOW
+def test_a_hangup_the_kernel_ignores_stops_nothing(tmp_path, monkeypatch, how):
+    # arrange: what `nohup` does
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        kernel, child = _kernel_with_child(tmp_path, ["sh", "-c", 'echo $$ > "$SI649_PIDFILE"; sleep 1.5; exit 3'],
+                                           how=how)
+    finally:
+        signal.signal(signal.SIGHUP, before)
+    try:
+        # act
+        kernel.send_signal(signal.SIGHUP)
+        said, _ = kernel.communicate(timeout=30)
+
+        # assert: it ran to its end
+        assert kernel.returncode == 0 and "stopping" not in said
+    finally:
+        kill_if_alive(child)
+
+
+# --- si#1310: what `run_stream`'s own loop adds -----------------------------------------------------------
+
+#: Says a word, closes its output and ignores the stop: the loop has ended and only the wait is left.
+_DEAF_AND_SILENT = _DEAF_CHILD.replace("time.sleep(60)", "os.close(1); os.close(2); time.sleep(60)")
+
+#: Never stops talking, so the queue is never empty and the loop never waits.
+_DEAF_AND_LOUD = _DEAF_CHILD.replace("time.sleep(60)", "for _ in range(6000): print('x', flush=True); time.sleep(0.01)")
+
+
+@posix_only
+@pytest.mark.parametrize("child", [_DEAF_AND_SILENT, _DEAF_AND_LOUD], ids=["output-closed", "never-quiet"])
+def test_a_streamed_child_that_ignores_the_stop_is_killed_whatever_its_output_does(tmp_path, child):
+    # arrange
+    (tmp_path / "deaf.py").write_text(child)
+    kernel, pid = _kernel_with_child(tmp_path, [sys.executable, "deaf.py"], how="lines", grace=0.5)
+    try:
+        # act
+        started = time.monotonic()
+        kernel.send_signal(signal.SIGTERM)
+        kernel.communicate(timeout=30)
+
+        # assert: well before the 60 s the child would have taken
+        assert time.monotonic() - started < 10
+        assert not alive(pid)
+        assert kernel.returncode == -signal.SIGTERM
+    finally:
+        kill_if_alive(pid)
+
+
+@posix_only
+def test_what_a_streamed_child_says_after_the_stop_is_still_shown(tmp_path):
+    # arrange: a child that takes its time over the stop and says how it ended
+    (tmp_path / "tidy.py").write_text(
+        "import os, signal, sys, time\n"
+        "def stop(*_):\n    time.sleep(0.5); print('tidied up', flush=True); sys.exit(3)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "open(os.environ['SI649_PIDFILE'], 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n")
+    kernel, pid = _kernel_with_child(tmp_path, [sys.executable, "tidy.py"], how="lines")
+    try:
+        # act
+        kernel.send_signal(signal.SIGTERM)
+        said, _ = kernel.communicate(timeout=30)
+
+        # assert
+        assert "tidied up" in said
+        assert kernel.returncode == -signal.SIGTERM
+    finally:
+        kill_if_alive(pid)
+
+
+@posix_only
+def test_a_stop_during_run_stream_goes_to_the_handler_that_was_there_before_and_puts_it_back():
+    # arrange
+    got: list[int] = []
+
+    def mine(signum, frame):
+        got.append(signum)
+
+    def on_line(line: str) -> None:
+        assert signal.getsignal(signal.SIGTERM) is not mine
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    before = signal.signal(signal.SIGTERM, mine)
+    try:
+        # act: a caller's own handler that only takes note, so `run_stream` goes on and returns
+        rc = run_stream(["sh", "-c", "echo up; exec sleep 30"], on_line)
+
+        # assert: the child had the stop, and the caller has it once
+        assert rc == -signal.SIGTERM
+        assert got == [signal.SIGTERM]
+        assert signal.getsignal(signal.SIGTERM) is mine
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+@posix_only
+def test_a_sink_that_fails_after_a_stop_does_not_swallow_the_stop():
+    """`... | tee log` and Ctrl-C: tee is gone, so showing the next line fails, and the run was still interrupted."""
+    # arrange
+    def on_line(line: str) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+        raise BrokenPipeError(errno.EPIPE, "nobody reads this any more")
+
+    # act / assert
+    with pytest.raises(KeyboardInterrupt):
+        run_stream(["sh", "-c", "echo up; exec sleep 30"], on_line)
+
+
+def test_run_stream_off_the_main_thread_runs_and_leaves_the_handlers_alone():
+    # arrange: where Python refuses to install a handler
+    before = signal.getsignal(signal.SIGTERM)
+    got: list = []
+
+    def work() -> None:
+        try:
+            got.append(run_stream(["sh", "-c", "echo up; exit 3"], got.append))
+        except BaseException as error:      # noqa: BLE001 - shown by the assertion
+            got.append(error)
+
+    # act
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join(30)
+
+    # assert
+    assert got == ["up", 3]
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def test_run_still_kills_the_child_on_its_own_timeout():

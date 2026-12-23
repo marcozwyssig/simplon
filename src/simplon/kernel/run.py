@@ -39,6 +39,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import ctypes
+import errno
 import os
 import queue
 import re
@@ -46,6 +47,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from types import FrameType
@@ -88,11 +90,17 @@ _UNWIND_GRACE = 5.0
 #: when the read ends. On POSIX `communicate` reads in the calling thread and a close is at once.
 _CLOSE_WAITS_FOR_A_READER = os.name == "nt"
 
-#: The stop signals `run` hands on to its child (si#649).
-_STOPS = ("SIGINT", "SIGTERM")
+#: Whether `communicate` writes the whole input before it looks at the limit (si#1305), as CPython does on Windows. On
+#: POSIX it writes under the same `select` that watches the clock.
+_LIMIT_STARTS_AFTER_THE_WRITE = os.name == "nt"
 
-#: How long `run` waits, after its first stop signal, for the child it handed the stop to - then it kills
-#: the child itself. Bounded because a run that hangs is neither green nor red. Under 10 s because that is
+#: The stop signals `run` and `run_stream` hand on to their child (si#649, si#1310).
+#: SIGHUP is the terminal going away, an SSH session that closed under a release. `nohup` ignores it, and a signal this
+#: process ignores is left ignored (`_Stops.install`). Windows has none.
+_STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
+
+#: How long both wait, after the first stop signal, for the child they handed the stop to - then they kill
+#: the child themselves. Bounded because a run that hangs is neither green nor red. Under 10 s because that is
 #: when a GitHub runner's cancel ends with SIGKILL (actions/runner `ProcessInvoker`: SIGINT, 7.5 s,
 #: SIGTERM, 2.5 s, then kill) and a kernel killed while it waits would leave the orphan this exists against.
 #: The drain after that kill (`_UNWIND_GRACE`) can pass the 10 s: it waits only where something the child started
@@ -111,6 +119,55 @@ class _Stopped(BaseException):
     def __init__(self, signum: int) -> None:
         super().__init__(signum)
         self.signum = signum
+
+
+class _Stops:
+    """The stop signals of one running child: handed on to it, and delivered HERE once it has ended (si#649).
+
+    Shared by `run` and `run_stream` (si#1310), whose waits differ. `run` waits inside `communicate`, which nothing
+    but an exception leaves, so there the first signal raises `_Stopped` while `waiting` holds. `run_stream` never
+    waits longer than its flush, and it looks at `received` instead: an exception could fall between taking a chunk
+    of output and showing it, or into the middle of the caller's `on_line`.
+
+    Only on POSIX and on the main thread, the one place Python lets a handler be installed. Elsewhere `install` does
+    nothing, `received` stays empty, and a stop ends this process without reaching the child.
+
+    A GAP REMAINS between the child's start and `install`: a stop in it ends this process with the child just started.
+    The handler needs the child to hand the stop to, so it cannot be there first.
+    """
+
+    def __init__(self, proc: subprocess.Popen, group: bool, *, waiting: bool) -> None:
+        self.received: list[int] = []
+        self.waiting = waiting
+        self._proc, self._group = proc, group
+        self._previous: dict[int, Callable[[int, FrameType | None], Any] | int | signal.Handlers] = {}
+
+    def install(self) -> None:
+        if os.name != "posix" or threading.current_thread() is not threading.main_thread():
+            return
+        for s in [getattr(signal, name) for name in _STOPS if hasattr(signal, name)]:
+            # A signal this process IGNORES stays ignored and is not handed on: whoever set that meant it.
+            # One whose handler was not set from Python (`None`) cannot be put back, so it is left alone.
+            handler = signal.getsignal(s)
+            if handler is not None and handler != signal.SIG_IGN:
+                self._previous[s] = handler
+                signal.signal(s, self._hand_on)
+
+    def _hand_on(self, signum: int, frame: object) -> None:
+        if self._group or not (signum == signal.SIGINT and _terminal_sent_it()):
+            _signal(self._proc, signum, self._group)
+        self.received.append(signum)
+        if len(self.received) == 1 and self.waiting:
+            raise _Stopped(signum)              # out of the unbounded wait; later ones are only handed on
+
+    def restore(self) -> None:
+        for s, handler in self._previous.items():
+            signal.signal(s, handler)
+
+    def deliver(self) -> None:
+        """The first stop, to the handler that was there before, which makes the caller's unwind its own."""
+        if self.received:
+            signal.raise_signal(self.received[0])
 
 
 def _terminal_sent_it() -> bool:
@@ -281,7 +338,19 @@ def _say_left_running(argv: list[str], held: bool, job: _Job | None) -> None:
     """The same, said where no `Result` carries it: a stopped or an abandoned run (si#1302)."""
     left = _left_running(held, job)
     if left:
-        log.warn(f"`{shown(argv)}` was stopped{left}")
+        _say(f"`{shown(argv)}` was stopped{left}")
+
+
+def _say_stopping(argv: list[str]) -> None:
+    """Why nothing seems to happen after a stop. Said by the wait, never by the signal handler, which may have
+    interrupted a print."""
+    _say(f"stopping `{shown(argv)}`, which has up to {_STOP_GRACE:g} s to end")
+
+
+def _say(text: str) -> None:
+    """A line that must not cost the kill or the stop's delivery: after a hangup the terminal takes no more output."""
+    with contextlib.suppress(OSError):
+        log.warn(text)
 
 
 def _kill(proc: subprocess.Popen, group: bool, job: _Job | None) -> None:
@@ -372,7 +441,7 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     A STOP THAT REACHES THIS PROCESS REACHES THE CHILD (si#649). `subprocess.run` hands neither SIGINT nor
     SIGTERM on, and measured with a sleeping pytest as the child: a SIGTERM killed this python at once and
     left pytest running, reparented to init, with no junit; a SIGINT became a KeyboardInterrupt here and a
-    SIGKILL to pytest 0.25 s later, again with no junit. So while the child runs, a SIGINT or SIGTERM is
+    SIGKILL to pytest 0.25 s later, again with no junit. So while the child runs, a SIGINT, SIGTERM or SIGHUP is
     passed to it (a terminal's Ctrl-C excepted, see `_terminal_sent_it`), the child gets `_STOP_GRACE` to
     finish - for pytest, to write its junit - and is killed if it has not. Then the signal is delivered
     HERE, to whatever handler was in place before, so the caller unwinds exactly as it did: SIGINT as a
@@ -396,14 +465,11 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
 
     ON WINDOWS THE LIMIT ENDS THE WHOLE TREE TOO (si#1302), whatever `terminal` says: `choco.exe` on PATH is a
     small shim that starts the real program, and killing the shim alone left the program running and this call
-    waiting for it. The child runs in a job object (`_Job`, which also says what a job does not reach). NOT
-    BOUNDED THERE: `input_text` larger than the pipe takes, for a child that never reads it. CPython writes it
-    before it looks at the limit; measured, 200000 characters and a 5 s limit returned after 60 s, 1000 after 5 s.
+    waiting for it. The child runs in a job object (`_Job`, which also says what a job does not reach). It holds
+    while a large `input_text` is still being written as well (si#1305, `_communicate`).
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     full_env = dict(env or {}) if not inherit else {**os.environ, **env} if env else None
-    guarded = os.name == "posix" and threading.current_thread() is threading.main_thread()
-    stops = [getattr(signal, name) for name in _STOPS if hasattr(signal, name)] if guarded else []
     pipe = subprocess.PIPE if capture else None
     group = _own_group(terminal)
     job = _job()
@@ -425,32 +491,17 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         return refused
     if job is not None:
         job.hold(proc)
-    received: list[int] = []
-
-    def hand_on(signum: int, frame: object) -> None:
-        if group or not (signum == signal.SIGINT and _terminal_sent_it()):
-            _signal(proc, signum, group)
-        received.append(signum)
-        if len(received) == 1 and waiting:
-            raise _Stopped(signum)              # out of the unbounded wait; later ones are only handed on
-
-    waiting = True
+    stops = _Stops(proc, group, waiting=True)
     timed_out = held = False
-    previous: dict[int, Callable[[int, FrameType | None], Any] | int | signal.Handlers] = {}
     try:
         try:
-            # A signal this process IGNORES stays ignored and is not handed on: whoever set that meant it.
-            # One whose handler was not set from Python (`None`) cannot be put back, so it is left alone.
-            for s in stops:
-                handler = signal.getsignal(s)
-                if handler is not None and handler != signal.SIG_IGN:
-                    previous[s] = handler
-                    signal.signal(s, hand_on)
-            out, err = proc.communicate(input_text, timeout=timeout)
-            waiting = False
+            stops.install()
+            out, err = _communicate(proc, input_text, timeout)
+            stops.waiting = False
         except _Stopped:
-            waiting = False
+            stops.waiting = False
             # The child has the stop. Wait for it - bounded - and kill it only if it does not end.
+            _say_stopping(argv)
             try:
                 out, err = proc.communicate(timeout=_STOP_GRACE)
             except subprocess.TimeoutExpired:
@@ -462,24 +513,21 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
                 _kill(proc, group, job)
             _say_left_running(argv, held, job)
         except subprocess.TimeoutExpired:
-            waiting = False
+            stops.waiting = False
             timed_out = True
             _kill(proc, group, job)             # what `subprocess.run` does with its own timeout
             out, err, held = _drain_killed(proc)
         except BaseException:
-            waiting = False
+            stops.waiting = False
             _kill(proc, group, job)
             _, _, held = _drain_killed(proc)    # instant, unless something it started still holds its output
             _say_left_running(argv, held, job)
             raise
     finally:
-        for s, handler in previous.items():
-            signal.signal(s, handler)
+        stops.restore()
         if job is not None:
             job.close()
-    if received:
-        # Delivered to the handler that was there before, which is what makes the caller's unwind its own.
-        signal.raise_signal(received[0])
+    stops.deliver()
     err = (err or "") if capture else ""
     if timed_out:
         # Which tool, which operation, which limit (si#654): not a bare non-zero. Into `err` for a caller
@@ -494,6 +542,51 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     if check and not result.ok:
         raise subprocess.CalledProcessError(proc.returncode, argv, out, err)
     return result
+
+
+def _communicate(proc: subprocess.Popen, input_text: str | None, timeout: float | None) -> tuple[str, str]:
+    """`proc.communicate(input_text, timeout)`, with a limit that also holds while the input is being written (si#1305).
+
+    MEASURED on a hosted Windows runner (si#1302): 200000 characters to a child that never reads them, under a 5 s
+    limit, returned after 60 s, when the child ended by itself; 1000 characters, which the pipe takes, after 5 s. So
+    where the write comes before the clock, a thread writes and `communicate` starts at once. The thread owns the
+    pipe: `proc.stdin` is cleared, because a close from here would wait for the write in progress. The kill ends that
+    write, and where something outlives the kill holding the pipe, the thread is a daemon and is left to it.
+    Measured the same way with the thread (run 51264350907): a 4 s limit returned after 4 s, before that after 25 s.
+
+    Without a limit nothing is different: the write has all the time there is.
+    """
+    if not (_LIMIT_STARTS_AFTER_THE_WRITE and input_text and timeout is not None):
+        return proc.communicate(input_text, timeout=timeout)
+    stdin, proc.stdin = proc.stdin, None
+    assert stdin is not None
+    unwritten: list[OSError] = []
+    end = time.monotonic() + timeout
+
+    def feed() -> None:
+        for step in (lambda: stdin.write(input_text), stdin.close):
+            try:
+                step()
+            except OSError as error:
+                # A child that ended or closed its input is not a failure, by either name Windows has for it. That is
+                # `communicate`'s own rule, and so is that anything else is one.
+                if not isinstance(error, BrokenPipeError) and error.errno != errno.EINVAL:
+                    unwritten.append(error)
+
+    writer = threading.Thread(target=feed, name="run stdin", daemon=True)
+    writer.start()
+    try:
+        said = proc.communicate(timeout=timeout)
+        # The child has ended, but one it started may still be reading: `communicate` would have waited for that too.
+        writer.join(max(0.0, end - time.monotonic()))
+        if writer.is_alive():
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+    except subprocess.TimeoutExpired:
+        if not unwritten:
+            raise
+    if unwritten:
+        raise unwritten[0]
+    return said
 
 
 def _drain_killed(proc: subprocess.Popen) -> tuple[str, str, bool]:
@@ -622,6 +715,18 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     none, runs in a group of its own, and an abandoned run kills the whole group - the grandchild of an
     `sh -c "a; b"` included, which killing the shell alone left running (si#743). On Windows the job object
     does the same for every child (si#1302).
+
+    A STOP REACHES THE CHILD AS `run`'s DOES (si#1310, `_Stops`). A SIGTERM to this python alone used to end it at
+    once and leave the child running. Now a SIGINT, SIGTERM or SIGHUP is handed on, what the child still says goes to
+    `on_line` while it has `_STOP_GRACE` to end, it is killed if it has not, and then the signal is delivered here to
+    whatever handler was in place before. Two limits:
+
+    - OFF THE MAIN THREAD nothing is handed on, because Python lets no handler be installed there: the TUI's worker
+      and the branches of a `parallel:` fan. A SIGTERM then ends this python and leaves the child, as before. To be
+      reopened when a reachable product declares `parallel:`; measured 2026-12-23, none does.
+    - A background process that still holds the output after the child has ended is waited for until the grace is over,
+      as `run` does. The loop does not end with the child, because that process may still be writing its last lines.
+    - The grace is looked at between calls of `on_line`, so an `on_line` that never returns holds the stop up.
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     group = _own_group(terminal)
@@ -668,9 +773,33 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     # used to hide. `errors="replace"` keeps the old contract - output is shown, never raised on.
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
-    abandoned = False
+    abandoned = killed = held = False
+    until: float | None = None          # once a stop was handed on: when the child's grace, then the drain, is over
+    stops = _Stops(proc, group, waiting=False)
+
+    def given_up() -> bool:
+        """After a stop: kills the child when its grace is over, and is true once the drain after that is over too."""
+        nonlocal until, killed
+        if not stops.received:
+            return False
+        now = time.monotonic()
+        if until is None:
+            until = now + _STOP_GRACE
+            _say_stopping(argv)
+        if now < until:
+            return False
+        if killed:
+            return True
+        _kill(proc, group, job)
+        killed, until = True, now + _UNWIND_GRACE
+        return False
+
     try:
+        stops.install()
         while True:
+            held = given_up()
+            if held:
+                break
             try:
                 chunk = chunks.get(timeout=flush_after)
             except queue.Empty:
@@ -690,6 +819,14 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
             on_line(pending)
         if unread:
             raise unread[0]
+        while True:                            # the output has ended, the child perhaps not
+            try:
+                proc.wait(timeout=flush_after)
+                break
+            except subprocess.TimeoutExpired:
+                given_up()
+        if stops.received and group:
+            _kill(proc, group, job)            # what outlived the child in its own group, as in `run`
     except BaseException:
         # `on_line` raised (in the TUI it is a `call_from_thread`, which can), or the pipe could not be
         # read. Either way the caller has abandoned this run, and without the kill the child KEEPS
@@ -704,11 +841,14 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         # on. The grace is for the unwind, where a grandchild holding the write end could otherwise turn
         # a raised exception into a hang; the thread is a daemon, so abandoning it costs nothing. Where a
         # close waits for that read (Windows, si#1302), a pipe still being read is left to the pump.
-        thread.join(_UNWIND_GRACE)
-        if abandoned:
+        # After a stop that gave up, the grace was already spent.
+        stops.restore()
+        thread.join(0 if held else _UNWIND_GRACE)
+        if abandoned or stops.received:
             _say_left_running(argv, thread.is_alive(), job)     # still reading: something holds the pipe
         if not (_CLOSE_WAITS_FOR_A_READER and thread.is_alive()):
             pipe.close()
         if job is not None:
             job.close()
-    return proc.wait()
+        stops.deliver()                        # here, so that an `on_line` that failed meanwhile does not swallow it
+    return proc.returncode

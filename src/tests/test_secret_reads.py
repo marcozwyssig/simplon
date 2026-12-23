@@ -598,6 +598,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
         "wrapped stream",
     ("simplon.kernel.secrets", "_mask_stream"): _MASK,
     ("simplon.kernel.secrets", "register"): _MASK,
+    ("simplon.kernel.run", "feed"): "a child's own stdin, the way a secret is meant to reach it (si#833)",
     ("simplon.kernel.steps", "write"): _ROUTER,
     ("simplon.kernel.verdict", "write_stamp"): _RECORD,
     ("simplon.kernel.verdict", "write_gate_record"): _RECORD,

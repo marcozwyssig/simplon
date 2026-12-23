@@ -5,11 +5,15 @@ kernel's own CI has no Windows cell, so they were run by hand on a hosted Window
 names the runs) and a change to the job object has to be measured there again. The rest runs here: what the job is
 asked and when, against a stand-in, and the bounded drain against the reader-thread pattern `communicate` has on
 Windows, with real processes. The stand-in confirms only that the kernel asks, never that Windows does it.
+
+THE LIMIT DURING A LONG WRITE (si#1305) is asked of both: the same tests run against the real `communicate` on Windows
+(its pull request names the runs) and, elsewhere, against a copy of it that writes the input first.
 """
 from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import os
 import signal
 import subprocess
@@ -308,7 +312,8 @@ def test_the_limits_structure_has_the_size_windows_expects():
 # --- the drain, bounded -------------------------------------------------------------------------------------
 
 def _threaded_communicate(self, input=None, timeout=None):
-    """`Popen._communicate` as CPython has it on Windows: one reader thread per pipe, kept across calls."""
+    """`Popen._communicate` as CPython has it on Windows: one reader thread per pipe, kept across calls, and the whole
+    input written before the limit is looked at."""
     if not hasattr(self, "_readers"):
         self._said = {}
 
@@ -317,15 +322,17 @@ def _threaded_communicate(self, input=None, timeout=None):
             pipe.close()
 
         self._readers = [threading.Thread(target=read, args=(name, pipe), daemon=True)
-                         for name, pipe in (("out", self.stdout), ("err", self.stderr))]
+                         for name, pipe in (("out", self.stdout), ("err", self.stderr)) if pipe is not None]
         for reader in self._readers:
             reader.start()
+    if self.stdin:
+        self._stdin_write(input)
     for reader in self._readers:
         reader.join(timeout)
         if reader.is_alive():
             raise subprocess.TimeoutExpired(self.args, timeout)
-    self.wait()
-    return self._said["out"], self._said["err"]
+    self.wait(timeout)
+    return self._said.get("out"), self._said.get("err")
 
 
 @pytest.fixture
@@ -428,7 +435,8 @@ def test_an_exception_out_of_a_run_says_what_it_left_running(pidfile, monkeypatc
 
 
 @on_posix
-def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_path, pidfile):
+@pytest.mark.parametrize("call", ["r.run({})", "r.run_stream({}, print)"], ids=["run", "run_stream"])
+def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_path, pidfile, call):
     """The same unbounded drain on every system: a stop, a child that ends on it, and one that holds the pipe."""
     # arrange: a kernel of its own, because the stop ends it
     script = tmp_path / "kernel.py"
@@ -437,7 +445,7 @@ def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_p
         from simplon.kernel import run as r
         r._has_terminal = lambda: True
         r._STOP_GRACE = r._UNWIND_GRACE = 0.5
-        r.run({_child("running", pidfile)!r})
+        {call.format(repr(_child("running", pidfile)))}
     """))
     src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(run_module.__file__))))
     kernel = subprocess.Popen([sys.executable, str(script)], env={**os.environ, "PYTHONPATH": src},
@@ -459,3 +467,113 @@ def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_p
     finally:
         kernel.kill()
         kernel.wait()
+
+
+# --- the limit while the input is being written (si#1305) ---------------------------------------------------
+
+#: More than any pipe takes at once, so the write waits for a reader.
+LARGE = 200_000
+
+
+@pytest.fixture
+def written_first(monkeypatch):
+    """Windows' own order, write then clock: the real one there, staged with real processes elsewhere."""
+    if os.name != "nt":
+        monkeypatch.setattr(run_module, "_LIMIT_STARTS_AFTER_THE_WRITE", True)
+        monkeypatch.setattr(subprocess.Popen, "communicate", _threaded_communicate)
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_the_limit_holds_for_a_child_that_never_reads_a_large_input(written_first, capture):
+    # act
+    started = time.monotonic()
+    res = run([sys.executable, "-c", f"import time; print('a word', flush=True); time.sleep({SURVIVES})"],
+              input_text="x" * LARGE, timeout=4, capture=capture)
+
+    # assert
+    assert time.monotonic() - started < 9
+    assert res.timed_out and not res.ok
+    assert res.out.strip() == ("a word" if capture else "")
+
+
+@pytest.mark.parametrize("timeout", [None, 60])
+def test_a_large_input_arrives_whole_with_and_without_a_limit(written_first, timeout):
+    # act: more output than a pipe takes as well, so both directions have to move at once
+    text = "line \u00e9\n" * LARGE
+    res = run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+              input_text=text, timeout=timeout)
+
+    # assert
+    assert res.ok, res.err
+    assert res.out == text
+
+
+def test_a_child_that_ends_without_reading_its_input_is_no_failure(written_first):
+    res = run([sys.executable, "-c", "raise SystemExit(3)"], input_text="x" * LARGE, timeout=20)
+    assert (res.rc, res.err, res.timed_out) == (3, "", False)
+
+
+def test_the_call_waits_for_the_input_a_process_behind_the_child_still_reads(written_first, tmp_path):
+    # arrange: the child ends at once, and what it started reads its input a second later
+    read = tmp_path / "read"
+    late = "import sys, time; time.sleep(1); n = len(sys.stdin.read()); open(sys.argv[1], 'w').write(str(n))"
+    child = ("import subprocess, sys; "
+             f"subprocess.Popen([sys.executable, '-c', {late!r}, sys.argv[1]], stdout=-3, stderr=-3)")
+
+    # act
+    res = run([sys.executable, "-c", child, str(read)], input_text="x" * LARGE, timeout=20)
+
+    # assert: nothing was cut off, and nobody is still writing
+    assert res.ok, res.err
+    assert "run stdin" not in [thread.name for thread in threading.enumerate()]
+    deadline = time.monotonic() + 10
+    while not (read.exists() and read.read_text()):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert read.read_text() == str(LARGE)
+
+
+def test_an_input_that_could_not_be_written_is_raised_and_not_a_limit(written_first, monkeypatch):
+    # arrange: neither of the two ways a child stops reading
+    real = subprocess.Popen
+
+    class Unwritable:
+        def write(self, text):
+            raise OSError(errno.EIO, "simulated")
+
+        def close(self):
+            pass
+
+    def popen(*args, **kwargs):
+        proc = real(*args, **kwargs)
+        proc.stdin.close()
+        proc.stdin = Unwritable()
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+
+    # act / assert
+    with pytest.raises(OSError, match="simulated"):
+        run([sys.executable, "-c", "import time; time.sleep(20)"], input_text="x", timeout=1)
+
+
+@on_windows
+def test_a_process_that_outlives_the_limit_holding_the_input_holds_neither_the_call_nor_the_exit(tmp_path, pidfile):
+    # arrange: an interpreter of its own, because its end with a write still waiting is half of the question
+    script = tmp_path / "kernel.py"
+    script.write_text(textwrap.dedent(f"""
+        from simplon.kernel import run as r
+        r._UNWIND_GRACE = 1.0
+        res = r.run({_child("leaves", pidfile)!r}, input_text="x" * {LARGE}, timeout=4)
+        print(res.timed_out, res.err)
+    """), encoding="utf-8")
+
+    # act
+    started = time.monotonic()
+    kernel = subprocess.run([sys.executable, str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    # assert
+    assert time.monotonic() - started < 12
+    assert kernel.returncode == 0, kernel.stderr
+    assert kernel.stdout.startswith("True ") and "still held its output and was left running" in kernel.stdout
+    assert _alive(int(pidfile.read_text()))
