@@ -228,7 +228,11 @@ def _empty(tree_: Path, relative: str, where: str) -> None:
         at = _reached(tree_, relative, where)
         if at is None:
             return
-        for path in at.iterdir() if at.is_dir() else (at,):
+        if not at.is_dir():
+            _delete(at)
+            return
+        at.chmod(stat.S_IMODE(at.lstat().st_mode) | stat.S_IRWXU)  # an earlier build may have made it read-only
+        for path in at.iterdir():
             _delete(path)
     except OSError as failed:
         raise ValueError(f"{where}: an earlier build's output could not be taken out of the copy: "
