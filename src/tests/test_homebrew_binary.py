@@ -330,9 +330,13 @@ def test_image_a_failed_download_prints_no_signed_link(product, image):
     assert "LEAK" not in str(refused.value) and "signed query removed" in str(refused.value)
 
 
-def test_image_a_formula_on_another_api_is_red_and_gets_no_token(product, image, monkeypatch, capsys):
-    _real_formula(product)
-    monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com.example")
+@pytest.mark.parametrize("api, host", [
+    ("https://api.github.com.example", "api.github.com"),
+    ("https://api.github.com", "api.github.com.example")])   # it merely begins with this run's API
+def test_image_a_formula_on_another_api_is_red_and_gets_no_token(product, image, monkeypatch, capsys, api, host):
+    url = _api_url().replace("api.github.com", host)
+    _formula(product, hb.render("firn", "firn", "1.2.3", url, BIN_SHA, ASSET, "darwin/arm64", REPO))
+    monkeypatch.setenv("GITHUB_API_URL", api)
     assert _check() == 1
     assert image["downloads"] == [] and "the token goes nowhere else" in _said(capsys)
 
@@ -540,6 +544,12 @@ def test_image_run_hands_docker_the_hosts_side_of_the_binarys_path(monkeypatch):
 def test_image_run_a_fetch_the_stand_in_refused_is_a_verdict(monkeypatch):
     err = "curl: (22) The requested URL returned error: 404\n"
     assert _run(monkeypatch, _printed("f", fetch=1, served=0), err) == (0, 0, 1, False)
+
+
+def test_image_run_a_fetch_that_failed_after_the_asset_was_served_is_no_verdict(monkeypatch):
+    # a full disk in the container, say: the strategy asked rightly and got the asset
+    with pytest.raises(TaskRefused, match="(?s)handed out the asset.*no verdict.*File too large"):
+        _run(monkeypatch, _printed("f", fetch=1, served=1), "curl: (23) File too large\n")
 
 
 def test_image_run_a_differing_checksum_is_a_verdict(monkeypatch):

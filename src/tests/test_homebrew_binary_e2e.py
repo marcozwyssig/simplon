@@ -128,3 +128,29 @@ def test_a_stand_in_that_does_not_start_is_no_verdict(tmp_path, monkeypatch):
     monkeypatch.setattr(hb, "STANDIN", "raise 'no stand-in today'\n")
     with pytest.raises(TaskRefused, match="(?s)no fetch result line.*no stand-in today.*did not start"):
         hb.image_run(_rendered(_ASSET_URL, "1.2.3", _BYTES), "firn", _ASSET_URL, asset)
+
+
+@needs_docker
+@pytest.mark.parametrize("prelude, answer", [
+    # docker's config.json `proxies` puts these into every container; port 9 is dead. For the fetch alone: brew's own
+    # downloads before it need the network
+    ("export HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9",
+     (0, 0, 0, False)),
+    # 1 KiB blocks: curl gives up in the middle of an asset larger than the socket's buffers
+    ("ulimit -f 100", None)], ids=["a proxy", "a full disk"])
+def test_what_the_container_is_run_in_does_not_turn_the_strategy_red(tmp_path, monkeypatch, prelude, answer):
+    asset = tmp_path / "asset"
+    content = _BYTES * 60
+    asset.write_bytes(content)
+    script = hb.image_script("firn", _ASSET_URL)
+    at = 'if [ -e "$dir/ready" ]; then\n'
+    assert script.count(at) == 1
+    monkeypatch.setattr(hb, "image_script", lambda name, url="": script.replace(at, f"{at}{prelude}\n"))
+
+    def ask() -> tuple:
+        return hb.image_run(_rendered(_ASSET_URL, "1.2.3", content), "firn", _ASSET_URL, asset)
+    if answer is not None:
+        assert ask() == answer
+        return
+    with pytest.raises(TaskRefused, match="handed out the asset"):
+        ask()

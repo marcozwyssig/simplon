@@ -57,7 +57,8 @@ The record is written for every verdict, red included, and for nothing else: a r
 `where`, a missing input, no brew, a container or a download that did not get to an answer) writes none and removes
 the one an earlier run left. A host download that fails (no token, a 401, a 404, the network) is no answer about the
 formula. In the container a fetch that fails is a verdict, because the stand-in it asked is the kernel's own; a stand-in
-that did not start, or was gone after the fetch, is none.
+that did not start or was gone after the fetch is none, and neither is a fetch that got the asset and failed with no
+checksum compared.
 """
 from __future__ import annotations
 
@@ -166,10 +167,11 @@ loop do
       end
     client.write "HTTP/1.1 #{{status}}\\r\\n#{{extra.map {{ |each| "#{{each}}\\r\\n" }}.join}}" \\
                  "Content-Length: #{{body.bytesize}}\\r\\nConnection: close\\r\\n\\r\\n"
-    client.write body if method != "HEAD"
+    # said before the bytes go: a client that gives up halfway was handed the asset too
     served = body.equal?(bytes) && method == "GET"
     log.puts "#{{method}} https://#{{host}}#{{path}} authorization: #{{auth ? "yes" : "no"}}, accept: #{{accept}} -> " \\
              "#{{status}}#{{" (the asset)" if served}}"
+    client.write body if method != "HEAD"
   rescue OpenSSL::SSL::SSLError, SystemCallError => e
     log.puts "broken connection: #{{e.message}}"
   ensure
@@ -617,8 +619,8 @@ def image_script(name: str, url: str = "") -> str:
 
 def _fetch_lines(quoted: str, url: str) -> tuple[str, ...]:
     """`brew fetch` from the stand-in. curl's configuration and the token are set here and not before: the audit needs
-    the real network, and from here on EVERY connection curl makes goes to the stand-in. A stand-in that does not listen
-    within 20 s leaves the fetch undone, with no result line."""
+    the real network, and from here on EVERY connection curl makes goes to the stand-in, past any proxy docker's
+    configuration puts into the container's environment. A stand-in that does not listen within 20 s leaves the fetch undone, with no result line."""
     parts = urlsplit(url)
     standin = base64.b64encode(STANDIN.encode("utf-8")).decode("ascii")
     names = shlex.quote(f"subjectAltName=DNS:{parts.hostname},DNS:{_STORAGE_HOST}")
@@ -627,7 +629,7 @@ def _fetch_lines(quoted: str, url: str) -> tuple[str, ...]:
         f'echo {standin} | base64 -d > "$dir/standin.rb"',
         'openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=stand-in -keyout "$dir/key.pem" '
         f'-out "$dir/cert.pem" -addext {names} 2>"$dir/openssl" || cat "$dir/openssl" >&2',
-        'printf \'connect-to = "::127.0.0.1:8443"\\ncacert = "%s"\\n\' "$dir/cert.pem" > "$dir/curlrc"',
+        'printf \'connect-to = "::127.0.0.1:8443"\\nnoproxy = "*"\\ncacert = "%s"\\n\' "$dir/cert.pem" > "$dir/curlrc"',
         '"$(brew --repository)/Library/Homebrew/vendor/portable-ruby/current/bin/ruby" "$dir/standin.rb" "$dir" '
         f'{shlex.quote(parts.netloc)} {shlex.quote(parts.path)} {shlex.quote(STANDIN_TOKEN)} {STANDIN_ASSET} &',
         "standin=$!",
@@ -689,7 +691,12 @@ def image_run(text: str, name: str, url: str, asset: Path | None) -> tuple[int, 
     if rcs["fetch"] == 0 and not served[0]:
         raise TaskRefused(f"brew fetch is green and the stand-in for GitHub handed out no asset, so the download did not "
                           f"go through it and there is no verdict on the strategy. Last lines:\n{tail}")
-    return rcs["audit"], rcs["style"], rcs["fetch"], _CHECKSUM_DIFFERS in out + err
+    differs = _CHECKSUM_DIFFERS in out + err
+    if rcs["fetch"] and served[0] and not differs:
+        raise TaskRefused(f"the stand-in for GitHub handed out the asset and brew fetch failed all the same, with no "
+                          f"differing checksum: the strategy asked rightly and the container could not keep the file (a "
+                          f"full disk, say), so there is no verdict. Last lines:\n{tail}")
+    return rcs["audit"], rcs["style"], rcs["fetch"], differs
 
 
 def version_line(text: str) -> str:
