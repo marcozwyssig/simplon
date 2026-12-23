@@ -32,27 +32,39 @@ name (the review of si#1268 found the first fallback red).
                   left installed is removed first; the twin, its tap-trust entry and the developer mode `brew test`
                   turns on are put back afterwards; another tap's formula of that name installed here is "cannot
                   test on this machine", a refusal.
-  `where: image`  in the release job, after the build: the formula itself, `brew audit --strict`, `brew style` (the
-                  formula and the strategy) and `brew fetch` in the pinned brew image, the fetch through the
-                  strategy against the draft's asset with the run's GITHUB_TOKEN. Its record names the formula's
-                  digest, and it is the evidence `release:homebrew-tap` binds.
+  `where: image`  in the release job, after the build, in two halves (si#1316, Marco, 2026-12-23), so the run's token
+                  never enters the container. ON THE HOST the kernel downloads the formula's url with the run's
+                  GITHUB_TOKEN and compares the sha256. IN THE PINNED BREW IMAGE the formula itself gets `brew audit
+                  --strict`, `brew style` (the formula and the strategy) and `brew fetch`, the fetch through the
+                  strategy from `STANDIN`, a local server that serves the binary and answers as GitHub does, with
+                  `STANDIN_TOKEN`. Its record names the formula's digest, and it is the evidence
+                  `release:homebrew-tap` binds.
+
+WHAT THE STAND-IN ANSWERS was measured on api.github.com (2026-12-23): no token 404, a bad token 401, a token without
+`Accept: application/octet-stream` 200 with the asset's JSON, both 302 to release-assets.githubusercontent.com, for GET
+and HEAD alike. That the storage host refuses a request that still carries the Authorization is the stand-in's own
+strictness, not a measurement. The stand-in proves the strategy against these answers and no others: a change on
+GitHub's side shows in the host's download, or at an install.
 
 A DRY RUN (`dry_run`, si#1300): a rehearsal attaches nothing, so there is no asset and no record of one. `build` renders
 the formula with `PLACEHOLDER` as its url, the local binary's sha256 and the version the checkout derives; `check`
-(`where: image`) runs `brew audit --strict` and `brew style` on it and compares the sha256 with the local binary's. What
-only an asset can answer is `NOT_CHECKED`: both say it, and the record names it with a `fetch_rc` of null.
+(`where: image`) compares that sha256 with the local binary's and runs all of the container's half on it, the fetch from
+the stand-in included, which needs no token. What only GitHub can answer is `NOT_CHECKED`: both say it, and the record
+names it with an `asset_sha256` of null.
 `release:homebrew-tap` refuses a formula with that url. `where: host` needs no asset, so a dry run of it is the real one.
 
 The record is written for every verdict, red included, and for nothing else: a run that reaches no verdict (a bad
 `where`, a missing input, no brew, a container or a download that did not get to an answer) writes none and removes
-the one an earlier run left. A fetch that fails is a verdict only when brew compared a checksum and it differed;
-any other failed download (no token, a 404, the network) is no answer about the formula.
+the one an earlier run left. A host download that fails (no token, a 401, a 404, the network) is no answer about the
+formula. In the container a fetch that fails is a verdict, because the stand-in it asked is the kernel's own; a stand-in
+that did not start, or was gone after the fetch, is none.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import json
+import os
 import re
 import shlex
 import shutil
@@ -61,8 +73,10 @@ import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
-from simplon.adapters import checksum, docker, github, githubpackages
+from simplon.adapters import checksum, docker, fetch as transfer, github, githubpackages, hostpath
 from simplon.kernel import log
 from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context, results as results_mod
@@ -101,6 +115,69 @@ class {STRATEGY_CLASS} < CurlDownloadStrategy
 end
 '''
 
+#: si#1316: the token the container gets. No secret: only `STANDIN` takes it.
+STANDIN_TOKEN = "simplon-stand-in"
+#: Where the container finds the binary the stand-in serves.
+STANDIN_ASSET = "/simplon-asset"
+_STORAGE_HOST = "release-assets.githubusercontent.com"
+#: si#1316: GitHub's answers for one release asset, over TLS on 127.0.0.1:8443 (the module docstring says which were
+#: measured). On brew's own ruby, because the image has no python3. Arguments: its directory (`cert.pem` and `key.pem`
+#: in it; it writes `ready` once it listens, and `log`), the asset's API host and path, the token, the file to serve.
+STANDIN = f'''require "socket"
+require "openssl"
+
+dir, api, asset, token, file = ARGV
+bytes = File.binread(file)
+context = OpenSSL::SSL::SSLContext.new
+context.cert = OpenSSL::X509::Certificate.new(File.read("#{{dir}}/cert.pem"))
+context.key = OpenSSL::PKey.read(File.read("#{{dir}}/key.pem"))
+server = OpenSSL::SSL::SSLServer.new(TCPServer.new("127.0.0.1", 8443), context)
+log = File.open("#{{dir}}/log", "a")
+log.sync = true
+File.write("#{{dir}}/ready", "")
+loop do
+  begin
+    client = server.accept
+  rescue OpenSSL::SSL::SSLError, SystemCallError => e
+    log.puts "no connection: #{{e.message}}"
+    next
+  end
+  begin
+    method, path, = client.gets.to_s.split
+    headers = {{}}
+    while (line = client.gets) && line != "\\r\\n"
+      key, value = line.chomp.split(": ", 2)
+      headers[key.downcase] = value
+    end
+    host, auth, accept = headers.values_at("host", "authorization", "accept")
+    status, extra, body =
+      if host == api && path == asset
+        if auth.nil? then ["404 Not Found", [], "{{}}"]
+        elsif auth != "Bearer #{{token}}" then ["401 Unauthorized", [], "{{}}"]
+        elsif accept != "application/octet-stream" then ["200 OK", ["Content-Type: application/json"], "{{}}"]
+        else ["302 Found", ["Location: https://{_STORAGE_HOST}/asset"], ""]
+        end
+      elsif host == "{_STORAGE_HOST}" && path == "/asset"
+        if auth then ["400 Bad Request", [], ""]
+        else ["200 OK", ["Content-Type: application/octet-stream",
+                         "Content-Disposition: attachment; filename=asset"], bytes]
+        end
+      else ["404 Not Found", [], ""]
+      end
+    client.write "HTTP/1.1 #{{status}}\\r\\n#{{extra.map {{ |each| "#{{each}}\\r\\n" }}.join}}" \\
+                 "Content-Length: #{{body.bytesize}}\\r\\nConnection: close\\r\\n\\r\\n"
+    client.write body if method != "HEAD"
+    served = body.equal?(bytes) && method == "GET"
+    log.puts "#{{method}} https://#{{host}}#{{path}} authorization: #{{auth ? "yes" : "no"}}, accept: #{{accept}} -> " \\
+             "#{{status}}#{{" (the asset)" if served}}"
+  rescue OpenSSL::SSL::SSLError, SystemCallError => e
+    log.puts "broken connection: #{{e.message}}"
+  ensure
+    client.close
+  end
+end
+'''
+
 #: The url `build` renders: a release asset's API URL. `release:homebrew-tap` branches on it.
 ASSET_URL = re.compile(r"^https://[^/\s]+/repos/[^/\s]+/[^/\s]+/releases/assets/\d+$")
 
@@ -108,9 +185,10 @@ ASSET_URL = re.compile(r"^https://[^/\s]+/repos/[^/\s]+/[^/\s]+/releases/assets/
 #: `release:homebrew-tap`.
 PLACEHOLDER = "https://release-asset.invalid/dry-run/assets/0"
 #: si#1300: what a dry run cannot check, because nothing was attached. Said in the log, in the record and
-#: (`releasepipeline`) in the run's summary, so a rehearsal's green is not read as the release's.
+#: (`releasepipeline`) in the run's summary, so a rehearsal's green is not read as the release's. The strategy is not
+#: in it (si#1316): a rehearsal runs it against the stand-in, as the release does.
 NOT_CHECKED = ("that the release asset exists", "its API url", "its sha256 on GitHub",
-               "the download through the strategy", "the token's right to read it")
+               "the token's right to read it")
 
 #: brew's `os`/`arch` requirement lines for each platform a binary can be declared for.
 REQUIREMENTS: dict[str, tuple[str, ...]] = {
@@ -126,6 +204,8 @@ BREW_TIMEOUT_S = 900
 HOST_TAP = "simplon/binary-check"
 TAIL_LINES = 20
 _RC = re.compile(r"^--- simplon (audit|style|fetch) rc=(\d+) ---$")
+#: Printed after the fetch, and only while the stand-in still answers: how often it handed out the asset's bytes.
+_SERVED = re.compile(r"^--- simplon stand-in served=(\d+) ---$")
 _TAPPED = re.compile(r"^--- simplon tapped sha256=([0-9a-f]{64}) ---$")
 _CHECKSUM_DIFFERS = "reports different checksum"
 _QUOTED = r'"((?:[^"\\]|\\.)*)"'
@@ -297,8 +377,8 @@ def _repo(name: str) -> Repo:
 def check(binary: str = "", formula: str = "", where: str = "", tag: str = "", results: str = "",
           dry_run: bool = False) -> int:
     """Install and test the twin on this host (`where: host`), or audit, style and fetch the formula in the brew image
-    (`where: image`), and write the verdict record to `results`. A `dry_run` in the image fetches nothing and says so;
-    on the host it changes nothing."""
+    (`where: image`), and write the verdict record to `results`. A `dry_run` in the image asks GitHub nothing and says
+    so; on the host it changes nothing."""
     record = results_mod.path_of(results) if results else None
     # An earlier run's record goes before any refusal below, so its verdict does not outlive this run.
     if record is not None:
@@ -429,9 +509,9 @@ def _brew(brew: str, args: list[str], env: Mapping[str, str], what: str) -> int:
 
 
 def _image(formula_rel: Path, name: str, local: Path, dry_run: bool) -> dict[str, Any]:
-    """The formula at `formula_rel`, audited, styled and - but for a dry run - fetched in the pinned brew image. A dry
-    run takes only the formula a dry run rendered: green over a real one, its record would be evidence for a tap of an
-    asset nobody fetched."""
+    """The formula at `formula_rel`: its asset downloaded and compared on this host - but for a dry run - and the formula
+    audited, styled and fetched from the stand-in in the pinned brew image. A dry run takes only the formula a dry run
+    rendered: green over a real one, its record would be evidence for a tap of an asset nobody downloaded."""
     path = context.current().root / formula_rel
     if not path.is_file():
         raise TaskRefused(f"{formula_rel} does not exist; render it first with {BUILD}")
@@ -439,46 +519,81 @@ def _image(formula_rel: Path, name: str, local: Path, dry_run: bool) -> dict[str
     text = raw.decode("utf-8")
     from simplon.tasks import homebrewtap   # lazy: it imports this module for the tap's branch
     found = homebrewtap.digests(text)
+    api = _api()
     problems = []
     if dry_run and found.url != PLACEHOLDER:
         problems.append(f"the formula's url {found.url} is not the dry run's placeholder; render it with {BUILD} "
                         f"--dry-run")
     elif not dry_run and not ASSET_URL.match(found.url):
         problems.append(f"the formula's url {found.url} is no release asset's API URL; render it with {BUILD}")
+    elif not dry_run and not found.url.startswith(f"{api}/repos/"):
+        problems.append(f"the formula's url {found.url} is not on this run's GitHub API {api}, so it was not "
+                        f"downloaded: the token goes nowhere else")
     have = checksum.sha256_of(local)
     if found.sha256 != have:
         problems.append(f"the formula's sha256 {found.sha256} is not the binary's {have}; render it again from this "
                         f"binary's asset")
-    try:
-        token = "" if dry_run else githubpackages.token()
-    except githubpackages.PackageError as missing:
-        raise TaskRefused(f"`brew fetch` needs a token that may read the draft's asset: {missing}") from None
-    audit_rc, style_rc, fetch_rc, checksum_differs = image_run(text, name, token, fetch=not dry_run)
+    asset_sha256 = None if dry_run or problems else _downloaded_sha256(found.url)
+    if asset_sha256 not in (None, found.sha256):
+        problems.append(f"the asset at {found.url} has sha256 {asset_sha256} and the formula's is {found.sha256}: the "
+                        f"draft holds another file than the one rendered")
+    # The stand-in serves the local binary, whose sha256 is the formula's: with a problem above there is nothing to fetch
+    fetched = not problems
+    audit_rc, style_rc, fetch_rc, checksum_differs = image_run(text, name, found.url, local if fetched else None)
     if checksum_differs:
-        problems.append("brew fetch downloaded the asset and its sha256 is not the formula's: the draft holds "
-                        "another file than the one rendered")
+        problems.append("through the download strategy brew fetch got other bytes than the asset's from the stand-in "
+                        "that answers as GitHub does; its requests are above")
+    elif fetch_rc:
+        problems.append(f"brew fetch through the download strategy is red (rc {fetch_rc}) against the stand-in that "
+                        f"answers as GitHub does; its output and requests are above")
     for line in problems:
         log.error(line)
     if audit_rc:
         log.error(f"brew audit --strict is red on {formula_rel} (rc {audit_rc}); its output is above")
     if style_rc:
         log.error(f"brew style is red on {formula_rel} or the download strategy (rc {style_rc}); its output is above")
-    verdict = 1 if problems or audit_rc or style_rc or fetch_rc else 0
+    verdict = 1 if problems or audit_rc or style_rc else 0
     if dry_run:
         log.info(_not_checked())
-    if verdict == 0 and dry_run:
-        log.ok(f"dry run: {formula_rel}: brew audit --strict and brew style are green, and the sha256 is the binary's")
-    elif verdict == 0:
-        log.ok(f"{formula_rel}: brew audit --strict, brew style and brew fetch through the download strategy are "
-               f"green, and the sha256 is the binary's")
+    if verdict == 0:
+        log.ok(f"{'dry run: ' if dry_run else ''}{formula_rel}: brew audit --strict, brew style and brew fetch through "
+               f"the download strategy (from a local stand-in) are green, and the sha256 is the binary's"
+               f"{'' if dry_run else ' and that of the asset downloaded from GitHub'}")
     return {"formula": name, "reference": formula_rel.as_posix(), "id": "sha256:" + hashlib.sha256(raw).hexdigest(),
             "where": "image", "audit_rc": audit_rc, "style_rc": style_rc, "fetch_rc": fetch_rc,
-            "dry_run": dry_run, "not_checked": list(NOT_CHECKED) if dry_run else [], "problems": problems, "verdict": verdict}
+            "asset_sha256": asset_sha256, "dry_run": dry_run, "not_checked": list(NOT_CHECKED) if dry_run else [],
+            "problems": problems, "verdict": verdict}
 
 
-def image_script(name: str, *, fetch: bool = True) -> str:
+def _api() -> str:
+    """This run's GitHub API, the one place the run's token may go: `GITHUB_API_URL`, else github.com's."""
+    return os.environ.get("GITHUB_API_URL", "").strip().rstrip("/") or "https://api.github.com"
+
+
+def _downloaded_sha256(url: str) -> str:
+    """The sha256 of the release asset at `url`, downloaded on this host with the run's token (si#1316). No download is
+    no verdict, a TaskRefused: GitHub answers 404 for an asset that is gone and for one the token may not read."""
+    try:
+        token = githubpackages.token()
+    except githubpackages.PackageError as missing:
+        raise TaskRefused(f"downloading the draft's asset needs a token that may read it: {missing}") from None
+    with tempfile.TemporaryDirectory(prefix="simplon-brew-asset-") as scratch:
+        try:
+            asset = transfer.download(url, Path(scratch) / "asset", label="the draft's asset", headers={
+                "Accept": "application/octet-stream", "Authorization": f"Bearer {token}"})
+        except transfer.DownloadError as failed:
+            cause = failed.__cause__
+            why = {401: "; GitHub does not accept the token",
+                   404: "; the asset is gone, or the token may not read the draft"}.get(
+                       cause.code if isinstance(cause, HTTPError) else 0, "")
+            raise TaskRefused(f"the formula's asset could not be downloaded, so there is no verdict on the formula: "
+                              f"{masked(str(failed))}{why}") from None
+        return checksum.sha256_of(asset)
+
+
+def image_script(name: str, url: str = "") -> str:
     """The bash the image runs: a throwaway tap with the strategy in `lib/` and the formula from stdin, then audit,
-    style (the formula and the strategy) and, where `fetch`, the download."""
+    style (the formula and the strategy) and, where a `url` is to be fetched, the download from the stand-in."""
     quoted = shlex.quote(f"local/check/{name}")
     strategy = base64.b64encode(STRATEGY.encode("utf-8")).decode("ascii")
     return "\n".join([
@@ -496,23 +611,51 @@ def image_script(name: str, *, fetch: bool = True) -> str:
         'echo "--- simplon audit rc=$? ---"',
         f'brew style "$tapped" "$tap/lib/"{shlex.quote(STRATEGY_FILE)}',
         'echo "--- simplon style rc=$? ---"',
-        *((f"brew fetch --formula {quoted}", 'echo "--- simplon fetch rc=$? ---"') if fetch else ()),
+        *(_fetch_lines(quoted, url) if url else ()),
     ])
 
 
-def image_run(text: str, name: str, token: str, *, fetch: bool = True) -> tuple[int, int, int | None, bool]:
-    """`(audit rc, style rc, fetch rc, checksum differs)` for the formula `text` in the brew image, the fetch rc None
-    where it was not to fetch (si#1300), which hands the container no token. The token reaches
-    the container by name from this process's environment, never on a command line. A fetch that failed for any
-    reason but a differing checksum is no verdict: a TaskRefused with brew's last lines."""
+def _fetch_lines(quoted: str, url: str) -> tuple[str, ...]:
+    """`brew fetch` from the stand-in. curl's configuration and the token are set here and not before: the audit needs
+    the real network, and from here on EVERY connection curl makes goes to the stand-in. A stand-in that does not listen
+    within 20 s leaves the fetch undone, with no result line."""
+    parts = urlsplit(url)
+    standin = base64.b64encode(STANDIN.encode("utf-8")).decode("ascii")
+    names = shlex.quote(f"subjectAltName=DNS:{parts.hostname},DNS:{_STORAGE_HOST}")
+    return (
+        'dir="$(mktemp -d)"',
+        f'echo {standin} | base64 -d > "$dir/standin.rb"',
+        'openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=stand-in -keyout "$dir/key.pem" '
+        f'-out "$dir/cert.pem" -addext {names} 2>"$dir/openssl" || cat "$dir/openssl" >&2',
+        'printf \'connect-to = "::127.0.0.1:8443"\\ncacert = "%s"\\n\' "$dir/cert.pem" > "$dir/curlrc"',
+        '"$(brew --repository)/Library/Homebrew/vendor/portable-ruby/current/bin/ruby" "$dir/standin.rb" "$dir" '
+        f'{shlex.quote(parts.netloc)} {shlex.quote(parts.path)} {shlex.quote(STANDIN_TOKEN)} {STANDIN_ASSET} &',
+        "standin=$!",
+        'for _ in $(seq 200); do [ -e "$dir/ready" ] && break; kill -0 "$standin" 2>/dev/null || break; sleep 0.1; done',
+        'if [ -e "$dir/ready" ]; then',
+        f'  HOMEBREW_CURLRC="$dir/curlrc" HOMEBREW_GITHUB_API_TOKEN={shlex.quote(STANDIN_TOKEN)} '
+        f'brew fetch --formula {quoted}',
+        '  echo "--- simplon fetch rc=$? ---"',
+        '  sed "s/^/stand-in: /" "$dir/log"',
+        '  kill -0 "$standin" && echo "--- simplon stand-in served=$(grep -c "(the asset)$" "$dir/log") ---"',
+        '  kill "$standin"',
+        "else",
+        '  echo "the stand-in for GitHub did not start in the container" >&2',
+        "fi",
+    )
+
+
+def image_run(text: str, name: str, url: str, asset: Path | None) -> tuple[int, int, int | None, bool]:
+    """`(audit rc, style rc, fetch rc, checksum differs)` for the formula `text` in the brew image. The fetch asks a
+    stand-in in the container, which serves the file `asset` as the release asset at `url`; with no `asset` nothing is
+    fetched and its rc is None. The container gets no token but `STANDIN_TOKEN` (si#1316)."""
     from simplon.tasks.homebrewclosure import BREW_IMAGE   # lazy: it validates its pinned image at import
     container, lifecycle = docker.lifecycle()
-    argv = ["docker", "run", "--rm", "-i", "--network", "bridge",
-            *(("-e", "HOMEBREW_GITHUB_API_TOKEN") if fetch else ()), *lifecycle,
-            BREW_IMAGE, "bash", "-c", image_script(name, fetch=fetch)]
+    mount = ("-v", f"{hostpath.translate(asset)}:{STANDIN_ASSET}:ro") if asset is not None else ()
+    argv = ["docker", "run", "--rm", "-i", "--network", "bridge", *mount, *lifecycle,
+            BREW_IMAGE, "bash", "-c", image_script(name, url if asset is not None else "")]
     with docker.stopped_on_interrupt(container):
-        result = run(argv, timeout=BREW_TIMEOUT_S, input_text=text,
-                     env={"HOMEBREW_GITHUB_API_TOKEN": token} if fetch else None)
+        result = run(argv, timeout=BREW_TIMEOUT_S, input_text=text)
     if result.timed_out:
         docker.remove(container)
         raise TaskRefused(f"checking {name} in {BREW_IMAGE} took longer than BREW_TIMEOUT_S ({BREW_TIMEOUT_S} s) and "
@@ -526,7 +669,7 @@ def image_run(text: str, name: str, token: str, *, fetch: bool = True) -> tuple[
             rcs[m.group(1)] = int(m.group(2))
     # stdout first: brew writes the fetch's own failure to stderr, and the tail must end with it
     tail = "\n".join((out.rstrip("\n") + "\n" + err).rstrip("\n").splitlines()[-TAIL_LINES:])
-    missing = [step for step in ("audit", "style", *(("fetch",) if fetch else ())) if step not in rcs]
+    missing = [step for step in ("audit", "style", *(("fetch",) if asset is not None else ())) if step not in rcs]
     if missing:
         raise TaskRefused(f"the brew run printed no {' and no '.join(missing)} result line, so it did not get to "
                           f"check the formula and there is no verdict. Last lines:\n{tail}")
@@ -537,11 +680,16 @@ def image_run(text: str, name: str, token: str, *, fetch: bool = True) -> tuple[
                           f"formula sent was {sent}: the verdict would be about other bytes, so there is none. Rerun it")
     if any(rcs.values()) and err.strip():
         log.info(err.rstrip("\n"))
-    differs = _CHECKSUM_DIFFERS in out + err
-    if rcs.get("fetch") and not differs:
-        raise TaskRefused(f"brew fetch could not download the asset, so there is no verdict on the formula (a token "
-                          f"that cannot read the draft, an asset that is gone, or the network). Last lines:\n{tail}")
-    return rcs["audit"], rcs["style"], rcs["fetch"] if fetch else None, differs
+    if asset is None:
+        return rcs["audit"], rcs["style"], None, False
+    served = [int(m.group(1)) for line in out.splitlines() if (m := _SERVED.match(line))]
+    if not served:
+        raise TaskRefused(f"the stand-in for GitHub was gone after brew fetch, so the fetch says nothing about the "
+                          f"strategy and there is no verdict. Rerun it. Last lines:\n{tail}")
+    if rcs["fetch"] == 0 and not served[0]:
+        raise TaskRefused(f"brew fetch is green and the stand-in for GitHub handed out no asset, so the download did not "
+                          f"go through it and there is no verdict on the strategy. Last lines:\n{tail}")
+    return rcs["audit"], rcs["style"], rcs["fetch"], _CHECKSUM_DIFFERS in out + err
 
 
 def version_line(text: str) -> str:

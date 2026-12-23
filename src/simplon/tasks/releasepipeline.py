@@ -1390,8 +1390,8 @@ def _rehearsed_without_the_asset(step: workflowschema.Step, leaf: TaskCommand, l
     """si#1300: `step` as it is, or, for a leaf `taskgen.REHEARSED_UNPUBLISHED` names, twice: its `--dry-run` on a
     rehearsal, where `release:github-attach` attached nothing to read, and the real run under the negation. The
     rehearsal keeps `step`'s env - the `PLANNED` mark without which a command with a `depends_on:` would run its plan
-    again (si#1126) - but the secrets its `env: pass:` names, and the test's gets no token either: it downloads
-    nothing, while the build reads the repository's description. After the test's, `FORMULA_NOT_CHECKED`. Once
+    again (si#1126) - but the secrets its `env: pass:` names, and the test's gets no token either: it asks
+    GitHub nothing, while the build reads the repository's description. After the test's, `FORMULA_NOT_CHECKED`. Once
     where `with:` pins `dry_run`, and for `where: host`, which reads no asset."""
     if (leaf.task not in taskgen.REHEARSED_UNPUBLISHED or DRY_RUN_PARAM in leaf.with_
             or leaf.with_.get("where") == "host"):

@@ -417,13 +417,16 @@ places, because the binary's machine runs before the release job and the asset e
   Afterwards the twin, its tap-trust entry and the developer mode are put back as they were: `brew test` is
   a developer command and turns developer mode on for good (measured). A formula of the same name from
   another tap, installed on that machine, is refused as "cannot test on this machine", never a red verdict.
-- `where: image`, in the release job after the build: `brew audit --strict`, `brew style` (the formula and
-  the strategy) and `brew fetch` in the pinned brew image. The fetch goes through the strategy against the
-  draft's asset, with the run's `GITHUB_TOKEN`. This record names the formula's digest and is the evidence
+- `where: image`, in the release job after the build, in two halves (si#1316). On the host the kernel downloads
+  the draft's asset with the run's `GITHUB_TOKEN` and compares its sha256; a download that fails is no verdict.
+  In the pinned brew image run `brew audit --strict`, `brew style` (the formula and the strategy) and `brew
+  fetch`. **The container never gets the run's token.** The fetch goes through the strategy to a small server in
+  the same container that answers as GitHub does and serves the binary, so a strategy that asks wrongly is
+  red. If GitHub changes its answers, the download on the host or an install shows it, not that server. This record names the formula's digest and is the evidence
   `release:homebrew-tap` binds. `brew audit --online` is not run, because for a private repository it is
   red by construction: the homepage and the asset both answer 404 to the audit's unauthenticated check.
 
-`release:homebrew-tap` asks PyPI nothing for such a formula, because its evidence already fetched the asset.
+`release:homebrew-tap` asks PyPI nothing for such a formula, because its evidence already downloaded the asset.
 It commits the strategy first and then `Formula/<name>.rb`, so the tap never holds a formula that requires
 a file it does not have. Writing to a private tap needs the GitHub App installed on that repository with
 contents read/write, exactly as for a public one.
@@ -433,7 +436,7 @@ What this rests on, measured and assumed apart:
 - Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
   equal) and refuses it without one (404). The token was the maintainer's own.
 - **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
-  If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
+  The download on the host answers it in the first release. If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
 - **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
   documents the id as the asset's identity; nobody has watched it across a publish.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
@@ -461,11 +464,11 @@ Each order has its own risk:
 
 **On a dry run nothing is attached, so the leaves check what needs no asset** (si#1300). `build` renders the formula
 with a placeholder url, the local binary's sha256 and the version the checkout derives. `test` with `where: image`
-runs `brew audit --strict` and `brew style` on it. They do not check that the asset exists, its API url, its sha256 on
-GitHub, the download through the strategy, or the token's right to read it. The log, the run's summary and the test's
-record (`not_checked`, with a `fetch_rc` of null) say so. `release:homebrew-tap` refuses a formula with the
+runs `brew audit --strict`, `brew style` and `brew fetch` on it, the fetch from the server in the container, which needs
+no token (si#1316). They do not check that the asset exists, its API url, its sha256 on GitHub, or the token's right to
+read it. The log, the run's summary and the test's record (`not_checked`, with an `asset_sha256` of null) say so. `release:homebrew-tap` refuses a formula with the
 placeholder url. The derived workflow gives both leaves a step for each kind of run, advisory or not. On a
-dry run only the build gets the run's token, to read the repository's description; the test downloads nothing and gets
+dry run only the build gets the run's token, to read the repository's description; the test asks GitHub nothing and gets
 none. `where: host` needs no asset, so `--dry-run` changes nothing there: it really installs the twin and removes it,
 and says so.
 

@@ -1,8 +1,8 @@
 """si#1268: `build:homebrew-binary-formula`, `test:homebrew-binary-formula` and the binary branch of
 `release:homebrew-tap`. GitHub is the real-HTTP stand-in of si#535 (never a mock of PyGithub); brew is a fake script on
 PATH for the host run and a stubbed `image_run` for the image run. The brew behaviour those stand for was measured in
-the pinned brew image against firn's private v0.28.1 asset (the module docstring and the PR say what): these tests
-check the kernel's own decisions around it."""
+the pinned brew image (the module docstring and the PRs say what; `test_homebrew_binary_e2e` runs the strategy there):
+these tests check the kernel's own decisions around it."""
 from __future__ import annotations
 
 import hashlib
@@ -10,10 +10,12 @@ import json
 import os
 import stat
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 
 import githubstandin
+from simplon.adapters import fetch as transfer
 from simplon.kernel.run import Result
 from simplon.manifest import context, results
 from simplon.manifest.context import TaskRefused
@@ -238,18 +240,38 @@ def _verdict(root: Path) -> dict:
 
 
 @pytest.fixture
-def image(monkeypatch):
-    calls: list[tuple[str, str, str]] = []
-    answer = {"rcs": (0, 0, 0, False)}
+def image(request, monkeypatch):
+    """`image_run` and the host's download stubbed: `rcs` is the container's answer, `asset` the bytes GitHub holds or
+    the exception the download raises. `calls` and `downloads` are what they were asked."""
+    answer = {"rcs": (0, 0, 0, False), "asset": BINARY, "calls": [], "downloads": []}
 
-    def fake(text, name, token, *, fetch=True):
-        calls.append((text, name, token))
+    def fake(text, name, url, asset):
+        answer["calls"].append((text, name, url, asset))
         audit, style, fetched, differs = answer["rcs"]
-        return audit, style, fetched if fetch else None, differs
+        return audit, style, fetched if asset else None, differs and asset is not None
+
+    def download(url, dest, *, label="", headers=None):
+        answer["downloads"].append((url, headers))
+        if isinstance(answer["asset"], Exception):
+            raise answer["asset"]
+        dest.write_bytes(answer["asset"])
+        return dest
     monkeypatch.setattr(hb, "image_run", fake)
+    monkeypatch.setattr(hb.transfer, "download", download)
     monkeypatch.setenv("GITHUB_TOKEN", "run-token")
-    answer["calls"] = calls
+    if "gh" not in request.fixturenames:   # which names its own
+        monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
     return answer
+
+
+def _real_formula(root: Path) -> str:
+    return _formula(root, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
+
+
+def _http_error(code: int, reason: str) -> transfer.DownloadError:
+    failed = transfer.DownloadError(f"could not download {_api_url()}: HTTPError: HTTP Error {code}: {reason}")
+    failed.__cause__ = HTTPError(_api_url(), code, reason, None, None)
+    return failed
 
 
 def test_image_green_records_the_formulas_digest(product, image):
@@ -259,15 +281,74 @@ def test_image_green_records_the_formulas_digest(product, image):
     assert record["verdict"] == 0 and record["formula"] == "firn"
     [run] = record["runs"]
     assert run["reference"] == FORMULA and run["id"] == digest and run["where"] == "image"
-    assert image["calls"][0][1:] == ("firn", "run-token")
+    assert run["asset_sha256"] == BIN_SHA
+    assert image["calls"][0][1:] == ("firn", _api_url(), product / "build/native/firn")
+    assert image["downloads"] == [(_api_url(), {"Accept": "application/octet-stream",
+                                                "Authorization": "Bearer run-token"})]
 
 
-def test_image_a_differing_fetch_checksum_is_red_with_a_record(product, image, capsys):
-    _formula(product, hb.render("firn", "firn", "1.2.3", _api_url(), BIN_SHA, ASSET, "darwin/arm64", REPO))
-    image["rcs"] = (0, 0, 1, True)
+def test_image_an_asset_that_is_another_file_is_red_with_a_record(product, image, capsys):
+    _real_formula(product)
+    image["asset"] = b"another build"
     assert _check() == 1
-    assert _verdict(product)["verdict"] == 1
+    [run] = _verdict(product)["runs"]
+    assert run["verdict"] == 1 and run["asset_sha256"] == hashlib.sha256(b"another build").hexdigest()
+    assert run["fetch_rc"] is None and image["calls"][0][3] is None
     assert "another file than the one rendered" in _said(capsys)
+
+
+@pytest.mark.parametrize("failed, said", [
+    (_http_error(401, "Unauthorized"), "401.*does not accept the token"),
+    (_http_error(404, "Not Found"), "404.*may not read the draft"),
+    (transfer.DownloadError("could not download: timed out"), "timed out$")])
+def test_image_an_asset_that_did_not_download_is_no_verdict_and_leaves_no_record(product, image, failed, said):
+    _real_formula(product)
+    (product / CHECKED).parent.mkdir(parents=True)
+    (product / CHECKED).write_text("{}", encoding="utf-8")
+    image["asset"] = failed
+    with pytest.raises(TaskRefused, match=f"no verdict.*{said}"):
+        _check()
+    assert not (product / CHECKED).exists() and image["calls"] == []
+
+
+def test_image_without_a_token_is_no_verdict(product, image, monkeypatch):
+    _real_formula(product)
+
+    def none():
+        raise hb.githubpackages.PackageError("no token here")
+    monkeypatch.setattr(hb.githubpackages, "token", none)
+    with pytest.raises(TaskRefused, match="needs a token that may read it: no token here"):
+        _check()
+    assert image["downloads"] == [] and image["calls"] == []
+
+
+def test_image_a_failed_download_prints_no_signed_link(product, image):
+    _real_formula(product)
+    image["asset"] = transfer.DownloadError("refusing to download http://h.example/a?sig=LEAK: only https")
+    with pytest.raises(TaskRefused) as refused:
+        _check()
+    assert "LEAK" not in str(refused.value) and "signed query removed" in str(refused.value)
+
+
+def test_image_a_formula_on_another_api_is_red_and_gets_no_token(product, image, monkeypatch, capsys):
+    _real_formula(product)
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com.example")
+    assert _check() == 1
+    assert image["downloads"] == [] and "the token goes nowhere else" in _said(capsys)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("rcs, said", [((0, 0, 1, True), "other bytes than the asset's"),
+                                       ((0, 0, 1, False), "brew fetch through the download strategy is red")])
+def test_image_a_strategy_the_stand_in_refuses_is_red(product, gh, image, monkeypatch, capsys, rcs, said, dry_run):
+    if dry_run:
+        assert _rehearse_build(monkeypatch) == 0
+    else:
+        _real_formula(product)
+        monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
+    image["rcs"] = rcs
+    assert _check(dry_run=dry_run) == 1
+    assert _verdict(product)["verdict"] == 1 and said in _said(capsys)
 
 
 def test_image_a_formula_for_another_binary_is_red(product, image, capsys):
@@ -343,14 +424,16 @@ def test_the_placeholder_is_no_asset_url():
 def test_a_dry_run_checks_the_placeholder_formula_with_no_token_and_records_what_it_did_not(
         product, gh, image, monkeypatch, capsys):
     assert _rehearse_build(monkeypatch) == 0
-    monkeypatch.setattr(hb.githubpackages, "token", lambda: pytest.fail("a dry run fetches nothing"))
+    monkeypatch.setattr(hb.githubpackages, "token", lambda: pytest.fail("a dry run asks GitHub nothing"))
     capsys.readouterr()
     assert _check(dry_run=True) == 0
-    assert image["calls"][0][1:] == ("firn", "")
+    assert image["calls"][0][1:] == ("firn", hb.PLACEHOLDER, product / "build/native/firn")
+    assert image["downloads"] == []
     [run] = _verdict(product)["runs"]
-    assert run["dry_run"] is True and run["fetch_rc"] is None and run["not_checked"] == list(hb.NOT_CHECKED)
+    assert run["dry_run"] is True and run["asset_sha256"] is None and run["not_checked"] == list(hb.NOT_CHECKED)
+    assert run["fetch_rc"] == 0
     said = _said(capsys)
-    assert all(each in said for each in hb.NOT_CHECKED) and "brew fetch" not in said
+    assert all(each in said for each in hb.NOT_CHECKED) and "downloaded from GitHub" not in said
 
 
 def test_a_real_check_records_that_nothing_was_left_out(product, image):
@@ -370,6 +453,7 @@ def test_a_dry_run_over_a_real_formula_is_red(product, image, capsys):
 def test_a_real_check_of_the_placeholder_formula_is_red(product, gh, image, monkeypatch, capsys):
     assert _rehearse_build(monkeypatch) == 0
     assert _check() == 1
+    assert image["downloads"] == []
     assert "no release asset's API URL" in _said(capsys)
 
 
@@ -388,12 +472,12 @@ def test_a_dry_run_of_a_formula_for_another_binary_is_red(product, gh, image, mo
     assert "is not the binary's" in _said(capsys)
 
 
-def test_image_run_without_a_fetch_runs_none_and_hands_over_no_token(monkeypatch):
-    seen = _container(monkeypatch, _printed("f").replace("--- simplon fetch rc=0 ---\n", ""))
-    assert hb.image_run("f", "firn", "", fetch=False) == (0, 0, None, False)
-    argv, kw = seen[0]
+def test_image_run_without_an_asset_fetches_nothing(monkeypatch):
+    seen = _container(monkeypatch, _printed("f").split("--- simplon fetch")[0])
+    assert hb.image_run("f", "firn", _api_url(), None) == (0, 0, None, False)
+    argv, _ = seen[0]
     assert "brew fetch" not in argv[-1] and "brew audit --strict" in argv[-1] and "brew style" in argv[-1]
-    assert "HOMEBREW_GITHUB_API_TOKEN" not in argv and kw["env"] is None
+    assert "-v" not in argv
 
 
 # --- image_run: what the container printed --------------------------------------------------------------------
@@ -409,45 +493,83 @@ def _container(monkeypatch, out: str, err: str = "", rc: int = 0) -> list:
     return seen
 
 
-def _printed(text: str, audit: int = 0, style: int = 0, fetch: int = 0) -> str:
+def _printed(text: str, audit: int = 0, style: int = 0, fetch: int = 0, served: int | None = 1) -> str:
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
     return (f"--- simplon tapped sha256={sha} ---\n--- simplon audit rc={audit} ---\n"
-            f"--- simplon style rc={style} ---\n--- simplon fetch rc={fetch} ---\n")
+            f"--- simplon style rc={style} ---\n--- simplon fetch rc={fetch} ---\n"
+            + (f"--- simplon stand-in served={served} ---\n" if served is not None else ""))
 
 
-def test_image_run_hands_the_token_by_environment_never_on_the_command_line(monkeypatch):
+def _run(monkeypatch, out: str, err: str = "") -> tuple:
+    _container(monkeypatch, out, err)
+    return hb.image_run("f", "firn", _api_url(), Path("/p/firn"))
+
+
+def test_the_runs_token_reaches_neither_the_containers_command_line_nor_its_environment(
+        product, gh, monkeypatch, tmp_path):
+    # the whole of `check`, with only the two programs outside it replaced: the download and docker
+    _real_formula(product)
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+    monkeypatch.setenv("HOMEBREW_GITHUB_API_TOKEN", "secret-token")
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
+    asked = []
+
+    def download(url, dest, *, label="", headers=None):
+        asked.append(headers["Authorization"])
+        dest.write_bytes(BINARY)
+        return dest
+    monkeypatch.setattr(hb.transfer, "download", download)
+    seen = _container(monkeypatch, _printed((product / FORMULA).read_text(encoding="utf-8")))
+    assert _check() == 0
+    [(argv, kw)] = seen
+    assert asked == ["Bearer secret-token"]
+    assert "secret-token" not in " ".join(argv) and "secret-token" not in str(kw)
+    assert not [each for each in argv if each in ("-e", "--env", "--env-file") or each.startswith(("-e", "--env"))]
+    assert f"HOMEBREW_GITHUB_API_TOKEN={hb.STANDIN_TOKEN} brew fetch" in argv[-1]
+    assert f"{product}/build/native/firn:{hb.STANDIN_ASSET}:ro" in argv
+
+
+def test_image_run_hands_docker_the_hosts_side_of_the_binarys_path(monkeypatch):
+    monkeypatch.setenv(hb.hostpath.HOST_ROOT_ENV, "/on/the/host")
+    monkeypatch.setenv(hb.hostpath.MOUNT_ROOT_ENV, "/src")
     seen = _container(monkeypatch, _printed("f"))
-    assert hb.image_run("f", "firn", "secret-token") == (0, 0, 0, False)
-    argv, kw = seen[0]
-    assert "secret-token" not in " ".join(argv) and "HOMEBREW_GITHUB_API_TOKEN" in argv
-    assert kw["env"] == {"HOMEBREW_GITHUB_API_TOKEN": "secret-token"}
+    hb.image_run("f", "firn", _api_url(), Path("/src/build/firn"))
+    assert f"/on/the/host/build/firn:{hb.STANDIN_ASSET}:ro" in seen[0][0]
 
 
-def test_image_run_a_fetch_that_could_not_download_is_no_verdict(monkeypatch):
-    _container(monkeypatch, _printed("f", fetch=1), err="curl: (22) The requested URL returned error: 401\n")
-    with pytest.raises(TaskRefused, match="(?s)no verdict.*401"):
-        hb.image_run("f", "firn", "t")
+def test_image_run_a_fetch_the_stand_in_refused_is_a_verdict(monkeypatch):
+    err = "curl: (22) The requested URL returned error: 404\n"
+    assert _run(monkeypatch, _printed("f", fetch=1, served=0), err) == (0, 0, 1, False)
 
 
 def test_image_run_a_differing_checksum_is_a_verdict(monkeypatch):
-    _container(monkeypatch, _printed("f", fetch=1), err="Error: Formula reports different checksum: 00\n")
-    assert hb.image_run("f", "firn", "t") == (0, 0, 1, True)
+    assert _run(monkeypatch, _printed("f", fetch=1), "Error: Formula reports different checksum: 00\n") == (
+        0, 0, 1, True)
+
+
+@pytest.mark.parametrize("fetch", [0, 1])
+def test_image_run_a_stand_in_that_was_gone_after_the_fetch_is_no_verdict(monkeypatch, fetch):
+    with pytest.raises(TaskRefused, match="was gone after brew fetch"):
+        _run(monkeypatch, _printed("f", fetch=fetch, served=None))
+
+
+def test_image_run_a_green_fetch_the_stand_in_served_nothing_for_is_no_verdict(monkeypatch):
+    with pytest.raises(TaskRefused, match="handed out no asset"):
+        _run(monkeypatch, _printed("f", served=0))
 
 
 def test_image_run_a_container_that_did_not_get_to_fetch_is_no_verdict(monkeypatch):
-    _container(monkeypatch, _printed("f").replace("--- simplon fetch rc=0 ---\n", ""))
-    with pytest.raises(TaskRefused, match="no fetch result line"):
-        hb.image_run("f", "firn", "t")
+    with pytest.raises(TaskRefused, match="(?s)no fetch result line.*did not start"):
+        _run(monkeypatch, _printed("f").split("--- simplon fetch")[0], "the stand-in for GitHub did not start\n")
 
 
 def test_image_run_other_bytes_tapped_is_no_verdict(monkeypatch):
-    _container(monkeypatch, _printed("other"))
     with pytest.raises(TaskRefused, match="other bytes"):
-        hb.image_run("f", "firn", "t")
+        _run(monkeypatch, _printed("other"))
 
 
 def test_the_image_script_styles_the_strategy_with_the_formula():
-    script = hb.image_script("firn")
+    script = hb.image_script("firn", _api_url())
     assert "brew audit --strict local/check/firn" in script
     assert f'brew style "$tapped" "$tap/lib/"{hb.STRATEGY_FILE}' in script
     assert "brew fetch --formula local/check/firn" in script and "--online" not in script
@@ -570,7 +692,7 @@ def test_signed_download_links_are_masked_in_what_is_logged():
 
 def test_image_run_logs_no_signed_link(monkeypatch, capsys):
     _container(monkeypatch, _printed("f") + "==> Downloading from https://h.example/a?sig=LEAK\n")
-    hb.image_run("f", "firn", "t")
+    hb.image_run("f", "firn", _api_url(), Path("/p/firn"))
     assert "LEAK" not in _said(capsys)
 
 
