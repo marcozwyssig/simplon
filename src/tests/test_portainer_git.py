@@ -252,6 +252,8 @@ def test_a_url_no_two_readers_agree_on_is_the_same_only_as_itself(url) -> None:
 @pytest.mark.parametrize("url", [
     "https://reader:pa#ss@git.lab/App", "https://reader:pa?ss@git.lab/App", "https://reader:pa\\ss@git.lab/App",
     "https://reader:pa/ss@git.lab/App", "reader:pa#ss@git.lab/App", "reader:pa/ss@git.lab/App",
+    "https://reader:123/ss@git.lab/App", "https://reader:p@s/secret@git.lab/App", "https://reader:pat@git.lab/App@v1",
+    "https://git.lab:8443/App@v1",
 ])
 def test_an_address_that_cannot_be_read_is_not_shown_at_all(url) -> None:
     # act / assert: neither a part of the password nor a host that is not the one contacted
@@ -261,7 +263,7 @@ def test_an_address_that_cannot_be_read_is_not_shown_at_all(url) -> None:
         assert portainer._shown(f"clone of {url} failed") == f"clone of {scheme}<unreadable address> failed"
 
 
-@pytest.mark.parametrize("url", ["https://git.lab:8443/App@v1", "https://git.lab/App@v1", "https://git.lab/App?x=1"])
+@pytest.mark.parametrize("url", ["https://git.lab/App@v1", "https://git.lab:8443/App", "https://git.lab/App?x=1"])
 def test_an_at_sign_in_the_path_hides_nothing(url) -> None:
     # act / assert
     assert portainer._shown(url) == url

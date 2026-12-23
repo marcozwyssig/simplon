@@ -551,15 +551,26 @@ def _repository_url(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
-#: An address whose user and host cannot be told apart: a `?`, `#` or backslash before the `@`, or a password with a `/`.
-_UNREADABLE = re.compile(r'(^|://)(?:[^/\s"]*[?#\\][^/\s"]*|[^/\s"@:]*:(?!\d+/|//)[^\s"@]*/[^\s"@]*)@[^\s"]*')
+#: What follows `://`, or stands at the start of a text without a scheme, up to a blank or a quote, with an `@` in it.
+_WITH_AT = re.compile(r'(?:(?<=://)|^(?![a-zA-Z][\w+.-]*://))[^\s"]*@[^\s"]*')
 
 
 def _shown(text: str) -> str:
     """`text`, a repository url or a sentence of Portainer's that quotes one, without a url's `user:password@`
-    (si#1337). Every message that names a repository goes through here. An address that cannot be read is not shown
-    at all: what is left of it could be a part of the password, or a host that is not the one contacted."""
-    return re.sub(r'(^|://)[^/\s"]*@', r"\1", _UNREADABLE.sub(r"\1<unreadable address>", text))
+    (si#1337). Every message that names a repository goes through here.
+
+    ONLY WHAT READS ONE WAY IS SHOWN. Before the last `@` stands a user with or without a password, or, with a `/`
+    and no `:`, a path. Anything else is not shown at all: what is left of it could be a part of the password, or a
+    host that is not the one contacted. `host:8443/path@ref` pays for that rule."""
+    def safe(found: "re.Match[str]") -> str:
+        before, _, after = found[0].rpartition("@")
+        if not any(mark in before for mark in "/?#\\"):
+            return after
+        first, _, rest = found[0].partition("/")
+        if not any(mark in found[0] for mark in ":?#\\"):
+            return f"{first.rpartition('@')[2]}/{rest}"
+        return "<unreadable address>"
+    return _WITH_AT.sub(safe, text)
 
 
 def _reference(ref: str) -> str:
