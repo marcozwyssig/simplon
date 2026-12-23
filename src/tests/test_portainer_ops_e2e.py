@@ -14,25 +14,18 @@ AAA throughout.
 """
 from __future__ import annotations
 
-import json
-import re
-import subprocess
-import time
-import urllib.error
-import urllib.request
 import uuid
 
 import pytest
 
 from conftest import docker_is_usable
+from portainerlab import docker as _docker
+from portainerlab import running_portainer
 from simplon.adapters import portainer
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
 
-#: portainer-ce 2.45.0, the version `deploy carrier` installs, by digest (measured 2026-12-08).
-PORTAINER = "portainer/portainer-ce@sha256:511f3f06c96fe3b993ebeaafde311c1959cae73a7ef825dba6397d51b450dffa"
 ALPINE_TAG = "3.20"
-PASSWORD = "si922-e2e-password"
 
 COMPOSE = """
 name: not-the-project
@@ -53,67 +46,15 @@ volumes:
 """
 
 
-def _docker(*args: str, timeout: float = 300) -> str:
-    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=timeout).stdout
-
-
-def _call(url: str, method: str, path: str, body: dict | None = None, headers: dict | None = None) -> dict:
-    request = urllib.request.Request(f"{url}/api{path}", method=method,
-                                     data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json", **(headers or {})})
-    with urllib.request.urlopen(request, timeout=60) as answer:  # noqa: S310
-        return json.loads(answer.read() or b"{}")
-
-
 @pytest.fixture(scope="module")
 def target():
-    name = f"si922-e2e-{uuid.uuid4().hex[:8]}"
     stack = f"si922e2e{uuid.uuid4().hex[:6]}"
     _docker("pull", "-q", f"alpine:{ALPINE_TAG}")
-    _docker("run", "-d", "--name", name, "-p", "127.0.0.1::9000", "-v", "/var/run/docker.sock:/var/run/docker.sock",
-            PORTAINER)
-    try:
-        port = _docker("port", name, "9000/tcp").split()[0].rsplit(":", 1)[1]
-        url = f"http://127.0.0.1:{port}"
-        deadline = time.monotonic() + 120
-        setup = ""
-        while not setup:
-            assert time.monotonic() < deadline, "Portainer did not print its setup token"
-            # Portainer writes its log to stderr
-            found = re.search(r"setup_token=([0-9a-f]+)",
-                              subprocess.run(["docker", "logs", name], stdout=subprocess.PIPE,
-                                             stderr=subprocess.STDOUT, text=True, timeout=30).stdout)
-            setup = found.group(1) if found else ""
-            if not setup:
-                time.sleep(1)
-        while True:
-            try:
-                _call(url, "GET", "/system/status")
-                break
-            except (urllib.error.URLError, ConnectionError):
-                assert time.monotonic() < deadline, "Portainer did not answer"
-                time.sleep(1)
-        _call(url, "POST", "/users/admin/init", {"Username": "admin", "Password": PASSWORD},
-              {"X-Setup-Token": setup})
-        jwt = _call(url, "POST", "/auth", {"Username": "admin", "Password": PASSWORD})["jwt"]
-        bearer = {"Authorization": f"Bearer {jwt}"}
-        form = urllib.request.Request(f"{url}/api/endpoints", method="POST",
-                                      data=b"Name=local&EndpointCreationType=1",
-                                      headers={**bearer, "Content-Type": "application/x-www-form-urlencoded"})
-        with urllib.request.urlopen(form, timeout=60) as answer:  # noqa: S310
-            endpoint = json.loads(answer.read())["Id"]
-        token = _call(url, "POST", "/users/1/tokens", {"description": "e2e", "password": PASSWORD},
-                      bearer)["rawAPIKey"]
+    with running_portainer(f"si922-e2e-{uuid.uuid4().hex[:8]}", [stack]) as (url, token, endpoint):
         made = portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=stack)
         portainer.deploy(made, COMPOSE, {portainer.VERSION_VAR: ALPINE_TAG, "MARK": "marked-by-the-stack"})
         portainer._settled(made, portainer.find_stack(made), "created", timeout=180)
         yield made
-    finally:
-        found = subprocess.run(["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={stack}"],
-                               capture_output=True, text=True, timeout=60).stdout.split()
-        subprocess.run(["docker", "rm", "-f", name, *found], capture_output=True, timeout=120)
-        subprocess.run(["docker", "volume", "rm", f"{stack}_data"], capture_output=True, timeout=60)
-        subprocess.run(["docker", "network", "rm", f"{stack}_default"], capture_output=True, timeout=60)
 
 
 def _oneoffs(target: portainer.PortainerTarget) -> list[str]:

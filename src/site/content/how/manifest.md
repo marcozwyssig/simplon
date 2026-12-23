@@ -3966,8 +3966,14 @@ one axis a product extends by registering an implementation.
 read access to it; the orchestrator does not. It is a block rather than a bare URL because the first real
 consumer's compose document is not at the repository root, and `compose:` is the only place that can say
 so. `credential_from:` names a PREFIX like every other credential here, and the credential is **sent with
-every deployment** rather than stored in Portainer - so a stack somebody opens in the Portainer UI carries
-no usable read access to your source.
+every deployment**. A redeploy stores nothing; the creation does: Portainer keeps the credential a stack was
+created with (measured on 2.27.0, 2.33.0 and 2.45.0).
+
+**A changed `repository:` reaches a stack that already exists** (si#1337). `deploy up` sends the `ref:` with
+every deployment. A changed `url:` or `compose:` is written to the stack first, which Portainer 2.45.0 takes;
+2.27.0 and 2.33.0 answer that call with success and keep the old value, so `deploy up` reads the stack back and
+refuses before it deploys anything. Then update Portainer, or remove the stack and deploy it again. The line
+`deploy up` ends with names the url, the reference, the commit and the file Portainer reports.
 
 **A private image on ghcr.io needs a registry entry in Portainer, and the kernel creates it.** Before the
 first write, `deploy up` asks ghcr.io anonymously whether each `ghcr.io/...` image in the compose document
