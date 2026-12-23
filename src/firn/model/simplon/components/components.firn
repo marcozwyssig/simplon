@@ -562,6 +562,12 @@ cli typeOf simplon.architecture.Component {
   module m_cli_bootstrap typeOf simplon.architecture.Module {
     path = "cli.bootstrap"
   }
+  module m_cli_placeholder typeOf simplon.architecture.Module {
+    path = "cli.placeholder"
+  }
+  module m_cli_product typeOf simplon.architecture.Module {
+    path = "cli.product"
+  }
   module m_cli_surface typeOf simplon.architecture.Module {
     path = "cli.surface"
   }

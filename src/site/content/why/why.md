@@ -75,9 +75,8 @@ name on the step and hands it to the toolchain. A command's `depends_on` is a pl
 once each - and idempotency is each command's own promise. If you need Make, use Make; Simplon will
 happily call it.
 
-**Not a framework you write your product against.** The product's own code imports Simplon in exactly
-one file, the composition root, and that file's job is to hand over the manifest and the callables it
-names.
+**Not a framework you write your product against.** A product is its manifest; the kernel runs it
+from there. Code of the product's own is a function a manifest line names, and it need not import Simplon.
 
 ## What it costs to run
 

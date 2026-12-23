@@ -566,29 +566,23 @@ def test_the_three_archives_agree_with_each_other_and_with_the_suite_the_chapter
 # --- the counts it takes from somewhere else ------------------------------------------------------------
 
 
-def test_the_scaffold_count_the_chapter_states_is_the_one_simplon_init_writes():
-    """The first row of the honesty table says how much Python `simplon init` puts in a product, and the
-    tree listing adds the two modules this one wrote. Both numbers are read off `bootstrap.render`, which
-    IS the scaffold - so a template gaining a module turns this red instead of leaving a chapter whose
-    opening claim quietly stopped being true."""
+def test_the_scaffold_count_the_chapter_states_adds_up_and_says_what_simplon_init_writes_now():
+    """The tree listing counts the Python of the scaffold the product was driven on, a dated measurement: it has
+    to add up. The sentence below it says what `simplon init` writes TODAY, read off `bootstrap.render`, which IS
+    the scaffold - so a template gaining a module turns this red."""
     # arrange
     scaffolded = [name for name in bootstrap.render("javademo") if name.endswith(".py")]
     body = _text()
 
-    # act / assert: what the scaffold writes
-    assert scaffolded, "the scaffold writes no Python at all, so this test is ruling on nothing"
-    word = sitepages.number_word(len(scaffolded))
-    assert f"{word} Python files" in body, (
-        f"`simplon init` writes {len(scaffolded)} Python files: {sorted(scaffolded)}")
+    # act / assert: today's scaffold
+    assert scaffolded == [] and "Since si#671 `simplon init` writes no Python at all" in body, scaffolded
 
-    # assert: and the tree listing's arithmetic - the product's own two on top of them
+    # assert: that day's
     listing = re.search(r"orchestrator/src/python/orchestrator/\s+(\w+) \.py files - (\w+) scaffolded, "
                         r"(\w+) written here", body)
     assert listing, "the chapter's tree listing does not break its Python file count down"
     total, base, own = listing.groups()
     numbers = {sitepages.number_word(n): n for n in range(0, 100)}
-    assert numbers[base] == len(scaffolded), (
-        f"the listing says {base} scaffolded; `simplon init` writes {len(scaffolded)}")
     assert numbers[total] == numbers[base] + numbers[own], (
         f"the listing says {total} = {base} + {own}, which does not add up")
 

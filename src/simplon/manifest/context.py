@@ -64,7 +64,7 @@ class ManifestRefused(ValueError):
 
     A ValueError still, so every caller that catches the load's refusal keeps catching it. The subclass
     exists for the one reader with nobody above it: a product's composition root loads its manifest at
-    IMPORT (`_MANIFEST = paths.CONTEXT.manifest()` in every scaffolded `cli.py`), before `simplon.cli.main`
+    IMPORT (`_MANIFEST = paths.CONTEXT.manifest()` in a product's own `cli.py`), before `simplon.cli.main`
     exists to catch anything, so the refusal used to arrive at the foot of a full Python traceback that
     added nothing to it. `set_current` installs `_print_a_refusal_without_its_traceback` for that case.
     """
@@ -272,7 +272,7 @@ class ProductContext:
         """The si#344 cut's way out, with the two placeholders the loader could not fill filled in.
 
         HERE AND NOT IN `simplon.cli.main`, which is where it was first planned: a product's composition
-        root loads its manifest at IMPORT (`_MANIFEST = paths.CONTEXT.manifest()` in every scaffolded
+        root loads its manifest at IMPORT (`_MANIFEST = paths.CONTEXT.manifest()` in a product's own
         `cli.py`), so a refusal raised there never reaches `main` at all. This is the one call every
         product's load goes through, and the one that knows the product root.
 
@@ -386,7 +386,7 @@ def current() -> ProductContext:
 
 def bootstrap(product: str, start: Path, marker: str = "") -> ProductContext:
     """Derive a product's repo ROOT by walking up from `start` to the directory holding `marker`
-    (default `<product>.yaml`), build the context and register it - the whole of what every scaffolded
+    (default `<product>.yaml`), build the context and register it - the whole of what a product's own
     `orchestrator/paths.py` did in ~40 lines.
 
     The walk, not a fixed parent depth: an adapter package that moves deeper in the tree (biz-cockpit's

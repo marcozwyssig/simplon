@@ -50,7 +50,8 @@ class Backend(Protocol):
     def status(self, env: Environment) -> str: ...
 
 
-#: The product's backend registry, registered once at import by its composition root - the same shape
+#: The product's backend registry, registered once at import by its composition root - or, in a product without
+#: one, by the module its `impl:` names (si#671), which is imported before any command runs. The same shape
 #: `simplon.manifest.context.set_current` has, and for the same reason: a CATALOGUE TASK is called by the CLI with
 #: manifest-pinned parameters and nothing else, so it cannot be handed a registry as an argument the way
 #: `resolve` is. si#235's `deploy:up` and `deploy:down` are the first readers.

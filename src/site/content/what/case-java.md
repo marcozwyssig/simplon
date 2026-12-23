@@ -54,6 +54,9 @@ orchestrator/src/python/orchestrator/  seven .py files - five scaffolded, two wr
 **Zero `.py` files outside `orchestrator/`.** That was not possible until this week, and the section on
 `test` below says what changed.
 
+The five scaffolded files are the scaffold of that day. Since si#671 `simplon init` writes no Python at all, and the
+kernel runs the product from its manifest: built today, this product would hold the two written here.
+
 ## The labels, and why they are on the page
 
 Same rule as the Python chapter, for the same reason: a page describing a pipeline nobody has driven is

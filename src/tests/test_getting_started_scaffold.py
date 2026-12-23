@@ -70,24 +70,18 @@ def _scaffold() -> dict[str, str]:
 def test_the_pages_list_exactly_the_files_a_scaffold_writes():
     """Every rendered path is on both pages, in the form the page shows it.
 
-    The tree collapses the package into a directory line plus bare filenames, which is how a reader
-    wants to see it, so the check follows that shape rather than demanding nine absolute paths.
+    And neither shows a package: a fresh product has none (si#671).
     """
     # arrange
     rendered = _scaffold()
-    package = f"{bootstrap.pkg_dir_for(bootstrap.TEMPLATE_ORCH_DIR)}/"
-    flat = sorted(rel for rel in rendered if not rel.startswith(package))
-    inside = sorted(rel[len(package):] for rel in rendered if rel.startswith(package))
 
     # act / assert
-    assert flat and inside, "the scaffold has no package, so this test rules on nothing"
+    assert not [rel for rel in rendered if rel.endswith(".py")], "init writes Python again; the pages say it does not"
     for page in PAGES:
         body = _text(page)
-        assert package in body, f"{page.name} does not show the package directory {package}"
-        for rel in flat:
+        for rel in rendered:
             assert rel in body, f"{page.name} does not list {rel}"
-        for name in inside:
-            assert name in body, f"{page.name} does not list {name} under {package}"
+        assert "environments.py" not in body, f"{page.name} still lists the package"
 
 
 def test_the_page_counts_the_files_the_scaffold_actually_writes():

@@ -40,7 +40,8 @@ def _product(root: Path) -> Path:
     (package / "__main__.py").write_text('import sys\nprint("ran under", sys.executable)\n')
     (root / "deploy" / "orchestrator" / "requirements.txt").write_text("")
     launcher = root / "demo.sh"
-    launcher.write_text(bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator"))
+    launcher.write_text(bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator",
+                                                   module="orchestrator"))
     launcher.chmod(0o755)
     return root / "deploy" / "orchestrator" / ".venv"
 

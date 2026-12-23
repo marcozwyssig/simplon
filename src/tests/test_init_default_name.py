@@ -486,9 +486,7 @@ def test_the_scaffolded_shim_of_a_defaulted_run_names_the_repository_product(tmp
 
     # assert
     assert "LAUNCH_PRODUCT=labctl" in (repo / "labctl.sh").read_text(encoding="utf-8")
-    assert 'ENV_VAR = "LABCTL_ENV"' in (
-        repo / bootstrap.pkg_dir_for(bootstrap.TEMPLATE_ORCH_DIR) / "environments.py"
-    ).read_text(encoding="utf-8")
+    assert 'set "LAUNCH_PRODUCT=labctl"' in (repo / "labctl.cmd").read_text(encoding="utf-8")
 
 
 def test_the_default_name_is_read_where_the_command_runs_and_not_from_dir(tmp_path, monkeypatch):

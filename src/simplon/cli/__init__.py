@@ -90,8 +90,8 @@ class _CommandKwargs(TypedDict, total=False):
     help: str
 
 class EnvironmentProvider(Protocol):
-    """The environments seam `main` needs from the product - `orchestrator/environments.py` in every
-    consumer measured (#51). Structural: any module/object exposing these members satisfies it, so nothing
+    """The environments seam `main` needs from the product - `environments.Provider`, or an
+    `orchestrator/environments.py` of its own. Structural: any module/object exposing these members satisfies it, so nothing
     named is imported here - the coupling flows product -> kernel, never the reverse.
 
     ``ENV_VAR`` is the process env var the active environment rides in; ``LOCAL`` is the backend name a
@@ -249,7 +249,7 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
     if unknown:
         raise ManifestRefused(f"{where}: `with:`/`params:` name parameter(s) the impl does not take: "
                               f"{', '.join(unknown)}")
-    # MANIFESTREFUSED, not ValueError (si#585): assembly runs at IMPORT in every scaffolded cli.py, so only
+    # MANIFESTREFUSED, not ValueError (si#585): assembly runs at IMPORT in a product's own cli.py, so only
     # the hook `set_current` installs stands above it, and it drops the traceback for this type alone.
     try:
         signatures.check_pinned_types(params, pinned, where=where, impl=spec.impl)
