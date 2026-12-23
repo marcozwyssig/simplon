@@ -64,10 +64,11 @@ si#1313 ADDED A FOURTH STARTING POINT, A RAW VALUE CARRIED ON A FIELD (`_carried
 `servers:` as written on `Environment.servers`, and `devservers.parse_servers` rules on it later, in a function no
 seam hands the document to: fifteen refusals outside the count. The rule: a field typed `object` or `Any` says
 that nobody has read its value yet, so whoever is handed `x.<field>` is the one that reads it.
-What it does not see: a field with a TYPE (`Environment.carrier`, `.container`) was read when it was built, and a task body that later refuses because it is empty or absent
-(`portainer._target_for`, `dockercontainer._container`, `deploy._portainer_target`, `carrier._token`,
-`image._release_archive`) is not counted, nor is one that tests the raw field itself (`devservers.dev_servers` on
-an environment without `servers:`). Following those needs the type of every receiver, measured and not built.
+What it does not see: a field with a TYPE (`Environment.carrier`, `.container`) was read when it was built, and a task
+body that later refuses because it is empty or absent (`portainer._target_for`,
+`dockercontainer._container`, `deploy._portainer_target`, `carrier._token`, `image._release_archive`) is not counted, nor is one that tests the raw field itself (`devservers.dev_servers` on
+an environment without `servers:`). Following those needs the type of every receiver, so the gap
+stays (Marco, 2026-12-23). It reopens when a new refusal joins it unnoticed.
 A refusal whose condition reads `os.environ` is the environment's and not the manifest's, so it is left out
 (`_asks_the_environment`): the dev servers' refusal of the container route.
 
@@ -634,13 +635,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #   - an UNKNOWN KEY of a server (`prot:`): ignored, the server would start without what the key meant. The
     #     rule `_repository` and `_container` carry, for their reason.
     #   - a `cwd:` that is absolute or leaves the product root (`../api`): the server would have started there.
-    #     NO MEASURED CAUSE in ticket, commit or docstring: si#921's spec states the shape and no reason for it.
-    #     Reopens when a product keeps a server beside its tree.
-    #   - a `venv:` with a path outside the server's `cwd` (`../.venv`): the venv would have worked. NO
-    #     MEASURED CAUSE stated either. What it keeps out is a deletion outside the server's directory
-    #     (`ensure_venv` deletes an unhealthy venv before it builds one), though `_provision` already refuses an
-    #     existing directory that is no venv. Reopens when two servers want one venv. The same line refuses a
-    #     `venv:` without its two keys, a diagnosis; a site is one kind, so it takes the one that costs something.
+    #   - a `venv:` with a path outside the server's `cwd` (`../.venv`): the venv would have worked. The same line
+    #     refuses a `venv:` without its two keys, a diagnosis; a site is one kind, so it takes the one that costs
+    #     something.
+    #     THE CAUSE OF BOTH LIMITS, read in the code and decided by Marco 2026-12-23 (they stay): a `venv:` hangs
+    #     off its server's `cwd:`, `pyvenv.ensure_venv` deletes an unhealthy venv before it rebuilds it, and
+    #     `_provision`'s guard protects only a directory that is no venv. Without them a manifest could make the
+    #     kernel delete another project's venv, outside the product. The `cwd:` one reopens when a product keeps a
+    #     server beside its tree, the `venv:` one when two servers want one venv.
     ("devservers", "_server", "unknown key"): EXPRESSION,
     ("devservers", "_cwd", "must be a plain relative path under the product root"): EXPRESSION,
     ("devservers", "_venv", "both plain relative paths under"): EXPRESSION,

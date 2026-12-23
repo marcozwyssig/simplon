@@ -177,6 +177,8 @@ def _cwd(raw: object, name: str, where: str) -> str:
     if raw is None:
         return "."
     path = _relative(raw)
+    # Held inside the product because a server's `venv:` hangs off its `cwd`, and `pyvenv.ensure_venv` deletes
+    # the venv it rebuilds: see `_venv` (Marco 2026-12-23, si#1313).
     if not path:
         raise ValueError(f"{where}: {name}: `cwd` must be a plain relative path under the product root, "
                          f"got {raw!r}")
@@ -197,6 +199,9 @@ def _venv(raw: object, name: str, where: str) -> Venv | None:
     keys = sorted(str(key) for key in raw) if isinstance(raw, Mapping) else []
     path = _relative(raw.get("path")) if isinstance(raw, Mapping) else ""
     requirements = _relative(raw.get("requirements")) if isinstance(raw, Mapping) else ""
+    # Both paths stay under the server's `cwd` because `pyvenv.ensure_venv` DELETES a venv that is not healthy
+    # before it rebuilds it, and `_provision`'s guard protects only a directory that is no venv: a path that left
+    # the product could delete another project's venv (Marco 2026-12-23, si#1313).
     if keys != ["path", "requirements"] or not path or not requirements:
         raise ValueError(f"{where}: {name}: `venv` must be `{{ path: <dir>, requirements: <file> }}`, both plain "
                          f"relative paths under the server's `cwd`, got {raw!r}")

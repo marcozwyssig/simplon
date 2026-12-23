@@ -261,7 +261,9 @@ start, and the walk lost the value on the way. It now follows a value carried on
 of what came in is diagnosis: a server with no `argv:`, a port that is none, two servers on one port. The
 **expression rules** are three: an unknown key of a server, a `cwd:` outside the product root, and a `venv:` outside
 the server's `cwd`. Each could have started. Measured 2026-12-23 over the ten reachable manifests, only biz-cockpit
-declares `servers:` and it violates none of them. For the last two no ticket states a measured cause.
+declares `servers:` and it violates none of them. The last two keep
+a manifest from deleting another project's venv outside the product: a venv that is not healthy is deleted before it
+is rebuilt, and it lies under the server's `cwd`.
 
 si#1303 changed the count without changing a refusal. A refusal raised in an `except` is either the same failure
 said again, or a diagnosis of its own that starts from a foreign exception (a number that is none, a file that is
