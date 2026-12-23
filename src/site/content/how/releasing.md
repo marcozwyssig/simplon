@@ -643,7 +643,8 @@ but nothing that moves a pointer every release moves:
 - the run says which, and why, as a notice in the release job's log and a line in the run's summary;
 - a "newest" is asked again on origin before a later job moves anything (si#1322), because a re-run can come long after
   the decision; "not newest" is final. The tasks that are handed `RELEASE_NEWEST` ask themselves, and the jobs `docs`,
-  `release homebrew-tap` and `release pin-pr` in a step of their own. A listing that fails is red. `refresh-pages`
+  `release homebrew-tap` and `release pin-pr` in a step of their own. A listing that fails is red. A task's
+  dry run takes the handed answer without asking, because it moves nothing. `refresh-pages`
   does not ask: it moves no pointer, and pages.yml builds the site with what the included tags name by then.
 
 A product whose release moves no pointer gets no such step. Run by hand, `release github-publish`, `release

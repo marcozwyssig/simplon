@@ -901,6 +901,17 @@ def test_publish_dry_run_without_the_tag_or_the_draft_says_the_earlier_step_make
     assert _changed(api) == []
 
 
+def test_publish_dry_run_takes_the_handed_newest_without_asking(api, monkeypatch, capsys):
+    _origin_has(monkeypatch, "a" * 40)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: pytest.fail("a rehearsal asks origin again"))
+    monkeypatch.setenv("RELEASE_NEWEST", "true")
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    assert githubrelease.publish("v1.0.0", dry_run=True) == 0
+    said = _said(capsys)
+    assert 'mark it "Latest"' in said and "the real release asks origin again" in said
+    assert _changed(api) == []
+
+
 def test_publish_dry_run_is_red_on_a_question_without_answer_and_on_a_published_release(api, monkeypatch):
     _origin_has(monkeypatch, None)
     assert githubrelease.publish("v1.0.0", dry_run=True) == 1

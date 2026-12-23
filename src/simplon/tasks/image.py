@@ -1417,7 +1417,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     without a digest, so the hand-off to the next job holds on a dry run. An earlier run's record is removed
     first, so a failed push leaves none behind.
     """
-    aliases = movable_aliases("release:image", name, tag.strip(), also)
+    aliases = movable_aliases("release:image", name, tag.strip(), also, dry_run=dry_run)
     if aliases is None:
         return 1
     out = _record_path(context.current().manifest_data(), record) if record else None
@@ -1483,7 +1483,8 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
 _TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\Z")
 
 
-def movable_aliases(coordinate: str, name: str, tag: str, also: Sequence[str] | None) -> list[str] | None:
+def movable_aliases(coordinate: str, name: str, tag: str, also: Sequence[str] | None, *,
+                    dry_run: bool = False) -> list[str] | None:
     """The `also:` tags this publish of `tag` may set, each once: all of them, none, or None after saying why the
     question has no answer, before anything is pushed. `release:image` and `release:artifact` (si#1163) ask it.
 
@@ -1493,7 +1494,7 @@ def movable_aliases(coordinate: str, name: str, tag: str, also: Sequence[str] | 
     aliases = list(dict.fromkeys(also or ()))
     if not aliases or not release_task.VERSION.fullmatch(tag):
         return aliases
-    latest = release_task.newest(tag)
+    latest = release_task.newest(tag, dry_run=dry_run)
     if latest is None:
         log.error(f"{coordinate} '{name}': whether {tag} may move {', '.join(aliases)} has no answer, so "
                   f"nothing was pushed")

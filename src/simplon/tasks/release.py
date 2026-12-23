@@ -122,17 +122,18 @@ def is_patch(tag: str) -> bool:
     return found is not None and found[3] != "0"
 
 
-def newest(tag: str) -> bool | None:
+def newest(tag: str, *, dry_run: bool = False) -> bool | None:
     """si#1193 (Marco, 2026-12-14): whether `tag` is the newest release - no `vX.Y.Z` tag on origin is higher - so
     what it publishes beside its versioned artifacts may move a "latest" pointer. None, after saying why, when that
     has no answer: a failed look at origin is never "newest".
 
     The derived release job decides it and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`). A handed
     `false` is final, because a higher version does not go away. A handed `true` is asked again here (si#1322):
-    "Re-run failed jobs" hands over the first attempt's answer, and a newer release may be out since. The container route carries it because the name is derived for the tasks that read it
-    (`newest_roles`), and a launcher rendered without it is told it is stale. Without it - a run by hand - origin's
-    tags are asked here, by the same rule. A value that is neither `true` nor `false`
-    is a broken hand-over and refused, not read as either."""
+    "Re-run failed jobs" hands over the first attempt's answer, and a newer release may be out since. A `dry_run`
+    takes it as it is: a rehearsal moves nothing, and its step is handed no token to ask a private repository with.
+    The container route carries it because the name is derived for the tasks that read it (`newest_roles`), and a
+    launcher rendered without it is told it is stale. Without it - a run by hand - origin's tags are asked here, by
+    the same rule. A value that is neither `true` nor `false` is a broken hand-over and refused, not read as either."""
     handed = os.environ.get(NEWEST_ENV, "")
     if handed == "false":
         return False
@@ -144,6 +145,10 @@ def newest(tag: str) -> bool | None:
     if mine is None:
         log.error(f"{tag!r} is not a release version (vX.Y.Z), so whether it is the newest release has no answer")
         return None
+    if handed and dry_run:
+        log.info(f"dry run: {tag} is the newest release by the release job's decision; the real release asks origin "
+                 f"again before it moves anything (si#1322)")
+        return True
     listed = gitops.remote_tags()
     if listed is None:
         log.error(f"could not list the tags on origin, so whether {tag} is the newest release has no answer, and none "

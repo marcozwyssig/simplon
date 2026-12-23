@@ -318,6 +318,26 @@ def test_a_handed_true_that_cannot_be_asked_again_is_no_answer(lab, monkeypatch,
     assert "could not list the tags on origin" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("handed, expected", [("true", True), ("false", False)])
+def test_a_dry_run_takes_a_handed_decision_as_it_is(monkeypatch, handed, expected):
+    # arrange
+    monkeypatch.setenv(release.NEWEST_ENV, handed)
+    monkeypatch.setattr(release.gitops, "remote_tags", lambda: pytest.fail("asked origin"))
+
+    # act / assert
+    assert release.newest("v1.0.1", dry_run=True) is expected
+
+
+def test_a_dry_run_that_is_handed_nothing_asks_origin(lab, monkeypatch):
+    # arrange: by hand, with the person's own credential
+    monkeypatch.delenv(release.NEWEST_ENV, raising=False)
+    _tagged(lab, "v1.0.0", "v1.1.0")
+    release.gitops.configure(lab.work)
+
+    # act / assert
+    assert release.newest("v1.0.1", dry_run=True) is False
+
+
 def test_a_broken_hand_over_is_no_answer(monkeypatch, capsys):
     # arrange
     monkeypatch.setenv(release.NEWEST_ENV, "True")
