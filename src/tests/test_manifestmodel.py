@@ -384,6 +384,11 @@ def _count(out: str, pattern: str) -> int:
     return len(re.findall(rf"^\s*{pattern} typeOf .*\{{$", out, re.MULTILINE))
 
 
+def _values(out: str, prop: str) -> int:
+    """How many references `prop` carries in all; one assignment names several, `produces = a, b` (si#1242)."""
+    return sum(len(line.split(", ")) for line in re.findall(rf"^\s+{prop} = (.*)$", out, re.MULTILINE))
+
+
 @pytest.mark.parametrize("name", ["demo", *sorted(p.stem for p in FIXTURES.glob("*.yaml"))])
 def test_the_export_drops_nothing(name):
     # arrange: `firn validate` rc 0 only says the model is well-formed - a model missing half the commands
@@ -412,9 +417,9 @@ def test_the_export_drops_nothing(name):
     # since si#400 4a a command on a catalogue task references the catalogue's instance; the demo places none
     assert placed or name == "demo"
     assert _count(out, r"tasks \w+") == len(placed)
-    assert len(re.findall(r"^\s+produces = ", out, re.MULTILINE)) == sum(
+    assert _values(out, "produces") == sum(
         len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.produces.values())
-    assert len(re.findall(r"^\s+consumes = ", out, re.MULTILINE)) == sum(
+    assert _values(out, "consumes") == sum(
         len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.consumes.values())
     assert _count(out, r"artifacts \w+") == len(document.get("artifacts") or {})
     # since si#1021 a kernel section is written as its own class, `section_class` of its key

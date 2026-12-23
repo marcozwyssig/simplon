@@ -524,7 +524,7 @@ class Property(NamedTuple):
     many: bool     # 0..N or 1..N
 
 
-_CLASS = re.compile(r"^(\w+) typeOf firn\.core\.Class extends ([\w.]+) \{(.*?)^\}", re.MULTILINE | re.DOTALL)
+_CLASS = re.compile(r"^(\w+) typeOf firn\.core\.Class extends ([\w.]+) \{(|\n.*?^)\}", re.MULTILINE | re.DOTALL)
 _PROPERTY = re.compile(r"property (\w+) typeOf firn\.core\.(\w+) \{(.*?)\}", re.DOTALL)
 
 

@@ -31,7 +31,7 @@ template Tasks {
       |from simplon.model.task import Task
       |
       protected "${t.name}.imports" {
-      |from ${t.body.replace(":", " import ")} as _body
+        |from ${t.body.replace(":", " import ")} as _body
       }
       |
       |
@@ -51,7 +51,7 @@ template Tasks {
       }
       |
       protected "${t.name}.run" {
-      |    run = staticmethod(_body)
+        |    run = staticmethod(_body)
       }
     }
   }

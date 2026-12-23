@@ -26,21 +26,17 @@ simplon typeOf simplon.manifest.Product {
     command image typeOf simplon.pipeline.TaskCommand {
       key = "image"
       task = simplon.catalogue.build_image
-      produces = product.simplon.simplon.a_kernel
-      produces = product.simplon.simplon.a_kernel_oci
+      produces = product.simplon.simplon.a_kernel, product.simplon.simplon.a_kernel_oci
     }
     command docs typeOf simplon.pipeline.AggregateCommand {
       key = "docs"
-      depends_on = product.simplon.simplon.build.reference
-      depends_on = product.simplon.simplon.build.acceptance
-      depends_on = product.simplon.simplon.build.site
+      depends_on = product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.site
     }
     command homebrew_formula typeOf simplon.pipeline.TaskCommand {
       key = "homebrew-formula"
       task = simplon.catalogue.build_homebrew_formula
       produces = product.simplon.simplon.a_simplon_formula
-      consumes = product.simplon.simplon.a_dist
-      consumes = product.simplon.simplon.a_pypi_published
+      consumes = product.simplon.simplon.a_dist, product.simplon.simplon.a_pypi_published
     }
     command model typeOf simplon.pipeline.TaskCommand {
       key = "model"
@@ -90,16 +86,11 @@ simplon typeOf simplon.manifest.Product {
       key = "homebrew-formula"
       task = simplon.catalogue.test_homebrew_formula
       produces = product.simplon.simplon.a_simplon_formula_checked
-      consumes = product.simplon.simplon.a_simplon_formula
-      consumes = product.simplon.simplon.a_dist
+      consumes = product.simplon.simplon.a_simplon_formula, product.simplon.simplon.a_dist
     }
     command all typeOf simplon.pipeline.AggregateCommand {
       key = "all"
-      depends_on = product.simplon.simplon.test.suite
-      depends_on = product.simplon.simplon.test.typecheck_python
-      depends_on = product.simplon.simplon.test.generated
-      depends_on = product.simplon.simplon.test.manifest_model
-      depends_on = product.simplon.simplon.test.release_notes
+      depends_on = product.simplon.simplon.test.suite, product.simplon.simplon.test.typecheck_python, product.simplon.simplon.test.generated, product.simplon.simplon.test.manifest_model, product.simplon.simplon.test.release_notes
     }
     command model typeOf simplon.pipeline.TaskCommand {
       key = "model"
@@ -132,17 +123,13 @@ simplon typeOf simplon.manifest.Product {
       key = "pypi"
       task = simplon.catalogue.release_pypi
       produces = product.simplon.simplon.a_pypi_published
-      consumes = product.simplon.simplon.a_dist
-      consumes = product.simplon.simplon.a_wheel_checked
+      consumes = product.simplon.simplon.a_dist, product.simplon.simplon.a_wheel_checked
     }
     command push_image typeOf simplon.pipeline.TaskCommand {
       key = "push-image"
       task = simplon.catalogue.release_image
       produces = product.simplon.simplon.a_kernel_pushed
-      consumes = product.simplon.simplon.a_kernel
-      consumes = product.simplon.simplon.a_kernel_oci
-      consumes = product.simplon.simplon.a_kernel_checked
-      consumes = product.simplon.simplon.a_pypi_published
+      consumes = product.simplon.simplon.a_kernel, product.simplon.simplon.a_kernel_oci, product.simplon.simplon.a_kernel_checked, product.simplon.simplon.a_pypi_published
     }
     command pin_pr typeOf simplon.pipeline.TaskCommand {
       key = "pin-pr"
@@ -152,14 +139,11 @@ simplon typeOf simplon.manifest.Product {
     command homebrew_tap typeOf simplon.pipeline.TaskCommand {
       key = "homebrew-tap"
       task = simplon.catalogue.release_homebrew_tap
-      consumes = product.simplon.simplon.a_simplon_formula
-      consumes = product.simplon.simplon.a_simplon_formula_checked
+      consumes = product.simplon.simplon.a_simplon_formula, product.simplon.simplon.a_simplon_formula_checked
     }
     command all typeOf simplon.pipeline.ReleaseCommand {
       key = "all"
-      depends_on = product.simplon.simplon.release.check
-      depends_on = product.simplon.simplon.release.notes
-      depends_on = product.simplon.simplon.release.tag
+      depends_on = product.simplon.simplon.release.check, product.simplon.simplon.release.notes, product.simplon.simplon.release.tag
       release a_kernel_release typeOf simplon.pipeline.Release {
         key = "kernel-release"
         kind = simplon.vocabulary.release

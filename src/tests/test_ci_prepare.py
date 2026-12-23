@@ -312,9 +312,7 @@ def test_the_key_prepares_without_toolchains():
 def test_the_model_carries_each_named_command_as_a_reference():
     text = _text("prepare: [support warm, support install]")
     out = manifestmodel.export(_load(text), yaml.safe_load(text), "demo", manifestmodel.KERNEL_SECTIONS)
-    assert "prepare = product.demo.demo.support.warm\n" in out
-    assert out.index("prepare = product.demo.demo.support.warm") < out.index(
-        "prepare = product.demo.demo.support.install")
+    assert "prepare = product.demo.demo.support.warm, product.demo.demo.support.install\n" in out
 
 
 def test_the_model_says_nothing_without_the_key():

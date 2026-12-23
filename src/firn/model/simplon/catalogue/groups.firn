@@ -99,6 +99,7 @@ ci typeOf simplon.pipeline.CatalogueGroup {
     phase = true
   }
 }
+
 cd typeOf simplon.pipeline.CatalogueGroup {
   transparent = true
   env_first = true
@@ -112,6 +113,7 @@ cd typeOf simplon.pipeline.CatalogueGroup {
     phase = true
   }
 }
+
 support typeOf simplon.pipeline.CatalogueGroup {
   help = "Check and set up the host and its tooling"
   // The one command that PROVISIONS rather than inspects. It sits at the support level rather than

@@ -342,7 +342,6 @@ Command typeOf firn.core.Class extends firn.core.NamedResource {
 // property's name IS the manifest's key, and templates/command.firnt generates the dataclasses of
 // simplon/model/command.py from these classes, a field per property. A Composition of CiParam or CiEnv entries
 // is a mapping there, its entry's name the key (`Mapping[str, str | EnvValue]`, `Mapping[str, str]`).
-
 CiSection typeOf firn.core.Class extends firn.core.NamedResource {
   modifier = firn.core.InheritanceModifier.Abstract
 }

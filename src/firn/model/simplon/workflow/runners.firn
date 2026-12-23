@@ -44,6 +44,7 @@ github_ubuntu typeOf simplon.workflow.RunnerKind {
   // every derived ci.yml, announced a step none of them had.
   why = "GitHub-hosted Ubuntu: docker is already on the machine."
 }
+
 self_hosted_debian typeOf simplon.workflow.RunnerKind {
   setup_python = false
   disk_persists = true
@@ -51,9 +52,10 @@ self_hosted_debian typeOf simplon.workflow.RunnerKind {
   why = "A self-hosted Debian machine. `actions/setup-python` unpacks prebuilt archives and carries none for Debian, so the runner's own python3 is what the launcher builds its venv with; docker is reached through the bootstrap, because a container job would need docker in order to start."
   env e_bootstrap typeOf simplon.workflow.RunnerEnv {
     env_name = "DELIVERY_DOCKER_BOOTSTRAP"
-    env_value = "1"
+    env_value = 1
   }
 }
+
 self_hosted_container typeOf simplon.workflow.RunnerKind {
   setup_python = false
   disk_persists = true
@@ -61,7 +63,7 @@ self_hosted_container typeOf simplon.workflow.RunnerKind {
   why = "A self-hosted runner that is itself an LXC container. Python and docker are reached as on a self-hosted Debian machine; emulation cannot be registered from inside a job, because `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once by hand with `runner:arm64`."
   env e_bootstrap typeOf simplon.workflow.RunnerEnv {
     env_name = "DELIVERY_DOCKER_BOOTSTRAP"
-    env_value = "1"
+    env_value = 1
   }
 }
 
@@ -94,6 +96,7 @@ github_macos_arm64 typeOf simplon.workflow.RunnerKind {
     env_value = "venv"
   }
 }
+
 github_windows_x64 typeOf simplon.workflow.RunnerKind {
   setup_python = true
   disk_persists = false
@@ -115,18 +118,21 @@ linux_x64 typeOf simplon.workflow.Platform {
   shell = "bash"
   windows = false
 }
+
 linux_arm64 typeOf simplon.workflow.Platform {
   label = "ubuntu-24.04-arm"
   arch = "aarch64"
   shell = "bash"
   windows = false
 }
+
 macos_x64 typeOf simplon.workflow.Platform {
   label = "macos-15-intel"
   arch = "x86_64"
   shell = "bash"
   windows = false
 }
+
 // si#686: `macos-arm64` and `windows-x64` moved to the moving labels (Marco 2026-12-15), see the hosted kinds above.
 macos_arm64 typeOf simplon.workflow.Platform {
   label = "macos-latest"
@@ -134,6 +140,7 @@ macos_arm64 typeOf simplon.workflow.Platform {
   shell = "bash"
   windows = false
 }
+
 windows_x64 typeOf simplon.workflow.Platform {
   label = "windows-latest"
   arch = "x86_64"

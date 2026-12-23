@@ -6,7 +6,7 @@ package simplon.components
 
 kernel typeOf simplon.architecture.Component {
   key = "kernel"
-  layer = "0"
+  layer = 0
   summary = "Running a plan: steps, outcomes, the subprocess seam, the log."
   module m_kernel_steps typeOf simplon.architecture.Module {
     path = "kernel.steps"
@@ -57,9 +57,10 @@ kernel typeOf simplon.architecture.Component {
     path = "kernel.moved"
   }
 }
+
 model typeOf simplon.architecture.Component {
   key = "model"
-  layer = "1"
+  layer = 1
   summary = "The vocabulary a pipeline is said in: the task and command base classes, the artifact schema and the carrier spec. It imports nothing outside itself."
   module m_model_command typeOf simplon.architecture.Module {
     path = "model.command"
@@ -80,9 +81,10 @@ model typeOf simplon.architecture.Component {
     path = "model.task"
   }
 }
+
 manifest typeOf simplon.architecture.Component {
   key = "manifest"
-  layer = "2"
+  layer = 2
   summary = "Reading the configuration, validating it, and building the plan from it."
   module m_manifest_load typeOf simplon.architecture.Module {
     path = "manifest.load"
@@ -156,9 +158,10 @@ manifest typeOf simplon.architecture.Component {
     path = "manifest.clitaxonomy"
   }
 }
+
 adapters typeOf simplon.architecture.Component {
   key = "adapters"
-  layer = "3"
+  layer = 3
   summary = "The tools and platforms a task drives: docker, oras, a registry, a lab, a proxy."
   module m_adapters_backend typeOf simplon.architecture.Module {
     path = "adapters.backend"
@@ -293,9 +296,10 @@ adapters typeOf simplon.architecture.Component {
     path = "adapters.uvtool"
   }
 }
+
 tasks typeOf simplon.architecture.Component {
   key = "tasks"
-  layer = "4"
+  layer = 4
   summary = "The catalogue's task bodies, and the generators they call."
   module m_tasks_completiongen typeOf simplon.architecture.Module {
     path = "tasks.completiongen"
@@ -544,9 +548,10 @@ tasks typeOf simplon.architecture.Component {
     path = "tasks.workflowgen"
   }
 }
+
 cli typeOf simplon.architecture.Component {
   key = "cli"
-  layer = "6"
+  layer = 6
   summary = "The command line: simplon and simplon init, and what a product may import."
   module m_cli___init__ typeOf simplon.architecture.Module {
     path = "cli.__init__"
@@ -558,9 +563,10 @@ cli typeOf simplon.architecture.Component {
     path = "cli.surface"
   }
 }
+
 ui typeOf simplon.architecture.Component {
   key = "ui"
-  layer = "5"
+  layer = 5
   summary = "Running a plan in front of a person."
   module m_ui_clipboard typeOf simplon.architecture.Module {
     path = "ui.clipboard"
@@ -569,38 +575,47 @@ ui typeOf simplon.architecture.Component {
     path = "ui.tui"
   }
 }
+
 e_init typeOf simplon.architecture.Excluded {
   path = "__init__"
   reason = "The package itself; it imports `_version`, which is excluded too, and `kernel.moved`, whose alias it installs (si#399)."
 }
+
 e_version typeOf simplon.architecture.Excluded {
   path = "_version"
   reason = "Written by setuptools-scm; it imports nothing."
 }
+
 e_adapters___init typeOf simplon.architecture.Excluded {
   path = "adapters.__init__"
   reason = "A package marker; it imports no simplon module."
 }
+
 e_model___init typeOf simplon.architecture.Excluded {
   path = "model.__init__"
   reason = "A package marker; it imports no simplon module."
 }
+
 e_manifest___init typeOf simplon.architecture.Excluded {
   path = "manifest.__init__"
   reason = "A package marker; it imports no simplon module."
 }
+
 e_kernel___init typeOf simplon.architecture.Excluded {
   path = "kernel.__init__"
   reason = "A package marker; it imports no simplon module."
 }
+
 e_ui___init typeOf simplon.architecture.Excluded {
   path = "ui.__init__"
   reason = "A package marker; it imports no simplon module."
 }
+
 e_tasks___init typeOf simplon.architecture.Excluded {
   path = "tasks.__init__"
   reason = "A package marker; it imports no simplon module."
 }
+
 e_test_impls typeOf simplon.architecture.Excluded {
   path = "test_impls"
   reason = "Bodies for the generator tests, not part of any component; it imports `tasks.testrun`, and no module imports it."

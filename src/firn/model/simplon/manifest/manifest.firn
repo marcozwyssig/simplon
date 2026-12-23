@@ -246,8 +246,7 @@ Product typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // `assets:` (si#344): the files a release attaches, read whole by `tasks.asset`; no key below it is read by key.
-Assets typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Assets typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `build:` - the kernel's `build: targets:` (`tasks.buildfiles`); a product's own data nests under it (si#172).
 Build typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -433,16 +432,13 @@ DeploySource typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // `doctoolchain_version:`, a scalar: the docToolchain the docs are built with.
-DoctoolchainVersion typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+DoctoolchainVersion typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `env_var:`, a scalar: the variable the active environment rides in.
-EnvVar typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+EnvVar typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `generate:`: read whole by its task, no key below it by key.
-Generate typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Generate typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `generated:` (si#525): each generated file, by name, and the command that writes it.
 Generated typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -522,8 +518,7 @@ Layout typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // `merge:`, a scalar (si#874): `auto` switches the merge policy on.
-Merge typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Merge typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `nexus:`: the proxy repositories a lab's Nexus serves, and its port.
 Nexus typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -563,8 +558,7 @@ Node typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // `output:`, a scalar: where the kernel writes what a run produces.
-Output typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Output typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `releases:`: where release notes start and the page they are published on.
 Releases typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -602,8 +596,7 @@ Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // `sources:`: read whole by `manifest.sources`, no key below it by key.
-Sources typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Sources typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `suites:`: the test gates and where their reports go.
 Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -652,8 +645,7 @@ SystemPackages typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // `toolchains:`: the toolchain images, read by name (`profiles`), no key below it by key.
-Toolchains typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Toolchains typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `tracker:`: where a failed run files its issue.
 Tracker typeOf firn.core.Class extends simplon.manifest.KernelSection {
@@ -778,10 +770,10 @@ DeclaredJob typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..N
   }
 }
+
 // `taxonomy:` (si#562): the product's own namespaces in the command tree, validated as a whole by the loader's
 // model (`_validate_taxonomy`), no key below it read by key.
-Taxonomy typeOf firn.core.Class extends simplon.manifest.KernelSection {
-}
+Taxonomy typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `cd: estates:` (si#883, F9): where each estate's file stands, by name, and the variable naming the operator's
 // directory they stand in (optional: a product whose estates are its own reads them from its root).

@@ -18,6 +18,7 @@ artifact typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 image typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
   field f_repository typeOf simplon.pipeline.ArtifactField {
@@ -73,6 +74,7 @@ image typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 directory typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
   field f_repository typeOf simplon.pipeline.ArtifactField {
@@ -105,6 +107,7 @@ directory typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 file typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
   field f_url typeOf simplon.pipeline.ArtifactField {
@@ -134,9 +137,11 @@ file typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 homebrew_formula typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
 }
+
 // si#447 (2026-12-15): what `build:compile` produces from the source, one entry per platform. It refines
 // `file` because every native binary the reachable manifests declared before it was a `kind: file` with
 // `platform: <os>/<arch>` and `asset_name:` (firn's two Linux binaries, cleon-firn's editor), so `test:file` and
@@ -145,6 +150,7 @@ homebrew_formula typeOf simplon.pipeline.ArtifactKind {
 binary typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
 }
+
 // si#547 (Marco, 2026-12-19, firn#1620): the Windows installer `build:msi` writes from a `binary` on the Windows host
 // job, with the product name, the version from the tag, a PATH entry and an UpgradeCode derived from the product
 // name (UUIDv5), so the product writes nothing about it. It refines `file`, so `release:github-attach` takes it with
@@ -153,6 +159,7 @@ binary typeOf simplon.pipeline.ArtifactKind {
 msi typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
 }
+
 vsix typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.file
   field f_image typeOf simplon.pipeline.ArtifactField {
@@ -180,9 +187,11 @@ vsix typeOf simplon.pipeline.ArtifactKind {
     shape = "table"
   }
 }
+
 site typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.directory
 }
+
 nuget typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
   field f_image typeOf simplon.pipeline.ArtifactField {
@@ -202,6 +211,7 @@ nuget typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 maven typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
   field f_image typeOf simplon.pipeline.ArtifactField {
@@ -228,6 +238,7 @@ maven typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 conan typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
   field f_repository typeOf simplon.pipeline.ArtifactField {
@@ -243,24 +254,31 @@ conan typeOf simplon.pipeline.ArtifactKind {
     shape = "text"
   }
 }
+
 test_result typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
 }
+
 release_notes typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
 }
+
 tag typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
 }
+
 release typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
 }
+
 github_release typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.release
 }
+
 release_assets typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.release
 }
+
 // si#916 (Marco, 2026-12-08, decision 5): the record a promotion writes of what it published - or, on a
 // rehearsal, of what it would have published. A promotion job that consumes one waits for the job that wrote
 // it, so the order between promotions is an artefact edge and never an `after:`. Written on a rehearsal too,
@@ -268,6 +286,7 @@ release_assets typeOf simplon.pipeline.ArtifactKind {
 published typeOf simplon.pipeline.ArtifactKind {
   refines = simplon.vocabulary.artifact
 }
+
 // si#916 (Marco, 2026-12-08): the record `release:image` writes of the reference and index digest it pushed,
 // which `release:pin-pr` pins. Its own kind and not a `published`, because the website waits for every job that
 // writes a `published` artefact, and a red image push must not skip the site (si#638). Like `published`, it is
