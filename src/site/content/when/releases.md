@@ -23,6 +23,51 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.77.0
+
+This release closes M1.5 (kernel hardened).
+
+**What a product has to do:**
+
+- **Every product with derived workflows** re-renders them with `support github workflows` after the bump. The way an
+  artifact crosses from one job to the next has changed (si#1311).
+- **A product that places a `toolchain:run` in a job that can publish** declares what the command writes, with
+  `produces:` (si#1311). Generation refuses it otherwise, and names the workflow, the job and the command. firn is the
+  one reachable product concerned.
+- **A product that uses `test:wheel`** checks its `argv:`: the command runs in an empty directory now, and a first word
+  that is a path is refused (si#1304). No other reachable product uses the task.
+
+**What changed in every release:**
+
+- **What builds and what publishes are kept apart** (si#1311, raised by firn's security review; Marco's decision).
+  - An artifact from another job is taken in through an empty directory, checked, and only its declared path goes on.
+  - In a job that can publish, the kernel's container builds run in a throwaway copy of the tree, and only the
+    declared output comes back. Measured on firn's tree: the copy takes 0.4 s, and all 185 uploaded files are
+    byte-identical.
+  - On a self-hosted machine such a job starts with an empty workspace.
+  - how/manifest.md lists what this does not cover, builds that run directly on the host among them. No kernel can
+    stop a build from putting bad content into its own artifact.
+- **`build:fetch` takes `mirrors:`** beside `url:` (si#1299, requested by netctl). They are asked in order when the
+  primary does not deliver, and the same sha256 must match. A wrong sha256 from any source is red at once. A mirror that
+  is an asset of the product's own private release is fetched with the run's token, which only `build:fetch` holds.
+- **A stop reaches every program the kernel started** (si#1310): `run_stream` hands SIGTERM, SIGINT and SIGHUP on,
+  waits up to 9 s, says so, and then kills. Off the main thread, as in the TUI, that is still not so.
+- **On Windows a time limit holds while a large input is still being written** (si#1305). Measured on windows-latest
+  with a 4 s limit: 25 s before, 4 s after.
+- **`test:wheel` tests the wheel and never the checkout** (si#1304). It runs without `PYTHONPATH` and `PYTHONHOME`, and
+  it compares the sha256 of what pip installed. `test:host-file` drops the same variables.
+- **The refusal census sees more** (si#1303, si#1313). The number on with-what/rules.md rises because the census now
+  counts refusals that were always there, and stops counting one twice. The new refusals of this release come from
+  si#1299 and si#1311 only.
+
+**Product tickets left this repository:** the migrations to derived workflows are tracked in the products' own
+repositories now (Marco, 2026-12-23).
+
+**New in M1.6:** si#1315 (`release:nuget` compares no bytes) and si#1316 (the Homebrew formula test hands a token to
+its container), both reported by firn.
+
+**Also in this release:** the kernel pins its own 0.76.0 image (#1314). The changes and these notes came through #1317.
+
 ## 0.76.0
 
 This release closes M1.4 (release and pages gaps closed). Most of it came from firn's first real runs of 0.74.0 and
