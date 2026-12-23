@@ -29,7 +29,8 @@ from simplon.kernel import log
 from simplon.tasks import automerge, cipipeline, workflowgen
 
 
-def assemble(manifest, data: Mapping, *, product: str, root: Path) -> tuple[workflowgen.Workflow, ...]:
+def assemble(manifest, data: Mapping, *, product: str, root: Path,
+             start_image: str | None = None) -> tuple[workflowgen.Workflow, ...]:
     """The workflows the verb writes: declared entries plus the derived ci.yml and cadence files, with a
     hand-written trigger workflow read from its file under `root`. One function, so the verb and the own-workflow
     test gate (si#863) cannot assemble different sets.
@@ -37,7 +38,8 @@ def assemble(manifest, data: Mapping, *, product: str, root: Path) -> tuple[work
     The reader is handed on as a `partial`, not called inside a lambda: its refusals are decided by a file on
     disk, and the refusal census follows calls, so a call here would count them (it did, five of them)."""
     return cipipeline.workflows(manifest, data, product=product,
-                                read=functools.partial(automerge.read_declined, root=root), root=root)
+                                read=functools.partial(automerge.read_declined, root=root), root=root,
+                                start_image=start_image)
 
 
 def generate(check: bool = False) -> int:
@@ -77,7 +79,8 @@ def generate(check: bool = False) -> int:
     manifest = ctx.manifest()
     # si#858: the declared workflows, and ci.yml derived from the CI leaves where no entry declares it.
     # si#874: a hand-written trigger workflow of the auto-merge workflow is read from its file under the root.
-    workflows = assemble(manifest, ctx.manifest_data(), product=ctx.name, root=ctx.root)
+    workflows = assemble(manifest, ctx.manifest_data(), product=ctx.name, root=ctx.root,
+                         start_image=ctx.start_image())
 
     artifacts = artifactsection.declared(ctx.manifest_data())
     if not check:

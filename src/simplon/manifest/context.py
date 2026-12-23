@@ -304,6 +304,11 @@ class ProductContext:
             return message
         return message.replace(f"{command} {self.manifest_path}", f"{command} {manifest}")
 
+    def start_image(self) -> str | None:
+        """The full reference of the firn image every start of this product's launcher runs, None for a product on
+        YAML, which starts none (si#1333). Reads files only."""
+        return None
+
     @classmethod
     def resolve(cls, name: str, root: Path, manifest_path: Path) -> "ProductContext":
         """Build a context, letting ``DELIVERY_PRODUCT_ROOT`` / ``DELIVERY_MANIFEST`` override the

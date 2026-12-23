@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 654 | nothing - the declaration had no working meaning |
+| diagnosis | 655 | nothing - the declaration had no working meaning |
 | expression rule | 92 | something it could otherwise have said |
-| **all load-time refusals** | **746** | |
+| **all load-time refusals** | **747** | |
+
+si#1334 added one diagnosis: a product with a firn model and a job that starts its launcher on GitHub's macOS or
+Windows. Every start runs a Linux container to read the model, which such a machine cannot. It goes when these cells
+are handed the manifest of their run (si#456, M2.4).
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
