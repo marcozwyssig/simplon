@@ -66,7 +66,7 @@ repositories now (Marco, 2026-12-23).
 **New in M1.6:** si#1315 (`release:nuget` compares no bytes) and si#1316 (the Homebrew formula test hands a token to
 its container), both reported by firn.
 
-**Also in this release:** the kernel pins its own 0.76.0 image (#1314). The changes and these notes came through #1317.
+**Also in this release:** the kernel pins its own 0.76.0 image (#1314). The changes and these notes came through #1318.
 
 ## 0.76.0
 
