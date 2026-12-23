@@ -142,7 +142,7 @@ def test_writes_the_four_files_rendered_in_the_pinned_image_then_is_current(prod
 def test_check_reports_drift_and_writes_nothing(product, capsys):
     rc = firnaggregate.generate(CTX, check=True)
     out = "".join(capsys.readouterr())
-    assert rc == 1 and "editor/firn.toml is not what `support firn editor` writes" in out, out
+    assert rc == 1 and "editor/firn.toml is not what this command writes" in out, out
     assert not (product.root / "editor").exists()
     firnaggregate.generate(CTX)
     assert firnaggregate.generate(CTX, check=True) == 0
@@ -330,7 +330,17 @@ def test_build_without_an_aggregate_is_red_and_runs_nothing(builder, capsys):
     (builder.root / "editor/firn.toml").unlink()
     assert firnaggregate.build(BUILD, image=ONLY) == 1
     assert builder.argv is None
-    assert "`support firn editor` writes it" in "".join(capsys.readouterr())
+    said = "".join(capsys.readouterr())
+    assert "to write it, no command places support:firn-editor" in said and "support toolchain firn" in said, said
+
+
+def test_the_way_to_write_the_aggregate_is_the_products_own_command():
+    """si#1061: the product places it, so the product names it."""
+    data = {"support": {"groups": {"firn": {"commands": {"window": {"task": "support:firn-editor"}}}}}}
+    assert firnaggregate.write_hint(data) == "run `support firn window`"
+    assert "`support firn window --check`" in firnaggregate.drift_note(data, "p.yaml")
+    assert "by: support firn window }" in firnaggregate.drift_note(data, "p.yaml")
+    assert "caught nowhere; no command places" in firnaggregate.drift_note({}, "p.yaml")
 
 
 def test_a_failed_project_passes_firns_rc_through_named(builder, capsys):

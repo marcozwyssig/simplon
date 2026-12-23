@@ -285,11 +285,14 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
 def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, env: object, caches: object,
                network: str | None, cwd: str | None, extra: list[str],
                mounts: object = None, entrypoint: str = "",
-               uv_environment: str = "", tree: Callable[[], Path] | None = None) -> tuple[list[str], str] | None:
+               uv_environment: str = "", tree: Callable[[], Path] | None = None,
+               launcher_env: bool = True) -> tuple[list[str], str] | None:
     """The `docker run` line for one toolchain invocation and its container's name, or None when the
     output tree is not the caller's (the fault is logged). Shared by `run_toolchain` and `firngen.generate`
     (si#400 4b), which needs the same line and firn's stdout back. `tree` answers the directory mounted as the
-    product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root."""
+    product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root.
+    `launcher_env=False` leaves the manifest's `launcher: env: pass:` out of the container: for a tool that has no
+    use for it (si#1328)."""
     # HANDED OVER RAW, not coerced on the way in, and that is not tidiness. `declared` is the gate that
     # decides what is legal and refuses in a command's voice; a `dict(env)` here would meet a stray
     # `--env foo` FIRST and hand the caller `ValueError: dictionary update sequence element #0 has
@@ -335,7 +338,7 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
                        home=outputs.home_in_container(cfg.workdir),
                        build_root=layout.declared(context.current().manifest_data()).build_root,
                        extra=list(extra or []), network=network, name=name,
-                       passes=launcherenv.running(), entrypoint=entrypoint, cache_dirs=cache_dirs,
+                       passes=launcherenv.running() if launcher_env else (), entrypoint=entrypoint, cache_dirs=cache_dirs,
                        uv_environment=outputs.in_container(cfg.workdir, *outputs.UV_ENVIRONMENTS, uv_environment)
                        if uv_environment else "")
     return line, name
@@ -652,22 +655,24 @@ def scaffold(language: str, version: str = "") -> int:
         phase, name = prof.placement(key)
         # A profile that places commands outside `build` names every command with its phase, so the
         # report cannot say `test model, model`; the four that do not keep the bare name they printed.
-        label = f"{phase} {name}" if prof.placements else name
+        label = f"{phase.replace('.', ' ')} {name}" if prof.placements else name
         if name in _declared_commands(text, phase):
             kept.append(label)
             continue
         # A body that names its own catalogue task (si#522) is placed as that task; every other one is a
         # `toolchain:run`.
-        rest = {k: v for k, v in body.items() if k != "task"}
+        # `image: None` is a task that takes no image (si#1061).
+        pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != "task" and v is not None}
         by_phase.setdefault(phase, {})[name] = {"task": body.get("task", "toolchain:run"),
-                                                "with": {"image": prof.image, **rest}}
+                                                **({"with": pins} if pins else {})}
         written.append(label)
     # ALL OR NOTHING (si#371). Every phase is spliced into the text before anything is written, so a
     # phase the splice cannot place refuses the whole profile: a `build model` without the `test model`
     # that checks it would be half a toolchain, written silently.
     spliced = listed
     for phase, additions in by_phase.items():
-        spliced = _spliced(spliced, additions, path.name, phase)
+        splice = _spliced_below if "." in phase else _spliced
+        spliced = splice(spliced, additions, path.name, phase)
     if spliced != text:
         path.write_text(spliced, encoding="utf-8")
     _report_listed(language, listed != text)
@@ -766,15 +771,24 @@ _KEY = re.compile(r"^(?P<indent> *)(?P<key>[A-Za-z0-9_][A-Za-z0-9_.-]*):(?P<rest
 _AREA = "ci"
 
 
+def _path(phase: str) -> tuple[str, ...]:
+    """The keys down to a group's commands: a phase of `ci:`, or for a dotted name (`support.firn`, si#1061) the
+    nested group it names from its own top-level section down."""
+    if "." not in phase:
+        return (_AREA, phase, "commands")
+    top, *nested = phase.split(".")
+    return (top, *(key for group in nested for key in ("groups", group)), "commands")
+
+
 def _declared_commands(text: str, phase: str) -> Mapping[str, object]:
-    """The command names already under `ci: <phase>: commands:`, read through the ordinary loader.
+    """The command names already under the group's `commands:`, read through the ordinary loader.
 
     READING is what a plain loader is good at, and the never-clobber rule needs nothing more than the
     names. Only the WRITE goes through the splice.
     """
     data = yaml.safe_load(text) or {}
     node: object = data
-    for key in (_AREA, phase, "commands"):
+    for key in _path(phase):
         if not isinstance(node, Mapping):
             return {}
         node = node.get(key)
@@ -808,6 +822,39 @@ def _spliced(text: str, additions: Mapping[str, object], where: str, phase: str 
     spliced = "".join(out)
     if not _same_data(spliced, text, additions, phase):
         _refuse(where, additions, indent=indent, phase=phase)
+    return spliced
+
+
+def _spliced_below(text: str, additions: Mapping[str, object], where: str, phase: str) -> str:
+    """`_spliced` for a nested group (si#1061). Unlike a phase of `ci:`, which every product has, the group is one
+    the catalogue only declares, so the keys the manifest lacks on the way down are written with the commands.
+    A key held in flow style is refused, as `_spliced` refuses one."""
+    raw = text.splitlines(keepends=True)
+    lines = [line.rstrip("\r\n") for line in raw]
+    start, end, indent = 0, len(lines), 0
+    path = _path(phase)
+    missing: tuple[str, ...] = ()
+    for depth, key in enumerate(path):
+        found = _find(lines, key, start, end, indent)
+        if found is None:
+            missing = path[depth:]
+            break
+        if found[1]:
+            _refuse(where, additions, indent=2 * len(path), phase=phase)
+        start = found[0] + 1
+        _, end = yamllines.span(lines, found[0], indent)
+        child = yamllines.child_indent(lines, start, end)
+        indent = indent + 2 if child is None else child
+    block: Mapping[str, object] = additions
+    for key in reversed(missing):
+        block = {key: block}
+    newline = (_newline(raw, end - 1) if end else "") or "\n"
+    if end and not _newline(raw, end - 1):
+        raw[end - 1] += newline
+    raw[end:end] = [line + newline for line in _entries(block, indent)]
+    spliced = "".join(raw)
+    if not _same_data(spliced, text, additions, phase):
+        _refuse(where, additions, indent=2 * len(path), phase=phase)
     return spliced
 
 
@@ -915,11 +962,11 @@ def _same_data(spliced: str, text: str, additions: Mapping[str, object], phase: 
     except yaml.YAMLError:
         return False
     want = yaml.safe_load(text) or {}
-    groups = want.get(_AREA) or {}
-    build = groups.get(phase) or {}
-    build["commands"] = {**(build.get("commands") or {}), **additions}
-    groups[phase] = build
-    want[_AREA] = groups
+    node = want
+    for key in _path(phase):
+        node[key] = node.get(key) or {}
+        node = node[key]
+    node.update(additions)
     return bool(got == want)
 
 
@@ -929,7 +976,8 @@ def _refuse(where: str, additions: Mapping[str, object], indent: int, phase: str
     A shape the splice does not recognise is a manifest somebody wrote by hand in a way this scanner
     cannot read - not a licence to guess. What a reader can act on is the text itself, so it is printed.
     """
-    log.info(f"{where}: no `ci:` -> `{phase}:` -> `commands:` block mapping to splice into. "
-             f"Paste this under `ci: {phase}: commands:`:")
+    path = _path(phase)
+    log.info(f"{where}: no {' -> '.join(f'`{key}:`' for key in path)} block mapping to splice into. "
+             f"Paste this under `{': '.join(path)}:`:")
     print("\n".join(_entries(additions, indent)))
     log.die(f"{where} was left unchanged - a scaffolder that guessed at the shape would corrupt it.")

@@ -112,8 +112,16 @@ def test_an_import_inside_a_function_is_an_edge(tmp_path):
 def test_the_walk_finds_the_imports_of_the_real_tree():
     # Non-vacuity: a resolver that found nothing would pass every check below.
     assert ("cli.__init__", "manifest.context") in edges(SRC)
+
+
+# Written by setuptools-scm and gitignored, so a fresh checkout has no such file until something builds (si#1159).
+GENERATED = "_version"
+
+
 def test_every_module_is_in_one_component_or_excluded():
-    files = modules_below(SRC)
+    # GENERATED counts as there whether it is or not, so the verdict is the same before and after a build. It alone:
+    # any other excluded module without a file is a stale exclusion.
+    files = modules_below(SRC) | {GENERATED}
     assigned, excluded = set(MODULES), set(EXCLUDED)
     assert not assigned & excluded, f"both assigned and excluded: {sorted(assigned & excluded)}"
     assert not files - assigned - excluded, (

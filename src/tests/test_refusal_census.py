@@ -329,6 +329,9 @@ BORROWS_A_READER = {
     "tasks.firngen": "`generate` asks `toolchain.invocation` for the docker line `toolchain:run` would build "
                      "(si#400 4b), which reads the product's `layout` itself; this module rules on firn's JSON "
                      "report and on files, never on the manifest",
+    "tasks.plantuml": "`check` asks `outputs` where to stage the diagrams and `toolchain.invocation` for the docker line "
+                      "(si#1328); this module rules on the .puml and .adoc files, on PlantUML's report and on the "
+                      "images it wrote, never on the manifest",
     "tasks.junitsummary": "`summary` asks `testrun.config()` for the validated `suites:` section, which "
                           "testrun reads and refuses on itself; this module rules on the junit files on disk, "
                           "never on the manifest (si#679); its one refusal, an empty `not_started` mark, is "

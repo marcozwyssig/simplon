@@ -234,8 +234,10 @@ TaskParam typeOf firn.core.Class extends firn.core.NamedResource {
 
 // A group of the catalogue's command tree (si#561): what catalogue.yaml writes under `groups:`. `phase` is the
 // namespace kind si#562 reads: true on the five phases of the delivery loop, absent on `support`, the group that
-// supports them (si#34), and on the areas. `env_first` is said on the area (`cd`) and handed down by the loader;
-// a namespace no group carries is a family.
+// supports them (si#34), and on the areas. `env_first` is said on the area (`cd`) and handed down by the loader.
+// `shelf` marks the nested group a namespace of its own name is bound to (si#1194; the loader's rule is
+// `treeform.NAMESPACE_SHELVES`, and test_phases_chapter.py holds the two together). A namespace none of them
+// carries is a family.
 CatalogueGroup typeOf firn.core.Class extends firn.core.NamedResource {
   allowRoot = true
   property help typeOf firn.core.Attribute {
@@ -251,6 +253,10 @@ CatalogueGroup typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..1
   }
   property phase typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property shelf typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }

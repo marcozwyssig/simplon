@@ -20,6 +20,8 @@ set "LAUNCH_PRODUCT=simplon"
 set "LAUNCH_ROOT=%~dp0"
 if "%LAUNCH_ROOT:~-1%"=="\" set "LAUNCH_ROOT=%LAUNCH_ROOT:~0,-1%"
 set "LAUNCH_ORCH_DIR=%LAUNCH_ROOT%\deploy\orchestrator"
+rem What both routes run: the product's own package, or `simplon.cli.product`, the kernel's entry point for a
+rem product that has none (si#671). Written by the render, never decided here.
 set "LAUNCH_MODULE=orchestrator"
 rem The PUBLISHED KERNEL IMAGE this checkout runs on the container route (si#200), as a plain
 rem line a shell can read before any Python exists. A checkout with no such file, or one whose
@@ -55,9 +57,12 @@ if defined ORCH_MISSING (
     >&2 echo simplon: no orchestrator here.
     >&2 echo simplon:   LAUNCH_ORCH_DIR = %LAUNCH_ORCH_DIR%
     >&2 echo simplon:   missing         = %ORCH_MISSING%
-    >&2 echo simplon: the block holds requirements.txt and src\python\%LAUNCH_MODULE%. If it moved,
+    >&2 echo simplon: the block holds requirements.txt and src\python\orchestrator. If it moved,
     >&2 echo simplon: point LAUNCH_ORCH_DIR ^(above, in this file^) at it, or write it again with
     >&2 echo simplon:   simplon init simplon --dir . --orch-dir ^<dir^> --force
+    >&2 echo simplon: If the package was deleted on purpose, render the launchers again; they then run
+    >&2 echo simplon: simplon.cli.product:
+    >&2 echo simplon:   simplon init simplon --dir . --launchers-only
     exit /b 1
 )
 

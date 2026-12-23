@@ -2662,6 +2662,12 @@ leaf of `ci build` or `ci test` (a `support` command) changes nothing. A gate's 
 own: where a gate's members hold a `test:generated` leaf, a member that is a `by:` is left out of that
 file and named there, since a member cannot declare `ci: { skip: }`.
 
+**`test:model-verify` runs before what regenerates** (si#1242). It compares the committed firn output with
+its model and writes nothing, and the leaves of a run share one checkout. So it moves in front of the first
+`test:generated` leaf, and of the first `build:model` leaf with the same `cwd`: after either of them it
+would compare the regenerated tree with itself. In an aggregate of your own you write the order, so put it
+before those two there.
+
 **A leaf whose task needs a parameter nothing binds is refused** (si#887). A derived step runs the
 command with nothing but its `ci: { params: }`, so a catalogue task that cannot run without a value
 (`test:unit`'s `paths` and `requirements`, `build:homebrew-formula`'s `source`, an artifact's `name` a

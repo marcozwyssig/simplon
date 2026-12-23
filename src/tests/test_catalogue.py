@@ -16,8 +16,10 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
+from simplon.manifest import signatures
 from simplon.manifest import treeform
 from simplon.manifest import yamlkeys
+from simplon.model import task
 from conftest import ROOT
 
 _CATALOGUE = """
@@ -771,11 +773,12 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # `workflows:` section it refuses, naming the section. Marco placed it anyway (2026-11-22), because a
     # product that has to name a command to get its workflows is a product doing something (si#788 spec,
     # section 9), and si#858 turns the missing section into the derived case.
+    # `support:firn-editor` (si#930) was here until si#1061: a product without firn had a command for nothing.
     assert placed == {"vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean", "vcs:submodules",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:claude-plugins", "support:claude-md", "support:toolchain",
                       "support:workflows", "support:sources", "support:layout", "support:launchers",
-                      "support:firn-editor", "tasks:catalogue", "tasks:generate"}
+                      "tasks:catalogue", "tasks:generate"}
     # `release` is DECLARED and holds nothing. The group exists so a product can place its own release
     # commands into it - the rule that a coordinate opening with a phase name belongs to that phase is
     # unchanged - but the kernel places none of its own there (#39): a command that publishes has to be
@@ -939,6 +942,49 @@ def test_the_catalogue_tasks_that_need_a_person_are_the_walk_and_the_dev_servers
     attended = sorted(name for name, spec in cat.tasks.items() if spec.get("unattended") is False)
 
     assert attended == ["deploy:dev-servers", "test:walk"]
+
+
+# --- si#1120: a `params:` entry and the body's signature say the same names -----------------------------
+
+# Parameters left without an entry on purpose: coordinate -> (parameters, reason).
+UNDOCUMENTED = {
+    "toolchain:run": ({"argv", "caches", "env", "image", "workdir"},
+                      "they define the command and are pinned in its `with:`; help would offer them as options"),
+}
+
+
+def _placed_params(groups: dict, coordinate: str) -> list[set[str]]:
+    """The `params:` names of each placement of `coordinate` in the catalogue's own tree."""
+    found = []
+    for node in groups.values():
+        found += [set(spec.get("params") or {}) for spec in (node.get("commands") or {}).values()
+                  if spec["task"] == coordinate]
+        found += _placed_params(node.get("groups") or {}, coordinate)
+    return found
+
+
+def test_every_catalogue_param_names_a_body_parameter_and_every_body_parameter_has_an_entry():
+    """An entry is presentation only, so one that names nothing loses its help text and nothing else says so.
+    `signatures.bindable` leaves out what the kernel supplies (the context) and `*args`/`**kwargs`.
+    An entry counts on the task, or on every placement the catalogue itself makes."""
+    cat = catalogue.load()
+    unknown, missing = {}, {}
+
+    for coordinate, spec in cat.tasks.items():
+        # The class's `run`, as the CLI resolves it: `impl` names a Task class, whose own signature is empty.
+        body = task.task_class(spec["impl"], coordinate, where=coordinate)().run
+        takes = {param.name for param in signatures.bindable(body)}
+        own, placed = set(spec.get("params") or {}), _placed_params(cat.groups, coordinate)
+        if stray := own.union(*placed) - takes:
+            unknown[coordinate] = stray
+        if bare := takes - own - (set.intersection(*placed) if placed else set()):
+            missing[coordinate] = bare
+
+    assert not unknown, f"`params:` entries that name no parameter of the task's body: {unknown}"
+    exempt = {coordinate: names for coordinate, (names, _) in UNDOCUMENTED.items()}
+    assert missing == exempt, (
+        "body parameters without a `params:` entry (left) are not the ones UNDOCUMENTED names (right): add the help "
+        "in src/firn/model/simplon/catalogue/tasks.firn, or delete the exemption that is no longer needed")
 
 
 def test_the_kernels_catalogue_offers_the_model_kinds_each_reaching_artifact():

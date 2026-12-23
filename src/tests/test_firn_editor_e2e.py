@@ -82,7 +82,7 @@ def test_a_project_that_gains_java_functions_is_drift_under_check(product, capfd
 
     # assert: named, and nothing written
     out = capfd.readouterr()
-    assert rc == 1 and "editor/firn.toml is not what `support firn editor` writes" in out.out + out.err
+    assert rc == 1 and "editor/firn.toml is not what this command writes" in out.out + out.err
     assert (product / "editor/firn.toml").read_text() == before
     assert firnaggregate.generate(CTX) == 0
     assert '"more" = { path = "../src/firn/more" }' in (product / "editor/firn.toml").read_text()

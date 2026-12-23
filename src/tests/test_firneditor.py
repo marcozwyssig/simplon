@@ -694,7 +694,7 @@ def test_the_aggregates_files_missing_is_failed_naming_the_generator(tmp_path):
     _aggregate_tree(tmp_path)
     (tmp_path / "editor/.gitignore").unlink()
     out = _aggregate(tmp_path)
-    assert out.state is State.FAILED and "editor/.gitignore missing: run `support firn editor`" in out.detail
+    assert out.state is State.FAILED and "editor/.gitignore missing: no command places support:firn-editor" in out.detail
 
 
 def test_a_host_firn_has_no_builder_for_is_no_route(tmp_path, monkeypatch):

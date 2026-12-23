@@ -27,6 +27,7 @@ from pathlib import Path
 
 from simplon.cli import bootstrap
 from simplon.kernel.run import run
+from simplon.tasks import launchers
 from conftest import ROOT
 
 
@@ -106,19 +107,19 @@ def test_the_line_ending_is_chosen_by_extension_rather_than_by_the_scaffolding_h
     # to be answered in
     assert bootstrap.newline_for("democtl.cmd") == "\r\n"
     assert bootstrap.newline_for("democtl.sh") == "\n"
-    assert bootstrap.newline_for(f"{bootstrap.DEFAULT_ORCH_DIR}/orchestrator/cli.py") == "\n"
+    assert bootstrap.newline_for(f"{bootstrap.DEFAULT_ORCH_DIR}/requirements.txt") == "\n"
 
 
-def test_the_kernels_own_launcher_on_disk_matches_what_a_scaffold_would_now_write(tmp_path):
+def test_the_kernels_own_launcher_on_disk_matches_what_support_launchers_would_now_write():
     # Arrange: si#57 came out of si#24's cross-check, which found this exact byte difference between the
     # kernel's committed launcher and the one its own scaffolder writes
     root = ROOT
-    bootstrap.write("simplon", tmp_path, orch_dir="deploy/orchestrator", templated=False)
+    rendered = launchers.launcher_bytes("simplon", root, "deploy/orchestrator")
 
     # Act / Assert: no difference left, and now at the byte level - `.gitattributes` keeps the kernel's
     # copy CRLF and the scaffolder finally writes the same thing for everybody else
-    assert (tmp_path / "simplon.cmd").read_bytes() == (root / "simplon.cmd").read_bytes()
-    assert (tmp_path / "simplon.sh").read_bytes() == (root / "simplon.sh").read_bytes()
+    assert rendered["simplon.cmd"] == (root / "simplon.cmd").read_bytes()
+    assert rendered["simplon.sh"] == (root / "simplon.sh").read_bytes()
 
 
 def test_git_would_store_the_kernels_own_launcher_unchanged(tmp_path):

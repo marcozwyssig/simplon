@@ -9,9 +9,8 @@ The rule these tests hold is that the dir is threaded EVERYWHERE or nowhere. A s
 `LAUNCH_ORCH_DIR` moved but whose venv, requirements or PYTHONPATH did not is worse than the
 hardcoded one, because it fails at run time on a fresh host instead of at generation time here.
 
-The Python PACKAGE stays `orchestrator` (LAUNCH_MODULE) under every layout: it is an identifier on
-PYTHONPATH, not a location. Only the block dir that holds `.venv`, `requirements.txt` and
-`src/python/` moves.
+What the launcher RUNS (LAUNCH_MODULE) is the same under every layout: it is an identifier on
+PYTHONPATH, not a location. Only the block dir that holds `.venv` and `requirements.txt` moves.
 
 si#24 added the third consumer of this parameter, and it is the kernel itself: simplon's own block sits
 under `deploy/orchestrator` now, so the flag is no longer something the kernel offers and declines to
@@ -26,27 +25,11 @@ produce), `NESTED` is the default itself, and `OWN` is what the two sweeps use, 
 other two can be swept for - each is a suffix or a prefix of the other and the sweep would flag a
 correct render or miss a wrong one.
 """
-import os
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
 
-import simplon
+import scaffolds
 from simplon.cli import bootstrap
 
-
-def _run_generated(pkg_src, argv, *, code=None):
-    """Run the SCAFFOLDED package in a SUBPROCESS with the kernel + the generated package on PYTHONPATH -
-    the exact seam the shim sets - so its import-time context.set_current() never leaks into this process.
-    Mirrors the helper in test_bootstrap.py; the only difference is where `pkg_src` sits."""
-    kernel_src = Path(simplon.__file__).resolve().parents[1]
-    env = dict(os.environ, PYTHONSAFEPATH="1",
-               PYTHONPATH=os.pathsep.join([str(kernel_src), str(pkg_src)]))
-    args = ([sys.executable, "-c", code] if code is not None
-            else [sys.executable, "-m", "orchestrator", *argv])
-    return subprocess.run(args, env=env, capture_output=True, text=True)
 
 # biz-cockpit's real layout, the reason this parameter exists, and since si#130 the DEFAULT: `src/` is
 # the product, build and delivery mechanics live under `deploy/`. Nested on purpose - a one-segment dir
@@ -69,22 +52,11 @@ OWN = "deploy/orchestrator"
 #: two depths (five and six), because the walk is what is being trusted and one depth cannot show that.
 RELOCATED = [OWN, NESTED]
 
-# The tail every package path ends in, whatever the block dir is. Under a chosen dir, EVERY occurrence
-# of it must be prefixed by that dir -- an occurrence prefixed by anything else is a path the parameter
-# failed to reach. A plain "is the default string absent" check cannot be used here: the default IS a
-# suffix of the nested path (`deploy/provision/orchestrator/orchestrator`), so it would flag
-# a correct render.
-PKG_TAIL = "/orchestrator/cli.py"
 
-
-def _unprefixed_pkg_paths(text: str, orch_dir: str) -> list[str]:
-    """Every place `text` spells a package path that does NOT hang off `orch_dir`, with context."""
-    stray, start = [], 0
-    while (hit := text.find(PKG_TAIL, start)) != -1:
-        if not text[:hit].endswith(orch_dir):
-            stray.append(text[max(0, hit - 60):hit + len(PKG_TAIL)])
-        start = hit + len(PKG_TAIL)
-    return stray
+def _names_the_default(text: str) -> bool:
+    """Whether `text` still spells the default block dir, in either separator. Asked of a render at OWN, which
+    is no part of the default and which the default is no part of."""
+    return NESTED in text or NESTED.replace("/", "\\") in text
 
 
 # --- the file set moves ---------------------------------------------------------------------------
@@ -93,18 +65,13 @@ def test_orch_dir_moves_the_whole_block_in_the_file_set():
     # arrange / act: SHORT, not the default - see the module docstring
     rendered = bootstrap.render("democtl", orch_dir=SHORT)
 
-    # assert: requirements and the package wiring all land under the chosen dir, the manifest and the
+    # assert: the requirements land under the chosen dir, the manifest and the
     # two launchers stay at the root where the shim contract puts them
     assert set(rendered) == {
         "democtl.sh",
         "democtl.cmd",
         "democtl.yaml",
         f"{SHORT}/requirements.txt",
-        f"{SHORT}/orchestrator/__init__.py",
-        f"{SHORT}/orchestrator/__main__.py",
-        f"{SHORT}/orchestrator/cli.py",
-        f"{SHORT}/orchestrator/paths.py",
-        f"{SHORT}/orchestrator/environments.py",
         bootstrap.GITIGNORE,
         "tests/README.md",   # si#250: the product's own tree, so --orch-dir does not move it
         f"{SHORT}/tests/unit/.gitkeep",   # si#936 R9: the block dir is the python project dir
@@ -140,7 +107,7 @@ def test_write_lands_the_block_on_disk_under_the_chosen_dir(tmp_path):
     # assert
     on_disk = {p.relative_to(tmp_path).as_posix() for p in written}
     assert f"{SHORT}/requirements.txt" in on_disk
-    assert f"{SHORT}/orchestrator/cli.py" in on_disk
+    assert f"{SHORT}/tests/unit/.gitkeep" in on_disk
     assert not (tmp_path / "deploy").exists(), "the default block dir was written anyway"
     assert (tmp_path / "democtl.sh").stat().st_mode & 0o111, "the shim lost its exec bit"
 
@@ -163,8 +130,8 @@ def test_the_sh_shim_points_every_derived_path_at_the_chosen_dir():
     assert 'REQ="$LAUNCH_ORCH_DIR/requirements.txt"' in sh
     assert 'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH:+:$PYTHONPATH}"' in sh
 
-    # assert: the package identifier is NOT the directory and does not move with it
-    assert "LAUNCH_MODULE=orchestrator" in sh
+    # assert: what the launcher runs is NOT the directory and does not move with it
+    assert "LAUNCH_MODULE=simplon.cli.product" in sh
 
 
 def test_the_cmd_shim_spells_the_chosen_dir_with_windows_separators():
@@ -202,19 +169,18 @@ def test_the_cmd_shim_spells_the_chosen_dir_with_windows_separators():
 def test_no_generated_file_still_names_the_default_block_path():
     """The whole point of the ticket: a path the parameter did not reach fails at run time.
 
-    `LAUNCH_ORCH_DIR` was never the only place - the generated cli.py tells the reader which file to
-    edit, and it spelled the default path out in full.
+    `LAUNCH_ORCH_DIR` was never the only place: launchers, requirements and guidance each spelled it.
     """
-    # arrange / act: OWN, and the choice is forced. The sweep asks whether every package path hangs off
-    # the chosen dir, so the chosen dir must not be a suffix of a wrong answer: sweeping at SHORT would
-    # accept a leftover `deploy/provision/orchestrator/src/python/...`, and sweeping at NESTED would
-    # accept nothing else BECAUSE it is the default, which is a check that cannot fail either way.
+    # arrange: the sweep can find what it looks for
+    assert _names_the_default(bootstrap.render("democtl")["democtl.sh"])
+    assert _names_the_default(bootstrap.render("democtl")["democtl.cmd"])
+
+    # act: OWN, because the default is no part of it
     rendered = bootstrap.render("democtl", orch_dir=OWN)
 
     # assert
     for rel, content in rendered.items():
-        stray = _unprefixed_pkg_paths(content, OWN)
-        assert stray == [], f"{rel} spells a package path outside the chosen block dir: {stray}"
+        assert not _names_the_default(content), f"{rel} still names the default block dir"
 
 
 def test_next_steps_points_at_the_chosen_dir(tmp_path):
@@ -222,8 +188,8 @@ def test_next_steps_points_at_the_chosen_dir(tmp_path):
     steps = bootstrap.next_steps("democtl", tmp_path, orch_dir=OWN)
 
     # assert: the guidance names the file the user actually has to open
-    assert f"{OWN}/orchestrator/cli.py" in steps
-    assert _unprefixed_pkg_paths(steps, OWN) == []
+    assert f"{OWN}/" in steps
+    assert not _names_the_default(steps)
 
 
 # --- the path is checked, loudly -------------------------------------------------------------------
@@ -301,7 +267,6 @@ def test_the_default_writes_the_nested_block_and_nothing_at_the_root(tmp_path):
 
     # assert: an `init` with no flag now writes the layout every real product hand-passed
     assert (tmp_path / NESTED / "requirements.txt").is_file()
-    assert (tmp_path / NESTED / "orchestrator" / "cli.py").is_file()
     assert not (tmp_path / "orchestrator").exists(), "the old root-level block was written anyway"
     assert f'LAUNCH_ORCH_DIR="$ROOT/{NESTED}"' in (tmp_path / "democtl.sh").read_text()
 
@@ -333,11 +298,9 @@ def test_init_refuses_a_bad_orch_dir_with_a_message_and_no_traceback(tmp_path, c
 
 @pytest.mark.parametrize("orch_dir", RELOCATED)
 def test_a_relocated_scaffold_assembles_and_finds_its_repo_root(tmp_path, orch_dir):
-    """Textual checks cannot show this: the generated `paths.py` derives the repo ROOT by walking up from
-    its own file to the manifest marker. At the default depth that is four levels; under
-    `deploy/orchestrator` five and under `deploy/provision/orchestrator` six. A fixed parent depth would
-    have passed every assertion above and then resolved the root one or two directories too low, at
-    import, on the consumer's machine.
+    """Textual checks cannot show this: the entry point takes the repo ROOT the launcher exports, not a
+    path derived from the block dir, so the block may sit at any depth. A product's own package walks up to
+    the manifest marker instead; that walk is held in `test_product_entry.py`.
 
     Both relocated depths are run, and the second one is not decoration: si#24 moved the KERNEL's own
     block to `deploy/orchestrator`, and the evidence si#4 took at six levels says nothing about five.
@@ -345,14 +308,14 @@ def test_a_relocated_scaffold_assembles_and_finds_its_repo_root(tmp_path, orch_d
     # arrange: a real relocated scaffold on disk
     bootstrap.write("democtl", tmp_path, orch_dir=orch_dir)
 
-    # act: import the generated package the way its own shim does - kernel + the nested src/python on
-    # PYTHONPATH, in a SUBPROCESS so the import-time set_current() does not leak into this one
+    # act: the entry point's own context, in a SUBPROCESS so it does not leak into this process
     probe = (
-        "from orchestrator import paths\n"       # import runs context.bootstrap()'s marker walk
-        "print('ROOT=%s' % paths.ROOT)\n"
-        "print('MANIFEST=%s' % paths.MANIFEST)\n"
+        "from simplon.cli import product as entry\n"
+        "ctx = entry.product_context()\n"
+        "print('ROOT=%s' % ctx.root)\n"
+        "print('MANIFEST=%s' % ctx.manifest_path)\n"
     )
-    res = _run_generated(tmp_path / orch_dir, [], code=probe)
+    res = scaffolds.run(tmp_path, "democtl", [], orch_dir=orch_dir, code=probe)
 
     # assert: the root is the scaffold target itself, not a directory inside the block
     assert res.returncode == 0, res.stderr
@@ -372,15 +335,15 @@ def test_a_relocated_scaffold_runs_its_aggregate_through_the_shared_runner(tmp_p
         "    return 0\n"
         "product.dispatch = _record\n"
         "from typer.testing import CliRunner\n"
-        "from orchestrator import cli\n"          # import assembles the app from the nested manifest
-        "result = CliRunner().invoke(cli.app, ['all'])\n"
+        "from simplon.cli import product as entry\n"
+        "result = CliRunner().invoke(entry.app_for(entry.product_context()), ['all'])\n"
         "assert result.exit_code == 0, result.output\n"
         "assert seen['commands'] == ['build.build', 'deploy.up'], seen\n"
         "print('RELOCATED_AGGREGATE_REACHABLE')\n"
     )
 
     # act
-    res = _run_generated(tmp_path / orch_dir, [], code=probe)
+    res = scaffolds.run(tmp_path, "democtl", [], orch_dir=orch_dir, code=probe)
 
     # assert: a product whose block dir moved still gets a working, manifest-driven CLI
     assert res.returncode == 0, res.stderr

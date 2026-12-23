@@ -5,7 +5,7 @@ weight: 2
 
 [Getting started](../getting-started/) is the shortest path from nothing to a running command. This page
 is the rest of what `simplon init` put in your tree: the rules behind the product name, the ignore
-block, the starter manifest read line by line, shell completion, and the two files you go on editing.
+block, the starter manifest read line by line, shell completion, and where a body of your own goes.
 
 ## The name, in full
 
@@ -23,8 +23,8 @@ called `tooling`, or hold two products at once; a directory is named for where i
 is.
 
 A repository whose name cannot *be* a product name is refused rather than repaired. `Ops Tools` and
-`my.ctl` would become a launcher filename, a manifest filename, a package path and a `<PRODUCT>_ENV`
-variable, so a quietly mangled one is wrong in four places at once - the message names the argument that
+`my.ctl` would become a launcher filename, a manifest filename and a `<PRODUCT>_ENV`
+variable, so a quietly mangled one is wrong in three places at once - the message names the argument that
 fixes it. In a plain directory with no `.git` there is nothing to read, and `init` says so rather than
 failing further down.
 
@@ -54,7 +54,7 @@ dependency.
 
 ## The orchestrator block is a parameter
 
-The block - the directory holding `.venv`, `requirements.txt`, the `orchestrator` package and `tests/unit/` - is a parameter, not a
+The block - the directory holding `.venv`, `requirements.txt`, `tests/unit/` and whatever Python the product has - is a parameter, not a
 decree. `src/python/orchestrator` is the default for a fresh `init`: under the directory template the
 block is the python project (si#936). `deploy/provision/orchestrator` is the shape before the template,
 which existing products keep. A product that owns its root can move the whole block with `--orch-dir`.
@@ -62,8 +62,7 @@ which existing products keep. A product that owns its root can move the whole bl
 The value must be a plain relative path under the target; an absolute one, or one containing `..`, is
 refused rather than scaffolded somewhere unexpected. Both launchers derive their virtual environment,
 their requirements file and their `PYTHONPATH` from that single variable, so the block moves in one
-piece and nothing needs a hand-edit. The Python package stays `orchestrator` under any layout - it is an
-identifier resolved on `PYTHONPATH`, not a location.
+piece and nothing needs a hand-edit.
 
 Pass the same flag on a later `--force` run. `--force` writes the files that are missing and leaves the
 ones that are exactly as the scaffold writes them. If any existing file differs, a hand-edited launcher
@@ -71,7 +70,7 @@ included, it refuses, names each one and writes nothing (si#506).
 
 ## Taking the launchers of a new kernel
 
-A kernel release can change the launchers. `--force` does not take them: once your manifest, `cli.py` or
+A kernel release can change the launchers. `--force` does not take them: once your manifest or
 `requirements.txt` has grown, they differ from the scaffold, and `--force` refuses (si#506). To take only
 the launchers, run this at the product root after the pin is bumped:
 
@@ -83,7 +82,8 @@ It rewrites `<product>.sh` and `<product>.cmd` and touches nothing else (si#407)
 off the `LAUNCH_ORCH_DIR=` line of the existing `<product>.sh`, so a product on a layout other than the
 default needs no `--orch-dir`. Passing one that contradicts the line is refused, and so is a launcher
 that carries no such line. Each file is reported as `unchanged`, `replaced` or `written`. A hand edit to
-a launcher is lost.
+a launcher is lost. A last line says what both launchers run: `simplon.cli.product`, or the product's own
+package (next section).
 
 It also reads `<product>.yaml` for the one thing the launchers carry from it: the union of the variable
 names its commands list under `env: pass:`, and the names a `deploy:up`/`deploy:down`/`deploy:carrier`
@@ -91,6 +91,37 @@ command reads off its carriers and environments, which the container route forwa
 si#810, si#812, see
 [the manifest](../manifest/#a-commands-env-pass---the-variables-that-cross-to-its-toolchain)). Run it
 again after editing one of those lists, a carrier or an environment. On the container route the kernel refuses a launcher whose list no longer matches.
+
+## A product with a package of its own
+
+`simplon init` wrote five Python modules into every product until si#671: `orchestrator/__init__.py`,
+`__main__.py`, `cli.py`, `paths.py` and `environments.py`. All they held can be derived from the product's
+name and its manifest, so the kernel's own entry point, `python -m simplon.cli.product`, holds it now. The
+root help is `Build, test, release, deploy and monitor <product>.`
+
+A product that has the package keeps it, and keeps running it, unchanged. **The render decides, and the
+launcher says so**: `LAUNCH_MODULE` is `orchestrator` when `orchestrator/__main__.py` stands in the block, and
+`simplon.cli.product` when it does not. Nothing is decided at run time, so a package that is missing or does not
+import stays a failure and never becomes a product without one.
+
+To give the package up:
+
+1. Bump the `simplon` pin in `requirements.txt` to a kernel that has the module, and `deploy/image/image.pin`
+   with it if the product has a container route.
+2. Delete the five modules. Keep a module an `impl:` names, and move into it what it used from the five:
+   `context.current()` (from `simplon.manifest`) is the product's root and manifest.
+3. Run `simplon init <product> --dir . --launchers-only`.
+
+A product **needs** the package for what no manifest line says: an alias map for retired command words,
+commands assembled outside the manifest, a gate before dispatch. A deployment backend of its own is not one of
+them. The kernel imports every module an `impl:` names before it dispatches a command, so that module registers
+it at its top level:
+
+```python
+from simplon.adapters import backend
+
+backend.register({"local": LocalBackend()})
+```
 
 ## Two routes, one CLI
 
@@ -131,8 +162,8 @@ name; it never mounts an empty directory and calls it green.
 The kernel writes into your tree, so `init` writes the rules for what it writes. Without them the first
 `build deps` followed by `git status` offers you an 80 MB commit: the python profile installs pytest and
 mypy into the bind mount, because a `--user` container may write nothing else. And it arrives earlier
-than that - the launcher puts your orchestrator package on `PYTHONPATH` and the kernel imports it, so
-`./myctl.sh help` leaves a `__pycache__/` behind before you own a single command.
+than that - the launcher puts the block on `PYTHONPATH` and the kernel imports every module an `impl:` names,
+so with the first body of your own `./myctl.sh help` leaves a `__pycache__/` behind.
 
 The block is **appended once and never rewritten**. If your repository already has a `.gitignore` - which
 it usually does, since `init` lands at the repository root - your file keeps every byte and the block goes
@@ -186,11 +217,11 @@ Stripped of its comments, `myctl.yaml` is this:
 product: myctl
 
 tasks:
-  build:   { impl: "orchestrator.cli:build",   help: "Build the product artefacts (placeholder)." }
-  check:   { impl: "orchestrator.cli:check",   help: "Verify the artefacts (placeholder)." }
-  up:      { impl: "orchestrator.cli:up",      help: "Deploy the product to the target environment (placeholder)." }
-  down:    { impl: "orchestrator.cli:down",    help: "Tear the deployment down (placeholder)." }
-  status:  { impl: "orchestrator.cli:status",  help: "Report what is running in the target environment (placeholder)." }
+  build:   { impl: "simplon.cli.placeholder:build",   help: "Build the product artefacts (placeholder)." }
+  check:   { impl: "simplon.cli.placeholder:check",   help: "Verify the artefacts (placeholder)." }
+  up:      { impl: "simplon.cli.placeholder:up",      help: "Deploy the product to the target environment (placeholder)." }
+  down:    { impl: "simplon.cli.placeholder:down",    help: "Tear the deployment down (placeholder)." }
+  status:  { impl: "simplon.cli.placeholder:status",  help: "Report what is running in the target environment (placeholder)." }
 
 ci:
   build:
@@ -231,7 +262,8 @@ phase by adding to its `commands:` list.
 
 Two kinds of section, and the split is the model:
 
-- **`tasks:`** holds the **bodies**, each written down once as a `module:function`.
+- **`tasks:`** holds the **bodies**, each written down once as a `module:function`. These five are the kernel's
+  placeholders, to be replaced.
 - **`ci:`**, **`cd:`** and **`support:`** hold the **placements**: the integration phases, the delivery
   phases beside the environments they run in, and the host tooling beside the loop. The area never
   appears on the command line - `myctl test check`, not `myctl ci test check`. A command is an *instance* of a task, so it names one with
@@ -276,15 +308,13 @@ word after the final slash, so the same registration answers for `./myctl.sh` an
 
 ## Growing it
 
-Two files, and the division between them is the whole design:
+**`myctl.yaml`** says what commands exist, what they are called, which group they live in, what their
+options are named, which ones take an environment, what depends on what. Most phases need no Python: a
+command names a kernel coordinate (`task: "build:image"`) and the manifest holds its data.
 
-**`myctl.yaml`** - what commands exist, what they are called, which group they live in, what their
-options are named, which ones take an environment, what depends on what.
-
-**`src/python/orchestrator/orchestrator/cli.py`** - the callables the manifest's
-`tasks:` block points its `impl:` at. Replace
-`build`/`check`/`up`/`down`/`status` with your own; keep them as module-level functions, because that is
-what `"orchestrator.cli:build"` means - import this module, get the attribute named after the colon.
+**A body of your own** is a module-level function in a module under the block, `src/python/orchestrator/`, which
+the launcher puts on `PYTHONPATH`. Put `def build() -> int` into `src/python/orchestrator/bodies.py` and write
+`impl: "bodies:build"` in the `tasks:` block: import this module, get the attribute named after the colon.
 
 Everything else - the sub-application per group, the flat aliases, the help panels, the option types and
 defaults, the environment gate - is assembled from the manifest by the kernel. That is why the next

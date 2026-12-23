@@ -119,6 +119,10 @@ runner_privileges typeOf simplon.pipeline.CatalogueTask {
   help = "Give a user passwordless sudo and the docker group"
   details = "Changes this host. Needs root; safe to repeat."
   unattended = true
+  params p_user typeOf simplon.pipeline.TaskParam {
+    key = "user"
+    help = "the user on this host to grant them to (e.g. the CI agent's account)"
+  }
 }
 
 // --- runner: the docker disk of a CI host (si#327) -----------------------------------------------
@@ -364,7 +368,7 @@ test_generated typeOf simplon.pipeline.CatalogueTask {
   key = "test:generated"
   body = "simplon.tasks.generated:check"
   help = "Check that every generated file is up to date"
-  details = "Fails if regenerating a generated file changes it, or leaves a file git does not track."
+  details = "Runs the command of each generated: entry. Fails if that changes the entry's files, or leaves a file git does not track. A firn output no entry names is test:model-verify's to find."
   unattended = true
 }
 
@@ -557,7 +561,7 @@ test_walk typeOf simplon.pipeline.CatalogueTask {
 
 // --- test: a product's own firn model (si#568) -------------------------------------------------------
 // What every firn product runs over its own project besides `gen` (firn's own session, 2026-11-04):
-// `validate` and `fmt --check`. No verdict of the kernel's own - firn's report is printed and its rc is
+// `validate`, `fmt --check` and `verify`. No verdict of the kernel's own - firn's report is printed and its rc is
 // the answer, named against firn's exit-code table (firngen.FIRN_CODES).
 test_model typeOf simplon.pipeline.CatalogueTask {
   key = "test:model"
@@ -612,6 +616,67 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// THE COMMITTED TREE AGAINST ITS MODEL (si#1242, demand from cleon-firn and netctl): `build:model` regenerates, so it
+// cannot say that the commit had drifted. `firn verify` writes nothing and exits 4 on E185-E188 and E316. A derived CI
+// runs it before the leaves that regenerate (`cipipeline._verify_before_regenerating`): after them it would compare
+// the regenerated tree with itself.
+test_model_verify typeOf simplon.pipeline.CatalogueTask {
+  key = "test:model-verify"
+  body = "simplon.tasks.firngen:verify"
+  help = "Check that the committed files are what firn gen writes"
+  details = "Writes nothing. Finds what test:generated does not: a generated file no generated: entry names, one no template produces any more, and a model or template file firn fmt would change. test:generated runs each entry's command and also finds drift in what firn does not write, and files git does not track."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root where firn.toml is (a plain relative path)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    help = "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+}
+
+// si#1328 (cleon-firn): a diagram with a syntax error becomes an error picture in the rendered document, and no gate
+// said so. Under `test:` because it gives a verdict and leaves no file. The image is the product's pin, like firn's.
+// DECLARED, NOT PLACED: a product without diagrams has nothing to check, and "no diagram found" is red.
+test_plantuml typeOf simplon.pipeline.CatalogueTask {
+  key = "test:plantuml"
+  body = "simplon.tasks.plantuml:check"
+  help = "Check that every PlantUML diagram renders"
+  details = "Renders each .puml file and each [plantuml] block of the .adoc files, and names the ones PlantUML refuses with file and line. No diagram found is red. An edge to an alias nobody defined is no error to PlantUML and is not found."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned PlantUML image, one whose entrypoint is plantuml.jar (plantuml/plantuml)"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root below which .puml and .adoc files are looked for (a plain relative path; default the root)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network PlantUML runs on (default 'none', no networking; an !include of a URL needs one)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds PlantUML may run (default 300); a run past it is red and its container removed"
+  }
+}
+
 // --- support: host and tooling upkeep ---------------------------------------------------------------
 support_nexus typeOf simplon.pipeline.CatalogueTask {
   key = "support:nexus"
@@ -619,6 +684,10 @@ support_nexus typeOf simplon.pipeline.CatalogueTask {
   help = "Drive the LAN Sonatype Nexus artefact proxy"
   details = "Actions: up, down, status, repos, cleanup."
   unattended = true
+  params p_member typeOf simplon.pipeline.TaskParam {
+    key = "member"
+    help = "the action to run; omit to list them"
+  }
 }
 
 support_install typeOf simplon.pipeline.CatalogueTask {
@@ -674,6 +743,7 @@ support_claude_md typeOf simplon.pipeline.CatalogueTask {
 // every project with Java functions, so one window's server holds them all. The kernel derives it from
 // firn-workspace.toml and each listed firn.toml and renders its four files through firn (editor.firnt, in the
 // product's pinned firn image); the product commits them. Without the `firn` toolchain it says so and exits 0.
+// DECLARED, NOT PLACED since si#1061: only a product that uses firn has a use for it.
 support_firn_editor typeOf simplon.pipeline.CatalogueTask {
   key = "support:firn-editor"
   body = "simplon.tasks.firnaggregate:generate"
@@ -3198,6 +3268,10 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
     help = "Run every check the attach needs and say each asset it would upload and delete; change nothing on GitHub."
     short = "-n"
   }
+  params p_assets typeOf simplon.pipeline.TaskParam {
+    key = "assets"
+    help = "the release-assets artifact the attach is recorded in (normally bound with `produces:`)"
+  }
   input files typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
     needs = simplon.vocabulary.artifact.f_path
@@ -3257,6 +3331,10 @@ tasks_generate typeOf simplon.pipeline.CatalogueTask {
   body = "simplon.tasks.taskverbs:generate"
   help = "Regenerate the CLI module from the manifest"
   unattended = true
+  params p_target typeOf simplon.pipeline.TaskParam {
+    key = "target"
+    help = "the CLI module to write, relative to the root (normally pinned with `with:`)"
+  }
 }
 
 tasks_catalogue typeOf simplon.pipeline.CatalogueTask {

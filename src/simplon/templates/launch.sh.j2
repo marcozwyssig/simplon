@@ -28,7 +28,10 @@ cd "$ROOT"
 LAUNCH_PRODUCT={{ product }}
 LAUNCH_ROOT="$ROOT"
 LAUNCH_ORCH_DIR="$ROOT/{{ orch_dir }}"
-LAUNCH_MODULE=orchestrator
+# What both routes run: the product's own package, or `simplon.cli.product`, the kernel's entry point for a
+# product that has none (si#671). Written by the render, never decided here, so a package that is missing
+# or does not import is a failure and not a product without one.
+LAUNCH_MODULE={{ module }}
 # The PUBLISHED KERNEL IMAGE this checkout runs on the container route, as a plain line a shell can read
 # (si#200). It is a parameter like the four above: move the file and point this at it. A checkout with no
 # such file, or one whose file carries no reference, has no container route - which is a statement rather
@@ -62,16 +65,15 @@ PIP="$VENV/bin/pip"
 # sources gone, python answers "No module named orchestrator" and names no path at all. Both are
 # failures that decline to say what they already know, and this file knows exactly where it looked.
 # So it says so, names every path it needed, and touches nothing on the way out.
-for _needed in "$LAUNCH_ORCH_DIR" "$REQ" "$LAUNCH_ORCH_DIR{{ python_root }}/$LAUNCH_MODULE"; do
+for _needed in "$LAUNCH_ORCH_DIR" "$REQ"{{ package_needed_sh }}; do
     [ -e "$_needed" ] || {
         printf '%s: no orchestrator here.\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   LAUNCH_ORCH_DIR = %s\n' "$LAUNCH_PRODUCT" "$LAUNCH_ORCH_DIR" >&2
         printf '%s:   missing         = %s\n' "$LAUNCH_PRODUCT" "$_needed" >&2
-        printf '%s: the block holds requirements.txt and {{ python_root_hint }}%s. If it moved, point\n' \
-            "$LAUNCH_PRODUCT" "$LAUNCH_MODULE" >&2
+        printf '%s: the block holds requirements.txt{{ block_holds }}. If it moved, point\n' "$LAUNCH_PRODUCT" >&2
         printf '%s: LAUNCH_ORCH_DIR (above, in this file) at it, or write it again with\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   simplon init %s --dir . --orch-dir <dir> --force\n' "$LAUNCH_PRODUCT" "$LAUNCH_PRODUCT" >&2
-        exit 1
+{{ without_package_sh }}        exit 1
     }
 done
 

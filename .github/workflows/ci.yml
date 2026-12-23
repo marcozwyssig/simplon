@@ -418,6 +418,9 @@ jobs:
         run: exec ./simplon.sh test release-notes
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
+        run: exec ./simplon.sh test model-verify
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test generated
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_image.outcome == 'success'

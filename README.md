@@ -55,8 +55,8 @@ missing. With the name read from the repository and no `--dir`, the skeleton
 lands at the repository ROOT, since reading the name from the repository is
 already the statement that the repository is the product.
 
-The orchestrator block -- the directory holding `.venv`, `requirements.txt` and
-the `orchestrator` package and `tests/unit/` -- lands in `src/python/orchestrator`
+The orchestrator block -- the directory holding `.venv`, `requirements.txt`,
+`tests/unit/` and any Python the product has -- lands in `src/python/orchestrator`
 by default, the directory template's python project (si#936). A product
 that predates it keeps `deploy/provision/orchestrator`; one that owns its repo
 root can put it anywhere with `--orch-dir`:
@@ -70,7 +70,7 @@ path derived from it -- so nothing needs a hand-edit afterwards. Pass the same
 flag on a later refresh: `--force` overwrites the launchers, so an edit made by
 hand does not survive one.
 
-It writes fifteen files:
+It writes ten files:
 
     myctl.sh                                               the entry point (bash)
     myctl.cmd                                              the same entry point for cmd.exe
@@ -78,19 +78,14 @@ It writes fifteen files:
     .gitignore                                             what the kernel writes into your tree
     src/python/orchestrator/requirements.txt               the host-venv deps, kernel pinned by version
     src/python/orchestrator/tests/unit/.gitkeep            the project's unit-test level
-    src/python/orchestrator/orchestrator/
-        __init__.py                                        the product package
-        __main__.py                                        `python -m orchestrator` entry
-        cli.py                                             the composition root
-        paths.py                                           the product-context wiring
-        environments.py                                    the environment provider
     tests/README.md                                        what belongs in tests/, and how to move it
     tests/acceptance/.gitkeep                              keeps the acceptance level in git
     tests/system/.gitkeep                                  keeps the system level in git
     src/README.md                                          the src/<technology>/<project> template
 
-The Python package stays `orchestrator` wherever the block sits: it is an
-identifier resolved on `PYTHONPATH`, which the launcher points at
+None of them is Python: the launcher runs `simplon.cli.product`, which assembles the
+CLI from the manifest. A body of the product's own goes into a module that an `impl:`
+names, resolved on `PYTHONPATH`, which the launcher points at
 `$LAUNCH_ORCH_DIR` for a templated product (`layout: template: 1`), or
 `$LAUNCH_ORCH_DIR/src/python` for one that predates the template.
 

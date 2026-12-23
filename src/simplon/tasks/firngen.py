@@ -74,7 +74,7 @@ DOCKER_CODES: dict[int, str] = {
 
 def name_rc(rc: int, *, who: str, meanings: dict[int, str] | None = None) -> None:
     """One line on stderr saying what a non-zero rc of FIRN'S (or docker's) means, and nothing for 0.
-    `meanings` overrides the table for one subcommand whose ordinary red has its own sense (`fmt --check`).
+    `meanings` overrides the table for one subcommand whose ordinary red has its own sense (`fmt --check`, `verify`).
     Never handed a code the kernel decided: that line is the verdict's own (final review of si#568)."""
     if rc == 0:
         return
@@ -137,6 +137,28 @@ def validate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
     """Run `firn validate --format=json` over the product's firn project, and pass firn's rc through, named."""
     return _passed_through(ctx.command_path or "test:model", image, ["validate", "--format=json"], cwd,
                            network, binary, timeout)
+
+
+#: What `firn verify`'s ordinary reds mean, where `FIRN_CODES` speaks of `gen` (si#1242). Measured on v0.27.1:
+#: E185-E188 and E316 (a protected region marker without its pair) all exit 4.
+VERIFY_CODES: dict[int, str] = {
+    2: "USAGE - firn did not understand the command line; `verify` is not in firn v0.11.0 and older",
+    4: ("DRIFT - the tree is not what the model produces: a generated file differs (E185), is missing (E186), is "
+        "produced by no template any more (E187) or has a broken region marker (E316), or a model or template file "
+        "is not in canonical form (E188); firn names each above. Generate with your `build:model` command, format "
+        "with your `support:firn-fmt` one, and commit the result"),
+}
+
+
+def verify(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
+           binary: str = "", timeout: int = FIRN_TIMEOUT) -> int:
+    """Run `firn verify` over the product's firn project, and pass firn's rc through, named (si#1242).
+
+    TEXT, NOT JSON: only the text report counts what was compared, and firn exits 0 for a project that generates
+    nothing, so that count is what tells "0 output files" from a clean tree. The JSON report is `[]` for both
+    (measured on v0.27.1)."""
+    return _passed_through(ctx.command_path or "test:model-verify", image, ["verify"], cwd, network, binary,
+                           timeout, VERIFY_CODES)
 
 
 #: The task that writes what `test:model-format` asks for (si#1317).
@@ -385,14 +407,15 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 
 def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-                    binary: str, timeout: int) -> int:
-    """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer."""
+                    binary: str, timeout: int, meanings: dict[int, str] | None = None) -> int:
+    """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer.
+    `meanings` as in `name_rc`."""
     result = _run(where, image, argv, cwd, network, binary, timeout)
     if result is None:
         return 1
     if result.out.strip():
         print(result.out, end="" if result.out.endswith("\n") else "\n")
-    name_rc(result.rc, who=where)
+    name_rc(result.rc, who=where, meanings=meanings)
     return result.rc
 
 

@@ -20,7 +20,7 @@ module level and nothing else about it is special.
 
 ## Where a body lives, and what that decides
 
-**In the product** (`orchestrator/cli.py` or a module beside it) when it knows something about *this*
+**In the product** (a module under the orchestrator block, which the launcher puts on `PYTHONPATH`) when it knows something about *this*
 product: which artefacts, which registry, which service. That is most of what a new product writes.
 
 **In the kernel's catalogue** when it knows nothing about any particular product. Rendering

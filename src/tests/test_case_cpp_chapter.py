@@ -716,24 +716,23 @@ def test_the_gate_keys_the_chapter_names_are_the_ones_a_gate_really_takes():
 # --- the counts it takes from somewhere else -----------------------------------------------------------
 
 
-def test_the_scaffold_count_the_chapter_states_is_the_one_simplon_init_writes():
-    """The tree listing says how much Python is in a C++ product, and the answer is the chapter's second
-    punchline: all of it is the scaffold's, and none of it is a build body. Both numbers are read off
-    `bootstrap.render`, which IS the scaffold, so a template gaining a module turns this red instead of
-    leaving the opening claim quietly false."""
+def test_the_scaffold_count_the_chapter_states_adds_up_and_says_what_simplon_init_writes_now():
+    """The tree listing counts the Python of the scaffold the product was driven on, a dated measurement: it has
+    to add up. The sentence below it says what `simplon init` writes TODAY, read off `bootstrap.render`, which IS
+    the scaffold - so a template gaining a module turns this red."""
     # arrange
     scaffolded = [name for name in bootstrap.render("cppdemo") if name.endswith(".py")]
     body = _text()
 
-    # act / assert
-    assert scaffolded, "the scaffold writes no Python at all, so this test is ruling on nothing"
+    # act / assert: today's scaffold
+    assert scaffolded == [] and "Since si#671 `simplon init` writes no Python at all" in body, scaffolded
+
+    # assert: that day's
     listing = re.search(r"orchestrator/src/python/orchestrator/\s+(\w+) \.py files - (\w+) scaffolded, "
                         r"(\w+) written here", body)
     assert listing, "the chapter's tree listing does not break its Python file count down"
     total, base, own = listing.groups()
     numbers = {sitepages.number_word(n): n for n in range(0, 100)}
-    assert numbers[base] == len(scaffolded), (
-        f"the listing says {base} scaffolded; `simplon init` writes {len(scaffolded)}")
     assert numbers[total] == numbers[base] + numbers[own], (
         f"the listing says {total} = {base} + {own}, which does not add up")
 

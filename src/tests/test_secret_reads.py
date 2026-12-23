@@ -376,6 +376,8 @@ PLAIN: dict[str, str] = {
     "HOME": _PATH,
     "LAUNCH_IMAGE_PIN": _LAUNCHER,
     "LAUNCH_ORCH_DIR": _LAUNCHER,
+    "LAUNCH_PRODUCT": _LAUNCHER,
+    "LAUNCH_ROOT": _LAUNCHER,
     "NEXUS_CLEANUP_DAYS": "a number of days",
     "NEXUS_HTTP_PORT": "a port",
     "PATH": _PATH,
@@ -663,6 +665,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
     # si#930: the throwaway project the editor's aggregate is rendered in, from firn.toml names and folders
     ("simplon.tasks.firnaggregate", "stage"): _GENERATED,
+    # si#1328: a diagram cut out of the product's own .puml or .adoc file
+    ("simplon.tasks.plantuml", "stage"): _GENERATED,
     ("simplon.tasks.manifestmodel", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
