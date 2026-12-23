@@ -495,15 +495,8 @@ def run_first(artifact: str, coordinate: str) -> str:
 
 
 def _typed(commands: Iterable[tuple[str, str]]) -> list[str]:
-    """Each (group, name) as the user types it, backquoted: `./firn.sh build gradle`.
-
-    The group path spelt as the CLI types it, not the bare flat alias `word_for` would give: `argv_for` of
-    the qualified word is what knows a collapsed group and a group-default namesake."""
-    ctx = context.current()
-    manifest = ctx.manifest()
-    return ["`" + " ".join((context.launcher(ctx.name),
-                            *manifest.argv_for(group.replace(".", " ") + " " + name))) + "`"
-            for group, name in commands]
+    """Each (group, name) as the user types it, backquoted: `./firn.sh build gradle`."""
+    return [f"`{context.typed(group, name)}`" for group, name in commands]
 
 
 def run_platforms(name: str, declared: Sequence[str]) -> dict[str, list[tuple[str, str]]]:
