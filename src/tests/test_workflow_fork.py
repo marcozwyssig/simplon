@@ -45,6 +45,7 @@ workflows:
   ci:
     exception: "a test fixture"
     on: {on}
+    permissions: {{ contents: read }}
     jobs:
       hosted:
         runs-on: ubuntu-latest

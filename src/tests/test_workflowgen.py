@@ -89,6 +89,7 @@ _MINIMAL = """
       ci:
         exception: "a test fixture"
         on: [push]
+        permissions: { contents: read }
         jobs:
           build:
             runs-on: ubuntu-latest
@@ -413,6 +414,7 @@ def test_the_interpreter_version_stays_a_string(manifest):
       ci:
         exception: "a test fixture"
         on: [push]
+        permissions: { contents: read }
         jobs:
           build:
             runs-on: ubuntu-latest
@@ -1248,7 +1250,7 @@ def test_the_trigger_is_not_mistaken_for_a_carried_key(manifest):
     workflows = workflowgen.parse(_section(_MINIMAL))
 
     # Assert
-    assert workflows[0].extras == {}
+    assert workflows[0].extras == {"permissions": {"contents": "read"}}
     assert "\ntrue:" not in _render(manifest, _MINIMAL)
 
 
@@ -1469,6 +1471,7 @@ def test_a_multi_line_script_is_written_as_a_literal_block(manifest):
       ci:
         exception: "a test fixture"
         on: [push]
+        permissions: { contents: read }
         jobs:
           build:
             runs-on: ubuntu-latest

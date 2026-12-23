@@ -2323,8 +2323,9 @@ command in another job of the same workflow `consumes:`, the generated file says
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
 kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
-alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
-runner the `tar` lines are not measured.
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. Measured on
+GitHub's Windows and macOS runners on 2026-12-23 (si#1311), the refusal of a link that leads out included. Git for
+Windows makes no symbolic link to something that is not there, so on Windows an archive with such a link is red too.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
 involved, and the artifact where one is the cause:
@@ -2338,6 +2339,7 @@ involved, and the artifact where one is the cause:
 | hand over an artifact whose name holds a `${{` expression | GitHub evaluates it in `with: name:`, so the artifact would be uploaded under a name other than the one written |
 | hand over an artifact whose name holds one of `" : < > | * ? \ /`, a carriage return or a line feed | `upload-artifact` rejects exactly these in an artifact name (si#1024, its own list, pinned). Any other name crosses as it is: `app+checked` and `app checked` included; the archive it crosses in is named with the name percent-encoded, so no shell or glob reads more into it |
 | hand over an artifact whose `path:` is absolute or has a `..` segment | `tar` stores it somewhere else, so the consumer finds nothing where it looks |
+| hand over an artifact whose `path:` covers what the consuming job runs (the checkout itself, `.git`, `build/tools/bin`) | what another job wrote would be run there (si#1311) |
 | hand over from a job with an `if:` that the consuming job does not share | a skipped producer skips its consumer, and a skipped job is not red: the run would be green with nothing done |
 | have jobs that need each other | GitHub refuses the file. If your own `needs:` form the loop, the message says so |
 
@@ -2922,18 +2924,23 @@ native cell instead). All would have rendered, so all are expression rules on
 #### A job that can publish
 
 A generated job **can publish** when its `permissions:` carry a write scope, when it mints a GitHub App token, or when
-it runs a command whose task publishes. `checks: write` alone does not count: `test:failures` needs it in the job that
-runs the tests, and check runs publish nothing. In such a job three things differ
-([si#1311](https://github.com/marcozwyssig/simplon/issues/1311)). There is no manifest key for any of them.
+it runs a command whose task publishes. A job of your own with no `permissions:`, on it or on its workflow, counts too,
+because it gets the repository's default, which may write; so does one whose scopes are an expression. `checks: write`
+alone does not count: `test:failures` needs it in the job that runs the tests, and check runs publish nothing. In such
+a job three things differ ([si#1311](https://github.com/marcozwyssig/simplon/issues/1311)). There is no manifest key for
+any of them.
 
 - **It starts from an empty workspace.** On a runner of your own the workspace outlives the job, and
   `actions/checkout` keeps its `.git`. A step before the checkout empties it, so the checkout fetches everything again
-  (`sources:` too). A GitHub-hosted machine starts empty and skips the step. What a job leaves outside the workspace
-  (images, cache volumes, the runner's home) stays.
+  (`sources:` too). A GitHub-hosted machine starts empty and skips the step. **A self-hosted Windows machine skips it
+  too**, because bash is not a given there, and starts from what the last job left. A file system mounted inside the
+  workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the
+  runner's home) stays.
 - **The kernel's container builds run in a throwaway copy of the tree.** These are `build:maven-pack`,
   `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary` and `toolchain:run`. The copy holds everything the tree
   holds, `.git` and what earlier steps built included. Only the declared output comes back: the entry's `path:`, the
-  editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. The workflow switches this on
+  editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. An earlier build's output at that
+  path is not in the copy, so a command that wrote nothing is red. The workflow switches this on
   with `DELIVERY_BUILD_COPY: '1'`; set it by hand to try it. Everywhere else, on your machine too, a build writes into
   the tree as before.
 - **A `toolchain:run` command there declares its output**, or the workflow is not generated: everything else it writes
@@ -2952,13 +2959,26 @@ runs the tests, and check runs publish nothing. In such a job three things diffe
   check in a job that cannot publish, and give an upload a task of your own.
 
 **In every job, whether it can publish or not, an artifact another job handed over is taken in by its declared `path:`
-alone.** The archive is unpacked in an empty directory. The step is red when the path leads through a link, holds
-anything but files, directories and links, or holds a link that leads out of it. A path that covers what the job runs
+alone.** It is downloaded into a directory of its own, which has to hold the one expected archive, and that is unpacked
+in an empty directory. The step is red when the path leads through a link, holds anything but files, directories and
+links, or holds a link that leads out of it; setuid and setgid bits are dropped. A path that covers what the job runs
 (the checkout itself, `.git`, `build/tools/bin`) does not cross and does not come back from a copy.
 
-**What this does not do.** A build still decides what its own output contains; the checks and the test record say what
-was tested, not that it is good. It does not cover a build that runs on the host (`build:compile`), a container your own
-task starts, or a cache volume that several jobs share.
+**A job that takes an artifact in needs an Actions runner 2.327.1 or newer**, because `actions/download-artifact@v8`
+runs on node24. A GitHub-hosted runner is, and a self-hosted one that updates itself is. An older one fails the job
+before its first step, naming the node version it does not know: update the runner.
+
+**What this does not do.** It protects what later steps run, not what a build may read or write into its own output.
+
+- A build decides what its own output contains. The checks and the test record say what was tested, not that it is good.
+- These builds still run in the tree: `build:nuget-restore`, `build:model`, `build:model-binary`, `docs:site` and
+  `docs:render`, every build on the host (`build:compile`), and every container a task of your own starts.
+- `build:nuget-pack` still hands its container the run's token, which a private feed needs. So does a `toolchain:run`
+  with `env: pass:` for each secret named there. The copy does not keep a build from reading what it is given.
+- A job that holds a secret and none of the three marks above is not a job that can publish here. Nothing says what the
+  secret may do.
+- A cache volume several jobs share keeps what each of them wrote.
+- An artifact declared over your own sources (`path: src`) comes in and back like any other.
 
 #### ci, release, nightly: the three workflows every product runs
 

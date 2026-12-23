@@ -560,7 +560,7 @@ def test_a_pin_to_the_one_declared_platform_gets_the_plain_way_out():
 @pytest.mark.parametrize("path, covers", [(".", True), (".git", True), (".git/hooks", True), ("build", True),
                                           ("build/tools", True), ("build/tools/bin/oras", True), ("./build/", True),
                                           ("dist", False), ("build/toolset", False), ("build/test/app.json", False),
-                                          (".github", False)])
+                                          (".github", False), (".GIT/hooks", True), ("Build/Tools", True)])
 def test_a_path_that_covers_what_the_job_runs_is_told_apart(path, covers):
     """si#1311: the checkout itself, git's directory, and the directory of the programs the kernel fetched."""
     assert handoff.covers_what_runs(path) is covers

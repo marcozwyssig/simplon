@@ -134,9 +134,14 @@ def test_a_command_with_no_output_that_could_come_back_does_not_start(product, c
     assert rc == 1 and lines == [] and "declares no output" in said.out + said.err
 
 
-def test_a_green_run_that_left_a_declared_output_out_is_red_and_names_it(product, container, monkeypatch, capfd):
-    # arrange
+@pytest.mark.parametrize("before", [None, "an empty directory", "an earlier build's output"])
+def test_a_green_run_that_left_a_declared_output_out_is_red_and_names_it(product, container, monkeypatch, capfd, before):
+    # arrange: what is there already is no output of this run
     monkeypatch.setenv(buildcopy.ENV, "1")
+    if before:
+        (product / "build" / "out").mkdir()
+    if before == "an earlier build's output":
+        (product / "build" / "out" / "old").write_text("old", encoding="utf-8")
     container(lambda tree: None)
 
     # act
@@ -212,6 +217,63 @@ def test_a_tree_directory_a_command_mounts_elsewhere_is_the_copys(product, conta
     assert rc == 0
     sources = [line.rsplit(":", 1)[0] for line in (lines[0][i + 1] for i, word in enumerate(lines[0]) if word == "-v")]
     assert len(sources) == 2 and all(f"/build/{buildcopy.DIRECTORY}/" in source for source in sources), sources
+
+
+def test_a_file_that_comes_back_runs_as_whoever_starts_it(product, container, monkeypatch):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+
+    def work(tree):
+        _busy(tree)
+        (tree / "build" / "out" / "made").chmod(0o6755)
+    container(work)
+
+    # act / assert
+    assert _run("made") == 0 and (product / "build" / "out" / "made").stat().st_mode & 0o7777 == 0o755
+
+
+def test_a_read_only_output_comes_back_read_only_and_can_be_replaced(product, container, monkeypatch):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+
+    def work(tree):
+        _busy(tree)
+        (tree / "build" / "out").chmod(0o555)
+    container(work)
+
+    # act / assert: twice, the second time over the first one's
+    assert _run("made") == 0 and _run("made") == 0
+    assert (product / "build" / "out").stat().st_mode & 0o777 == 0o555 and _copies(product) == []
+    (product / "build" / "out").chmod(0o755)
+
+
+def test_a_failed_move_is_said_and_not_a_traceback(product, container, monkeypatch, capfd):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    container(_busy)
+    monkeypatch.setattr(buildcopy.shutil, "move", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left")))
+
+    # act
+    rc = _run("made")
+
+    # assert
+    said = capfd.readouterr()
+    assert rc == 1 and "could not be brought back" in said.err and "No space left" in said.err
+    assert _copies(product) == []
+
+
+def test_a_file_name_does_not_start_a_line_of_its_own(product, container, monkeypatch, capfd):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    container(_links("build/out/a\n::notice::b", "/"))
+
+    # act
+    rc = _run("made")
+
+    # assert
+    said = capfd.readouterr()
+    assert rc == 1 and "a\\n::notice::b" in said.err
+    assert not [line for line in (said.out + said.err).splitlines() if line.startswith("::")]
 
 
 def test_a_link_inside_the_output_comes_back_as_the_link_it_is(product, container, monkeypatch):
@@ -292,6 +354,25 @@ def test_an_output_path_that_covers_what_later_steps_run_is_refused(product, mon
     # act / assert
     with pytest.raises(ValueError, match="'build' covers what later steps"):
         with buildcopy.tree("build x", ["build"]):
+            pass
+
+
+@pytest.mark.parametrize("returns", [["build/out", "build/out/sub"], ["build/out/sub", "build/out"],
+                                     ["build/out", "build/out"]])
+def test_outputs_that_overlap_are_refused_before_anything_runs(product, monkeypatch, returns):
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    with pytest.raises(ValueError, match="overlap"):
+        with buildcopy.tree("build x", returns):
+            pass
+
+
+@pytest.mark.parametrize("path", ["made", "made/build-copy", "made/build-copy/x"])
+def test_an_output_that_covers_the_copies_is_refused(product, monkeypatch, path):
+    """The output root is the product's to name (`output:`), and the copies lie below it."""
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    (product / "demo.yaml").write_text("output: made\n" + TEXT, encoding="utf-8")
+    with pytest.raises(ValueError, match="where the throwaway copies of the tree lie"):
+        with buildcopy.tree("build x", [path]):
             pass
 
 
@@ -376,6 +457,19 @@ def test_the_editor_binary_is_built_at_the_roots_own_path_and_its_directory_come
     assert line[line.index("-v") + 1].endswith(f"/tree:{product}") and line[line.index("-w") + 1] == str(product)
 
 
+def test_an_editor_build_that_wrote_nothing_is_red_beside_an_earlier_binary(product, container, monkeypatch):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    (product / posixpath.dirname(firnaggregate.BINARY)).mkdir(parents=True)
+    (product / "editor" / "firn.toml").write_text("", encoding="utf-8")
+    (product / firnaggregate.BINARY).write_text("old", encoding="utf-8")
+    container(lambda tree: None)
+
+    # act / assert
+    assert firnaggregate.build(types.SimpleNamespace(command_path="./demo.sh build editor"),
+                               image="ghcr.io/marcozwyssig/firn-builder:v0.28.1") == 1
+
+
 def test_an_extension_is_installed_and_packed_in_one_copy(product, container, monkeypatch):
     # arrange
     monkeypatch.setenv(buildcopy.ENV, "1")
@@ -426,6 +520,22 @@ def test_a_job_that_can_publish_switches_the_copy_on_and_no_other_does():
     assert _render("made", "contents: write", 'env: { DELIVERY_BUILD_COPY: "", MINE: a }')["env"] == {
         "DELIVERY_BUILD_COPY": "1", "MINE": "a"}
     assert "env" not in _render("made", "contents: read")
+
+
+def test_a_job_that_can_publish_switches_it_on_with_no_command_of_its_own_named():
+    """A verbatim step may run the launcher too, and nothing reads what it runs."""
+    text = """
+workflows:
+  ci:
+    exception: "a test fixture"
+    on: [push]
+    jobs:
+      one: { runs-on: ubuntu-latest, permissions: { contents: write }, steps: [{ run: ./demo.sh build made }] }
+"""
+    loaded = manifest_mod.load(TEXT, catalogue=catalogue_mod.load(), manifest_path="demo.yaml")
+    job = yaml.safe_load(workflowgen.render(workflowgen.parse(yaml.safe_load(text))[0], manifest=loaded, product="demo",
+                                            source="demo.yaml", artifacts={}))["jobs"]["one"]
+    assert job["env"] == {"DELIVERY_BUILD_COPY": "1"}
 
 
 @pytest.mark.parametrize("command", ["bare", "pathless"])

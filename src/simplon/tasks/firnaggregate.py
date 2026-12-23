@@ -459,8 +459,10 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
             if got is None:
                 return 1
             result = docker.run_container(*got, capture=False, timeout=timeout)
-            if result.rc == 0:
-                tree.bring_back()
+            if result.rc == 0 and tree.bring_back():
+                log.error(f"{where}: firn was green and left nothing under {posixpath.dirname(BINARY)} (simplon's "
+                          f"verdict, rc 1)")
+                return 1
     except ValueError as refused:
         log.error(f"{refused} (simplon's verdict, rc 1)")
         return 1

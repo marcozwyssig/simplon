@@ -107,8 +107,11 @@ CHECKOUT_ACTION = "actions/checkout@v4"
 SETUP_PYTHON_ACTION = "actions/setup-python@v5"
 
 #: si#344 C.4: the two actions an artifact crosses a job boundary with. Pinned like the checkout.
+#: THE DOWNLOAD'S MAJOR IS HELD by `test_workflow_handoff` (si#1311): v8 writes only below the directory it is given
+#: and fails on a digest that does not match, both read in its bundle on 2026-12-23. It runs on node24, so it needs an Actions runner 2.327.1 or newer; an older one
+#: refuses the job by name before its first step. The upload stays: v4 writes what v8 reads.
 UPLOAD_ACTION = "actions/upload-artifact@v4"
-DOWNLOAD_ACTION = "actions/download-artifact@v4"
+DOWNLOAD_ACTION = "actions/download-artifact@v8"
 
 #: si#1265: the two halves of actions/cache a derived host job keeps its toolchain downloads across runs with,
 #: pinned by tag like the hand-off pair (`dist_cache_steps`).
@@ -150,14 +153,19 @@ RELEASE_TIMEOUT_MINUTES = 120
 HANDOFF_ARCHIVE = "${{{{ runner.temp }}}}/simplon-handoff-{artifact}.tar"
 
 
-#: si#1311: the step that unpacks one archive (`_receive`). Its two values come through the step's `env:`, never into
-#: the script's text: the archive's file name under the runner's temp directory, and the artifact's declared path.
+#: si#1311: where one artifact is downloaded, a directory of its own under the runner's temp directory, which the
+#: runner empties before each job. Another prefix than `HANDOFF_ARCHIVE`'s, which the same job may write.
+RECEIVED = "simplon-received-{artifact}"
+
+#: si#1311: the step that unpacks one archive (`_receive`). Its values come through the step's `env:`, never into the
+#: script's text: the download's directory, the archive's file name in it, and the artifact's declared path.
+UNPACK_FROM = "HANDOFF_FROM"
 UNPACK_ARCHIVE = "HANDOFF_ARCHIVE"
 UNPACK_PATH = "HANDOFF_PATH"
 
-UNPACK_NOTE = """si#1311: what crosses is a file another job wrote, after that job ran a build, so it is unpacked in an
-empty directory of its own and only the declared path goes on into this checkout. Whatever else the archive
-holds stays behind, so a hand-off cannot put a file over the launcher or into .git. The step is red when a part
+UNPACK_NOTE = """si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
 of the declared path is a link, when the path holds anything but files, directories and links, or when a link
 in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
 against the test record it reads."""
@@ -174,7 +182,14 @@ refuse() {
   echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\\n\\r' '  ')"
   exit 1
 }
-(cd -- "$into" && tar -xf -) < "$temp/$HANDOFF_ARCHIVE"
+from="$temp/$HANDOFF_FROM"
+if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+  refuse "the download holds no such file"
+fi
+if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\\0' | wc -c)" -ne 1 ]; then
+  refuse "the download holds more than that one file"
+fi
+(cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
 at="$into"
 rest="$HANDOFF_PATH/"
 while [ -n "$rest" ]; do
@@ -200,6 +215,8 @@ if [ -d "$at" ]; then
     esac
   done < <(find "$at" -type l -print0)
 fi
+# A file runs as whoever starts it, never as its owner.
+find "$at" ! -type l \\( -perm -4000 -o -perm -2000 \\) -exec chmod u-s,g-s {} +
 tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
 echo "unpacked $HANDOFF_PATH\""""
 
@@ -433,7 +450,8 @@ EMPTY_NAME = "Start from an empty workspace"
 EMPTY_NOTE = """si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
 the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
 included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
-A GitHub-hosted machine starts empty, so the step is skipped there. It is red when anything is left over.
+A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
 
 Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
 (images, caches, the runner's home) is not looked at."""
@@ -448,14 +466,17 @@ if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
   echo "::error::the workspace is $ws, which this step does not empty"
   exit 1
 fi
-if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
+# Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+one="--one-file-system"
+rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
   # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
-  find "$ws" -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \\;
-  find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+  find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \\;
+  find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
 fi
 left="$(find "$ws" -mindepth 1 -print -quit)"
 if [ -n "$left" ]; then
-  echo "::error::the workspace is not empty: $left is still there"
+  echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\\n\\r' '  ') is still there"
   exit 1
 fi
 echo "empty: $ws\""""
@@ -2373,12 +2394,14 @@ def _send(artifact: str, path: str, condition: str = "") -> tuple[Step, Step]:
 def _receive(artifact: str, path: str, condition: str = "", first: bool = True) -> tuple[Step, Step]:
     """The download of `artifact` and the step that takes its declared path into the checkout (si#1311), whose note
     stands above the `first` one of a job only."""
+    received = RECEIVED.format(artifact=urllib.parse.quote(artifact, safe=""))
     when = {"if": condition} if condition else {}
     return (Step(verbatim={**when, "uses": DOWNLOAD_ACTION,
-                           "with": {"name": artifact, "path": "${{ runner.temp }}"}},
+                           "with": {"name": artifact, "path": "${{ runner.temp }}/" + received}},
                  note=_handoff_note(artifact, condition)),
             Step(verbatim={"name": f"Take {artifact} into the checkout", **when, "shell": "bash",
-                           "env": {UNPACK_ARCHIVE: PurePosixPath(archive_name(artifact)).name,
+                           "env": {UNPACK_FROM: received,
+                                   UNPACK_ARCHIVE: PurePosixPath(archive_name(artifact)).name,
                                    UNPACK_PATH: PurePosixPath(path).as_posix()},
                            "run": UNPACK_SCRIPT + "\n"}, note=UNPACK_NOTE if first else ""))
 
@@ -2396,11 +2419,12 @@ def _can_publish(job: Job, workflow_extras: "Mapping[str, object]", steps: "Sequ
                  leaves: "Sequence[TaskCommand]") -> bool:
     """Whether a token this job holds can publish or change the repository (si#1311), read off what is rendered: a
     write scope of the job's `permissions:` (the workflow's where it has none) outside `REPORTING_SCOPES`, a GitHub
-    App token, or a leaf whose task publishes, which holds a credential of its own (`release:open-vsx`). A secret a
-    verbatim step passes is not read: nothing says what it may do."""
+    App token, or a leaf whose task publishes, which holds a credential of its own (`release:open-vsx`). Permissions
+    that say nothing readable count as able to: none at all is the repository's default, which may write, and an
+    expression is GitHub's to evaluate. A secret a verbatim step passes is not read: nothing says what it may do."""
     scopes = job.extras.get("permissions", workflow_extras.get("permissions"))
-    if scopes == "write-all" or isinstance(scopes, Mapping) and any(
-            access == "write" and scope not in REPORTING_SCOPES for scope, access in scopes.items()):
+    if scopes != "read-all" and not (isinstance(scopes, Mapping) and all(
+            access in ("read", "none") or scope in REPORTING_SCOPES for scope, access in scopes.items())):
         return True
     minted = APP_TOKEN_ACTION.partition("@")[0]
     return (any(str((step.verbatim or {}).get("uses", "")).partition("@")[0] == minted for step in steps)
@@ -2435,9 +2459,11 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
               for each in _leaves(manifest, step, f"{where}, step {at + 1}")]
     publishing = _can_publish(job, workflow_extras, expanded, [leaf for _, leaf in leaves])
     extras = dict(_with_needs(job.extras, crossing.needs))
-    if publishing and leaves:
+    copies = publishing and job.reap  # a job that starts no container (si#874) builds nothing in one
+    if copies:
         _refuse_a_build_with_no_output(leaves, artifacts, where)
-        # The kernel's value last: a product's `env:` naming it would switch the copy off with nobody told.
+        # Whether or not a leaf is named here: a verbatim step may run the launcher too. The kernel's value last, so a
+        # job's own `env:` naming it does not switch the copy off. A step's `env:` still could: GitHub reads it later.
         extras["env"] = {**cast("Mapping[str, object]", extras.get("env") or {}), buildcopy.ENV: buildcopy.ON}
     steps: list[Step] = []
     pending: list[str] = []
@@ -2465,7 +2491,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     lines.append(f"  {_scalar(job.name)}:")
     lines.append(f"    runs-on: {_scalar(job.runs_on)}")
     for key, value in extras.items():
-        if key == "env" and publishing and leaves:
+        if key == "env" and copies:
             lines += _comment(BUILD_COPY_NOTE.format(variable=buildcopy.ENV), "    ", manifest)
         lines += _key_and_value(key, value, "    ")
     lines.append("    steps:")

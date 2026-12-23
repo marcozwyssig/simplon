@@ -54,11 +54,19 @@ _SUITE = "steps:\n  - command: build suite\n"
 
 
 @pytest.mark.parametrize("body, workflow, expected", [
-    (_SUITE, "", False),
+    # no permissions anywhere is the repository's default, which may write
+    (_SUITE, "", True),
+    (_SUITE, "permissions: { contents: read }\n", False),
     ("permissions: { contents: read, packages: read }\n" + _SUITE, "", False),
     ("permissions: { contents: write }\n" + _SUITE, "", True),
     ("permissions: { id-token: write }\n" + _SUITE, "", True),
     ("permissions: write-all\n" + _SUITE, "", True),
+    ("permissions: read-all\n" + _SUITE, "", False),
+    ("permissions: {}\n" + _SUITE, "", False),
+    ("permissions: { contents: none }\n" + _SUITE, "", False),
+    # what cannot be read here may write: an expression, or a key with nothing in it
+    ("permissions: { contents: \"${{ inputs.scope }}\" }\n" + _SUITE, "", True),
+    ("permissions:\n" + _SUITE, "", True),
     # the workflow's scopes hold where the job names none, and a job's own replace them
     (_SUITE, "permissions: { packages: write }\n", True),
     ("permissions: { contents: read }\n" + _SUITE, "permissions: { packages: write }\n", False),
@@ -181,6 +189,41 @@ def test_no_program_is_taken_from_the_workspace(tmp_path):
 
     # assert
     assert done.returncode == 0 and not mark.exists() and list(workspace.iterdir()) == []
+
+
+def test_a_mount_in_the_workspace_is_not_emptied_and_is_red(tmp_path):
+    # arrange: a file system of its own below the workspace, where this machine lets the test mount one
+    workspace = tmp_path / "ws"
+    (workspace / "deep" / "mount").mkdir(parents=True)
+    mounted = subprocess.run(["mount", "-t", "tmpfs", "si1311", str(workspace / "deep" / "mount")], capture_output=True)
+    if mounted.returncode != 0:
+        pytest.skip("no right to mount a file system here")
+    try:
+        (workspace / "deep" / "mount" / "kept").write_text("kept", encoding="utf-8")
+
+        # act
+        done = _empty(workspace)
+
+        # assert
+        assert (workspace / "deep" / "mount" / "kept").exists()
+        assert done.returncode == 1 and "is still there" in done.stdout
+    finally:
+        subprocess.run(["umount", str(workspace / "deep" / "mount")], check=True)
+
+
+def test_a_file_name_does_not_start_a_line_of_its_own(tmp_path):
+    # arrange: an `rm` that removes nothing, and a name with a newline in it
+    workspace, tools = tmp_path / "ws", tmp_path / "tools"
+    (workspace / "a\n::notice::b").mkdir(parents=True)
+    tools.mkdir()
+    (tools / "rm").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (tools / "rm").chmod(0o755)
+
+    # act
+    done = _empty(workspace, path=f"{tools}:{os.environ['PATH']}")
+
+    # assert
+    assert done.returncode == 1 and [line[:9] for line in done.stdout.splitlines()] == ["::error::"]
 
 
 def test_what_cannot_be_removed_is_red_and_named(tmp_path):

@@ -1265,19 +1265,20 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: ${{ runner.temp }}
-      # si#1311: what crosses is a file another job wrote, after that job ran a build, so it is unpacked in an
-      # empty directory of its own and only the declared path goes on into this checkout. Whatever else the archive
-      # holds stays behind, so a hand-off cannot put a file over the launcher or into .git. The step is red when a part
+          path: ${{ runner.temp }}/simplon-received-dist
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
       # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
       # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
       # against the test record it reads.
       - name: Take dist into the checkout
         shell: bash
         env:
+          HANDOFF_FROM: simplon-received-dist
           HANDOFF_ARCHIVE: simplon-handoff-dist.tar
           HANDOFF_PATH: dist
         run: |
@@ -1289,7 +1290,14 @@ jobs:
             echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
             exit 1
           }
-          (cd -- "$into" && tar -xf -) < "$temp/$HANDOFF_ARCHIVE"
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
           at="$into"
           rest="$HANDOFF_PATH/"
           while [ -n "$rest" ]; do
@@ -1315,6 +1323,8 @@ jobs:
               esac
             done < <(find "$at" -type l -print0)
           fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
           tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
           echo "unpacked $HANDOFF_PATH"
       # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously

@@ -196,9 +196,12 @@ def _relocated(path: str) -> bool:
 def covers_what_runs(path: str) -> bool:
     """True when `path` is the checkout itself, lies in `.git`, or holds or lies in `tools.BIN_DIR`, the directory of
     the programs the kernel fetched and runs (si#1311). What another job or a container wrote never comes in at such a
-    path: every later launcher and git line of the job would run it. The launcher, the venv and the task modules need
-    no entry of their own: they are the product's sources, and only the checkout itself holds them all."""
-    posix = PurePosixPath(posixpath.normpath(path))
+    path: every later launcher and git line of the job would run it. Compared without regard to case, because a macOS
+    or Windows disk opens `.GIT` as `.git`.
+
+    NOT LOOKED AT: the launcher, its venv and the product's task modules. Where they lie is the product's layout, and
+    an artifact declared over them (`src`, say) is the product's own statement about its sources."""
+    posix = PurePosixPath(posixpath.normpath(path).casefold())
     tools = PurePosixPath(BIN_DIR)
     return posix == PurePosixPath(".") or posix.parts[0] == ".git" or tools.is_relative_to(posix) or posix.is_relative_to(tools)
 
