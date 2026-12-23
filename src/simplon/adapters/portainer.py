@@ -229,7 +229,7 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
                 request, timeout=_TIMEOUT_S, context=_context(target)) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")[:400]
+        detail = _shown(error.read().decode(errors="replace"))[:400]
         raise PortainerError(f"Portainer answered {error.code} to {method} {path}: {detail}")
     except OSError as error:
         raise PortainerError(f"Portainer unreachable at {target.url}: {error}") from error
@@ -481,7 +481,7 @@ def check_registry_access(target: PortainerTarget, repository: "Repository",
     compose = _compose_text(repository)
     if compose is None:
         log.warn(f"registry check did not run: {repository.compose} is not in this checkout, so the "
-                 f"images Portainer will pull from {repository.url} could not be read here")
+                 f"images Portainer will pull from {_shown(repository.url)} could not be read here")
         return
     images, unresolved = stack_images(compose, values)
     for image in unresolved:
@@ -551,6 +551,12 @@ def _repository_url(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
+def _shown(text: str) -> str:
+    """`text`, a repository url or a sentence of Portainer's that quotes one, without a url's `user:password@`
+    (si#1337). Every message that names a repository goes through here."""
+    return re.sub(r'(^|://)[^/\s"]*@', r"\1", text)
+
+
 def _reference(ref: str) -> str:
     """The full git reference Portainer wants, from the branch name a manifest writes.
 
@@ -583,17 +589,16 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
 
     THE TWO CALLS ARE NOT THE SAME CALL with a different verb, which is why this is not `deploy`'s shape
     with a URL swapped in. Creating takes the whole description - where the repository is, which reference,
-    which file in it. Redeploying takes the REFERENCE and no more: MEASURED (si#1337) on Portainer 2.27.0,
-    2.33.0 and 2.45.0, `PUT /stacks/{id}/git/redeploy` clones the reference it is sent and answers 200 to a
-    url or a compose file it ignores. Sent no reference, 2.45 clones the stored one and the older two the
+    which file in it. Redeploying takes the REFERENCE: MEASURED (si#1337) on Portainer 2.27.0, 2.33.0 and
+    2.45.0, `PUT /stacks/{id}/git/redeploy` clones the reference it is sent; a url or a compose file sent with
+    it was ignored behind a 200 (tried on 2.45.0). Sent no reference, 2.45 clones the stored one and the older two the
     repository's default branch. So the reference goes with every call, and `_described` moves the rest.
 
     THE ANSWER NAMES WHAT PORTAINER REPORTS, never what was asked for, and the two differing is red.
 
-    The credential is sent with every deployment (owner decision, 2026-09-15: not stored in Portainer). Neither
-    the redeploy nor `_described` stores it. The CREATION does, measured on all three versions: the stack's
-    `GitConfig.Authentication` holds the user, and a redeploy without a credential then clones a private
-    repository.
+    The credential is sent with every deployment. Portainer keeps the one a stack is CREATED with, measured on all
+    three versions; the redeploy stores none, and `_described` takes a kept one off the stack. That is accepted
+    (owner decision, 2026-12-23).
     """
     payload_env = [{"name": name, "value": value}
                    for name, value in sorted((env_vars or {}).items())]
@@ -630,10 +635,15 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
 
 
 def _same_url(one: str, other: str) -> bool:
-    """Whether two URLs name one repository to Portainer, which stores `HTTPS://host/app.git/` as
-    `https://host/app` since 2.45 and as written before."""
-    def bare(url: str) -> str:
-        return url.rstrip("/").removesuffix(".git").casefold()
+    """Whether two URLs name one repository: scheme and host without case, port and path with it.
+
+    MEASURED (si#1337): 2.45.0 stores `HTTP://u:p@Git.Lab:80/Acme/App.git/` as `http://git.lab:80/Acme/App`, 2.27.0
+    and 2.33.0 as written but for the trailing `/`, and none of the three changes the case of the path. So a url's
+    `user:password@` is left out as well: compared, it would differ on 2.45.0 at every deployment.
+    """
+    def bare(url: str) -> "tuple[str, str]":
+        address, _, path = _shown(url).rstrip("/").removesuffix(".git").partition("://")[2].partition("/")
+        return f"{url.partition('://')[0]}://{address}".lower(), path
     return bare(one) == bare(other)
 
 
@@ -645,7 +655,7 @@ def _held_elsewhere(stack: dict, repository: "Repository") -> str:
         return ""
     wrong = []
     if not _same_url(str(held.get("URL") or ""), _repository_url(repository.url)):
-        wrong.append(f"url {held.get('URL')} (the manifest names {repository.url})")
+        wrong.append(f"url {_shown(str(held.get('URL')))} (the manifest names {_shown(repository.url)})")
     if held.get("ConfigFilePath") != repository.compose:
         wrong.append(f"compose file {held.get('ConfigFilePath')} (the manifest names {repository.compose})")
     return " and ".join(wrong)
@@ -692,10 +702,10 @@ def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> s
         raise PortainerError(f"stack {target.stack_name} was {verb}, and Portainer reports no repository for it, so "
                              f"this run cannot say what was deployed")
     commit = str(used.get("ConfigHash") or "")[:12]
-    said = (f"stack {target.stack_name} {verb} from {used.get('URL')} ({used.get('ReferenceName') or 'default branch'}"
+    said = (f"stack {target.stack_name} {verb} from {_shown(str(used.get('URL')))} ({used.get('ReferenceName') or 'default branch'}"
             f"{f' at {commit}' if commit else ''}), {used.get('ConfigFilePath')}")
     if used.get("ReferenceName") != _reference(repository.ref) or _held_elsewhere(stack, repository):
-        raise PortainerError(f"{said}, and the manifest names {repository.url} ({_reference(repository.ref)}), "
+        raise PortainerError(f"{said}, and the manifest names {_shown(repository.url)} ({_reference(repository.ref)}), "
                              f"{repository.compose}")
     return said
 
@@ -708,7 +718,7 @@ def _message(stack: dict) -> str:
     a caller that invents a reason sends the reader looking for something that was never said.
     """
     said = [str(entry.get("Message") or "") for entry in (stack.get("DeploymentStatus") or [])]
-    return next((message for message in reversed(said) if message), "")
+    return _shown(next((message for message in reversed(said) if message), ""))
 
 
 def _settled(target: PortainerTarget, stack: "dict | None", what: str,
@@ -779,7 +789,7 @@ def describe(target: PortainerTarget) -> str:
         return (f"{target.stack_name}: not deployed on endpoint {target.endpoint_id} "
                 f"({target.url} carries: {_names(target) or 'no stacks'})")
     origin = existing.get("GitConfig") or {}
-    where = f" from {origin.get('URL')} ({origin.get('ReferenceName')})" if origin else ""
+    where = f" from {_shown(str(origin.get('URL')))} ({origin.get('ReferenceName')})" if origin else ""
     return f"{target.stack_name}: stack {existing.get('Id')} on endpoint {target.endpoint_id}{where}"
 
 
@@ -1203,7 +1213,7 @@ class PortainerBackend:
         target, repository = _target_for(env)
         if version.builds:
             raise ValueError(
-                f"environment '{env.name}' is deployed by Portainer, which clones {repository.url} "
+                f"environment '{env.name}' is deployed by Portainer, which clones {_shown(repository.url)} "
                 f"itself - so there is nothing on this machine for it to deploy. Publish the version and "
                 f"deploy that")
         values = {**stack_values(env), VERSION_VAR: version.tag}
@@ -1212,7 +1222,7 @@ class PortainerBackend:
         check_directories(target, env, create=bool(env.directories) and not _built_by_kernel(env),
                           values=values)
         check_registry_access(target, repository, values)
-        log.info(f"{env.stack} <- {repository.url} ({repository.ref}), {repository.compose}")
+        log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
         message = deploy_from_repository(target, repository, credential, env_vars=values)
         log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
         check_stack_access(target, env)

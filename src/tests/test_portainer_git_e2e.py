@@ -155,8 +155,8 @@ def test_a_changed_url_and_compose_file_reach_an_existing_stack(lab, repositorie
 
 
 def test_moving_a_stack_to_a_private_repository_stores_no_credential(lab, repositories) -> None:
-    """The credential goes with the deployment (owner decision, 2026-09-15): the clone works, and afterwards
-    Portainer holds none to clone with."""
+    """The credential goes with the deployment: the clone works, and afterwards Portainer holds none to clone with
+    (it keeps only the one a stack is CREATED with)."""
     # arrange
     target = lab["private"]
     portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git"))
