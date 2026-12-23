@@ -127,15 +127,16 @@ def newest(tag: str) -> bool | None:
     what it publishes beside its versioned artifacts may move a "latest" pointer. None, after saying why, when that
     has no answer: a failed look at origin is never "newest".
 
-    The derived release job decides it once and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`),
-    which wins; the container route carries it because the name is derived for the tasks that read it
+    The derived release job decides it and hands it over in `NEWEST_ENV` (`releasepipeline.RELEASE_NEWEST`). A handed
+    `false` is final, because a higher version does not go away. A handed `true` is asked again here (si#1322):
+    "Re-run failed jobs" hands over the first attempt's answer, and a newer release may be out since. The container route carries it because the name is derived for the tasks that read it
     (`newest_roles`), and a launcher rendered without it is told it is stale. Without it - a run by hand - origin's
     tags are asked here, by the same rule. A value that is neither `true` nor `false`
     is a broken hand-over and refused, not read as either."""
     handed = os.environ.get(NEWEST_ENV, "")
-    if handed in ("true", "false"):
-        return handed == "true"
-    if handed:
+    if handed == "false":
+        return False
+    if handed and handed != "true":
         log.error(f"{NEWEST_ENV} is {handed!r}, neither `true` nor `false`, so whether {tag} is the newest release has "
                   f"no answer and none is assumed (si#1193)")
         return None
@@ -152,7 +153,10 @@ def newest(tag: str) -> bool | None:
     above = sorted((tuple(int(part) for part in found.groups()), name) for name in listed
                    for found in (VERSION.fullmatch(name),) if found is not None
                    and tuple(int(part) for part in found.groups()) > own)
-    if above:
+    if above and handed:
+        log.warn(f"{tag} was the newest release when the release job decided it, and origin has {above[-1][1]} since, "
+                 f"so it moves nothing that names the newest release (si#1322)")
+    elif above:
         log.info(f"{tag} is not the newest release: origin has {above[-1][1]} (si#1193)")
     return not above
 

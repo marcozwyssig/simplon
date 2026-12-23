@@ -303,7 +303,11 @@ RELEASE_NEWEST = "release-newest"
 NEWEST_OUTPUT = "newest"
 #: The decision as a job's `if:` reads it.
 NEWEST_IN_JOB = f"needs.{workflowgen.RELEASE_JOB}.outputs.{NEWEST_OUTPUT} == 'true'"
-#: The newest step's parameter: what it says is skipped, one line each.
+#: The decision asked again in the same job (`_asked_again`), as a step's `if:` reads it.
+NEWEST_IN_STEP = f"steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} == 'true'"
+#: ... and as `pages` reads it off `docs`.
+NEWEST_IN_DOCS = f"needs.{DOCS_JOB}.outputs.{NEWEST_OUTPUT} == 'true'"
+#: The newest step's parameter: what it says is skipped, one line each. The step without it asks again.
 MOVERS_PARAM = "movers"
 NEWEST_ENV = release_task.NEWEST_ENV
 #: The tasks whose whole job, or step, moves a "latest" pointer and publishes nothing versioned: the tap's formula is
@@ -328,15 +332,37 @@ how/releasing.md):
 {movers}"""
 
 
+NEWEST_AGAIN_NOTE = """si#1322: asked again. "Re-run failed jobs" keeps the answer the `release` job gave in the first
+attempt, and a newer release may be out since. Then the job says so, moves nothing and stays green, because the
+versioned artifacts are right. A listing that fails is red."""
+
 #: The newest step's environment variable that carries what is skipped, so no product word is read by the shell.
 MOVERS_ENV = "RELEASE_LATEST_MOVERS"
 
 
-def _newest_script() -> str:
+def _newest_script(*, again: bool = False) -> str:
     """si#1193: the release job's step that decides whether the version is the newest release (`NEWEST_NOTE`). Every
     input reaches the shell through `env:` (si#488), what is skipped too (`MOVERS_ENV`); the token reaches git through
     its `GIT_CONFIG_*` environment, as `gitops.remote_auth` hands it, never through argv. A failed listing is red:
-    "could not ask" is not "newest"."""
+    "could not ask" is not "newest". `again` (si#1322) is the same question in a later job, which `_asked_again` puts
+    there: only a changed answer is worth a line in the summary."""
+    if again:
+        yes = '  echo "$RELEASE_VERSION is still the newest release: origin has no higher version tag"\n'
+        said = ("$RELEASE_VERSION was the newest release when the release job decided it, and origin has $above since, so "
+                "this job moves nothing that names the newest release (si#1322)")
+        no = (f'  said="{said}"\n'
+              '  echo "::warning::$said"\n'
+              '  echo "- **newest**: $said" >> "$GITHUB_STEP_SUMMARY"\n')
+    else:
+        yes = ('  echo "$RELEASE_VERSION is the newest release: origin has no higher version tag, so what moves a latest '
+               'pointer runs"\n'
+               '  echo "- **newest**: $RELEASE_VERSION is the newest release, so what moves a latest pointer runs" >> '
+               '"$GITHUB_STEP_SUMMARY"\n')
+        no = ('  echo "::notice::$RELEASE_VERSION is not the newest release - origin has $above - so only the newest line '
+              'publishes latest (si#1193): its versioned artifacts publish, and what moves a latest pointer does not: '
+              f'${MOVERS_ENV}"\n'
+              '  echo "- **newest**: $RELEASE_VERSION is not the newest release (origin has \\`$above\\`), so what moves a '
+              f'latest pointer does not (si#1193): ${MOVERS_ENV}" >> "$GITHUB_STEP_SUMMARY"\n')
     return (
         "pattern='^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$'\n"
         'if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then\n'
@@ -361,8 +387,8 @@ def _newest_script() -> str:
         "  git ls-remote --tags --refs origin\n"
         ')"; then\n'
         '  echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no '
-        'answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Start the '
-        'release again"\n'
+        'answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). '
+        f'{"Re-run this job" if again else "Start the release again"}"\n'
         "  exit 1\n"
         "fi\n"
         'above=""\n'
@@ -376,17 +402,10 @@ def _newest_script() -> str:
         'done <<< "$listed"\n'
         'if [ -z "$above" ]; then\n'
         f'  echo "{NEWEST_OUTPUT}=true" >> "$GITHUB_OUTPUT"\n'
-        '  echo "$RELEASE_VERSION is the newest release: origin has no higher version tag, so what moves a latest '
-        'pointer runs"\n'
-        '  echo "- **newest**: $RELEASE_VERSION is the newest release, so what moves a latest pointer runs" >> '
-        '"$GITHUB_STEP_SUMMARY"\n'
+        f"{yes}"
         "else\n"
         f'  echo "{NEWEST_OUTPUT}=false" >> "$GITHUB_OUTPUT"\n'
-        '  echo "::notice::$RELEASE_VERSION is not the newest release - origin has $above - so only the newest line '
-        'publishes latest (si#1193): its versioned artifacts publish, and what moves a latest pointer does not: '
-        f'${MOVERS_ENV}"\n'
-        '  echo "- **newest**: $RELEASE_VERSION is not the newest release (origin has \\`$above\\`), so what moves a '
-        f'latest pointer does not (si#1193): ${MOVERS_ENV}" >> "$GITHUB_STEP_SUMMARY"\n'
+        f"{no}"
         "fi\n")
 
 
@@ -414,6 +433,19 @@ def _moves_latest(step: workflowschema.Step) -> bool:
     return _task_of(step) in MOVES_LATEST
 
 
+def _asked_again(job: workflowschema.Job) -> workflowschema.Job:
+    """si#1322: `job`, which GitHub starts only where `release` said "newest", with the question asked again and what
+    moves a pointer in it under the new answer: a `MOVES_LATEST` step (its rehearsal moves nothing), and in `docs` the build, its warning and the
+    upload. Asked right after the tag is checked, before a step of the product runs."""
+    moving = ({PAGES_UPLOAD, REFRESH_NOTHING} if job.key == DOCS_JOB else set())
+    steps = [replace(step, condition=_with_newest(step.condition, NEWEST_IN_STEP))
+             if (_moves_latest(step) and step.condition != _DRY_RUN) or step.kernel_step in moving or (job.key == DOCS_JOB and step.command is not None)
+             else step for step in job.step]
+    at = next(index for index, step in enumerate(steps) if step.kernel_step == RELEASE_ON_ORIGIN) + 1
+    steps.insert(at, workflowschema.Step(kernel_step=RELEASE_NEWEST, step_id=NEWEST_OUTPUT))
+    return replace(job, step=tuple(steps))
+
+
 def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.Job]
                    ) -> tuple[workflowschema.Job, tuple[workflowschema.Job, ...]]:
     """si#1193: `release` and the jobs after it with the decision handed on, and nothing changed where nothing moves a
@@ -422,14 +454,19 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
     A later job that runs a `MOVES_LATEST` task, `docs` (whose `pages` needs it, and is skipped with it) and
     `REFRESH_JOB` (si#1223), which starts pages.yml, get
     `if: needs.release.outputs.newest == 'true'` beside its own condition; such a step in `release` gets it in its own
-    `if:`. A `HANDS_NEWEST` step gets `NEWEST_ENV` in its `env:`."""
+    `if:`. A `HANDS_NEWEST` step gets `NEWEST_ENV` in its `env:`.
+
+    si#1322: a later job may run long after the decision ("Re-run failed jobs"), so it asks again: the task does where
+    it is handed "true" (`release.newest`), and a gated job in a step of its own (`_asked_again`). Two jobs do not.
+    `REFRESH_JOB` moves no pointer: pages.yml builds the default branch with what the included tags name by then. And
+    `pages` follows `docs`, so its own re-run alone keeps the answer `docs` got. Neither has a checkout, and in a
+    private repository listing its tags takes `contents: read`, which neither has."""
     movers: list[str] = []
-    step_newest = f"steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} == 'true'"
 
     def handed(step: workflowschema.Step, value: str, where: str) -> workflowschema.Step:
         if _moves_latest(step):
             movers.append(f"'{step.command_words}' in `{where}` is skipped ({MOVES_LATEST[_task_of(step)]})")
-            return replace(step, condition=_with_newest(step.condition, step_newest))
+            return replace(step, condition=_with_newest(step.condition, NEWEST_IN_STEP))
         if _hands_newest(step):
             movers.append(f"'{step.command_words}' in `{where}` {HANDS_NEWEST[_task_of(step)]}")
             return replace(step, env=(*step.env, workflowschema.RunnerEnv(env_name=NEWEST_ENV, env_value=value)))
@@ -444,9 +481,12 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
                 dict.fromkeys(MOVES_LATEST[_task_of(step)] for step in moving))
             movers.append(f"`{job.key}`" + (f" and `{PAGES_JOB}` are" if job.key == DOCS_JOB else " is")
                           + f" skipped ({why})")
+            job = job if job.key == REFRESH_JOB else _asked_again(job)
             jobs.append(replace(job, condition=_with_newest(job.condition, NEWEST_IN_JOB)
                                 if job.condition.startswith("${{") else
                                 f"{job.condition} && {NEWEST_IN_JOB}" if job.condition else NEWEST_IN_JOB))
+        elif job.key == PAGES_JOB:
+            jobs.append(replace(job, condition=NEWEST_IN_DOCS))
         else:
             jobs.append(replace(job, step=tuple(handed(step, in_job, job.key) for step in job.step)))
     steps = [handed(step, f"${{{{ steps.{NEWEST_OUTPUT}.outputs.{NEWEST_OUTPUT} }}}}", release.key)
@@ -2799,7 +2839,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                           else ON_ORIGIN_NOTE))
         elif step.kernel_step == PAGES_UPLOAD:
             path = next(p.param_value for p in step.params if p.param_name == PATH_PARAM)
-            steps.append(workflowgen.Step(verbatim={"uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": path}}))
+            steps.append(workflowgen.Step(verbatim={**({"if": step.condition} if step.condition else {}),
+                                                    "uses": workflowgen.UPLOAD_PAGES_ACTION, "with": {"path": path}}))
         elif step.kernel_step == PAGES_CONFIGURE:
             steps.append(workflowgen.Step(verbatim={"uses": workflowgen.CONFIGURE_PAGES_ACTION,
                                                     "with": {"enablement": True}}))
@@ -2858,6 +2899,11 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                          "repositories": "${{ github.event.repository.name }}", "permission-contents": "write",
                          "permission-workflows": "write"}}
             steps.append(workflowgen.Step(verbatim=body, note=APP_TOKEN_NOTE))
+        elif step.kernel_step == RELEASE_NEWEST and not step.params:
+            steps.append(workflowgen.Step(verbatim={
+                "name": "Ask again whether this release is the newest", "id": step.step_id, **bash,
+                "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN)}, "run": _newest_script(again=True)},
+                note=NEWEST_AGAIN_NOTE))
         elif step.kernel_step == RELEASE_NEWEST:
             movers = [p.param_value for p in step.params if p.param_name == MOVERS_PARAM]
             steps.append(workflowgen.Step(verbatim={
@@ -2934,7 +2980,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     for step in job.step:
         if step.kernel_step == RELEASE_COMMIT:
             outputs[COMMIT_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{COMMIT_OUTPUT} }}}}"
-        if step.kernel_step == RELEASE_NEWEST:
+        if step.kernel_step == RELEASE_NEWEST and job.key in (workflowgen.RELEASE_JOB, DOCS_JOB):
             outputs[NEWEST_OUTPUT] = f"${{{{ steps.{step.step_id}.outputs.{NEWEST_OUTPUT} }}}}"
     if outputs:
         extras["outputs"] = outputs
@@ -3032,8 +3078,8 @@ def _refresh_step() -> workflowgen.Step:
               f'${DEFAULT_BRANCH_ENV}"\n'
               f"  exit 1\n"
               f"fi\n"
-              f'echo "- **website**: {PAGES_KEY}.yml started on \\`${DEFAULT_BRANCH_ENV}\\`, to include what this '
-              f'release published." >> "$GITHUB_STEP_SUMMARY"\n')
+              f'echo "- **website**: {PAGES_KEY}.yml started on \\`${DEFAULT_BRANCH_ENV}\\`, to include what its '
+              f'tags name now." >> "$GITHUB_STEP_SUMMARY"\n')
     return workflowgen.Step(verbatim={"name": f"Start {PAGES_KEY}.yml on the default branch", "env": {
         "GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN),
         DEFAULT_BRANCH_ENV: "${{ github.event.repository.default_branch }}"}, "run": script})

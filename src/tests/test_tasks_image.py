@@ -4572,10 +4572,11 @@ def test_without_also_nothing_is_tagged(cli, logins):
 @pytest.mark.parametrize("newest, tagged", [("false", False), ("true", True)])
 def test_an_older_lines_patch_publishes_its_version_and_moves_no_alias(cli, logins, capsys, monkeypatch, newest,
                                                                      tagged):
-    # arrange: the release job's decision, handed over; origin is not asked again
+    # arrange: the release job's decision, handed over; only a `true` is asked again (si#1322)
     cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
     monkeypatch.setenv(release_task.NEWEST_ENV, newest)
-    monkeypatch.setattr(gitops, "remote_tags", lambda: pytest.fail("the handed decision is asked again"))
+    monkeypatch.setattr(gitops, "remote_tags", lambda: ["v1.0.0", "v1.0.1"] if newest == "true" else
+                        pytest.fail("a handed `false` is asked again"))
 
     # act
     rc = image.release(name="app", tag="v1.0.1", also=["latest"])
@@ -4588,9 +4589,28 @@ def test_an_older_lines_patch_publishes_its_version_and_moves_no_alias(cli, logi
     assert ("v1.0.1 is not the newest release, so latest is not moved" in said.out + said.err) is not tagged
 
 
-def test_an_alias_whose_newest_question_has_no_answer_pushes_nothing(cli, logins, capsys, monkeypatch):
-    # arrange: no decision handed, and origin cannot be asked
-    monkeypatch.delenv(release_task.NEWEST_ENV, raising=False)
+def test_a_re_run_after_a_newer_release_publishes_its_version_and_leaves_the_alias(cli, logins, capsys, monkeypatch):
+    """si#1322: the re-run job is handed the first attempt's `true`, and origin has v1.1.0 since."""
+    # arrange
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.setattr(gitops, "remote_tags", lambda: ["v1.0.1", "v1.1.0"])
+
+    # act
+    rc = image.release(name="app", tag="v1.0.1", also=["latest"])
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert [argv[-1] for argv in cli.argv_starting("docker", "push")] == ["ghcr.io/owner/demo-app:v1.0.1"]
+    assert cli.argv_starting("oras", "tag") == []
+    assert "origin has v1.1.0 since" in said.out + said.err
+
+
+@pytest.mark.parametrize("handed", ["", "true"])
+def test_an_alias_whose_newest_question_has_no_answer_pushes_nothing(cli, logins, capsys, monkeypatch, handed):
+    # arrange: no decision handed, or one to ask again (si#1322), and origin cannot be asked
+    monkeypatch.setenv(release_task.NEWEST_ENV, handed)
     monkeypatch.setattr(gitops, "remote_tags", lambda: None)
 
     # act

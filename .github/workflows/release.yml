@@ -2161,9 +2161,55 @@ jobs:
             echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
             exit 1
           fi
+      # si#1322: asked again. "Re-run failed jobs" keeps the answer the `release` job gave in the first
+      # attempt, and a newer release may be out since. Then the job says so, moves nothing and stays green, because the
+      # versioned artifacts are right. A listing that fails is red.
+      - name: Ask again whether this release is the newest
+        id: newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a release version (vX.Y.Z), so whether it is the newest has no answer"
+            exit 1
+          fi
+          a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          if ! listed="$(
+            export GIT_TERMINAL_PROMPT=0
+            if [ -n "${GH_TOKEN:-}" ]; then
+              basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+              echo "::add-mask::$basic" >&2
+              export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$server/.extraheader" GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1="http.$server/.extraheader"
+              export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"
+            fi
+            git ls-remote --tags --refs origin
+          )"; then
+            echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Re-run this job"
+            exit 1
+          fi
+          above=""
+          while IFS=$'\t' read -r _ ref; do
+            tag="${ref#refs/tags/}"
+            [[ "$tag" =~ $pattern ]] || continue
+            x="${BASH_REMATCH[1]}"; y="${BASH_REMATCH[2]}"; z="${BASH_REMATCH[3]}"
+            if (( x > a || (x == a && (y > b || (y == b && z > c))) )); then
+              above="$(printf '%s\n' $above "$tag" | sort -V | tail -n 1)"
+            fi
+          done <<< "$listed"
+          if [ -z "$above" ]; then
+            echo "newest=true" >> "$GITHUB_OUTPUT"
+            echo "$RELEASE_VERSION is still the newest release: origin has no higher version tag"
+          else
+            echo "newest=false" >> "$GITHUB_OUTPUT"
+            said="$RELEASE_VERSION was the newest release when the release job decided it, and origin has $above since, so this job moves nothing that names the newest release (si#1322)"
+            echo "::warning::$said"
+            echo "- **newest**: $said" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - if: ${{ inputs.dry_run }}
         run: exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION" --dry-run
-      - if: ${{ !inputs.dry_run }}
+      - if: ${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"
@@ -2571,6 +2617,52 @@ jobs:
             echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
             exit 1
           fi
+      # si#1322: asked again. "Re-run failed jobs" keeps the answer the `release` job gave in the first
+      # attempt, and a newer release may be out since. Then the job says so, moves nothing and stays green, because the
+      # versioned artifacts are right. A listing that fails is red.
+      - name: Ask again whether this release is the newest
+        id: newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a release version (vX.Y.Z), so whether it is the newest has no answer"
+            exit 1
+          fi
+          a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          if ! listed="$(
+            export GIT_TERMINAL_PROMPT=0
+            if [ -n "${GH_TOKEN:-}" ]; then
+              basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+              echo "::add-mask::$basic" >&2
+              export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$server/.extraheader" GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1="http.$server/.extraheader"
+              export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"
+            fi
+            git ls-remote --tags --refs origin
+          )"; then
+            echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Re-run this job"
+            exit 1
+          fi
+          above=""
+          while IFS=$'\t' read -r _ ref; do
+            tag="${ref#refs/tags/}"
+            [[ "$tag" =~ $pattern ]] || continue
+            x="${BASH_REMATCH[1]}"; y="${BASH_REMATCH[2]}"; z="${BASH_REMATCH[3]}"
+            if (( x > a || (x == a && (y > b || (y == b && z > c))) )); then
+              above="$(printf '%s\n' $above "$tag" | sort -V | tail -n 1)"
+            fi
+          done <<< "$listed"
+          if [ -z "$above" ]; then
+            echo "newest=true" >> "$GITHUB_OUTPUT"
+            echo "$RELEASE_VERSION is still the newest release: origin has no higher version tag"
+          else
+            echo "newest=false" >> "$GITHUB_OUTPUT"
+            said="$RELEASE_VERSION was the newest release when the release job decided it, and origin has $above since, so this job moves nothing that names the newest release (si#1322)"
+            echo "::warning::$said"
+            echo "- **newest**: $said" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - if: ${{ inputs.dry_run }}
         run: exec ./simplon.sh build homebrew-formula --source local
       - if: ${{ !inputs.dry_run }}
@@ -2585,8 +2677,8 @@ jobs:
       # carries the token or a secret.
       # This step carries the leaf's `if:`, so a run that skips the leaf mints nothing and needs
       # neither secret.
-      - id: app-token-7
-        if: ${{ !inputs.dry_run }}
+      - id: app-token-8
+        if: ${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
         with:
           client-id: ${{ secrets.HOMEBREW_TAP_CLIENT_ID }}
@@ -2594,9 +2686,9 @@ jobs:
           owner: marcozwyssig
           repositories: homebrew-tap
           permission-contents: write
-      - if: ${{ !inputs.dry_run }}
+      - if: ${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}
         env:
-          GH_APP_TOKEN: ${{ steps.app-token-7.outputs.token }}
+          GH_APP_TOKEN: ${{ steps.app-token-8.outputs.token }}
         run: exec ./simplon.sh release homebrew-tap
 
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It
@@ -2611,6 +2703,8 @@ jobs:
       - release
       - pypi
     if: needs.release.outputs.newest == 'true'
+    outputs:
+      newest: ${{ steps.newest.outputs.newest }}
     permissions:
       contents: read
     timeout-minutes: 120
@@ -2806,8 +2900,56 @@ jobs:
             echo "::error::$RELEASE_VERSION is not on origin at this commit (it names ${tagged:-nothing}); the release job pushes it, so rerun the whole run rather than this job alone"
             exit 1
           fi
-      - run: exec ./simplon.sh build docs
-      - uses: actions/upload-pages-artifact@v3
+      # si#1322: asked again. "Re-run failed jobs" keeps the answer the `release` job gave in the first
+      # attempt, and a newer release may be out since. Then the job says so, moves nothing and stays green, because the
+      # versioned artifacts are right. A listing that fails is red.
+      - name: Ask again whether this release is the newest
+        id: newest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$RELEASE_VERSION" =~ $pattern ]]; then
+            echo "::error::'$RELEASE_VERSION' is not a release version (vX.Y.Z), so whether it is the newest has no answer"
+            exit 1
+          fi
+          a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"; c="${BASH_REMATCH[3]}"
+          server="${GITHUB_SERVER_URL:-https://github.com}"
+          if ! listed="$(
+            export GIT_TERMINAL_PROMPT=0
+            if [ -n "${GH_TOKEN:-}" ]; then
+              basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+              echo "::add-mask::$basic" >&2
+              export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$server/.extraheader" GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1="http.$server/.extraheader"
+              export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic"
+            fi
+            git ls-remote --tags --refs origin
+          )"; then
+            echo "::error::could not list the tags on origin, so whether $RELEASE_VERSION is the newest release has no answer, and none is assumed: nothing that moves a latest pointer may run on a guess (si#1193). Re-run this job"
+            exit 1
+          fi
+          above=""
+          while IFS=$'\t' read -r _ ref; do
+            tag="${ref#refs/tags/}"
+            [[ "$tag" =~ $pattern ]] || continue
+            x="${BASH_REMATCH[1]}"; y="${BASH_REMATCH[2]}"; z="${BASH_REMATCH[3]}"
+            if (( x > a || (x == a && (y > b || (y == b && z > c))) )); then
+              above="$(printf '%s\n' $above "$tag" | sort -V | tail -n 1)"
+            fi
+          done <<< "$listed"
+          if [ -z "$above" ]; then
+            echo "newest=true" >> "$GITHUB_OUTPUT"
+            echo "$RELEASE_VERSION is still the newest release: origin has no higher version tag"
+          else
+            echo "newest=false" >> "$GITHUB_OUTPUT"
+            said="$RELEASE_VERSION was the newest release when the release job decided it, and origin has $above since, so this job moves nothing that names the newest release (si#1322)"
+            echo "::warning::$said"
+            echo "- **newest**: $said" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: ${{ steps.newest.outputs.newest == 'true' }}
+        run: exec ./simplon.sh build docs
+      - if: ${{ steps.newest.outputs.newest == 'true' }}
+        uses: actions/upload-pages-artifact@v3
         with:
           path: build/site
 
@@ -2823,6 +2965,7 @@ jobs:
   pages:
     runs-on: ubuntu-latest
     needs: docs
+    if: needs.docs.outputs.newest == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
