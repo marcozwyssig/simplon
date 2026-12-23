@@ -522,7 +522,7 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     since si#537 simplon places `build:homebrew-formula`, `test:homebrew-formula` and `release:homebrew-tap`
     on itself; since si#550 the catalogue places `support:toolchain`; since si#487 simplon places
     `release:check` on itself; since si#568 simplon's own `test model` runs `test:model`; since si#623 simplon places
-    `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, since si#936 `support:layout`, since si#690 `support:launchers`, and since si#930 `support:firn-editor`;
+    `support:ci-docker-preflight` on itself; since si#873 the catalogue places `support:sources`, since si#936 `support:layout`, since si#690 `support:launchers`, and since si#930 `support:firn-editor` (simplon itself since si#1061);
     since si#916 simplon places `test:wheel`, `release:pypi` and `release:pin-pr` on itself
     (17 + 21 = 38). si#1194 moved the six `support:ci-*` to `runner:*` and bound the `runner` namespace to the
     nested group `support runner` (`treeform.NAMESPACE_SHELVES`), so the rule still rules on all six, now
@@ -541,4 +541,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 21]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 22]

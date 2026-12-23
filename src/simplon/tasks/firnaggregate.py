@@ -132,19 +132,24 @@ def refusal(root: Path, found: list[Member], folders: list[str], workspace: bool
     return ""
 
 
+#: The task that writes the aggregate's files, and what is said when no command places it (si#1061).
+WRITE_TASK = "support:firn-editor"
+NO_WRITER = (f"no command places {WRITE_TASK}: add one with `support toolchain firn <version>`, or the line "
+             f"`editor: {{ task: \"{WRITE_TASK}\" }}` under `support: groups: firn: commands:`, and run it")
+
 #: What the workspace gate says when no command places `build:editor-binary` (D2).
 NO_BUILDER = (f"no command places {TASK}: add one with `support toolchain firn-binary`, or a command with "
               f"`task: {TASK}` and `with: image: {BUILDER_REPOSITORY}:<tag>`")
 
 
-def placed(data: Mapping[str, object]) -> list[tuple[str, str]]:
-    """`(where, image)` for each command of a raw manifest document that runs `build:editor-binary`, `where`
+def placed(data: Mapping[str, object], task: str = TASK) -> list[tuple[str, str]]:
+    """`(where, image)` for each command of a raw manifest document that runs `task`, `where`
     as a person types it. An image that is not a string is handed on as "", which `pin_refusal` cannot read."""
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     found = []
     for group, commands in flat.items():
         for name, spec in (commands or {}).items():
-            if not isinstance(spec, Mapping) or spec.get("task") != TASK:
+            if not isinstance(spec, Mapping) or spec.get("task") != task:
                 continue
             with_ = spec.get("with")
             image = with_.get("image") if isinstance(with_, Mapping) else None
@@ -152,6 +157,13 @@ def placed(data: Mapping[str, object]) -> list[tuple[str, str]]:
             where = " ".join([*(parts[1:] if parts[0] in ("ci", "cd") else parts), str(name)])
             found.append((where, image if isinstance(image, str) else ""))
     return found
+
+
+def write_hint(data: Mapping[str, object]) -> str:
+    """How this product writes the aggregate's files: its own command, or, since the catalogue places none
+    (si#1061), how to place one."""
+    found = [where for where, _ in placed(data, WRITE_TASK)]
+    return f"run {' or '.join(f'`{where}`' for where in found)}" if found else NO_WRITER
 
 
 def _version(tag: str) -> tuple[int, ...] | None:
@@ -198,9 +210,13 @@ def drift_note(data: Mapping[str, object], where: str) -> str:
     entries = generated.entries_if_any(dict(data), where)
     if any(e.path.rstrip("/") == AGGREGATE or e.path.startswith(f"{AGGREGATE}/") for e in entries):
         return ""
+    found = placed(data, WRITE_TASK)
+    if not found:
+        return f"no `{generated.SECTION}:` entry names {AGGREGATE}/, so its drift is caught nowhere; {NO_WRITER}"
+    where = found[0][0]
     return (f"no `{generated.SECTION}:` entry names {AGGREGATE}/, so its drift is caught only where somebody runs "
-            f"`support firn editor --check`; an entry `firn-editor: {{ path: {AGGREGATE}, by: support firn editor "
-            f"}}` puts it in `test generated`")
+            f"`{where} --check`; an entry `firn-editor: {{ path: {AGGREGATE}, by: {where} }}` puts it in "
+            f"`test generated`")
 
 
 def _headed(path: Path) -> bool:
@@ -384,8 +400,8 @@ def generate(ctx: typer.Context, check: bool = False, timeout: int = firngen.FIR
     drift = [name for name, text in rendered.items() if _read(root / AGGREGATE / name) != text]
     if check:
         for name in drift:
-            log.error(f"{where}: {AGGREGATE}/{name} is not what `support firn editor` writes; run it and commit "
-                      f"the result")
+            log.error(f"{where}: {AGGREGATE}/{name} is not what this command writes; run it without --check and "
+                      f"commit the result")
     else:
         for name in drift:
             firneditor._replace(root / AGGREGATE / name, rendered[name])
@@ -436,8 +452,8 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     where = ctx.command_path or TASK
     root = context.current().root
     if not (root / AGGREGATE / "firn.toml").is_file():
-        log.error(f"{where}: there is no {AGGREGATE}/firn.toml, so there is no aggregate to build; "
-                  f"`support firn editor` writes it (simplon's verdict, rc 1)")
+        log.error(f"{where}: there is no {AGGREGATE}/firn.toml, so there is no aggregate to build; to "
+                  f"write it, {write_hint(context.current().manifest_data())} (simplon's verdict, rc 1)")
         return 1
     if jobs < 0:
         log.error(f"{where}: `jobs: {jobs}` is no bound; give 1 or more, or leave it out for firn's own")

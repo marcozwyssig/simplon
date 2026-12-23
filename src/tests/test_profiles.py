@@ -41,7 +41,10 @@ def test_every_profile_declares_a_body_the_toolchain_gate_will_accept():
                 from simplon.manifest import catalogue
                 task = catalogue.load().tasks.get(body["task"])
                 assert task is not None, where
-                assert set(body) - {"task"} <= set(task.get("params") or {}), where
+                # si#1061: `image: None` says the task takes none, and only then
+                taken = set(task.get("params") or {})
+                assert {k for k, v in body.items() if v is not None} - {"task"} <= taken, where
+                assert (body.get("image", prof.image) is not None) == ("image" in taken), where
                 continue
             assert isinstance(body["argv"], list) and body["argv"], where
             assert all(isinstance(word, str) for word in body["argv"]), where
@@ -375,7 +378,9 @@ def test_the_firn_profile_runs_the_pinned_firn_image_in_its_own_workspace():
         "validate": {"task": "test:model", "network": "none"},
         "gen": {"task": "build:model", "network": "none"},
         "format": {"task": "test:model-format", "network": "none"},
+        "verify": {"task": "test:model-verify", "network": "none"},
         "manifest-model": {"task": "test:manifest-model"},
+        "editor": {"task": "support:firn-editor", "image": None},
     }
 
 
@@ -386,6 +391,7 @@ def test_the_firn_validate_and_format_are_tests_and_gen_is_a_build():
     # assert
     assert prof.placement("validate") == ("test", "model")
     assert prof.placement("format") == ("test", "model-format")
+    assert prof.placement("verify") == ("test", "model-verify")
     assert prof.placement("gen") == ("build", "model")
 
 
@@ -399,9 +405,12 @@ def test_the_firn_binary_profile_uses_the_builder_image_of_the_same_tag():
     assert prof.commands["gen-binary"] == {"task": "build:model", "network": "none", "binary": "build/firn/firn"}
     assert prof.commands["validate-binary"] == {"task": "test:model", "network": "none",
                                                 "binary": "build/firn/firn"}
+    assert prof.commands["verify-binary"] == {"task": "test:model-verify", "network": "none",
+                                              "binary": "build/firn/firn"}
     assert prof.commands["editor-binary"] == {"task": "build:editor-binary"}  # si#930
     assert {prof.placement(k) for k in prof.commands} == {
-        ("build", "model-binary"), ("build", "model-gen-binary"), ("test", "model-binary"), ("build", "editor")}
+        ("build", "model-binary"), ("build", "model-gen-binary"), ("test", "model-binary"),
+        ("test", "model-verify-binary"), ("build", "editor")}
 
 
 def test_every_other_profile_still_places_everything_under_build():

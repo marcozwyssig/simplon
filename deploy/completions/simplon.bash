@@ -22,7 +22,7 @@ _simplon_nodes() {
     case "$1" in
         '') _simplon_reply=('build' 'test' 'release' 'support') ;;
         'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model') ;;
-        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'generated' 'walk' 'image' 'wheel' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
+        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'model-verify' 'generated' 'walk' 'image' 'wheel' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
         'release') _simplon_reply=('check' 'notes' 'tag' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
         'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;

@@ -100,6 +100,86 @@ template Docs {
     |names, or one any run names with other bytes, is refused.
   }
 
+  // The coordinates page (si#562): every catalogue coordinate by namespace, with the kind and the count that
+  // phases.md held by hand. The groups come in the model's order, then the shelves, then the families: the
+  // namespaces no group and no shelf carries, in the order the tasks name them.
+  function tasksIn(n) {
+    |${(`simplon.pipeline.CatalogueTask`[.key.beforeLast(":") == n]).count()}
+  }
+
+  // A placed command as a user types it: the groups above it, less the transparent area, and its word.
+  function typed(c) {
+    if c.owner() and not c.owner().transparent {
+      |${@typed(c.owner())} ${c.name.replace("_", "-")}
+    }
+    if not c.owner() or c.owner().transparent {
+      |${c.name.replace("_", "-")}
+    }
+  }
+
+  function section(n) {
+    |
+    |## `${n}`
+    |
+    |Tasks: ${@tasksIn(n)}.
+    if `simplon.pipeline.CatalogueTask`[.key.beforeLast(":") == n] {
+      |
+      for t : `simplon.pipeline.CatalogueTask`[.key.beforeLast(":") == n].sortBy(.key) {
+        |- `${t.key}`<<for c : `simplon.pipeline.CatalogueCommand`[.task == t]>>, placed as `${@typed(c)}`<<end>>
+      }
+    }
+  }
+
+  file "coordinates.md" language markdown {
+    |---
+    |title: "Task coordinates"
+    |weight: 10
+    |---
+    |
+    |GENERATED from `src/firn/model/simplon/catalogue/` (`tasks.firn`, `groups.firn`) by `./simplon.sh build model`.
+    |
+    |Every task the kernel's catalogue offers, by the namespace its coordinate opens with. What each namespace is for
+    |and what a product brings to it is in [The five phases](../phases/); what one task does is said in the
+    |[command reference](../commands/). A task marked "placed as" is in every product under those words; any other is
+    |offered, and a product places it ([Offered, or placed](../../how/task-and-command/#offered-or-placed)).
+    |
+    |A **phase**, `support` and a **shelf** are groups of the command tree: a coordinate named after one may only be
+    |placed there. A **family** names no group, and a product places its tasks where it likes
+    |([Placement or family](../../how/task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes)).
+    |
+    || Namespace | Kind | Tasks |
+    ||---|---|---|
+    for g : `simplon.pipeline.CatalogueGroup`[not .transparent][not .owner() or .owner().transparent] {
+      if g.phase {
+        || [`${g.name}`](#${g.name}) | phase, <<if g.env_first or g.owner().env_first>>env-first<<end>><<if not g.env_first and not g.owner().env_first>>agnostic<<end>> | ${@tasksIn(g.name)} |
+      }
+      if not g.phase {
+        || [`${g.name}`](#${g.name}) | not a phase | ${@tasksIn(g.name)} |
+      }
+    }
+    for g : `simplon.pipeline.CatalogueGroup`[.shelf] {
+      || [`${g.name}`](#${g.name}) | shelf in `${g.owner().name}` | ${@tasksIn(g.name)} |
+    }
+    for n : (`simplon.pipeline.CatalogueTask`.key.beforeLast(":")).distinct() {
+      if not `simplon.pipeline.CatalogueGroup`[.name == n][.phase or .shelf or not .owner()] {
+        || [`${n}`](#${n}) | family | ${@tasksIn(n)} |
+      }
+    }
+    |
+    |Tasks in the catalogue: ${(`simplon.pipeline.CatalogueTask`).count()}.
+    for g : `simplon.pipeline.CatalogueGroup`[not .transparent][not .owner() or .owner().transparent] {
+      |${@section(g.name)}
+    }
+    for g : `simplon.pipeline.CatalogueGroup`[.shelf] {
+      |${@section(g.name)}
+    }
+    for n : (`simplon.pipeline.CatalogueTask`.key.beforeLast(":")).distinct() {
+      if not `simplon.pipeline.CatalogueGroup`[.name == n][.phase or .shelf or not .owner()] {
+        |${@section(n)}
+      }
+    }
+  }
+
   // The auto-merge policy page (si#874): the merge policy's rules, token scopes and script inputs, read off its one
   // instance, so the `merge:` section of how/manifest.md links here instead of carrying a typed copy.
   file "auto-merge.md" language markdown {

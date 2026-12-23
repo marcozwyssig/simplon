@@ -230,8 +230,56 @@ def test_the_report_names_each_firn_command_with_its_phase(two_phases, capsys):
     toolchain.scaffold("firn", version="0.2.0")
 
     # assert
-    assert ("wrote 4 command(s) - test model, build model, test model-format, test manifest-model"
+    assert ("wrote 6 command(s) - test model, build model, test model-format, test model-verify, test manifest-model, "
+            "support firn editor"
             in capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("support,kept", [
+    ("", None),
+    ("support:\n  commands:\n    install: { task: \"support:install\" }  # the host\n", None),
+    ("support:\n  groups:\n    runner:\n      commands:\n        arm64: { task: \"runner:arm64\" }\n\n# the site\n"
+     "site: { output: x }\n", None),
+    ("support:\n    groups:\n        firn:\n            commands:\n                fmt: { task: \"support:firn-fmt\" }\n",
+     None),
+    ("support:\n  groups:\n    firn:\n      commands:\n        editor: { task: mine }\n", {"task": "mine"}),
+], ids=["no-support", "commands-only", "another-shelf", "the-shelf-at-another-indent", "its-own-editor"])
+def test_the_firn_scaffold_places_the_editor_command_wherever_the_manifest_stands(two_phases, support, kept):
+    """si#1061: the catalogue no longer places `support:firn-editor`, so the profile writes it, with the keys the
+    manifest lacks on the way down, no image (the task takes none), and every other line as it was."""
+    # arrange
+    two_phases.write_text(two_phases.read_text() + support)
+    before = two_phases.read_text()
+
+    # act
+    rc = toolchain.scaffold("firn", version="0.28.1")
+
+    # assert
+    after = two_phases.read_text()
+    data = yaml.safe_load(after)
+    assert rc == 0
+    assert data["support"]["groups"]["firn"]["commands"]["editor"] == (kept or {"task": "support:firn-editor"})
+    left = iter(after.splitlines())
+    assert all(line in left for line in before.splitlines() if line != "    commands: {}")
+    was = yaml.safe_load(before).get("support") or {}
+    assert data["support"].get("commands") == was.get("commands")
+    assert {*(was.get("groups") or {}), "firn"} == set(data["support"]["groups"])
+
+
+def test_a_support_section_in_flow_style_is_refused_with_the_lines_and_nothing_written(two_phases, capsys):
+    # arrange
+    two_phases.write_text(two_phases.read_text() + "support: { commands: {} }\n")
+    before = two_phases.read_text()
+
+    # act
+    with pytest.raises(SystemExit):
+        toolchain.scaffold("firn", version="0.28.1")
+
+    # assert
+    got = capsys.readouterr()
+    assert two_phases.read_text() == before
+    assert "Paste this under `support: groups: firn: commands:`" in got.out + got.err
+    assert "task: support:firn-editor" in got.out
 
 
 def test_the_firn_scaffold_places_the_manifest_check(two_phases, capsys):

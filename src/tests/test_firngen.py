@@ -430,6 +430,19 @@ def test_validate_passes_firns_rc_through_and_names_it(ran, capsys):
     assert "MODEL_ERROR" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("rc,named", [(1, "MODEL_ERROR"), (2, "`verify` is not in firn v0.11.0 and older"),
+                                      (4, "DRIFT"), (70, "INTERNAL"), (9, "rc 9 is unknown")])
+def test_verify_passes_every_red_through_and_names_it(ran, capsys, rc, named):
+    """si#1242: 0 is the only green, and 4 is not named as `gen`'s OUTPUT_NOT_CURRENT."""
+    calls, answer = ran
+    answer.update(rc=rc, out="")
+
+    assert firngen.verify(_Ctx(), image="firn:v0.27.1") == rc
+    assert calls[0]["argv"] == ["verify"]
+    err = capsys.readouterr().err
+    assert named in err and "OUTPUT_NOT_CURRENT" not in err
+
+
 def test_format_check_runs_fmt_check(ran):
     calls, _ = ran
 
@@ -454,7 +467,7 @@ def test_binary_runs_the_project_binary_as_entrypoint(ran, tmp_path):
     assert calls[0]["argv"] == ["gen", "--format=json"]
 
 
-@pytest.mark.parametrize("task", ["generate", "validate"])
+@pytest.mark.parametrize("task", ["generate", "validate", "verify"])
 def test_a_missing_binary_is_refused_naming_build_model_binary(ran, capsys, task):
     calls, _ = ran
 
@@ -657,8 +670,10 @@ ci:
 # --- si#625: the docker client's own failure is not firn's MODEL_ERROR ---------------------------------
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="no docker client on PATH")
-@pytest.mark.parametrize("task", [firngen.generate, firngen.validate, firngen.format_check, firngen.format_write],
-                         ids=["build:model", "test:model", "test:model-format", "support:firn-fmt"])
+@pytest.mark.parametrize("task", [firngen.generate, firngen.validate, firngen.format_check, firngen.format_write,
+                                  firngen.verify],
+                         ids=["build:model", "test:model", "test:model-format", "support:firn-fmt",
+                              "test:model-verify"])
 def test_a_client_that_cannot_reach_the_daemon_is_not_named_as_firns_exit(tmp_path, monkeypatch, capsys, task):
     """CI run 42979640016 (ghr-8): the socket was not reachable, the client exited 1, and `build:model` said
     "firn exited 1, MODEL_ERROR". firn never ran. STAGED with the real toolchain line and the real client: the
@@ -865,7 +880,8 @@ def test_rc_0_without_a_decorate_report_is_simplons_rc_1_never_nothing_to_decora
 #: The firn tasks, each called with what it needs to reach docker (`model_binary` needs its binary).
 FIRN_TASKS = {"build:model": firngen.generate, "test:model": firngen.validate,
               "test:model-format": firngen.format_check, "build:model-binary": firngen.model_binary,
-              "build:model-decorate": firngen.decorate, "support:firn-fmt": firngen.format_write}
+              "build:model-decorate": firngen.decorate, "support:firn-fmt": firngen.format_write,
+              "test:model-verify": firngen.verify}
 
 
 @pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
@@ -894,7 +910,7 @@ def test_a_given_timeout_is_the_limit(ran, tmp_path, task):
 @pytest.mark.parametrize("task,what", [(firngen.generate, "firn"), (firngen.validate, "firn"),
                                        (firngen.format_check, "firn"),
                                        (firngen.model_binary, "gradle firnBinary"), (firngen.decorate, "firn"),
-                                       (firngen.format_write, "firn")],
+                                       (firngen.format_write, "firn"), (firngen.verify, "firn")],
                          ids=FIRN_TASKS.keys())
 def test_a_run_past_its_limit_is_named_and_never_read_as_firns_exit(ran, tmp_path, capsys, task, what):
     """rc -9 is the killed client's, not firn's: it must not reach `name_rc`, nor `verdict` as a report."""

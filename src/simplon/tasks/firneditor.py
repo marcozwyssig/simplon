@@ -413,8 +413,8 @@ def aggregate_gate(root: Path, product: str, data: Mapping[str, object], source:
                if not (root / firnaggregate.AGGREGATE / name).is_file()]
     if missing:
         return hostinstall.Outcome(hostinstall.State.FAILED,
-                                   f"{', '.join(missing)} missing: run `support firn editor` and commit what it "
-                                   f"writes")
+                                   f"{', '.join(missing)} missing: {firnaggregate.write_hint(data)} and commit what "
+                                   f"it writes")
     written = _written(root, product, folders, {"firn.mode": "stdio", "firn.binary": firnaggregate.BINARY,
                                                 "firn.argumentFile": firnaggregate.ARGUMENTS})
     if hostinstall.rc(written):
