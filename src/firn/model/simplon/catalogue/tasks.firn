@@ -2822,7 +2822,7 @@ test_wheel typeOf simplon.pipeline.CatalogueTask {
   params p_argv typeOf simplon.pipeline.TaskParam {
     key = "argv"
     required = true
-    help = "the command to run from the venv, as one string (its first word is looked up in the venv's bin)"
+    help = "the command to run from the venv, as one string (its first word is looked up in the venv's bin; it runs in an empty directory)"
   }
   params p_expect typeOf simplon.pipeline.TaskParam {
     key = "expect"

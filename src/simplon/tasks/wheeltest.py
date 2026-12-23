@@ -5,6 +5,13 @@ Homebrew formula's test is about it too, but it runs after the upload and cannot
 (`ports._downstream`). This is the test that can: a clean venv made with the interpreter the kernel runs on, the
 wheel installed into it with its dependencies, and one command run from the venv's bin.
 
+THE WHEEL AND NEVER THE CHECKOUT (si#1304): measured with the checkout's `src` on PYTHONPATH, a broken wheel was
+green, because the command imported the checkout, and with the `egg-info` a build leaves there pip called the wheel
+installed, installed nothing and exited 0. So every child runs without the caller's `PYTHONPATH` and `PYTHONHOME`
+(`environment`), and the command in an empty directory, which `python -m` puts first on the path; pip and venv keep the
+caller's directory, for a relative path in pip's configuration, and `-P` keeps it off theirs. The user site needs
+nothing: a venv made without `--system-site-packages` does not read it.
+
 THE RECORD is the one every evidence reader takes (`results`): an integer `verdict`, 0 for green, and one run
 naming the wheel by its path in the checkout and its `sha256:` digest, so `release:pypi` holds the bytes it
 records for the upload against what ran here (`results.untested`). Written red too, so a red run says why. An
@@ -39,9 +46,19 @@ INSTALL_TIMEOUT_S = 600
 RUN_TIMEOUT_S = 120
 
 
+#: What makes a venv's interpreter import from elsewhere; every other variable, pip's configuration included, is kept.
+FOREIGN = ("PYTHONPATH", "PYTHONHOME")
+
+
+def environment() -> dict[str, str]:
+    """This process's environment without `FOREIGN`: the whole environment of whatever runs an installed wheel."""
+    return {name: value for name, value in os.environ.items() if name not in FOREIGN}
+
+
 def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") -> int:
-    """Install the one wheel in the `wheel` artifact into a clean venv, run `argv` from it, and write the verdict
-    to `results`. The verdict: 0 when the install and the command exit 0 and the output holds `expect`."""
+    """Install the one wheel in the `wheel` artifact into a clean venv, run `argv` from it in an empty directory, and
+    write the verdict to `results`. The verdict: 0 when the install and the command exit 0 and the output holds
+    `expect`."""
     ctx = context.current()
     record = results_mod.path_of(results) if results else None
     if record is not None:
@@ -57,11 +74,11 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
         log.error(f"no wheel was tested: {refused}")
         return 1
     digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-    venv = Path(tempfile.mkdtemp(prefix="test-wheel-"))
+    work = Path(tempfile.mkdtemp(prefix="test-wheel-"))
     try:
-        verdict, why = _run(venv, path, words, expect)
+        verdict, why = _run(work, path, words, expect)
     finally:
-        shutil.rmtree(venv, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
     reference = path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else str(path)
     if record is not None:
         record.parent.mkdir(parents=True, exist_ok=True)
@@ -77,21 +94,26 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
     return verdict
 
 
-def _run(venv: Path, wheel: Path, words: list[str], expect: str) -> tuple[int, str]:
-    """(verdict, why) for one install and one command in the fresh venv `venv`."""
-    made = run([sys.executable, "-m", "venv", str(venv)], timeout=INSTALL_TIMEOUT_S, terminal=False)
+def _run(work: Path, wheel: Path, words: list[str], expect: str) -> tuple[int, str]:
+    """(verdict, why) for one install and one command in a fresh venv under the empty directory `work`."""
+    venv, empty, env = work / "venv", work / "cwd", environment()
+    empty.mkdir()
+    made = run([sys.executable, "-P", "-m", "venv", str(venv)], timeout=INSTALL_TIMEOUT_S, terminal=False, env=env,
+               inherit=False)
     if not made.ok:
         return 1, f"no venv could be made with {sys.executable} (rc {made.rc}): {made.err.strip()}"
     bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
-    installed = run([str(bin_dir / "python"), "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
-                     str(wheel)], timeout=INSTALL_TIMEOUT_S, terminal=False)
+    installed = run([str(bin_dir / "python"), "-P", "-m", "pip", "install", "--quiet",
+                     "--disable-pip-version-check", str(wheel)], timeout=INSTALL_TIMEOUT_S, terminal=False,
+                    env=env, inherit=False)
     if not installed.ok:
         return 1, f"pip could not install it (rc {installed.rc}): {(installed.err or installed.out).strip()}"
     command = bin_dir / words[0]
     if not command.exists():
         return 1, (f"the venv has no '{words[0]}' in {bin_dir.name}/ after installing it - the wheel declares no "
                    f"such entry point")
-    ran = run([str(command), *words[1:]], timeout=RUN_TIMEOUT_S, terminal=False)
+    ran = run([str(command), *words[1:]], timeout=RUN_TIMEOUT_S, terminal=False, cwd=str(empty), env=env,
+              inherit=False)
     said = f"{ran.out}\n{ran.err}"
     if not ran.ok:
         return 1, f"`{shlex.join(words)}` exited {ran.rc}: {said.strip()[-2000:]}"
