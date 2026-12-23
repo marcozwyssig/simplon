@@ -74,7 +74,7 @@ def _section(body: str) -> dict:
 def _reaps(step: dict) -> bool:
     """si#756's and si#991's steps, which every generated job starts with; `test_workflow_reap.py` and
     `test_workflow_reclaim.py` hold them, so a test about the product's own steps looks past them."""
-    return step.get("name") in workflowgen.PRE_CHECKOUT_NAMES
+    return step.get("name") in workflowgen.KERNEL_STEP_NAMES
 
 
 def _render(manifest, body: str, key: str = "ci") -> str:

@@ -64,7 +64,7 @@ def _render(body, key="ci"):
 
 def _steps(doc, job):
     """The job's steps after si#756's reap, which every generated job starts with (`test_workflow_reap.py`)."""
-    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.PRE_CHECKOUT_NAMES]
+    return [step for step in doc["jobs"][job]["steps"] if step.get("name") not in workflowgen.KERNEL_STEP_NAMES]
 
 
 def test_the_producing_job_archives_and_uploads_after_its_producing_step():

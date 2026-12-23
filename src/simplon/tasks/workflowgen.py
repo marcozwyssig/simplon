@@ -427,6 +427,40 @@ echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': 
 exit 1"""
 
 
+#: si#1311: the step after the reclaim in a job that can publish (`_can_publish`).
+EMPTY_NAME = "Start from an empty workspace"
+
+EMPTY_NOTE = """si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+A GitHub-hosted machine starts empty, so the step is skipped there. It is red when anything is left over.
+
+Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+(images, caches, the runner's home) is not looked at."""
+
+EMPTY_SCRIPT = """@TRUSTED_PATH@
+if [ ! -e "$ws" ]; then
+  echo "nothing to empty: $ws does not exist yet"
+  exit 0
+fi
+ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+  echo "::error::the workspace is $ws, which this step does not empty"
+  exit 1
+fi
+if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null; then
+  # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+  find "$ws" -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \\;
+  find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+fi
+left="$(find "$ws" -mindepth 1 -print -quit)"
+if [ -n "$left" ]; then
+  echo "::error::the workspace is not empty: $left is still there"
+  exit 1
+fi
+echo "empty: $ws\""""
+
+
 #: si#1139: the step ahead of the checkout in a workflow a pull request starts. Named for the refusal, because the
 #: Actions UI shows the name and a skipped step reads as "this was not a fork".
 FORK_NAME = "Refuse a fork's pull request on a machine that outlives the job"
@@ -460,7 +494,7 @@ WINDOWS_GIT_NAME = "Configure git for a Windows checkout"
 PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
 #: Every step the kernel puts ahead of the checkout, the fork refusal and the Windows git configuration included:
 #: what a reader of a job's own steps looks past.
-KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, FORK_NAME, WINDOWS_GIT_NAME)
+KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, EMPTY_NAME, FORK_NAME, WINDOWS_GIT_NAME)
 
 
 def _fork_step() -> Step:
@@ -482,6 +516,13 @@ def _reclaim_step() -> Step:
     return Step(verbatim={"name": RECLAIM_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
                           "shell": "bash", "run": RECLAIM_SCRIPT.replace("@TRUSTED_PATH@", TRUSTED_PATH) + "\n"},
                 note=RECLAIM_NOTE)
+
+
+def _empty_step() -> Step:
+    """The step after the reclaim in a job that can publish (si#1311): empties the workspace, `.git` included."""
+    return Step(verbatim={"name": EMPTY_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
+                          "shell": "bash", "run": EMPTY_SCRIPT.replace("@TRUSTED_PATH@", TRUSTED_PATH) + "\n"},
+                note=EMPTY_NOTE)
 
 
 def _reap_step(product: str) -> Step:
@@ -2342,6 +2383,26 @@ def _receive(artifact: str, path: str, condition: str = "", first: bool = True) 
                            "run": UNPACK_SCRIPT + "\n"}, note=UNPACK_NOTE if first else ""))
 
 
+#: si#1311: the one write scope that publishes nothing. `test:failures` needs it in the job that runs the tests, to
+#: write its check runs, so counting it would hold every product that lists its failures to a publishing job's rules.
+REPORTING_SCOPES = frozenset({"checks"})
+
+
+def _can_publish(job: Job, workflow_extras: "Mapping[str, object]", steps: "Sequence[Step]",
+                 leaves: "Sequence[TaskCommand]") -> bool:
+    """Whether a token this job holds can publish or change the repository (si#1311), read off what is rendered: a
+    write scope of the job's `permissions:` (the workflow's where it has none) outside `REPORTING_SCOPES`, a GitHub
+    App token, or a leaf whose task publishes, which holds a credential of its own (`release:open-vsx`). A secret a
+    verbatim step passes is not read: nothing says what it may do."""
+    scopes = job.extras.get("permissions", workflow_extras.get("permissions"))
+    if scopes == "write-all" or isinstance(scopes, Mapping) and any(
+            access == "write" and scope not in REPORTING_SCOPES for scope, access in scopes.items()):
+        return True
+    minted = APP_TOKEN_ACTION.partition("@")[0]
+    return (any(str((step.verbatim or {}).get("uses", "")).partition("@")[0] == minted for step in steps)
+            or any(leaf.token == "app" or leaf.publishes for leaf in leaves))
+
+
 def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handoff",
                 artifacts: "Mapping[str, artifactsection.Declared]", manifest: Manifest, product: str,
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
@@ -2357,6 +2418,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         for key, value in job.extras.items():
             called += _key_and_value(key, value, "    ")
         return called
+    publishing = _can_publish(job, workflow_extras, expanded,
+                              [leaf for at, step in enumerate(expanded)
+                               for _, leaf in _leaves(manifest, step, f"{where}, step {at + 1}")])
     steps: list[Step] = []
     pending: list[str] = []
     for at, step in enumerate(expanded):
@@ -2398,6 +2462,11 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reclaim = _reclaim_step()
         lines += _comment(reclaim.note, "      ", manifest)
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
+        if publishing:
+            # si#1311: after the reclaim, which gives back the files another user left, so they can be removed.
+            empty = _empty_step()
+            lines += _comment(empty.note, "      ", manifest)
+            lines += _dumped_step(empty.verbatim or {}, "      ")
     # si#1139: after the two above, which run only the kernel's own script, and before anything of the pull
     # request's: the checkout, or a job's own that declines it.
     windows_host = (cell := host_cell(job.runner)) is not None and cell.windows

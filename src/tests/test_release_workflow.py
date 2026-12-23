@@ -139,7 +139,7 @@ def test_simplons_release_yml_is_derived():
                          steps=[s for s in old["docs"]["steps"]
                                 if not str(s.get("uses", "")).startswith("actions/setup-python")])
     expected_pages = dict(old["pages"], steps=[s for s in old["pages"]["steps"]
-                                                   if s.get("name") not in workflowgen.PRE_CHECKOUT_NAMES])
+                                                   if s.get("name") not in workflowgen.KERNEL_STEP_NAMES])
 
     # act
     text = workflowgen.render(release, manifest=loaded, product="simplon", source=MANIFEST.name,
@@ -172,6 +172,9 @@ def test_simplons_release_yml_is_derived():
     at = next(i for i, step in enumerate(old["release"]["steps"]) if "simplon.sh release tag" in str(step.get("run", "")))
     old["release"]["steps"][at] = next(step for step in new if "simplon.sh release tag" in str(step.get("run", "")))
     old["release"]["steps"].insert(at, next(step for step in new if step.get("id") == releasepipeline.APP_TOKEN_ID))
+    # si#1311: it can publish, so it starts from an empty workspace, right after the two steps every job starts with
+    old["release"]["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
+        step for step in new if step.get("name") == workflowgen.EMPTY_NAME))
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own
@@ -623,7 +626,7 @@ PROVISION = "Provision the launcher before any step holds a token"
 def _opening(steps):
     """A product job's steps after si#756's reap, the checkout, the interpreter, the hand-off (si#789) and the
     launcher's provisioning (si#916)."""
-    return [step for step in steps if step.get("name") not in (*workflowgen.PRE_CHECKOUT_NAMES, PROVISION,
+    return [step for step in steps if step.get("name") not in (*workflowgen.KERNEL_STEP_NAMES, PROVISION,
                                                                 workflowgen.EMPTY_REF_NAME)
             and not str(step.get("uses", "")).startswith(("actions/checkout", "actions/setup-python",
                                                            workflowgen.DOWNLOAD_ACTION))
