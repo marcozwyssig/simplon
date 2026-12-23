@@ -180,7 +180,7 @@ def test_no_program_is_taken_from_the_workspace(tmp_path):
     # arrange: a stand-in for what the step calls, in a directory of the workspace that is first on PATH
     workspace, mark = tmp_path / "ws", tmp_path / "ran"
     (workspace / "bin").mkdir(parents=True)
-    for name in ("find", "rm", "chmod"):
+    for name in ("find", "chmod"):
         (workspace / "bin" / name).write_text(f'#!/bin/sh\necho {name} >> "{mark}"\n', encoding="utf-8")
         (workspace / "bin" / name).chmod(0o755)
 
@@ -191,33 +191,39 @@ def test_no_program_is_taken_from_the_workspace(tmp_path):
     assert done.returncode == 0 and not mark.exists() and list(workspace.iterdir()) == []
 
 
-def test_a_mount_in_the_workspace_is_not_emptied_and_is_red(tmp_path):
+def _find_that_deletes_nothing(tools):
+    (tools / "find").write_text(f'#!/bin/sh\nfor word; do [ "$word" != -delete ] || exit 1; done\nexec {shutil.which("find")} "$@"\n',
+                                encoding="utf-8")
+    (tools / "find").chmod(0o755)
+
+
+@pytest.mark.parametrize("where", ["mount", "deep/mount"])
+def test_a_mount_in_the_workspace_is_not_emptied_and_is_red(tmp_path, where):
     # arrange: a file system of its own below the workspace, where this machine lets the test mount one
     workspace = tmp_path / "ws"
-    (workspace / "deep" / "mount").mkdir(parents=True)
-    mounted = subprocess.run(["mount", "-t", "tmpfs", "si1311", str(workspace / "deep" / "mount")], capture_output=True)
+    (workspace / where).mkdir(parents=True)
+    mounted = subprocess.run(["mount", "-t", "tmpfs", "si1311", str(workspace / where)], capture_output=True)
     if mounted.returncode != 0:
         pytest.skip("no right to mount a file system here")
     try:
-        (workspace / "deep" / "mount" / "kept").write_text("kept", encoding="utf-8")
+        (workspace / where / "kept").write_text("kept", encoding="utf-8")
 
         # act
         done = _empty(workspace)
 
         # assert
-        assert (workspace / "deep" / "mount" / "kept").exists()
+        assert (workspace / where / "kept").exists()
         assert done.returncode == 1 and "is still there" in done.stdout
     finally:
-        subprocess.run(["umount", str(workspace / "deep" / "mount")], check=True)
+        subprocess.run(["umount", str(workspace / where)], check=True)
 
 
 def test_a_file_name_does_not_start_a_line_of_its_own(tmp_path):
-    # arrange: an `rm` that removes nothing, and a name with a newline in it
+    # arrange: a `find` that deletes nothing, and a name with a newline in it
     workspace, tools = tmp_path / "ws", tmp_path / "tools"
     (workspace / "a\n::notice::b").mkdir(parents=True)
     tools.mkdir()
-    (tools / "rm").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    (tools / "rm").chmod(0o755)
+    _find_that_deletes_nothing(tools)
 
     # act
     done = _empty(workspace, path=f"{tools}:{os.environ['PATH']}")
@@ -227,12 +233,11 @@ def test_a_file_name_does_not_start_a_line_of_its_own(tmp_path):
 
 
 def test_what_cannot_be_removed_is_red_and_named(tmp_path):
-    # arrange: an `rm` that removes nothing, the way a busy mount leaves its directory
+    # arrange: a `find` that deletes nothing, the way a busy mount leaves its directory
     workspace, tools = tmp_path / "ws", tmp_path / "tools"
     (workspace / "busy").mkdir(parents=True)
     tools.mkdir()
-    (tools / "rm").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    (tools / "rm").chmod(0o755)
+    _find_that_deletes_nothing(tools)
 
     # act
     done = _empty(workspace, path=f"{tools}:{os.environ['PATH']}")

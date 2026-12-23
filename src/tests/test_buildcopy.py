@@ -6,6 +6,7 @@ directory the real `docker run` line mounts, and writes there. What a real build
 """
 import os
 import posixpath
+import subprocess
 import types
 from pathlib import Path
 
@@ -38,7 +39,9 @@ ci:
 def product(tmp_path, monkeypatch):
     """A product tree with a file earlier steps wrote and git would not know, and no copy asked for."""
     root = tmp_path / "product"
-    (root / ".git" / "hooks").mkdir(parents=True)
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", "--template=", "."], cwd=root, check=True)
+    (root / ".git" / "hooks").mkdir(exist_ok=True)
     (root / "src").mkdir()
     (root / "src" / "main").write_text("source", encoding="utf-8")
     (root / "demo.sh").write_text("the tree's own", encoding="utf-8")
@@ -150,6 +153,67 @@ def test_a_green_run_that_left_a_declared_output_out_is_red_and_names_it(product
     # assert
     said = capfd.readouterr()
     assert rc == 1 and "wrote nothing at build/out" in said.out + said.err
+
+
+def _track(root, *names):
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("committed", encoding="utf-8")
+    subprocess.run(["git", "add", "-f", "--", *names], cwd=root, check=True)
+
+
+def test_files_git_tracks_at_the_output_path_are_there_for_the_build_and_afterwards(product, container, monkeypatch):
+    # arrange: two tracked files beside what an earlier build left, one name of each kind in one directory
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    _track(product, "build/out/README.md", "build/out/deep/a[1]")
+    (product / "build" / "out" / "deep" / "old").write_text("old", encoding="utf-8")
+    (product / "build" / "out" / "gone").mkdir()
+    seen = []
+
+    def work(tree):
+        seen.extend(sorted(p.relative_to(tree / "build" / "out").as_posix()
+                           for p in (tree / "build" / "out").rglob("*") if p.is_file()))
+        _busy(tree)
+    container(work)
+
+    # act
+    rc = _run("made")
+
+    # assert
+    out = product / "build" / "out"
+    assert rc == 0 and seen == ["README.md", "deep/a[1]"]
+    assert (out / "README.md").read_text(encoding="utf-8") == "committed" and (out / "deep" / "a[1]").is_file()
+    assert (out / "made").is_file() and not (out / "deep" / "old").exists() and not (out / "gone").exists()
+
+
+@pytest.mark.parametrize("written, rc", [(None, 1), ("committed", 0)])
+def test_a_run_that_touched_no_tracked_output_is_red_and_one_that_wrote_the_same_is_not(product, container,
+                                                                                      monkeypatch, written, rc):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    _track(product, "build/out/README.md")
+
+    def work(tree):
+        if written:
+            (tree / "build" / "out" / "README.md").write_text(written, encoding="utf-8")
+    container(work)
+
+    # act / assert
+    assert _run("made") == rc
+    assert (product / "build" / "out" / "README.md").read_text(encoding="utf-8") == "committed"
+
+
+def test_a_git_that_cannot_say_what_it_tracks_stops_the_build(product, container, monkeypatch, capfd):
+    # arrange
+    monkeypatch.setenv(buildcopy.ENV, "1")
+    _track(product, "build/out/README.md")
+    (product / ".git" / "index").write_bytes(b"broken")
+    lines = container(_busy)
+
+    # act / assert
+    assert _run("made") == 1 and lines == []
+    assert "git could not say which files it tracks" in capfd.readouterr().err
+    assert (product / "build" / "out" / "README.md").is_file() and _copies(product) == []
 
 
 def test_a_red_run_keeps_its_code_and_what_it_wrote_as_output_comes_back(product, container, monkeypatch):

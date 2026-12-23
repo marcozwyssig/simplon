@@ -549,8 +549,7 @@ def test_a_download_that_is_not_the_one_expected_archive_is_refused(tmp_path, ch
 
 
 def test_every_artifact_is_downloaded_into_a_directory_of_its_own():
-    """si#1311: v8 of the action writes only below its `path:`, read in its bundle on 2026-12-23. Another major has to
-    be read before this line is changed."""
+    """si#1311: at the action's current major, v8. Read another major's bundle before this line is changed."""
     assert workflowgen.DOWNLOAD_ACTION == "actions/download-artifact@v8"
     seen = 0
     for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):

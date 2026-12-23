@@ -107,9 +107,9 @@ CHECKOUT_ACTION = "actions/checkout@v4"
 SETUP_PYTHON_ACTION = "actions/setup-python@v5"
 
 #: si#344 C.4: the two actions an artifact crosses a job boundary with. Pinned like the checkout.
-#: THE DOWNLOAD'S MAJOR IS HELD by `test_workflow_handoff` (si#1311): v8 writes only below the directory it is given
-#: and fails on a digest that does not match, both read in its bundle on 2026-12-23. It runs on node24, so it needs an Actions runner 2.327.1 or newer; an older one
-#: refuses the job by name before its first step. The upload stays: v4 writes what v8 reads.
+#: The download is at its current major, v8, held by `test_workflow_handoff` (si#1311). It fails on a digest that does
+#: not match and runs on node24, so it needs an Actions runner 2.327.1 or newer; an older one refuses the job by name
+#: before its first step. The upload stays: v4 writes what v8 reads.
 UPLOAD_ACTION = "actions/upload-artifact@v4"
 DOWNLOAD_ACTION = "actions/download-artifact@v8"
 
@@ -466,13 +466,11 @@ if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
   echo "::error::the workspace is $ws, which this step does not empty"
   exit 1
 fi
-# Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
-one="--one-file-system"
-rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
-if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+# `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
   # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
   find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \\;
-  find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+  find "$ws" -xdev -mindepth 1 -delete || true
 fi
 left="$(find "$ws" -mindepth 1 -print -quit)"
 if [ -n "$left" ]; then

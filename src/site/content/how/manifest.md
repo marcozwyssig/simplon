@@ -2323,9 +2323,10 @@ command in another job of the same workflow `consumes:`, the generated file says
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
 kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
-alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. Measured on
-GitHub's Windows and macOS runners on 2026-12-23 (si#1311), the refusal of a link that leads out included. Git for
-Windows makes no symbolic link to something that is not there, so on Windows an archive with such a link is red too.
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On 2026-12-23 the
+hand-off ran on GitHub's Windows and macOS runners (si#1311): a plain artifact crossed with its mode, and an archive
+with a link out of its path was red on both. On macOS the kernel's check refused it; on Windows `tar` failed on the
+link before that check. Links inside the path are not measured on Windows.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
 involved, and the artifact where one is the cause:
@@ -2939,8 +2940,8 @@ any of them.
 - **The kernel's container builds run in a throwaway copy of the tree.** These are `build:maven-pack`,
   `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary` and `toolchain:run`. The copy holds everything the tree
   holds, `.git` and what earlier steps built included. Only the declared output comes back: the entry's `path:`, the
-  editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. An earlier build's output at that
-  path is not in the copy, so a command that wrote nothing is red. The workflow switches this on
+  editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. What git does not track at that
+  path is not in the copy, and a command that changed nothing there is red. The workflow switches this on
   with `DELIVERY_BUILD_COPY: '1'`; set it by hand to try it. Everywhere else, on your machine too, a build writes into
   the tree as before.
 - **A `toolchain:run` command there declares its output**, or the workflow is not generated: everything else it writes
@@ -2978,7 +2979,8 @@ before its first step, naming the node version it does not know: update the runn
 - A job that holds a secret and none of the three marks above is not a job that can publish here. Nothing says what the
   secret may do.
 - A cache volume several jobs share keeps what each of them wrote.
-- An artifact declared over your own sources (`path: src`) comes in and back like any other.
+- An artifact declared over your own sources (`path: src`) comes in and back like any other. Files git tracks there stay
+  in the copy, so they come back as the build left them.
 
 #### ci, release, nightly: the three workflows every product runs
 

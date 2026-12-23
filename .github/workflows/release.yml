@@ -251,13 +251,11 @@ jobs:
             echo "::error::the workspace is $ws, which this step does not empty"
             exit 1
           fi
-          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
-          one="--one-file-system"
-          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
-          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
             # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
             find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+            find "$ws" -xdev -mindepth 1 -delete || true
           fi
           left="$(find "$ws" -mindepth 1 -print -quit)"
           if [ -n "$left" ]; then
@@ -1099,13 +1097,11 @@ jobs:
             echo "::error::the workspace is $ws, which this step does not empty"
             exit 1
           fi
-          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
-          one="--one-file-system"
-          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
-          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
             # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
             find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+            find "$ws" -xdev -mindepth 1 -delete || true
           fi
           left="$(find "$ws" -mindepth 1 -print -quit)"
           if [ -n "$left" ]; then
@@ -1538,13 +1534,11 @@ jobs:
             echo "::error::the workspace is $ws, which this step does not empty"
             exit 1
           fi
-          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
-          one="--one-file-system"
-          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
-          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
             # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
             find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+            find "$ws" -xdev -mindepth 1 -delete || true
           fi
           left="$(find "$ws" -mindepth 1 -print -quit)"
           if [ -n "$left" ]; then
@@ -2033,13 +2027,11 @@ jobs:
             echo "::error::the workspace is $ws, which this step does not empty"
             exit 1
           fi
-          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
-          one="--one-file-system"
-          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
-          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
             # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
             find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+            find "$ws" -xdev -mindepth 1 -delete || true
           fi
           left="$(find "$ws" -mindepth 1 -print -quit)"
           if [ -n "$left" ]; then
@@ -2379,13 +2371,11 @@ jobs:
             echo "::error::the workspace is $ws, which this step does not empty"
             exit 1
           fi
-          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
-          one="--one-file-system"
-          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
-          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
             # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
             find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+            find "$ws" -xdev -mindepth 1 -delete || true
           fi
           left="$(find "$ws" -mindepth 1 -print -quit)"
           if [ -n "$left" ]; then
