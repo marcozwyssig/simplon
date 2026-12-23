@@ -522,6 +522,7 @@ def _communicate(proc: subprocess.Popen, input_text: str | None, timeout: float 
     where the write comes before the clock, a thread writes and `communicate` starts at once. The thread owns the
     pipe: `proc.stdin` is cleared, because a close from here would wait for the write in progress. The kill ends that
     write, and where something outlives the kill holding the pipe, the thread is a daemon and is left to it.
+    Measured the same way with the thread (run 51264350907): a 4 s limit returned after 4 s, before that after 25 s.
 
     Without a limit nothing is different: the write has all the time there is.
     """
@@ -532,7 +533,7 @@ def _communicate(proc: subprocess.Popen, input_text: str | None, timeout: float 
     unwritten: list[OSError] = []
     end = time.monotonic() + timeout
 
-    def write() -> None:
+    def feed() -> None:
         for step in (lambda: stdin.write(input_text), stdin.close):
             try:
                 step()
@@ -542,7 +543,7 @@ def _communicate(proc: subprocess.Popen, input_text: str | None, timeout: float 
                 if not isinstance(error, BrokenPipeError) and error.errno != errno.EINVAL:
                     unwritten.append(error)
 
-    writer = threading.Thread(target=write, name="run stdin", daemon=True)
+    writer = threading.Thread(target=feed, name="run stdin", daemon=True)
     writer.start()
     try:
         said = proc.communicate(timeout=timeout)
