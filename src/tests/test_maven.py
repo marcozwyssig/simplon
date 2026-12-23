@@ -63,17 +63,21 @@ def _pack_line(monkeypatch) -> list[str]:
     return seen[0]
 
 
-def test_docker_argv_keeps_the_token_out_of_argv(_publishable, monkeypatch):
-    # arrange: the property that matters more than any other here. `docker run -e TOKEN=...` puts the
-    # credential in the docker CLI's own argv, which `ps` shows to every user and `docker inspect` keeps.
-    monkeypatch.setattr(maven.githubpackages, "token", lambda: "ghp_secret")
+def test_the_pack_neither_asks_for_a_token_nor_hands_the_container_one(_publishable, monkeypatch):
+    """si#1309 (Marco, 2026-12-22): the container runs the product's Gradle build, so every plugin and dependency
+    there could read the token, which may write in a release job. One the host holds stays on the host."""
+    # arrange
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_on_the_host")
+    monkeypatch.setattr(maven.githubpackages, "token", lambda: pytest.fail("the pack asked for the token"))
 
     # act
     argv = _pack_line(monkeypatch)
 
-    # assert
-    assert "--env-file" in argv
-    assert not any("ghp_secret" in part for part in argv)
+    # assert: `-e NAME` without a value would hand the host's over too, so the whole environment is pinned
+    assert "--env-file" not in argv
+    assert [argv[at + 1] for at, part in enumerate(argv) if part in ("-e", "--env")] == [
+        f"GRADLE_USER_HOME={maven.WORKDIR}/{maven.GRADLE_HOME}"]
+    assert not any("GITHUB_TOKEN" in part or "ghp_on_the_host" in part for part in argv)
 
 
 def test_docker_argv_points_gradle_at_a_home_inside_the_mounted_tree(_publishable, monkeypatch):

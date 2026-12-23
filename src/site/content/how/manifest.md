@@ -2189,12 +2189,18 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   `git push`, or `git fetch` against a private repository, has no credential in a generated job: make it
   a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
-  The build tasks that ask for the token to read GitHub Packages declare it too (si#1278): `build:maven-pack`,
+  The build tasks that ask for the token to read GitHub Packages declare it too (si#1278):
   `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. The job that runs one of them, or `build:image` or
   `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
   never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
+  **`build:maven-pack` gets none either** (si#1309): its container runs your Gradle build, where every plugin and
+  dependency could read it, and in a release job that token may write. A `GITHUB_TOKEN` or a `gh` login on the host
+  does not reach the container. That stops the build from reading the token and nothing more: the container can write the
+  product root, so a hostile plugin could change a file that a later step of the same job runs, and that step may hold a
+  token. It is no isolation. A build that resolves from a private registry cannot be packed with it today. The
+  first product that needs it reopens the decision: it would get a job of its own with read access.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other
@@ -2641,7 +2647,7 @@ in `ci: prepare:`.
 
 **A consumer waits for its producer.** A leaf that consumes what another leaf produces would go red on
 the missing file if its producer went red, so one cause would show as two red steps. The producer
-carries a step id made from its command words (`build handoff-canary` gets `leaf_build_handoff_canary`),
+carries a step id made from its command words (`build wheel` gets `leaf_build_wheel`),
 and the consumer's condition also asks `steps.<that id>.outcome == 'success'`: a red producer leaves
 its consumer skipped, not red. An artifact fetched from its `registry:` has no producer in the job and
 adds nothing to the condition.

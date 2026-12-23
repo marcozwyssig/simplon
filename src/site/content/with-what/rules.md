@@ -169,7 +169,7 @@ is a counted Exception, never a quiet override. `handwritten:` is folded into th
 The empty `exception:` is refused as the empty `handwritten:` was, and one that is no string (`true`, a list)
 as no sentence. A declining `exception:` (no `jobs:`) beside any key but `path:` is a diagnosis: nothing would
 read that key. The expression rules bind the kernel's own manifest, whose
-hand-off canary carries the first Exception. How many Exceptions the reachable products hold is measured, not
+hand-off canary carried the first Exception until si#1119 retired it. How many Exceptions the reachable products hold is measured, not
 typed:
 
 {{< exception-sum.inline >}}

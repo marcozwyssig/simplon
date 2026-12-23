@@ -23,6 +23,70 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.76.0
+
+This release closes M1.4 (release and pages gaps closed). Most of it came from firn's first real runs of 0.74.0 and
+0.75.0.
+
+**What a product has to do:**
+
+- **Nothing, to keep working.** No manifest line has to change.
+- **Every product with derived workflows** re-renders them with `support github workflows` after the bump.
+- **firn:** `build:maven-pack` gets no token any more (si#1309). `removes:` on its two shared `gen` blocks lets the
+  acceptance level run last again (si#1292). The two Homebrew formula leaves can rehearse now (si#1300).
+- **A product that places `build:maven-pack` and resolves private dependencies while packing** finds no token in the
+  container. No reachable product does; si#1309 says what reopens that.
+
+**What changed in every release:**
+
+- **`build:maven-pack` runs the product's Gradle build without a token** (si#1309, raised by firn's security review;
+  Marco's decision).
+  - In 0.75.1 the run's token reached the Gradle container, and in a release job that token can write. The task
+    neither asks for one now nor passes one on. `release:maven` keeps its token on the host.
+  - Measured on firn's tree: all 185 uploaded files are byte-identical without the token.
+  - Not closed by this: the build can still write into the tree that later steps of the same job run from (si#1311).
+- **`release:maven` can be re-run** after a partial upload (si#1284, requested by firn).
+  - Files already in the registry are compared by sha256 with the staged bytes. The same bytes count as done, missing
+    files are uploaded, and one different file refuses the release before any upload. A registry that answers for only
+    a part of the files uploads nothing.
+  - A dispatch dry run probes the registry with the run's token, reading only. An answer that is neither yes nor "not
+    there" is red.
+  - Two packs of firn's tree gave identical bytes for every uploaded file.
+- **The Homebrew binary formula leaves rehearse without a release asset** (si#1300, requested by firn).
+  - On a dry run they render with a placeholder url, run `brew audit` and `brew style`, and name what they did not
+    check. The tap refuses such a formula.
+  - They run where the product's release aggregate places them. how/releasing.md lists the orders and what each risks.
+- **`release:push-image` repeats a copy that ghcr.io answers with "not found"** for a manifest it has just stored
+  (si#1306). That turned v0.74.0 red once and v0.75.1 three times. Any other failure stays red at once.
+- **A limit on Windows ends everything the child started** (si#1302, reported by firn). Every program runs in a job
+  object there. Measured on windows-latest: a call with a 5 s limit returned after about 60 s before, and after 5 s
+  now. The Windows Installer service, WMI and a program that asks to leave are not reached. On Linux and macOS the
+  wait after a stop is bounded now too.
+- **`test:host-file` removes what `removes:` names** after a green run (si#1292, requested by firn).
+  - The guard for `written:` and `removes:` is asked again directly before each removal. Before, a run that replaced a
+    parent directory by a link could make a green run delete outside the product; that was so since 0.74.0.
+  - Refused as well now: git's own directory, a submodule's files, and a tracked file under another spelling on a disk
+    that ignores case.
+- **`test:denylist` takes an allow pattern per needle** (si#1211, requested by firn): `{ needle, allow }`. The pattern
+  is case-sensitive, and the run prints how many occurrences it allowed. No message prints a needle or a path that
+  holds one.
+- **`support install --firn-editor none`** makes a host without VS Code green (si#924). The choice is remembered per
+  host. A `firn.toml` that cannot be read still fails.
+- **Host jobs in release.yml and `python:`, `routes:` and `platforms:` cells get `packages: read`** when a leaf
+  declares it (si#1301). A `ci: prepare:` command gets no token, and the docs say so.
+- **The hint for `support:ci-*` is gone** (si#1220): no reachable manifest uses the old names. An old name is refused
+  as unknown, with the valid names listed.
+- **simplon's hand-off canary is retired** (si#1119). The derived ci.yml hands the wheel to a Python 3.14 job of its
+  own and tests it there. The design spec lists what the canary proved and nothing proves on a push now.
+
+**Closed without code:** si#1135 (the ghcr.io login; measured in cleon-firn's release).
+
+**Moved to M1.5:** si#1163 and si#1223, to be measured with cleon. **New in M1.5:** si#1296, si#1298, si#1299, si#1303,
+si#1304, si#1305, si#1310 and si#1311.
+
+**Also in this release:** the kernel pins its own 0.75.1 image (#1308). The changes land through #1307 and
+#1312; these notes came through #1312.
+
 ## 0.75.1
 
 A patch for one defect, found by an audit before any release hit it.

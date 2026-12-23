@@ -49,9 +49,21 @@ reach: the JVM resolves `user.home` from the passwd entry and ignores `$HOME`, s
 a CI job usually is - setting HOME moves nothing. A tool with a variable of its own needs that variable.
 Gradle has one.
 
-THE TOKEN NEVER REACHES ARGV. `--env-file`, a 0600 file removed in a `finally`, for the reason
-`tasks/nuget.py` records: `docker run -e GITHUB_TOKEN=...` is readable in `ps` for every user on the
-machine and stays in `docker inspect` for as long as the container exists.
+THE PACK GETS NO TOKEN (si#1309, Marco 2026-12-22). Its container runs the product's Gradle build, where every
+plugin and build dependency can read the environment, and in a release job the run's token may write contents and
+packages. So `pack` asks for none and passes none, not even one it finds on the host; `push` has its token on the
+host, outside that container.
+WHAT THAT CLOSES, AND WHAT IT DOES NOT. Closed: the build cannot read the token. NOT closed: the container mounts the
+product root writable, so the build can change what a later step of the same job runs - the launcher, the kernel's
+venv, a task module - and a later step may hold a token. This is no isolation. A read-only root is not the way out as
+it stands: Gradle 9.7.1 refuses a project directory it cannot write to, the root project's included (measured
+2026-12-22 on firn's tree).
+Measured 2026-12-22: firn's real tree packs without one, and all 185 files the
+release uploads are byte-identical to a pack that had one.
+Rejected, with what reopens it: a manifest switch for a build that resolves from a private registry (no reachable
+product has one), and a job of its own with `packages: read` for the pack (a larger change to the release
+derivation). Reopen when a reachable product has to resolve private dependencies while packing: it gets its own job
+with read access, never the release job's token.
 """
 from __future__ import annotations
 
@@ -74,12 +86,10 @@ from simplon.model import artifactschema
 from simplon.adapters import docker, githubpackages
 from simplon.kernel import log, secrets
 from simplon.kernel.run import stream
-# The CREDENTIAL helper and the container line are imported and not copied, deliberately. `_env_file`
-# writes a 0600 file and removes it in a `finally`; two copies of that is how one of them loses the
-# `finally` on the day somebody edits the other. `docker_argv` was a copy until si#670 and differed only
-# in its `-e` flags, which is why it now takes them as an argument. The SECTION READER below is copied instead - see its
+# The container line is imported and not copied, deliberately: `docker_argv` was a copy until si#670 and differed
+# only in its `-e` flags, which is why it now takes them as an argument. The SECTION READER below is copied instead - see its
 # own docstring for why the asymmetry is the right way round.
-from simplon.tasks.nuget import WORKDIR, _env_file, _inside_the_output_root, docker_argv
+from simplon.tasks.nuget import WORKDIR, _inside_the_output_root, docker_argv
 # si#1216: the one tag-to-version mapping, shared with the vsix tasks rather than parsed a second time.
 from simplon.tasks.vsix import release_version
 
@@ -97,8 +107,8 @@ ENTRY = artifactschema.MavenEntry
 #: gitignores. See the module head for why this is `GRADLE_USER_HOME` and not `HOME`.
 GRADLE_HOME = "build/gradle-home"
 
-#: What the gradle line sets on top of `nuget.docker_argv`'s shared line, which this module borrows for
-#: `_env_file`'s reason (si#670). si#325: the JVM ignores $HOME when the uid has a passwd entry, so this
+#: What the gradle line sets on top of `nuget.docker_argv`'s shared line, which this module borrows
+#: (si#670). si#325: the JVM ignores $HOME when the uid has a passwd entry, so this
 #: variable - not HOME - is what keeps gradle out of a directory it cannot write.
 GRADLE_ENV = {"GRADLE_USER_HOME": f"{WORKDIR}/{GRADLE_HOME}"}
 
@@ -203,7 +213,7 @@ WITHDRAWN = ("task",)
 def _declared(document: Mapping[str, Any], name: str, coordinate: str) -> artifactschema.MavenEntry:
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
-    COPIED FROM `tasks/nuget` RATHER THAN IMPORTED, and the asymmetry with `_env_file` above is the point.
+    COPIED FROM `tasks/nuget` RATHER THAN IMPORTED, and the asymmetry with `docker_argv` above is the point.
     The wording is deliberately identical - "a product reading two refusals from two publishing tasks
     should read the same sentence twice", which is `tasks/artifact`'s own note and why four siblings each
     carry this function.
@@ -536,7 +546,8 @@ def _to_pack(document: Mapping[str, Any], name: str,
 
 
 def pack(name: str = "", tag: str = "") -> int:
-    """Stage the jars `name` declares into its `path:` as a Maven file repository (si#344 C.3)."""
+    """Stage the jars `name` declares into its `path:` as a Maven file repository (si#344 C.3), in a container
+    that is handed no token (si#1309) but can write the product root (the module head says what that leaves open)."""
     spec, modules, pinned, resolved, target = _to_pack(context.current().manifest_data(), name, tag)
     group = spec.group or ""
     root = context.current().root
@@ -554,13 +565,11 @@ def pack(name: str = "", tag: str = "") -> int:
     (root / GRADLE_HOME).mkdir(parents=True, exist_ok=True)
     (root / GRADLE_HOME / INIT_SCRIPT).write_text(init_script_text(f"{WORKDIR}/{relative}"), encoding="utf-8")
 
-    with _env_file(githubpackages.token()) as env_file:
-        log.info(f"staging {group}:{{{','.join(modules)}}}:{resolved} into {relative} with `gradle {AGGREGATE_TASK}`")
-        # si#412: named, labelled, and removed if this run is interrupted.
-        container, lifecycle = docker.lifecycle()
-        with docker.stopped_on_interrupt(container):
-            rc = stream(docker_argv(pinned, root, env_file, pack_argv(resolved), lifecycle,
-                                    env=GRADLE_ENV))
+    log.info(f"staging {group}:{{{','.join(modules)}}}:{resolved} into {relative} with `gradle {AGGREGATE_TASK}`")
+    # si#412: named, labelled, and removed if this run is interrupted.
+    container, lifecycle = docker.lifecycle()
+    with docker.stopped_on_interrupt(container):
+        rc = stream(docker_argv(pinned, root, None, pack_argv(resolved), lifecycle, env=GRADLE_ENV))
     if rc != 0:
         log.error(f"`gradle {AGGREGATE_TASK}` failed (rc={rc}; see output above)")
         return rc
