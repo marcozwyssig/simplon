@@ -1809,6 +1809,10 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
 
 #: si#1279: the step that uploads one test phase's results, where a job runs several.
 PHASE_UPLOAD_NAME = "Publish the results of {words}"
+PHASE_LOST_NAME = "Say that the results of {words} were not published early"
+PHASE_LOST_SCRIPT = r"""echo "::warning title=The results of $WORDS were not published early::The upload right after $WORDS failed; the step above says why. The run goes on, and the verdict of $WORDS is its own step's."
+echo "The early upload of the results of \`$WORDS\` failed; the run went on." >> "$GITHUB_STEP_SUMMARY"
+"""
 
 
 def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
@@ -1832,15 +1836,26 @@ def evidence_upload(name: str, paths: "Sequence[str]") -> Step:
                                    "if-no-files-found": "warn", "retention-days": 90}})
 
 
-def phase_upload(words: str, name: str, paths: "Sequence[str]") -> Step:
-    """si#1279: the results of one test phase (`words`), uploaded right after its step, so they are safe before the
-    next phase starts. A job that meets its time limit usually still runs its `always()` steps, but where the runner
-    does not end the running step GitHub ends the job five minutes later with no later step started (netctl's run
-    50452574349; both staged for si#1279). A phase that left no file is a warning of this step, which names the phase and the paths, and never a red: the phase's own step carries
-    its verdict. A failed upload is red, as the evidence's is."""
-    return Step(verbatim={"name": PHASE_UPLOAD_NAME.format(words=words), "uses": UPLOAD_ACTION, "if": "always()",
-                          "with": {"name": name, "path": "\n".join(paths) + "\n",
-                                   "if-no-files-found": "warn", "retention-days": 90}})
+def phase_upload(words: str, name: str, paths: "Sequence[str]", phase: str, ident: str) -> tuple[Step, Step]:
+    """si#1279: the upload of one test phase's results (`words`), for the place right after its step `phase`, and the
+    step that says a failed upload; `ident` is the upload's own step id.
+
+    The results are safe before the next phase starts. A job that meets its time limit usually still runs its
+    `always()` steps, but where the runner does not end the running step GitHub ends the job five minutes later with
+    no later step started (netctl's run 50452574349; both staged for si#1279). A phase whose step was skipped has no
+    results, so nothing is uploaded under its name. One that ran and left no file is a warning of this step, which
+    names the phase and the paths, and never a red: the phase's own step carries its verdict.
+
+    A failed upload is a warning too, unlike the ones at the end: it is a copy made early, and red it would skip every
+    later step that waits for `success()`, a Deploy and what waits for it."""
+    upload = {"name": PHASE_UPLOAD_NAME.format(words=words), "id": ident, "uses": UPLOAD_ACTION,
+              "if": f"${{{{ always() && steps.{phase}.outcome != 'skipped' }}}}", "continue-on-error": True,
+              "with": {"name": name, "path": "\n".join(paths) + "\n", "if-no-files-found": "warn",
+                       "retention-days": 90}}
+    # `always()`: without it the condition waits for `success()`, and a red phase would hide its own lost upload.
+    said = {"name": PHASE_LOST_NAME.format(words=words), "if": f"${{{{ always() && steps.{ident}.outcome == 'failure' }}}}",
+            "shell": "bash", "env": {"WORDS": words}, "run": PHASE_LOST_SCRIPT}
+    return Step(verbatim=upload), Step(verbatim=said)
 
 
 def report_dir(data: Mapping[str, object]) -> str:

@@ -1430,7 +1430,7 @@ def test_a_failed_upload_stays_red_and_the_html_stays_required_on_its_own():
     """si#1114, Marco 2026-12-12 (si#509): a lost report is a missing verdict; netctl#1894's warning is not taken.
     Review of #1179: one upload with the junit beside the HTML would go green on a run that rendered no report, so
     the HTML keeps its own upload, `if-no-files-found: error`, exactly as before; the evidence is a second one."""
-    html, evidence = _uploads(_lab_doc(_evidenced()))
+    html, evidence = _uploads(_lab_doc(_evidenced()))[-2:]
     assert html["with"] == {"name": "allure-report-test-lab", "path": "tests/reports/*.html",
                             "if-no-files-found": "error", "retention-days": 90}
     assert evidence["with"]["name"] == "allure-report-test-lab-evidence"
@@ -1510,13 +1510,35 @@ def test_each_phase_of_a_lab_uploads_its_own_results_right_after_its_step(text):
 
 def test_a_phases_upload_runs_whatever_the_phase_said_and_names_the_phase_that_left_nothing():
     """`warn`, not `error`: a green phase that left no file stays green, and the warning stands at a step named after
-    the phase. Not `ignore`, which would say nothing."""
-    uploads = _phase_uploads(_lab_doc(_phased()))
+    the phase. Not `ignore`, which would say nothing. A phase that was skipped has no results of its own."""
+    doc = _lab_doc(_phased())
+    uploads = _phase_uploads(doc)
     assert uploads
     for words, step in uploads.items():
-        assert step["if"] == "always()" and "continue-on-error" not in step
+        phase = _lab_step(doc, words)["id"]
+        assert step["if"] == "${{ always() && steps.%s.outcome != 'skipped' }}" % phase
         assert step["with"]["if-no-files-found"] == "warn"
         assert step["name"] == f"Publish the results of {words}"
+
+
+def test_a_failed_early_upload_decides_nothing_and_is_said(tmp_path):
+    """Red, it would skip a later Deploy, which waits for `success()`, and every member behind that Deploy. The step
+    that says it needs `always()` itself: a red phase would hide its own lost upload."""
+    # arrange: a Deploy after the first phase
+    doc = _lab_doc(_phased().replace("[down, up, seed, system,", "[down, up, system, seed,"))
+    steps = doc["jobs"]["test-lab"]["steps"]
+    upload = _phase_uploads(doc)["test system"]
+    said = steps[steps.index(upload) + 1]
+    # assert
+    assert upload["continue-on-error"] is True
+    assert said["if"] == "${{ always() && steps.%s.outcome == 'failure' }}" % upload["id"]
+    summary = tmp_path / "summary"
+    done = subprocess.run(["bash", "-e", "-c", said["run"]], capture_output=True, text=True,
+                          env={**os.environ, **said["env"], "GITHUB_STEP_SUMMARY": str(summary)})
+    assert done.returncode == 0 and done.stdout.startswith("::warning title=The results of test system were not")
+    assert "`test system`" in summary.read_text(encoding="utf-8")
+    ids = [step["id"] for step in steps if "id" in step]
+    assert len(ids) == len(set(ids))
 
 
 def test_the_uploads_at_the_end_of_the_job_stay_and_no_name_is_taken_twice():
@@ -1527,16 +1549,101 @@ def test_the_uploads_at_the_end_of_the_job_stay_and_no_name_is_taken_twice():
     assert len(names) == len(set(names)) == 4
 
 
+def _phases_said(text: str, path: str = _LAB_PATH) -> str:
+    """The job's comment as one line."""
+    return " ".join(_lab_rendered(text, path).replace("# ", " ").split())
+
+
 def test_a_phase_whose_gate_names_no_file_is_said_in_the_job_rather_than_uploaded_as_nothing():
     """netctl's `test acceptance-ui` today: its own body, so no gate record, and no `results_from:`."""
-    # act
-    rendered = " ".join(_lab_rendered(_phased()).replace("#", " ").split())
-    # assert
     assert "test acceptance-ui" not in _phase_uploads(_lab_doc(_phased()))
-    assert "`test acceptance-ui`: nothing is uploaded after it, as the manifest names no file it leaves" in rendered
+    assert ("nothing of `test acceptance-ui` is uploaded right after its step: its gate names no file it leaves"
+            in _phases_said(_phased()))
     # `test:gate` leaves the record of any gate it runs, so there the phase has a file
     ran = _phase_uploads(_lab_doc(_phased(ui_task="test:gate")))
     assert ran["test acceptance-ui"]["with"]["path"].splitlines() == ["tests/reports/gate-verdict-acceptance-ui.json"]
+
+
+def test_the_comment_says_what_is_uploaded_early_and_names_the_uploads_at_the_end_only_where_the_job_has_them():
+    early = "the results of `test system`, `test acceptance-dataplane` are uploaded right after the step that made them"
+    assert early in _phases_said(_phased()) and "The uploads at the end stay." in _phases_said(_phased())
+    without = _phased().replace("acceptance-ui, report]", "acceptance-ui]")
+    assert early in _phases_said(without) and "The uploads at the end stay." not in _phases_said(without)
+
+
+@pytest.mark.parametrize("change", [
+    lambda text: text.replace("junit: junit-dataplane.xml", "junit: junit.xml"),
+    lambda text: text.replace("junit: junit-dataplane.xml", "junit: ./junit.xml"),
+    lambda text: text.replace("junit: junit-dataplane.xml", "junit: j2.xml, results_from: tests/reports/"),
+], ids=["same-junit", "spelt-otherwise", "results_from-over-the-junit"])
+def test_a_file_two_phases_may_write_is_uploaded_as_neithers(change):
+    """A gate whose preamble is red leaves the earlier gate's junit where it was; under its own name that would be
+    another phase's verdict. Its record is its own: `test:gate` clears it first."""
+    # act
+    uploads = _phase_uploads(_lab_doc(change(_phased())))
+    # assert
+    assert uploads["test system"]["with"]["path"].splitlines() == ["tests/reports/gate-verdict-system.json"]
+    assert "tests/reports/junit.xml" not in uploads["test acceptance-dataplane"]["with"]["path"]
+    assert "gate-verdict-acceptance-dataplane.json" in uploads["test acceptance-dataplane"]["with"]["path"]
+    assert ("only part of the results of `test system` is uploaded right after its step: another test member of this "
+            "job may write `tests/reports/junit.xml` too") in _phases_said(change(_phased()))
+
+
+def test_a_record_a_body_of_its_own_may_not_have_written_is_shared_like_any_file():
+    # arrange: `test acceptance-ui` is a body of its own for the gate `test:gate` also runs as `acceptance-dataplane`
+    text = _phased(ui=", results_from: ui").replace("with: { name: acceptance-dataplane }", "with: { name: acceptance-ui }")
+    uploads = _phase_uploads(_lab_doc(text))
+    # assert: only the one that clears the record has it
+    assert "test acceptance-ui" not in uploads
+    assert uploads["test acceptance-dataplane"]["with"]["path"].splitlines() == [
+        "tests/reports/gate-verdict-acceptance-ui.json"]
+
+
+def test_accept_beside_a_phase_leaves_that_phase_its_record_alone():
+    # arrange: one recognised phase, and `test:accept`, which runs every gate in one step
+    text = _phased(ui_task="test:accept").replace("system, acceptance-dataplane, acceptance-ui, report]",
+                                                  "system, acceptance-ui, report]")
+    # act
+    uploads = _phase_uploads(_lab_doc(text))
+    # assert
+    assert {words: step["with"]["path"].splitlines() for words, step in uploads.items()} == {
+        "test system": ["tests/reports/gate-verdict-system.json"]}
+    assert "nothing of `test acceptance-ui` is uploaded right after its step: it runs every gate in one step" in (
+        _phases_said(text))
+
+
+def test_one_phase_before_a_test_that_is_no_gate_uploads_and_that_test_is_named():
+    """The ticket's own case: a finished phase, and a later test that runs into the job's limit."""
+    text = _phased().replace("name: acceptance-ui, impl", "name: acceptance-web, impl").replace(
+        "system, acceptance-dataplane, acceptance-ui, report]", "system, acceptance-ui, report]")
+    assert list(_phase_uploads(_lab_doc(text))) == ["test system"]
+    assert "nothing of `test acceptance-ui` is uploaded right after its step: it is no gate of `suites:`" in (
+        _phases_said(text))
+
+
+@pytest.mark.parametrize("flags", ["before_all: true", "before_all: true, after_all: true"])
+def test_a_before_all_phase_uploads_once_after_its_first_run(flags):
+    # act
+    doc = _lab_doc(_phased().replace("with: { name: system }, unattended: true",
+                                     "with: { name: system }, unattended: true, " + flags))
+    # assert: after the step that says its tolerated red
+    steps = doc["jobs"]["test-lab"]["steps"]
+    names = [step.get("name") for step in steps]
+    at = names.index("Publish the results of test system")
+    assert names.count("Publish the results of test system") == 1
+    assert steps[at - 2]["run"] == "exec ./netctl.sh test system"
+    assert steps[at - 2]["id"] in steps[at]["if"]
+
+
+def test_an_artifact_name_holds_no_character_the_upload_refuses_and_stays_unique():
+    from simplon.tasks import cipipeline
+    names = cipipeline._artifact_names("r", ["test a:b", "test a/b", "test A-b", 'x\\<>|*?"y', "evidence"])
+    assert list(names.values()) == ["r-test-a-b", "r-test-a-b-2", "r-test-A-b-3", "r-x-------y", "r-evidence-2"]
+    # and in the file
+    text = _phased(ui=", results_from: ui").replace("      acceptance-ui: {", '      "acceptance:ui": {').replace(
+        "acceptance-ui, report]", '"acceptance:ui", report]').replace("name: acceptance-ui", 'name: "acceptance:ui"')
+    assert _phase_uploads(_lab_doc(text))["test acceptance:ui"]["with"]["name"] == (
+        "allure-report-test-lab-test-acceptance-ui")
 
 
 def test_a_command_gates_own_command_is_its_phase():
@@ -1552,6 +1659,21 @@ def test_a_lab_with_one_phase_uploads_at_the_end_alone():
     text = _phased().replace("system, acceptance-dataplane, acceptance-ui, report]", "system, report]")
     assert _phase_uploads(_lab_doc(text)) == {}
     assert "si#1279" not in _lab_rendered(text)
+
+
+def test_a_matrix_cell_uploads_nothing_per_phase():
+    """Its cells would each upload under one name, which `upload-artifact` refuses."""
+    # arrange: the two phases as a chain in platform cells
+    text = (_phased(_lab_text(more="cadence: nightly\n          platforms: [linux-x64, linux-arm64]")
+                    .replace("          gate: { %s }\n" % _LAB_GATE, "")
+                    .replace("          env: { NETCTL_MGMT_SUBNET: 10.128.0.0/24 }\n", "")).replace("depends_on: [down, up, seed, system, acceptance-dataplane, acceptance-ui, report]",
+                                          "depends_on: [system, acceptance-dataplane]"))
+    # act
+    _, files = _lab_workflows(text)
+    docs = {path: _lab_rendered(text, path) for path in files}
+    # assert
+    assert any("matrix.platform" in body or "matrix:" in body for body in docs.values())
+    assert not any("Publish the results of" in body or "si#1279" in body for body in docs.values())
 
 
 def test_ci_yml_and_the_cadence_file_beside_it():
