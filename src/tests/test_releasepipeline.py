@@ -180,7 +180,8 @@ def test_the_release_aggregates_ci_names_the_machine_and_the_time_limit():
 
     # assert: the kind's own env beside the version's
     assert job["runs-on"] == "firn" and job["timeout-minutes"] == 45
-    assert job["env"] == {"RELEASE_VERSION": "${{ inputs.version }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
+    assert job["env"] == {"RELEASE_VERSION": "${{ inputs.version }}", "DELIVERY_DOCKER_BOOTSTRAP": "1",
+                          "DELIVERY_BUILD_COPY": "1"}  # si#1311: it can publish
 
 
 @pytest.mark.parametrize("blank", ["{ runner: }", "{ runner: null }", "{ runner: ~ }"])
@@ -610,7 +611,7 @@ def test_the_docs_job_cuts_on_a_rehearsal_and_requires_the_pushed_tag_on_a_real_
     steps = _rendered(WEB)["jobs"]["docs"]["steps"]
 
     # assert
-    opening = [s for s in steps if s.get("name") not in (*workflowgen.PRE_CHECKOUT_NAMES, workflowgen.EMPTY_REF_NAME)
+    opening = [s for s in steps if s.get("name") not in (*workflowgen.KERNEL_STEP_NAMES, workflowgen.EMPTY_REF_NAME)
                and not str(s.get("uses", "")).startswith("actions/")]
     cut, origin, build = opening[:3]
     assert (cut["run"], cut["if"]) == (workflowgen.RELEASE_CUT, "${{ inputs.dry_run }}")

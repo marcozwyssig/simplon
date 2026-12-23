@@ -17,7 +17,7 @@ binary on Windows, and the GitHub-hosted machines that offer those (`runners.fir
 `test:file`) starts a container, so none of them could run there (firn#1133, #1134, #1136 asked for this).
 
 WHAT IS PINNED, AND HOW. Each `toolchains:` name is a `kind: file` entry with `url:` and `sha256:` - the checksum
-policy of si#668: nothing downloaded runs unchecked. It is fetched by `build:fetch`'s own body (`fetchfile.fetch`:
+policy of si#668: nothing downloaded runs unchecked. It is fetched by `build:fetch`'s own body, without its token (`without_token`:
 the url record, the download cache under RUNNER_TOOL_CACHE on a runner, the checksum before anything is renamed
 into place) and unpacked under `<output>/toolchains/<name>/`, once per sha256: a marker beside the tree names the
 archive it came from, and a tree whose marker names another archive is unpacked again. Each toolchain's `bin/`
@@ -91,7 +91,7 @@ from typing import TypeVar
 
 from simplon.adapters import checksum
 from simplon.kernel import log
-from simplon.kernel.run import Result, run
+from simplon.kernel.run import Result, run, without_python_paths
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
@@ -322,7 +322,7 @@ def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path,
     entries: list[str] = []
     env: dict[str, str] = {}
     for name, spec in toolchains:
-        if fetchfile.fetch(name) != 0:
+        if fetchfile.without_token(name, where) != 0:
             log.error(f"{where}: toolchain '{name}' could not be fetched (above); nothing ran")
             return None
         root = context.current().root
@@ -658,9 +658,12 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
 
 def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
               timeout: int) -> tuple[int, int | None]:
-    """One run of the file: its verdict and its own rc, None when it gave none."""
+    """One run of the file: its verdict and its own rc, None when it gave none. Without the caller's Python paths
+    (si#1304): a zipapp that forgot to bundle its module was green, because it found it on `PYTHONPATH`
+    or in the user site."""
     shown = PurePosixPath(path.as_posix()).name
-    result = run([str(path), *words_of(argv, windows())], timeout=timeout, input_text=stdin_text, cwd=str(path.parent))
+    result = run([str(path), *words_of(argv, windows())], timeout=timeout, input_text=stdin_text, cwd=str(path.parent),
+                 env=without_python_paths(), inherit=False)
     if result.timed_out:
         log.error(f"{shown} gave no answer within {timeout} s; it was stopped")
         return (1, None)

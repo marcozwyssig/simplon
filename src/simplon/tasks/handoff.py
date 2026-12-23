@@ -33,6 +33,7 @@ accident.
   and the archive crosses; `release:image` holds its digests against the evidence at run time (Marco's decision B
   on si#1004). On any other port the image is refused as before.
 - An artifact whose name cannot be written safely, or whose `path:` tar would store somewhere else.
+- An artifact whose `path:` covers what the consuming job runs (`covers_what_runs`, si#1311).
 - A producer job that runs only under an `if:` its consumer does not share: a skipped job is not red.
 - Jobs that need each other: GitHub refuses the file, far from the cause.
 
@@ -40,11 +41,13 @@ This module knows nothing about YAML or GitHub's steps; `workflowgen` writes the
 """
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
+from simplon.adapters.tools import BIN_DIR
 from simplon.model import artifactschema
 
 if TYPE_CHECKING:
@@ -190,6 +193,19 @@ def _relocated(path: str) -> bool:
     return posix.is_absolute() or ".." in posix.parts or re.match(r"[A-Za-z]:", path) is not None
 
 
+def covers_what_runs(path: str) -> bool:
+    """True when `path` is the checkout itself, lies in `.git`, or holds or lies in `tools.BIN_DIR`, the directory of
+    the programs the kernel fetched and runs (si#1311). What another job or a container wrote never comes in at such a
+    path: every later launcher and git line of the job would run it. Compared without regard to case, because a macOS
+    or Windows disk opens `.GIT` as `.git`.
+
+    NOT LOOKED AT: the launcher, its venv and the product's task modules. Where they lie is the product's layout, and
+    an artifact declared over them (`src`, say) is the product's own statement about its sources."""
+    posix = PurePosixPath(posixpath.normpath(path).casefold())
+    tools = PurePosixPath(BIN_DIR)
+    return posix == PurePosixPath(".") or posix.parts[0] == ".git" or tools.is_relative_to(posix) or posix.is_relative_to(tools)
+
+
 def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]) -> dict[str, Handoff]:
     """Every job's hand-off, or a ValueError naming the workflow, the job and the artifact."""
     first: dict[str, dict[str, tuple[int, str]]] = {}
@@ -265,6 +281,12 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"'{declared.path}' is absolute or leaves the checkout, so tar would store it somewhere "
                             f"else and '{path}' would find nothing there - give '{artifact}' a path inside the "
                             f"checkout")
+                    if covers_what_runs(declared.path):
+                        raise ValueError(
+                            f"{where}: '{path}' consumes '{artifact}' from job '{source}', and its `path:` "
+                            f"'{declared.path}' covers what this job runs: the checkout itself, `.git`, or `{BIN_DIR}`, "
+                            f"where the kernel keeps the programs it fetched (si#1311) - give '{artifact}' the path "
+                            f"of what '{path}' reads, a directory or a file of its own")
                     if condition[source] and condition[source] != condition[run.job]:
                         # A skipped producer skips its consumer through `needs:`, and a skipped job is not red.
                         # Before C.4 the consumer failed on the missing file; now the run would be green with

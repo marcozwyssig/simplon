@@ -1145,7 +1145,7 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:host-file"
   body = "simplon.tasks.hostnative:check"
   help = "Run a bare file on this host"
-  details = "For a file whose platform is this host's, built here; writes the result record."
+  details = "For a file whose platform is this host's, built here; writes the result record. It runs without the caller's PYTHONPATH and PYTHONHOME, and with the user site off (PYTHONNOUSERSITE=1)."
   unattended = true
   params p_file typeOf simplon.pipeline.TaskParam {
     key = "file"
@@ -2822,7 +2822,7 @@ test_wheel typeOf simplon.pipeline.CatalogueTask {
   params p_argv typeOf simplon.pipeline.TaskParam {
     key = "argv"
     required = true
-    help = "the command to run from the venv, as one string (its first word is looked up in the venv's bin)"
+    help = "the command to run from the venv, as one string (its first word is looked up in the venv's bin; it runs in an empty directory)"
   }
   params p_expect typeOf simplon.pipeline.TaskParam {
     key = "expect"

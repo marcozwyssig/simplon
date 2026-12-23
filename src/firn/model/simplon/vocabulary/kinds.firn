@@ -99,6 +99,12 @@ file typeOf simplon.pipeline.ArtifactKind {
     key = "url"
     shape = "text"
   }
+  // si#1299 (Marco, 2026-12-23): where the same file is fetched when `url:` does not deliver, in the order written.
+  // The one `sha256:` holds for every source. `url:` stays one string: as a list, every reader would know two forms.
+  field f_mirrors typeOf simplon.pipeline.ArtifactField {
+    key = "mirrors"
+    shape = "texts"
+  }
   field f_sha256 typeOf simplon.pipeline.ArtifactField {
     key = "sha256"
     shape = "text"

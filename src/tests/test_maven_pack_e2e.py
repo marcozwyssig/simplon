@@ -26,7 +26,7 @@ import yaml
 from conftest import docker_is_usable
 from simplon.manifest import context
 from simplon.manifest.context import ProductContext
-from simplon.tasks import maven, profiles
+from simplon.tasks import buildcopy, maven, profiles
 
 #: The Gradle image, from the kernel's own pin: the JDK the how/manifest.md example names.
 IMAGE = profiles.profile("java", version="21").image
@@ -152,3 +152,32 @@ def test_two_packs_of_one_tree_stage_the_same_bytes_for_every_file_a_release_upl
     assert len(sent[0]) == 50
     assert [name for name in sent[0] if sent[0][name] != sent[1].get(name)] == []
     assert sent[0].keys() == sent[1].keys()
+
+
+@needs_docker
+def test_in_a_job_that_can_publish_a_build_changes_nothing_but_its_staged_files(monkeypatch, tmp_path):
+    """si#1311: the pack runs in a throwaway copy, in a real container. The build writes beside its output, which it
+    may do; the product tree has none of it afterwards, and the staged set is the one a pack in the tree gives."""
+    # arrange: one pack in the tree and one in a copy, of the same sources
+    tree = {**TREE, "launcher.sh": "the tree's own\n",
+            "build.gradle": "new File(rootDir, 'launcher.sh').text = 'changed'\nnew File(rootDir, 'beside').text = 'x'\n"}
+    staged = {}
+    for name in ("in-tree", "in-copy"):
+        root = tmp_path / name
+        root.mkdir()
+        _product(monkeypatch, root, tree, ["core", "demo-plugin", "a"], ["g.h.demo"])
+        if name == "in-copy":
+            monkeypatch.setenv(buildcopy.ENV, "1")
+
+        # act
+        assert maven.pack("jars", tag="v1.2.3") == 0
+        staged[name] = {p.relative_to(root).as_posix(): p.read_bytes() for p in (root / "build" / "maven").rglob("*")
+                        if p.is_file() and not p.name.startswith("maven-metadata.xml")}
+
+    # assert: the build really does write there, and the copy keeps it from the tree
+    assert (tmp_path / "in-tree" / "launcher.sh").read_text(encoding="utf-8") == "changed"
+    root = tmp_path / "in-copy"
+    assert (root / "launcher.sh").read_text(encoding="utf-8") == "the tree's own\n"
+    assert not (root / "beside").exists() and not (root / "core" / "build").exists()
+    assert not (root / "build" / buildcopy.DIRECTORY).exists()
+    assert staged["in-copy"] and staged["in-copy"] == staged["in-tree"]

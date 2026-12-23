@@ -12,12 +12,16 @@ import io
 import os
 import re
 import stat
+from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError
 
 import pytest
 
 from simplon.adapters import fetch as transfer
-from simplon.manifest import catalogue, context
+from simplon.adapters import github
+from simplon.manifest import artifactsection, catalogue, context
 from simplon.manifest import load as manifest_mod
 from simplon.manifest.context import ProductContext
 from simplon.tasks import fetchfile
@@ -308,6 +312,385 @@ def test_a_version_key_the_toml_file_does_not_hold_is_refused_by_name(product, s
         fetchfile.fetch(name="gradle-dist")
 
 
+# --- the mirrors (si#1299) ----------------------------------------------------------------------------
+
+PRIMARY = "https://example.org/plain.bin"
+FIRST = "https://first.example.net/plain.bin"
+SECOND = "https://second.example.net/plain.bin"
+
+
+@pytest.fixture
+def mirrored(product, monkeypatch):
+    """`plain` with two mirrors, and a wire that serves what `wire` holds per url; a url it lacks does not deliver."""
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"    url: {PRIMARY}\n", f"    url: {PRIMARY}\n    mirrors: [{FIRST}, {SECOND}]\n"), encoding="utf-8")
+    calls: list[str] = []
+    wire: dict[str, bytes] = {}
+
+    def download(url, dest, **kwargs):
+        calls.append(url)
+        if url not in wire:
+            raise transfer.DownloadError(f"could not download {url}: HTTPError: HTTP Error 404: Not Found")
+        dest.write_bytes(wire[url])
+        return dest
+
+    monkeypatch.setattr(transfer, "download", download)
+    return calls, wire
+
+
+def test_a_primary_that_delivers_asks_no_mirror_and_warns_of_none(mirrored, capsys):
+    calls, wire = mirrored
+    wire.update({PRIMARY: ARCHIVE, FIRST: ARCHIVE})
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert calls == [PRIMARY]
+    out = capsys.readouterr().out
+    assert f"fetched build/dist/plain.bin from {PRIMARY}" in out
+    assert "stepped in" not in out
+
+
+def test_the_mirrors_are_asked_in_order_and_the_one_that_delivers_is_named_in_a_warning(product, mirrored, capsys):
+    calls, wire = mirrored
+    wire[SECOND] = ARCHIVE
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert calls == [PRIMARY, FIRST, SECOND]
+    assert (product / "build/dist/plain.bin").read_bytes() == ARCHIVE
+    out = capsys.readouterr().out
+    warned = [line for line in out.splitlines() if "stepped in" in line]
+    assert len(warned) == 1 and f"the mirror {SECOND} stepped in, because {PRIMARY} and {FIRST} did not deliver" in warned[0]
+    assert "404" in out and f"fetched build/dist/plain.bin from {SECOND}" in out
+
+
+def test_no_source_delivering_is_red_and_names_every_one(product, mirrored, capsys):
+    calls, _ = mirrored
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert calls == [PRIMARY, FIRST, SECOND]
+    err = capsys.readouterr().err
+    assert "none of the 3 declared sources delivered it" in err
+    assert all(f"could not download {url}" in err for url in calls)
+    assert not (product / "build/dist/plain.bin").exists()
+
+
+@pytest.mark.parametrize("sender,asked", [(PRIMARY, [PRIMARY]), (FIRST, [PRIMARY, FIRST])])
+def test_a_source_that_sends_another_file_is_red_and_no_mirror_covers_it(product, mirrored, capsys, sender, asked):
+    """Other bytes under a declared url are a finding, so a mirror that has the right ones does not turn it green."""
+    calls, wire = mirrored
+    wire.update({sender: b"something else", SECOND: ARCHIVE})
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert calls == asked
+    err = capsys.readouterr().err
+    assert f"{sender} sent a file with sha256 {hashlib.sha256(b'something else').hexdigest()}" in err
+    assert "not asked: " in err and SECOND in err
+    assert not (product / "build/dist/plain.bin").exists()
+
+
+def test_a_file_a_mirror_delivered_is_a_hit_in_the_tree_and_in_the_cache(product, mirrored, cache, capsys):
+    calls, wire = mirrored
+    wire[FIRST] = ARCHIVE
+    assert fetchfile.fetch(name="plain") == 0
+    assert (cache / SHA / "plain.bin.url").read_text(encoding="utf-8") == f"{FIRST}\n"
+    calls.clear()
+    capsys.readouterr()
+
+    # act: once with the file in the tree, then twice after a `clean`, the second reading the restored record
+    assert fetchfile.fetch(name="plain") == 0
+    assert f"from {FIRST}; nothing to fetch" in capsys.readouterr().out
+    (product / "build/dist/plain.bin").unlink()
+    (product / "build/dist/plain.bin.url").unlink()
+    assert fetchfile.fetch(name="plain") == 0
+    assert f"fetched there from {FIRST}" in capsys.readouterr().out
+    assert fetchfile.fetch(name="plain") == 0
+    assert f"from {FIRST}; nothing to fetch" in capsys.readouterr().out
+
+    assert calls == []
+
+
+def test_a_file_from_a_mirror_the_entry_no_longer_names_is_fetched_again(product, mirrored):
+    calls, wire = mirrored
+    wire[FIRST] = ARCHIVE
+    assert fetchfile.fetch(name="plain") == 0
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(f"[{FIRST}, ", "["), encoding="utf-8")
+    wire[PRIMARY] = ARCHIVE
+    calls.clear()
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert calls == [PRIMARY]
+
+
+def test_a_mirror_takes_the_version_the_url_takes(product, mirrored):
+    calls, wire = mirrored
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        "    version_from:", "    mirrors: ['https://m.example.net/{version}/gradle.zip']\n    version_from:"),
+        encoding="utf-8")
+    wire["https://m.example.net/9.7.1/gradle.zip"] = ARCHIVE
+
+    assert fetchfile.fetch(name="gradle-dist") == 0
+
+    assert calls[-1] == "https://m.example.net/9.7.1/gradle.zip"
+
+
+# --- a mirror in the product's own release (si#1299) ----------------------------------------------------
+
+ASSET = "https://github.com/o/own/releases/download/tool-1/plain.bin"
+API_ASSET = "https://api.github.com/repos/o/own/releases/assets/7"
+
+
+def _refused(url, cause):
+    """What `fetch.download` raises for `cause`."""
+    raise transfer.DownloadError(f"could not download {url}: {type(cause).__name__}: {cause}") from cause
+
+
+@pytest.fixture
+def released(product, monkeypatch):
+    """`plain` mirrored in the release `tool-1` of the private `o/own`, which this product is: the browser url answers
+    404 whoever asks, as measured. `sent` records each download with its headers, `asked` each repository asked."""
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"    url: {PRIMARY}\n", f"    url: {PRIMARY}\n    mirrors: ['{ASSET}']\n"), encoding="utf-8")
+    for name in ("GITHUB_REPOSITORY", "GITHUB_API_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(fetchfile.gitops, "origin_url", lambda: "git@github.com:o/own.git")
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: "t0k")
+    state = SimpleNamespace(sent=[], asked=[], tag="tool-1", held=[SimpleNamespace(name="plain.bin", url=API_ASSET)])
+
+    def download(url, dest, *, headers=None, **kwargs):
+        state.sent.append((url, headers))
+        if url != API_ASSET:
+            _refused(url, HTTPError(url, 404, "Not Found", Message(), None))
+        dest.write_bytes(ARCHIVE)
+        return dest
+
+    monkeypatch.setattr(transfer, "download", download)
+    monkeypatch.setattr(github, "other", lambda name, token: state.asked.append((name, token)) or name)
+    monkeypatch.setattr(github, "published", lambda repo, tag: tag if tag == state.tag else None)
+    monkeypatch.setattr(github, "assets", lambda release: state.held)
+    return state
+
+
+def test_a_mirror_in_the_products_own_release_is_read_through_the_api_with_the_token(product, released, cache, capsys):
+    assert fetchfile.fetch(name="plain") == 0
+
+    # assert: the token goes with the asset's API url and with nothing else, and the record is the manifest's url
+    assert released.sent == [(PRIMARY, None), (API_ASSET, {"Accept": "application/octet-stream",
+                                                           "Authorization": "token t0k"})]
+    assert released.asked == [("o/own", "t0k")]
+    assert (cache / SHA / "plain.bin.url").read_text(encoding="utf-8") == f"{ASSET}\n"
+    out = capsys.readouterr()
+    assert f"the mirror {ASSET} stepped in" in out.out and "t0k" not in out.out + out.err
+
+
+@pytest.mark.parametrize("origin,environ,said", [
+    ("git@github.com:o/fork.git", {}, "this product's repository is o/fork, not o/own"),
+    ("git@github.com:o/own.git", {"GITHUB_REPOSITORY": "o/fork"}, "this product's repository is o/fork, not o/own"),
+    ("git@github.com:o/own.git", {"GITHUB_API_URL": "https://ghe.example.org/api/v3"},
+     "this run's GitHub is https://ghe.example.org/api/v3"),
+    ("", {}, "whether o/own is this product's repository is unknown"),
+])
+def test_a_mirror_in_another_repository_gets_no_token_and_the_token_is_not_even_read(released, monkeypatch, capsys,
+                                                                                     origin, environ, said):
+    monkeypatch.setattr(fetchfile.gitops, "origin_url", lambda: origin)
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: pytest.fail("the token was read"))
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert released.asked == [] and released.sent == [(PRIMARY, None), (ASSET, None)]
+    err = capsys.readouterr().err
+    assert "asked without a token" in err and said in err
+
+
+def test_the_runs_repository_wins_over_origin(released, monkeypatch):
+    monkeypatch.setattr(fetchfile.gitops, "origin_url", lambda: "git@github.com:o/fork.git")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "O/Own")
+
+    assert fetchfile.fetch(name="plain") == 0
+
+
+def test_the_products_own_release_as_url_gets_no_token(product, released, monkeypatch):
+    """The decision is for a mirror; `url:` is asked as every kernel before asked it."""
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(f"    url: {PRIMARY}\n", f"    url: {ASSET}\n")
+                        .replace(f"mirrors: ['{ASSET}']", f"mirrors: ['{FIRST}']"), encoding="utf-8")
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert released.asked == [] and released.sent == [(ASSET, None), (FIRST, None)]
+
+
+def test_no_token_says_what_is_missing_and_not_that_the_mirror_is_gone(released, monkeypatch, capsys):
+    def none():
+        raise fetchfile.githubpackages.PackageError("no GitHub token: run `gh auth login`")
+    monkeypatch.setattr(fetchfile.githubpackages, "token", none)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    err = capsys.readouterr().err
+    assert "asked without a token" in err and "no GitHub token: run `gh auth login`" in err
+
+
+def test_a_toolchain_reader_reads_no_token_and_says_that_build_fetch_comes_first(released, monkeypatch, capsys):
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: pytest.fail("the token was read"))
+
+    assert fetchfile.without_token("plain", "build:compile") == 1
+
+    assert released.asked == [] and released.sent == [(PRIMARY, None), (ASSET, None)]
+    err = capsys.readouterr().err
+    assert "`build:compile` runs the product's build in the same step" in err
+    assert "Run `build:fetch` for 'plain' before it" in err
+
+
+@pytest.mark.parametrize("cleaned", [False, True])
+def test_a_file_build_fetch_left_is_a_hit_for_a_toolchain_reader(product, released, cleaned):
+    """In place (a leaf before it in the job) and, after a `clean`, from the download cache."""
+    assert fetchfile.fetch(name="plain") == 0
+    if cleaned:
+        (product / "build/dist/plain.bin").unlink()
+        (product / "build/dist/plain.bin.url").unlink()
+    released.sent.clear()
+
+    assert fetchfile.without_token("plain", "build:compile") == 0
+
+    assert released.sent == []
+    assert (product / "build/dist/plain.bin").read_bytes() == ARCHIVE
+
+
+@pytest.mark.parametrize("change,said", [
+    ({"tag": "other"}, "it has no published release tool-1"),
+    ({"held": []}, "carries no plain.bin (it carries nothing)"),
+    ({"held": [SimpleNamespace(name="plain.bin", url="https://elsewhere.example.org/7")]}, "no token is sent there"),
+])
+def test_an_asset_the_release_does_not_serve_is_red_and_says_which_part_is_missing(released, capsys, change, said):
+    vars(released).update(change)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert released.sent == [(PRIMARY, None)]
+    assert said in capsys.readouterr().err
+
+
+def _mirror_is(product, url):
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(ASSET, url), encoding="utf-8")
+
+
+@pytest.mark.parametrize("url", ["https://www.github.com/o/own/releases/download/tool-1/plain.bin", f"{ASSET}?raw=1",
+                                 "https://github.com/o/own/releases/latest/download/plain.bin", API_ASSET + "0"])
+def test_a_github_url_that_is_not_quite_an_assets_gets_no_token_and_its_404_says_which_form_does(
+        product, released, monkeypatch, capsys, url):
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: pytest.fail("the token was read"))
+    _mirror_is(product, url)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert released.sent == [(PRIMARY, None), (url, None)]
+    err = capsys.readouterr().err
+    assert "asked without a token" in err
+    assert "https://github.com/<owner>/<repo>/releases/download/<tag>/<name>" in err
+
+
+def test_a_404_from_a_host_that_only_looks_like_github_says_nothing_about_tokens(product, released, capsys):
+    _mirror_is(product, "https://github.com.example.org/o/own/releases/download/tool-1/plain.bin")
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert "token" not in capsys.readouterr().err
+
+
+def test_the_case_of_scheme_and_host_does_not_matter(product, released):
+    _mirror_is(product, ASSET.replace("https://github.com", "HTTPS://GitHub.com"))
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert released.asked == [("o/own", "t0k")]
+
+
+@pytest.mark.parametrize("cause", [HTTPError(ASSET, 503, "Unavailable", Message(), None), TimeoutError("timed out")])
+def test_the_hint_about_a_private_asset_stands_on_a_404_only(released, monkeypatch, capsys, cause):
+    monkeypatch.setattr(fetchfile.gitops, "origin_url", lambda: "git@github.com:o/fork.git")
+    monkeypatch.setattr(transfer, "download", lambda url, dest, **kwargs: _refused(url, cause))
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    err = capsys.readouterr().err
+    assert type(cause).__name__ in err and "asked without a token" not in err
+
+
+@pytest.mark.parametrize("fault", [transfer.LocalFault("could not download x: OSError: No space left on device"),
+                                   PermissionError(13, "Permission denied")])
+@pytest.mark.parametrize("at", [0, 1])
+def test_a_fault_of_this_machine_is_red_at_once_and_asks_no_other_source(product, mirrored, monkeypatch, capsys, fault,
+                                                                        at):
+    calls: list[str] = []
+
+    def download(url, dest, **kwargs):
+        calls.append(url)
+        if len(calls) > at:
+            raise fault
+        raise transfer.DownloadError(f"could not download {url}: 404")
+    monkeypatch.setattr(transfer, "download", download)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert calls == [PRIMARY, FIRST, SECOND][:at + 1]
+    err = capsys.readouterr().err
+    assert str(fault) in err and "this machine could not write the file" in err
+
+
+def test_a_fault_of_this_machine_while_the_asset_is_read_with_the_token_stays_one(released, monkeypatch, capsys):
+    plain = transfer.download
+
+    def download(url, dest, **kwargs):
+        if url == API_ASSET:
+            raise transfer.LocalFault("could not download it: OSError: No space left on device")
+        return plain(url, dest, **kwargs)
+    monkeypatch.setattr(transfer, "download", download)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert "this machine could not write the file" in capsys.readouterr().err
+
+
+def test_github_not_answering_is_a_source_that_does_not_deliver(released, monkeypatch, capsys):
+    def unanswered(name, token):
+        raise github.Unanswered("could not reach https://api.github.com")
+    monkeypatch.setattr(github, "other", unanswered)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert f"could not download {ASSET}: could not reach https://api.github.com" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("url,expected", [
+    (ASSET, ("o/own", "tool-1", "plain.bin")),
+    ("https://github.com/o/r.x/releases/download/a%2Fb/c%20d", ("o/r.x", "a/b", "c d")),
+    ("https://github.com/o/r/releases/download/a/b/c", ("o/r", "a/b", "c")),
+    ("HTTPS://GitHub.COM/O/r/releases/download/A/C", ("O/r", "A", "C")),
+    ("https://github.com/o/r/Releases/download/a/c", None),
+    ("https://github.com/o/r/releases/download/..%2F..%2F..%2Fx/c", None),
+    ("https://github.com/o/../releases/download/a/c", None),
+    ("https://github.com/o/r/releases/download/a/b%2F..%2Fc", None),
+    ("https://github.com/o/r/releases/download/a/c?x=1", None),
+    ("https://github.com/o/r/releases/latest/download/c", None),
+    ("https://github.com@evil.example/o/r/releases/download/a/c", None),
+    ("https://github.com:444/o/r/releases/download/a/c", None),
+    ("http://github.com/o/r/releases/download/a/c", None),
+])
+def test_only_a_release_asset_of_github_com_is_read_as_one(url, expected):
+    assert artifactsection.release_asset(url) == expected
+
+
 # --- the download cache (si#600) ----------------------------------------------------------------------
 
 def _no_network(monkeypatch):
@@ -559,6 +942,18 @@ def _entry(**body) -> dict:
     ({"url": "https://e.org/{version}", "version_from": {"file": "v.toml", "key": "v", "x": "y"}},
      "it declares x"),
     ({"path": "../outside.zip"}, "is not a directory name"),
+    # si#1299
+    ({"mirrors": []}, "`mirrors:` is an empty list"),
+    ({"mirrors": ["https://m.org/f.zip", " https://m.org/f.zip"]}, "write each mirror once"),
+    ({"mirrors": ["https://e.org/f.zip"]}, "names the entry's own `url:` again"),
+    ({"url": "https://[e.org/f.zip"}, "demo.yaml: 'artifacts.f': 'https://[e.org/f.zip' is a malformed url"),
+    ({"mirrors": ["https://m.org:x/f.zip"]}, "demo.yaml: 'artifacts.f': 'https://m.org:x/f.zip' is a malformed url"),
+    ({"mirrors": ["https:///f.zip"]}, "is a malformed url (it has no host)"),
+    ({"mirrors": ["http://m.org/f.zip"]}, "it could never stand in"),
+    ({"mirrors": "https://m.org/f.zip"}, "'mirrors' must be a list of non-empty strings"),
+    ({"mirrors": ["https://m.org/f-{version}.zip"]}, "the url https://m.org/f-{version}.zip writes {version}"),
+    ({"url": "https://e.org/{version}", "mirrors": ["https://m.org/{version}", "https://n.org/f.zip"],
+      "version_from": {"file": "v.toml", "key": "v"}}, "the mirror https://n.org/f.zip does not write {version}"),
 ])
 def test_a_file_declaration_that_cannot_be_fetched_is_refused_by_name(body, fragment):
     # act / assert

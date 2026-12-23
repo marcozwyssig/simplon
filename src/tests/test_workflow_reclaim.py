@@ -48,6 +48,7 @@ workflows:
   ci:
     exception: "a test fixture"
     on: [push]
+    permissions: { contents: read }
     jobs:
       hosted:
         runs-on: ubuntu-latest

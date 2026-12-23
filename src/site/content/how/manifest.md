@@ -1164,13 +1164,65 @@ ci:
   and `{version}` in `url:` is replaced by that value, so the version is written in one place. A
   `{version}` without `version_from:` is refused, and so is a `version_from:` with no `{version}` in the
   url.
+- **`mirrors:`** is optional (si#1299): a list of urls the same file is fetched from when `url:` does not
+  deliver, for a publisher that prunes old releases.
+
+  ```yaml
+      url: https://example.org/releases/tool-{version}.iso
+      mirrors: ["https://mirror.example.net/tool-{version}.iso"]
+  ```
+
+  `url:` is asked first, then the mirrors in the order written, each once. A 404, any other HTTP error, no
+  connection, a stalled or a truncated download asks the next one; when none delivers, the run is red and
+  names what each answered. **A source that sends a file with another sha256 ends the run red**, and no mirror
+  is asked after it: other content under a declared url is a finding, not an outage. When a mirror steps
+  in, the run is green with a warning that names it. A later run that finds the file in place or in the
+  download cache asks no source and only says where the file came from. With `version_from:` every mirror
+  writes `{version}`, as `url:` does. An empty list, a url named twice, a malformed url and a mirror that is not
+  https are refused. A fault of this machine (a full disk, a directory it may not write) is red at once and
+  asks no mirror.
+
+  **A mirror is not tested while `url:` delivers**: a wrong tag or name in it shows on the day it is needed.
+  So test it by hand once, when you write it: put a name that does not exist into `url:`, keep only the
+  mirror to be tested, delete the file under `path:`, and run the command that places `build:fetch` without the
+  download cache, `DELIVERY_DIST_CACHE=off ./<product>.sh build <command>`. The run has to be green and say `the
+  mirror ... stepped in`. Then restore the entry.
+
+  **A mirror may be an asset of the product's own release**, a private repository's too. Write the url the
+  browser shows, `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: `build:fetch` reads it
+  through GitHub's API with the run's token, or with `gh`'s by hand. The product's own repository is
+  `GITHUB_REPOSITORY`, else origin's; no other source gets a token, not `url:` either, and none follows a
+  redirect. A derived step gets `GITHUB_TOKEN` only where the entry names such a mirror, and its job needs no
+  more than `contents: read`. Without a token the mirror is asked anonymously, which is enough for a public
+  repository, and a 404 is reported with why no token was sent. Any other spelling (`www.`, a query,
+  `releases/latest/download/`) is no asset to the kernel and gets none; its 404 says so.
+
+  **Only `build:fetch` holds that token.** `build:compile`, `test:host-gradle` and `build:msi` fetch what
+  `toolchains:` names in the step that runs your build, so they read none, not even one the host has. With
+  such a mirror, place a `build:fetch` of the entry before them in the same job: the file it leaves in place or in the
+  download cache is a hit for them. For a `build:compile` with cells of its own, the `platforms:` (or `cadence:` with
+  `runner:`) moves to an aggregate that holds both, because a cell of the leaf alone runs only the leaf:
+
+  ```yaml
+  sdk: { task: "build:fetch", with: { name: sdk } }
+  app: { task: "build:compile", with: { name: app, tool: gradle, target: nativeCompile, toolchains: [sdk] } }
+  native:
+    depends_on: [sdk, app]
+    stop_on_failure: true
+    help: "Fetch the SDK and compile the app on each platform."
+    ci: { platforms: [macos-arm64, windows-x64] }
+  ```
+
+  **Not covered**, so such a mirror is asked without a token there: a `ci: prepare:` command, and a `build:fetch`
+  inside the aggregate `website: by:` names, which the `docs` job runs as one step.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.
 - **A file already there with its checksum, fetched from the url the manifest names now, is not fetched
   again**, and the run says so. A file there with another checksum, such as the archive of an older
   version, is replaced. The url is part of the match (si#493): each fetched file and each cache entry
-  carries a record beside it, `<file>.url`, and a file whose record names another url, or no url, is
+  carries a record beside it, `<file>.url`, naming the source that delivered it (`url:` or a mirror), and
+  a file whose record names a url the entry does not, or none, is
   fetched again so the checksum rules on what the url serves now. A moved version with the old sha256 is
   therefore red even when the old archive is still there.
 - **A download cache outside the tree keeps the file across `clean`, checkouts and CI jobs** (si#600). It
@@ -1190,7 +1242,7 @@ ci:
 - **A derived job on a GitHub-hosted platform cell carries that cache across runs** (si#1265). Such a
   machine starts with an empty `$RUNNER_TOOL_CACHE`, so for every `toolchains:` file its leaves name in
   `with:`, the job restores `<cache>/<sha256>/` with `actions/cache/restore` right after its arch check,
-  keyed `simplon-dist-<sha256>-<hash of url and file name>` (what an entry must match to be used), and
+  keyed `simplon-dist-<sha256>-<hash of url, file name and mirrors>` (what an entry must match to be used), and
   saves it last, whatever the verdict, when the restore missed. A restored entry is checked like any hit.
   A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
   attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another
@@ -2195,12 +2247,13 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
   never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
+  `build:fetch` gets the token only for an entry with a mirror in a GitHub release (si#1299), and no scope beyond
+  `contents: read`.
   **`build:maven-pack` gets none either** (si#1309): its container runs your Gradle build, where every plugin and
   dependency could read it, and in a release job that token may write. A `GITHUB_TOKEN` or a `gh` login on the host
-  does not reach the container. That stops the build from reading the token and nothing more: the container can write the
-  product root, so a hostile plugin could change a file that a later step of the same job runs, and that step may hold a
-  token. It is no isolation. A build that resolves from a private registry cannot be packed with it today. The
-  first product that needs it reopens the decision: it would get a job of its own with read access.
+  does not reach the container. What that container may write is a second question, answered by
+  [a job that can publish](#a-job-that-can-publish). A build that resolves from a private registry cannot be packed
+  with it today. The first product that needs it reopens the decision: it would get a job of its own with read access.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other
@@ -2324,8 +2377,10 @@ command in another job of the same workflow `consumes:`, the generated file says
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
 kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
-alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On a Windows
-runner the `tar` lines are not measured.
+alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On 2026-12-23 the
+hand-off ran on GitHub's Windows and macOS runners (si#1311): a plain artifact crossed with its mode, and an archive
+with a link out of its path was red on both. On macOS the kernel's check refused it; on Windows `tar` failed on the
+link before that check. Links inside the path are not measured on Windows.
 
 **What cannot be handed over is refused when the workflow is generated,** naming the workflow and the jobs
 involved, and the artifact where one is the cause:
@@ -2339,6 +2394,7 @@ involved, and the artifact where one is the cause:
 | hand over an artifact whose name holds a `${{` expression | GitHub evaluates it in `with: name:`, so the artifact would be uploaded under a name other than the one written |
 | hand over an artifact whose name holds one of `" : < > | * ? \ /`, a carriage return or a line feed | `upload-artifact` rejects exactly these in an artifact name (si#1024, its own list, pinned). Any other name crosses as it is: `app+checked` and `app checked` included; the archive it crosses in is named with the name percent-encoded, so no shell or glob reads more into it |
 | hand over an artifact whose `path:` is absolute or has a `..` segment | `tar` stores it somewhere else, so the consumer finds nothing where it looks |
+| hand over an artifact whose `path:` covers what the consuming job runs (the checkout itself, `.git`, `build/tools/bin`) | what another job wrote would be run there (si#1311) |
 | hand over from a job with an `if:` that the consuming job does not share | a skipped producer skips its consumer, and a skipped job is not red: the run would be green with nothing done |
 | have jobs that need each other | GitHub refuses the file. If your own `needs:` form the loop, the message says so |
 
@@ -2920,6 +2976,66 @@ machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windo
 native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
 
+#### A job that can publish
+
+A generated job **can publish** when its `permissions:` carry a write scope, when it mints a GitHub App token, or when
+it runs a command whose task publishes. A job of your own with no `permissions:`, on it or on its workflow, counts too,
+because it gets the repository's default, which may write; so does one whose scopes are an expression. `checks: write`
+alone does not count: `test:failures` needs it in the job that runs the tests, and check runs publish nothing. In such
+a job three things differ ([si#1311](https://github.com/marcozwyssig/simplon/issues/1311)). There is no manifest key for
+any of them.
+
+- **It starts from an empty workspace.** On a runner of your own the workspace outlives the job, and
+  `actions/checkout` keeps its `.git`. A step before the checkout empties it, so the checkout fetches everything again
+  (`sources:` too). A GitHub-hosted machine starts empty and skips the step. **A self-hosted Windows machine skips it
+  too**, because bash is not a given there, and starts from what the last job left. A file system mounted inside the
+  workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the
+  runner's home) stays.
+- **The kernel's container builds run in a throwaway copy of the tree.** These are `build:maven-pack`,
+  `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary` and `toolchain:run`. The copy holds everything the tree
+  holds, `.git` and what earlier steps built included. Only the declared output comes back: the entry's `path:`, the
+  editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. What git does not track at that
+  path is not in the copy, and a command that changed nothing there is red. The workflow switches this on
+  with `DELIVERY_BUILD_COPY: '1'`; set it by hand to try it. Everywhere else, on your machine too, a build writes into
+  the tree as before.
+- **A `toolchain:run` command there declares its output**, or the workflow is not generated: everything else it writes
+  is thrown away, and the step would be green. Declare the directory or file it writes and bind it:
+
+  ```yaml
+  artifacts:
+    fixture: { kind: directory, path: build/fixture }
+  ci:
+    build:
+      commands:
+        fixture: { task: "toolchain:run", produces: { out: fixture }, with: { ... } }
+  ```
+
+  A command that writes nothing, such as a check or a tool that uploads by itself, has nothing true to declare. Run a
+  check in a job that cannot publish, and give an upload a task of your own.
+
+**In every job, whether it can publish or not, an artifact another job handed over is taken in by its declared `path:`
+alone.** It is downloaded into a directory of its own, which has to hold the one expected archive, and that is unpacked
+in an empty directory. The step is red when the path leads through a link, holds anything but files, directories and
+links, or holds a link that leads out of it; setuid and setgid bits are dropped. A path that covers what the job runs
+(the checkout itself, `.git`, `build/tools/bin`) does not cross and does not come back from a copy.
+
+**A job that takes an artifact in needs an Actions runner 2.327.1 or newer**, because `actions/download-artifact@v8`
+runs on node24. A GitHub-hosted runner is, and a self-hosted one that updates itself is. An older one fails the job
+before its first step, naming the node version it does not know: update the runner.
+
+**What this does not do.** It protects what later steps run, not what a build may read or write into its own output.
+
+- A build decides what its own output contains. The checks and the test record say what was tested, not that it is good.
+- These builds still run in the tree: `build:nuget-restore`, `build:model`, `build:model-binary`, `docs:site` and
+  `docs:render`, every build on the host (`build:compile`), and every container a task of your own starts.
+- `build:nuget-pack` still hands its container the run's token, which a private feed needs. So does a `toolchain:run`
+  with `env: pass:` for each secret named there. The copy does not keep a build from reading what it is given.
+- A job that holds a secret and none of the three marks above is not a job that can publish here. Nothing says what the
+  secret may do.
+- A cache volume several jobs share keeps what each of them wrote.
+- An artifact declared over your own sources (`path: src`) comes in and back like any other. Files git tracks there stay
+  in the copy, so they come back as the build left them.
+
 #### ci, release, nightly: the three workflows every product runs
 
 **Every product runs three derived workflows, and each test level has one home** (Marco, 2026-12-13, si#1167):
@@ -3458,6 +3574,9 @@ ci:
         env: { pass: [VSCE_PAT] }
         with: { image: ..., argv: [...] }
 ```
+
+In the release job such a command also has to declare an output, or be a task of your own
+([a job that can publish](#a-job-that-can-publish)).
 
 **A name a workflow's `env:` sets is not on that list** (si#1156). `workflows: <wf>: env:`, a job's or a
 step's `env:` set the variable on the runner, and on the venv route the kernel inherits it; on the

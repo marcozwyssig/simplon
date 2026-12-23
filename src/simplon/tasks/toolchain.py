@@ -39,7 +39,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
@@ -50,7 +50,7 @@ import yaml
 from simplon.manifest import context, launcherenv, layout, outputs, yamllines
 from simplon.adapters import cachedir, docker, hostpath, labinstance
 from simplon.kernel import log
-from simplon.tasks import profiles
+from simplon.tasks import buildcopy, profiles
 
 
 @dataclass(frozen=True)
@@ -258,23 +258,38 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
     `simplon.tasks.testrun.GateContext` supplies it and nothing else. A body that reached for the rest of
     a Click context would be refused there by name; this one never does, and the annotation stays
     `typer.Context` because that is what the CLI hands it and the stand-in is structural.
+
+    IN A JOB THAT CAN PUBLISH IT RUNS IN A THROWAWAY COPY (si#1311, `tasks.buildcopy`), and what comes back is what
+    the command declares under `produces:`, after a red run too, so a report it wrote can be read. A green run whose
+    declared output is not there is red: the command said it writes it, and the next step would miss it.
     """
     where = ctx.command_path or "toolchain:run"
-    got = invocation(where, image=image, argv=argv, workdir=workdir, env=env, caches=caches,
-                     network=network, cwd=cwd, mounts=mounts, extra=list(extra or []),
-                     uv_environment=_uv_environment(where))
-    if got is None:
+    try:
+        with buildcopy.tree(where, buildcopy.outputs_of(where) if buildcopy.wanted() else ()) as tree:
+            got = invocation(where, image=image, argv=argv, workdir=workdir, env=env, caches=caches,
+                             network=network, cwd=cwd, mounts=mounts, extra=list(extra or []),
+                             uv_environment=_uv_environment(where), tree=tree.root)
+            if got is None:
+                return 1
+            rc = docker.run_container(*got).rc
+            missing = tree.bring_back()
+    except ValueError as refused:
+        log.error(str(refused))
         return 1
-    return docker.run_container(*got).rc
+    if rc == 0 and missing:
+        log.error(f"{where}: exited 0 and wrote nothing at {', '.join(missing)}, which it declares as its output")
+        return 1
+    return rc
 
 
 def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, env: object, caches: object,
                network: str | None, cwd: str | None, extra: list[str],
                mounts: object = None, entrypoint: str = "",
-               uv_environment: str = "") -> tuple[list[str], str] | None:
+               uv_environment: str = "", tree: Callable[[], Path] | None = None) -> tuple[list[str], str] | None:
     """The `docker run` line for one toolchain invocation and its container's name, or None when the
     output tree is not the caller's (the fault is logged). Shared by `run_toolchain` and `firngen.generate`
-    (si#400 4b), which needs the same line and firn's stdout back."""
+    (si#400 4b), which needs the same line and firn's stdout back. `tree` answers the directory mounted as the
+    product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root."""
     # HANDED OVER RAW, not coerced on the way in, and that is not tidiness. `declared` is the gate that
     # decides what is legal and refuses in a command's voice; a `dict(env)` here would meet a stray
     # `--env foo` FIRST and hand the caller `ValueError: dictionary update sequence element #0 has
@@ -316,7 +331,7 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
         return None
     # si#409: the kernel names the container, so a cancelled run can stop it - see `docker.run_container`.
     name = docker.container_name(product.name)
-    line = docker_argv(cfg, root=product.root, product=product.name, instance=instance,
+    line = docker_argv(cfg, root=tree() if tree else product.root, product=product.name, instance=instance,
                        home=outputs.home_in_container(cfg.workdir),
                        build_root=layout.declared(context.current().manifest_data()).build_root,
                        extra=list(extra or []), network=network, name=name,

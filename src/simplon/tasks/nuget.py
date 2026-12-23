@@ -78,6 +78,7 @@ from simplon.model import artifactschema
 from simplon.adapters import docker, githubpackages, hostpath
 from simplon.kernel import log
 from simplon.kernel.run import stream
+from simplon.tasks import buildcopy
 
 #: The manifest section this module reads. `artifacts:` rather than a new top-level key, per design
 #: section 2: a registry, a package and a scope are the same three facts whatever the ecosystem, and a
@@ -442,7 +443,11 @@ def pack(name: str = "", tag: str = "") -> int:
 
     with _env_file(githubpackages.token()) as env_file:
         log.info(f"packing {project} as {resolved} into {out}")
-        rc = _contained(pinned, root, env_file, pack_argv(project, resolved, out))
+        # si#1311: in a job that can publish, in a throwaway copy of the tree.
+        with buildcopy.tree("build:nuget-pack", [out]) as tree:
+            rc = _contained(pinned, tree.root(), env_file, pack_argv(project, resolved, out))
+            if rc == 0:
+                tree.bring_back()
     if rc != 0:
         log.error(f"dotnet pack {project} failed (rc={rc}; see output above)")
         return rc

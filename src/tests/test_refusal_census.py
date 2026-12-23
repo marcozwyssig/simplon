@@ -38,8 +38,39 @@ measuring something; one that only found more would be guessing.
 
 The `NOT_LOAD_TIME` class list this docstring used to describe is GONE and its absence is the evidence:
 `Manifest`, `PlanNode` and `Suites` still have methods that raise, and no rule has to remember to exclude
-them, because nothing reaches them from either seam. One exclusion is left, `_validation_message`'s
-funnel, and `test_the_only_excluded_raise_is_the_funnel_that_re_raises_the_model` holds it at exactly one.
+them, because nothing reaches them from either seam. One exclusion is left, a refusal that says an earlier
+one again (next paragraph), and `test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted` names them.
+
+A REFUSAL RAISED IN AN `except` IS ONE OF TWO THINGS, TOLD APART BY A RULE AND NOT BY A LIST (si#1303). It SAYS
+AGAIN what was already refused when the handler catches a refusal and the `try` can raise one (`_says_again`):
+that refusal has its own site, so the second saying is not counted. Everything else is a DIAGNOSIS OF ITS OWN
+that starts from a foreign exception (`int()`, `re.compile`, a YAML parser), and it stands where any refusal
+stands: in the population when the walk reaches it, in class B when its `try` is decided on a `with:` value
+alone, in neither when a tool, the disk or the network raised (a run-time verdict). Until si#1303 the first
+kind was one typed name, the funnel's, which missed `cipipeline._reports` (testrun's refusal with the asker's
+name in front, counted twice), and class B dropped every `except`, which hid `denylist`'s unreadable `allow`.
+KNOWN LIMIT: the rule reads the types and the calls, not which statement of a `try` raised, so a `try` that
+holds both `int(x)` and a kernel refusal under one `except ValueError` counts as said again. Nor does it compare
+the type raised with the type caught, and it follows calls transitively, so any refusal anywhere below the `try`
+is enough. In the population `test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted` watches this: it
+names every dropped site. ON THE `with:` SIDE NOTHING WATCHES IT: a diagnosis lost there is merely not printed.
+"Has its own site" means the first saying is written somewhere in the kernel, not that this census counts it: it
+may be a run-time verdict, or stand in a module class B does not follow into.
+TWO SHAPES IT DOES NOT SEE: `raise _helper(x)`, where the helper RETURNS the exception (no refusal type is named at
+the raise, in an `except` or out of one), and a `with:` refusal raised in a helper the handler CALLS (it is judged
+in the helper, where no `except` is around it).
+
+si#1313 ADDED A FOURTH STARTING POINT, A RAW VALUE CARRIED ON A FIELD (`_carried`). `environments.parse_data` keeps
+`servers:` as written on `Environment.servers`, and `devservers.parse_servers` rules on it later, in a function no
+seam hands the document to: fifteen refusals outside the count. The rule: a field typed `object` or `Any` says
+that nobody has read its value yet, so whoever is handed `x.<field>` is the one that reads it.
+What it does not see: a field with a TYPE (`Environment.carrier`, `.container`) was read when it was built, and a task
+body that later refuses because it is empty or absent (`portainer._target_for`,
+`dockercontainer._container`, `deploy._portainer_target`, `carrier._token`, `image._release_archive`) is not counted, nor is one that tests the raw field itself (`devservers.dev_servers` on
+an environment without `servers:`). Following those needs the type of every receiver, so the gap
+stays (Marco, 2026-12-23). It reopens when a new refusal joins it unnoticed.
+A refusal whose condition reads `os.environ` is the environment's and not the manifest's, so it is left out
+(`_asks_the_environment`): the dev servers' refusal of the container route.
 
 NOT COUNTED BY RULING, and named so nobody adds it back: `workflowgen._refuse_foreign_files` (si#858), the
 refusal to overwrite a file at the derived ci.yml's path that this kernel did not generate. It is decided by
@@ -148,6 +179,7 @@ AAA throughout.
 """
 import ast
 import builtins
+import copy
 import functools
 import re
 from typing import NamedTuple
@@ -311,12 +343,6 @@ BORROWS_A_READER = {
                   "missing `tracker:` section is reported by tracker itself with `log.error` and a None, "
                   "and none of this module's raises decides on the destination (si#206)",
 }
-
-#: The funnel that re-raises a Pydantic error as the plain ValueError `load()` promises. It refuses
-#: nothing of its own; every rule it carries is raised inside `_ManifestModel` and counted there. The
-#: ONE exclusion left: the walk's own shape now does what the `NOT_LOAD_TIME` class list used to do,
-#: because `Manifest`, `PlanNode` and `Suites` are simply not reachable from either seam.
-FUNNEL = "_validation_message"
 
 DIAGNOSIS = "diagnosis"
 EXPRESSION = "expression rule"
@@ -585,6 +611,41 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # nothing that exists; a product backend is handed `servers:` and not refused.
     ("environments", "parse_data", "runs the `servers:` it declares, and it declares none"): DIAGNOSIS,
     ("environments", "parse_data", "backend runs servers, so nothing would start them"): DIAGNOSIS,
+
+    # --- devservers.py, the `servers:` of an environment (si#881/si#921), counted since si#1313 ----------------
+    # Fifteen. Twelve diagnosis and three expression rules; none is new, `Environment.servers` carried them past
+    # the walk. Diagnosis: a value nothing can be started from (no mapping, no server, no `argv:`, a port that is
+    # none), a `ready:` nothing can ask, two servers on one port, and an `env:` that names nothing, no value, or
+    # one name with a value AND passed through - two answers of which the fixed one would win without a word, as a
+    # name in both `required:` and `optional:` is.
+    ("devservers", "parse_servers", "`servers:` must be a mapping"): DIAGNOSIS,
+    ("devservers", "parse_servers", "needs at least one server"): DIAGNOSIS,
+    ("devservers", "parse_servers", "two servers cannot listen on one port"): DIAGNOSIS,
+    ("devservers", "_server", "must be a mapping with `argv:`"): DIAGNOSIS,
+    ("devservers", "_words", "starting with the program"): DIAGNOSIS,
+    ("devservers", "_port", "must be an integer from 1 to 65535"): DIAGNOSIS,
+    ("devservers", "_ready", "`ready` must be"): DIAGNOSIS,
+    ("devservers", "_env", "`env` must be a mapping"): DIAGNOSIS,
+    ("devservers", "_env", "`pass` must be a list"): DIAGNOSIS,
+    ("devservers", "_env", "is not an environment variable name"): DIAGNOSIS,
+    ("devservers", "_env", "has no value"): DIAGNOSIS,
+    ("devservers", "_env", "both with a value and under `pass`"): DIAGNOSIS,
+    # THE THREE EXPRESSION RULES, measured 2026-12-23 over the ten reachable manifests: biz-cockpit alone declares
+    # `servers:` (two of them, on `dev`), and all three rules accept it.
+    #   - an UNKNOWN KEY of a server (`prot:`): ignored, the server would start without what the key meant. The
+    #     rule `_repository` and `_container` carry, for their reason.
+    #   - a `cwd:` that is absolute or leaves the product root (`../api`): the server would have started there.
+    #   - a `venv:` with a path outside the server's `cwd` (`../.venv`): the venv would have worked. The same line
+    #     refuses a `venv:` without its two keys, a diagnosis; a site is one kind, so it takes the one that costs
+    #     something.
+    #     THE CAUSE OF BOTH LIMITS, read in the code and decided by Marco 2026-12-23 (they stay): a `venv:` hangs
+    #     off its server's `cwd:`, `pyvenv.ensure_venv` deletes an unhealthy venv before it rebuilds it, and
+    #     `_provision`'s guard protects only a directory that is no venv. Without them a manifest could make the
+    #     kernel delete another project's venv, outside the product. The `cwd:` one reopens when a product keeps a
+    #     server beside its tree, the `venv:` one when two servers want one venv.
+    ("devservers", "_server", "unknown key"): EXPRESSION,
+    ("devservers", "_cwd", "must be a plain relative path under the product root"): EXPRESSION,
+    ("devservers", "_venv", "both plain relative paths under"): EXPRESSION,
 
     # --- environments.py, the carrier directories a stack binds (si#782, from biz-cockpit#273) -------
     # Nine. Five diagnosis and four expression rules.
@@ -1654,7 +1715,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1113, its mirror: a `before_all` leaf runs ahead of every other leaf, so one consuming what another leaf of the
     # run produces would run before its producer and fail on the missing file, tolerated and unsaid.
     ("cipipeline", "_refuse_consumers_moved_first", "runs ahead of all the other leaves (`before_all`)"): DIAGNOSIS,
-    ("cipipeline", "_reports", "archives `suites: reports:`, and it cannot be read"): DIAGNOSIS,
     # si#860 final review: with `workflows: ci:` declared, ci.yml is the product's own, so a variant key on a
     # push leaf shapes nothing - the reasoning of a `ci:` key on a command no derived CI selects (si#858).
     ("cipipeline", "_refuse_variants_nobody_derives", "the kernel derives none, and the key would do nothing"):
@@ -1903,11 +1963,21 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # expression breaks the file).
     ("handoff", "plan", "expression. GitHub would"): DIAGNOSIS,
     ("handoff", "plan", "is absolute or leaves the checkout"): DIAGNOSIS,
+    # si#1311 (Marco, 2026-12-23): EXPRESSION - an artifact whose `path:` holds more than itself would cross and be
+    # read. It covers what the consuming job runs, so what another job wrote would be run there, by a step that may
+    # hold a token. Measured over the ten reachable manifests first: none declares one.
+    ("handoff", "plan", "covers what this job runs"): EXPRESSION,
     ("handoff", "plan", "and a skipped job is not a red one"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "declares no `path:`, so there is no file to hand over"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "holds a build that was not tested"): DIAGNOSIS,
     ("handoff", "visit", "form the loop; remove one of them"): DIAGNOSIS,
     ("handoff", "visit", "is produced by a job that waits for it"): DIAGNOSIS,
+    # si#1311 (Marco, 2026-12-23): EXPRESSION - the command would have run. In a job that can publish it runs in a
+    # throwaway copy of the tree, so without a declared output all it writes would be gone behind a green step. The
+    # cost, measured over the ten reachable manifests: one command of firn's declares its output, two lines. A
+    # command that only checks has nothing true to declare there and belongs in a job that cannot publish; reopen
+    # when a reachable product needs one in its release job.
+    ("workflowgen", "_refuse_a_build_with_no_output", "NO_OUTPUT"): EXPRESSION,
     # A `short:` on a parameter that renders as a positional renders nothing: a flag that does nothing where it
     # is written. Reached here through `_parameters` (a `false` flag's `--no-` form).
     ("signatures", "shape", "renders as a POSITIONAL argument"): DIAGNOSIS,
@@ -2075,10 +2145,21 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("hostnative", "_file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "not 64 hexadecimal characters"): DIAGNOSIS,
-    ("fetchfile", "declared", "the url writes {VERSION} and the entry declares no"): DIAGNOSIS,
+    ("fetchfile", "declared", "writes {VERSION} and the entry declares no"): DIAGNOSIS,
     ("fetchfile", "declared", "takes exactly"): DIAGNOSIS,
     # a version read and written nowhere: inert, so refusing it takes nothing away
     ("fetchfile", "declared", "the version would reach nothing"): DIAGNOSIS,
+    # si#1299, EXPRESSION: it works until the version moves. Then the mirror delivers the old archive under the new
+    # version, matching the old sha256, green: the si#493 defect through another door.
+    ("fetchfile", "declared", "deliver the old file for a moved version"): EXPRESSION,
+    ("fetchfile", "_refuse_malformed", "is a malformed url"): DIAGNOSIS,
+    # si#1299: a second source that is not there - none written, one written twice, one never fetched.
+    ("fetchfile", "_mirrors", "is an empty list"): DIAGNOSIS,
+    ("fetchfile", "_mirrors", "write each mirror once"): DIAGNOSIS,
+    # si#1299, EXPRESSION: `url:` again would be asked a second time and might deliver. That is a retry, which Marco
+    # decided against (si#1265).
+    ("fetchfile", "_mirrors", "names the entry's own `url:` again"): EXPRESSION,
+    ("fetchfile", "_mirrors", "it could never stand in"): DIAGNOSIS,
     # si#447: `build:compile`'s binary entry. The platform outside `<os>/<arch>` of linux|darwin|windows and
     # amd64|arm64 is a diagnosis, not an expression rule: the body holds the produced file to the declared platform
     # by its header, and with a platform it cannot read it would have to call an unchecked file green, which is the
@@ -2271,6 +2352,10 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#1010. MERGED: every workflow the kernel renders goes through `_app_token`, simplon's own release.yml
     # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
+    # si#1311. MERGED: every job's hand-off is planned here, simplon's own ci.yml and release.yml included.
+    ("handoff", "plan", "covers what this job runs"): REACH_MERGED,
+    # si#1311. MERGED: every rendered job that can publish is asked, simplon's own release.yml included.
+    ("workflowgen", "_refuse_a_build_with_no_output", "NO_OUTPUT"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
     # si#1122. MERGED as a claim about the parser: the load runs every `kind: vsix` entry through
     # `vsixregistry.check`, published or not, one the kernel's own manifest declared included. simplon declares
@@ -2304,6 +2389,10 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#880, the same claim about the same parser: simplon's own `cd:` goes through `parse_data` too.
     ("environments", "parse_data", "an environment takes"): REACH_MERGED,
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
+    # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.
+    ("devservers", "_server", "unknown key"): REACH_MERGED,
+    ("devservers", "_cwd", "must be a plain relative path under the product root"): REACH_MERGED,
+    ("devservers", "_venv", "both plain relative paths under"): REACH_MERGED,
     ("environments", "_docker_words", "must be quoted"): REACH_MERGED,
     # si#809, the same claim about the same parser.
     ("environments", "directory_path", "name a value only as"): REACH_MERGED,
@@ -2362,6 +2451,10 @@ REACH: dict[tuple[str, str, str], str] = {
     # since si#530 a nuget package too (`nuget._version`, for `build:nuget-pack` and `release:nuget`).
     ("vsix", "release_version", "is no release tag vX.Y.Z"): REACH_MERGED,
     ("nuget", "_inside_the_output_root", "which is not inside the output root"): REACH_MERGED,
+    # si#1299. MERGED as a claim about the reader: simplon's own `kind: file` entry would be held to both. It fetches
+    # none, so it is not a placement.
+    ("fetchfile", "declared", "deliver the old file for a moved version"): REACH_MERGED,
+    ("fetchfile", "_mirrors", "names the entry's own `url:` again"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
     # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.yaml
@@ -2960,25 +3053,78 @@ def _closure(entries):
             continue
         for function in module.funcs.get(name, []):
             bodies.append((dotted, function))
-            for call in ast.walk(function):
-                if not isinstance(call, ast.Call):
-                    continue
-                called = call.func
-                model = None
-                if isinstance(called, ast.Name):
-                    if called.id in module.funcs or called.id in module.names:
-                        queue.append((dotted, called.id))
-                    if module.is_model(called.id):
-                        model = called.id
-                elif isinstance(called, ast.Attribute) and isinstance(called.value, ast.Name):
-                    target = module.imports.get(called.value.id)
-                    if target:
-                        queue.append((target, called.attr))
-                    elif module.is_model(called.value.id):
-                        model = called.value.id
-                if model:
-                    bodies.extend(_validators(module, model, seen))
+            called, models = _calls_out_of(function, module)
+            queue.extend(called)
+            for model in models:
+                bodies.extend(_validators(module, model, seen))
     return bodies
+
+
+@functools.lru_cache(maxsize=None)
+def _raw_fields() -> dict[str, set[tuple[str, str]]]:
+    """field -> the (module, class) that carry a value on it unread: a field typed `object` or `Any` (si#1313). Of
+    every kernel class, not only those built from a manifest: a value from elsewhere that reaches a refusal goes
+    red as unclassified, where a class left out by mistake would be silent."""
+    out: dict[str, set[tuple[str, str]]] = {}
+    for dotted in _kernel_modules():
+        for name, klass in _module(dotted).classes.items():
+            for field in klass.body:
+                if (isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
+                        and re.search(r"\b(object|Any)\b", ast.unparse(field.annotation))):
+                    out.setdefault(field.target.id, set()).add((dotted, name))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def _carried() -> tuple[set[tuple[str, str]], set[tuple[str, str, str]]]:
+    """The functions handed a raw field, `f(env.servers)`, as (module, name) - and the hand-offs whose receiver is
+    not placed, as (handing module, field, function): the field's name fits, but the module names no class that
+    carries it, so it may be another class's field of the same name."""
+    fields = _raw_fields()
+    placed: set[tuple[str, str]] = set()
+    unplaced: set[tuple[str, str, str]] = set()
+    for dotted in _kernel_modules():
+        module = _module(dotted)
+        named = set(module.names.values()) | {(dotted, name) for name in module.classes}
+        for call in ast.walk(module.tree):
+            if not isinstance(call, ast.Call):
+                continue
+            targets, _ = _calls_out_of(ast.Call(func=call.func, args=[], keywords=[]), module)
+            for value in [*call.args, *(keyword.value for keyword in call.keywords)] if targets else []:
+                if isinstance(value, ast.Attribute) and value.attr in fields:
+                    if fields[value.attr] & named:
+                        placed.update(targets)
+                    else:
+                        unplaced.update((dotted, value.attr, name) for _, name in targets)
+    return placed, unplaced
+
+
+@functools.lru_cache(maxsize=None)
+def _entries() -> tuple[tuple[str, str], ...]:
+    """Everywhere the walk starts: the two seams, the generators, and whoever is handed a raw field."""
+    return tuple(sorted({LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES, *_carried()[0]}))
+
+
+def _calls_out_of(scope: ast.AST, module: _Module) -> tuple[list[tuple[str, str]], list[str]]:
+    """What `scope` calls: the kernel functions as (module, name), and the Pydantic models it constructs."""
+    entries: list[tuple[str, str]] = []
+    models: list[str] = []
+    for call in ast.walk(scope):
+        if not isinstance(call, ast.Call):
+            continue
+        called = call.func
+        if isinstance(called, ast.Name):
+            if called.id in module.funcs or called.id in module.names:
+                entries.append((module.dotted, called.id))
+            if module.is_model(called.id):
+                models.append(called.id)
+        elif isinstance(called, ast.Attribute) and isinstance(called.value, ast.Name):
+            target = module.imports.get(called.value.id)
+            if target:
+                entries.append((target, called.attr))
+            elif module.is_model(called.value.id):
+                models.append(called.value.id)
+    return entries, models
 
 
 def _validators(module: _Module, name: str, seen: set) -> list[tuple[str, ast.AST]]:
@@ -3094,6 +3240,45 @@ def _own_raises(function):
                     yield ast.unparse(statement.value.args[0])
 
 
+def _parents(function: ast.AST) -> dict[int, ast.AST]:
+    return {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
+
+
+def _says_again(statement: ast.AST, function: ast.AST, module: _Module) -> bool:
+    """Is the refusal `statement` the same failure said a second time (si#1303)?
+
+    It is when it stands in an `except` that catches a refusal (a type of `_refusal_types`, or the
+    `ValidationError` pydantic wraps one in) AND the `try` can raise one: a refusal is written in it, or in a
+    kernel function or a model validator it reaches, transitively and whatever its type. That refusal has its
+    own site (which need not be one this census counts), so the handler is the messenger. An `except` around anything else - `int()`, `re.compile`, a YAML parser - is where the kernel
+    refuses for the first time, so the refusal in it is a diagnosis of its own."""
+    parents = _parents(function)
+    at = parents.get(id(statement))
+    while at is not None and not isinstance(at, ast.ExceptHandler):
+        at = parents.get(id(at))
+    if at is None:
+        return False
+    caught = {getattr(node, "id", getattr(node, "attr", None)) for node in ast.walk(at.type)} if at.type else None
+    if caught is not None and not caught & (_refusal_types() | {"ValidationError", "Exception"}):
+        return False
+    tried = ast.Module(body=parents[id(at)].body, type_ignores=[])
+    if list(_own_raises(tried)):
+        return True
+    entries, models = _calls_out_of(tried, module)
+    bodies = _closure(entries) + [body for model in models for body in _validators(module, model, set())]
+    return any(True for _, body in bodies for inner in _with_nested(body) for _ in _own_raises(inner))
+
+
+def _asks_the_environment(statement: ast.AST, function: ast.AST) -> bool:
+    """Does the nearest `if` around the refusal read `os.environ`? Then the manifest did not decide it (si#1313)."""
+    parents = _parents(function)
+    at = parents.get(id(statement))
+    while at is not None and not isinstance(at, ast.If):
+        at = parents.get(id(at))
+    return at is not None and any(isinstance(node, ast.Attribute) and ast.unparse(node) == "os.environ"
+                                  for node in ast.walk(at.test))
+
+
 def _raise_sites(bodies) -> list[tuple[str, str, str]]:
     """(module file stem, the function that writes the refusal, the source of its message)."""
     found: list[tuple[str, str, str]] = []
@@ -3104,13 +3289,27 @@ def _raise_sites(bodies) -> list[tuple[str, str, str]]:
     return list(dict.fromkeys(found))
 
 
+def _said_first(bodies) -> list[tuple[str, str, str]]:
+    """`_raise_sites` without the refusals that only say an earlier one again (`_says_again`, si#1303) or ask the
+    environment (`_asks_the_environment`, si#1313)."""
+    found: list[tuple[str, str, str]] = []
+    for dotted, function in bodies:
+        for inner in _with_nested(function):
+            out = {True: set(), False: set()}
+            for statement, message in _refusal_statements(inner):
+                out[_says_again(statement, inner, _module(dotted))
+                    or _asks_the_environment(statement, inner)].add(message)
+            found.extend((dotted.rsplit(".", 1)[-1], inner.name, message) for message in _own_raises(inner)
+                         if message not in out[True] - out[False])
+    return list(dict.fromkeys(found))
+
+
 @functools.lru_cache(maxsize=None)
 def _all_refusals() -> tuple[tuple[str, str, str], ...]:
     """The whole population, as (module file stem, enclosing function, the source of its message): everything
-    reached from the two seams and from where a workflow or a task module is generated (`GENERATION_ENTRIES`,
-    si#1010)."""
-    found = [site for site in _raise_sites(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))
-             if FUNNEL not in site[2]]
+    reached from the two seams, from where a workflow or a task module is generated (`GENERATION_ENTRIES`,
+    si#1010) and from where a raw value carried on a field is read (`_carried`, si#1313)."""
+    found = _said_first(_closure(_entries()))
     if not found:
         raise ValueError("the walk found no refusals at all - it is broken, not the kernel")
     return tuple(found)
@@ -3180,10 +3379,12 @@ def _generation_callers() -> tuple[tuple[str, str], ...]:
 #   - a refusal (any of `_own_raises`' three shapes) is class B when the test of an `if` around it names a
 #     handed-in value, and the walk from the two seams does not reach it. A refusal inside a reader the walk
 #     DOES reach is counted, whatever it decides on (`which artifact?` in `tasks.nuget._declared`);
-#   - the NEAREST enclosing condition decides (an `except` around the refusal makes it a run-time one), and
+#   - the NEAREST enclosing condition decides, and for a refusal in an `except` that is the `try` it answers
+#     (si#1303): decided on handed-in values alone it is class B, unless it says a refusal again (`_says_again`);
 #     that test must read NOTHING BUT handed-in values (`_reads_only_handed`): every name in it is a handed-in
-#     value, a module-level constant or a builtin; every call a pure builtin, a pure `str`/mapping method or
-#     one into `_KERNEL_TABLES`; and nothing is taken off a host module (`os`, `shutil`, ...). An `if` comparing a tool's answer WITH a parameter
+#     value, a module-level constant or a builtin; every call a pure builtin, a pure `str`/mapping method, a
+#     module-local helper that computes on its arguments alone (`_computes_on_its_arguments`) or one into
+#     `_KERNEL_TABLES`; and nothing is taken off a host module (`os`, `shutil`, ...). An `if` comparing a tool's answer WITH a parameter
 #     (`result.rc != rc`), asking the environment (`os.environ`, `shutil.which`) or the disk (`path.is_file()`)
 #     is a run-time verdict, not a `with:` value's: it is in neither half - it was never in the population,
 #     and it is not class B either, so the printed count is the with:-decided set and nothing else.
@@ -3230,7 +3431,7 @@ _PURE_BUILTINS = frozenset({"isinstance", "len", "str", "int", "float", "bool", 
 _PURE_METHODS = frozenset({"startswith", "endswith", "strip", "lstrip", "rstrip", "lower", "upper", "split",
                            "partition", "rpartition", "isdigit", "isdecimal", "isalnum", "isidentifier", "get",
                            "keys", "values", "items", "count", "fullmatch", "match", "removeprefix",
-                           "removesuffix", "join"})
+                           "removesuffix", "join", "compile"})
 
 #: Kernel modules a with:-decided condition may consult: tables of the kernel's own, no host behind them.
 #: Every other simplon module counts as the host (`kernel.secrets` reads the environment, adapters run tools),
@@ -3265,16 +3466,16 @@ def _host_modules(module: _Module) -> set[str]:
     return out
 
 
-def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> bool:
+def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module, helpers: bool = True) -> bool:
     """Is `test` decided on handed-in values alone - no local computed at run time, no tool's answer, no
     environment, no disk? The second half of class B (comment above).
 
     Allowed: a handed-in value, a name a comprehension in the test binds, a module-level name, a builtin; a
     call to a pure builtin, to a pure `str`/mapping method, or into one of `_KERNEL_TABLES`
-    (`profiles.known_toolchains()` is the kernel's data; `secrets.read` is the environment). Refused: any other local, any other call (a
-    `Path.is_file()`, a module-local helper), and anything taken off a host module (`os.environ`)."""
-    bound_here = {n.id for comp in ast.walk(test) if isinstance(comp, ast.comprehension)
-                  for n in ast.walk(comp.target) if isinstance(n, ast.Name)}
+    (`profiles.known_toolchains()` is the kernel's data; `secrets.read` is the environment), or to a
+    module-local helper that computes on its arguments alone. Refused: any other local, any other call (a
+    `Path.is_file()`, a helper that asks the host), and anything taken off a host module (`os.environ`)."""
+    bound_here = {n.id for n in ast.walk(test) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     allowed = tainted | bound_here | _module_level_names(module) | set(dir(builtins))
     host = _host_modules(module) - tainted
 
@@ -3289,12 +3490,30 @@ def _reads_only_handed(test: ast.AST, tainted: set[str], module: _Module) -> boo
             return False
         if isinstance(node, ast.Call):
             called = node.func
-            if isinstance(called, ast.Name) and called.id not in _PURE_BUILTINS:
+            if (isinstance(called, ast.Name) and called.id not in _PURE_BUILTINS
+                    and not (helpers and _computes_on_its_arguments(called.id, module))):
                 return False
             if (isinstance(called, ast.Attribute) and called.attr not in _PURE_METHODS
                     and not kernel_data(called.value)):
                 return False
     return True
+
+
+class _WithoutRaises(ast.NodeTransformer):
+    def visit_Raise(self, node: ast.Raise) -> ast.AST:
+        return ast.copy_location(ast.Pass(), node)
+
+
+def _computes_on_its_arguments(name: str, module: _Module) -> bool:
+    """Is `name` a module-local helper whose answer is decided on its arguments alone, every statement of it
+    passing `_reads_only_handed` (si#1303)? `denylist._joined` is one: it joins the pieces it is handed, so the
+    pattern it answers with is still the `with:` value. A `raise` in it decides no answer and is its own site,
+    so it is not read. A helper that calls a further helper is not vouched for."""
+    bodies = module.funcs.get(name, [])
+    return bool(bodies) and all(
+        _reads_only_handed(_WithoutRaises().visit(ast.Module(body=copy.deepcopy(function.body), type_ignores=[])),
+                           {a.arg for a in ast.walk(function.args) if isinstance(a, ast.arg)}, module, helpers=False)
+        for function in bodies)
 
 
 #: Method calls that change the object they are called on: a local they are called on is rebound to whatever
@@ -3374,8 +3593,8 @@ def _handed_on(function: ast.AST, handed: set[str], module: _Module) -> set[str]
     `for entry in exclude:` makes `entry` handed in, and so does `pieces = [needle] if ... else needle` after
     it: a refusal on either is decided on the `with:` list. A local qualifies when EVERY binding of it reads a
     handed-in value and passes `_reads_only_handed` - the same test a condition must pass - so a loop over a
-    tool's answer (`for line in result.out.split()`), a local computed by a call into a module-local helper,
-    or one rebound or mutated anywhere from the host stays out, and so does a helper's parameter nobody
+    tool's answer (`for line in result.out.split()`), a local computed by a call into a module-local helper
+    that does more than compute on its arguments (`_computes_on_its_arguments`, si#1303), or one rebound or mutated anywhere from the host stays out, and so does a helper's parameter nobody
     handed in (its incoming value is a binding `_bindings` cannot see). Followed to a fixed point, so a
     local computed from a loop variable binds too.
 
@@ -3402,13 +3621,17 @@ def _handed_on(function: ast.AST, handed: set[str], module: _Module) -> set[str]
 def _decided_on_handed(function: ast.AST, tainted: set[str], module: _Module) -> list[str]:
     """The message of each refusal in `function` whose NEAREST condition is decided on `tainted` alone: an
     `if` on a handed-in value around a check of the disk (`if binary:` ... `if not on_host.is_file():`) is a
-    run-time verdict, and so is an `except`."""
-    parents = {id(child): parent for parent in ast.walk(function) for child in ast.iter_child_nodes(parent)}
+    run-time verdict. For a refusal in an `except` the `try` is the condition (si#1303)."""
+    parents = _parents(function)
     out: list[str] = []
     for statement, message in _refusal_statements(function):
         at = parents.get(id(statement))
         while at is not None and at is not function:
             if isinstance(at, ast.ExceptHandler):
+                tried = ast.Module(body=parents[id(at)].body, type_ignores=[])
+                if (not _says_again(statement, function, module) and _names_in(tried) & tainted
+                        and _reads_only_handed(tried, tainted, module)):
+                    out.append(message)
                 break
             if isinstance(at, (ast.If, ast.While)):
                 if _names_in(at.test) & tainted and _reads_only_handed(at.test, tainted, module):
@@ -3552,6 +3775,34 @@ def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
     assert ("taskgen", "receivers") in population
 
 
+#: Hand-offs of a field that only shares its NAME with a raw one, by (handing module, field, function), and why.
+SAME_NAME_ONLY = {
+    ("tasks.testrun", "command", "_command"):
+        "`gate.command` is testrun's own `Gate.command`, a `str` that `testrun.declared` read; the raw `command` "
+        "is `workflowschema.Step`'s",
+}
+
+
+def test_a_raw_value_carried_on_a_field_is_followed_to_its_reader():
+    """si#1313: `Environment.servers` is typed `object`, the value as written, and `devservers.parse_servers` rules
+    on it. Red when the walk stops following such a field, and red when a hand-off it cannot place would reach
+    refusals nobody counts - then import the carrying class where the field is handed on, or name it above."""
+    # arrange
+    without = {site[:2] for site in _said_first(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))}
+
+    # act
+    placed, unplaced = _carried()
+    added = {site[:2] for site in _all_refusals()} - without
+    uncounted = {hand_off for hand_off in unplaced for target in [hand_off[2]]
+                 if set(_said_first(_closure([(hand_off[0], target)]))) - set(_all_refusals())}
+
+    # assert
+    assert ("tasks.devservers", "_parsed") in placed
+    assert ("devservers", "parse_servers") in added and ("devservers", "_env") in added
+    assert uncounted == set(SAME_NAME_ONLY), (
+        f"a field named like a raw one is handed to a reader outside the count, or an entry is stale: {uncounted}")
+
+
 def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk():
     """The other generation entries, said rather than assumed (si#1010). The `render`s are called by `write`,
     `check` and `lost_support`, and those by the task bodies; walked, they reach the refusal to overwrite a file
@@ -3562,8 +3813,7 @@ def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk
     print(f"\nthe other generation entries: {', '.join(f'{d}.{n}' for d, n in callers)}")
 
     # act
-    added = {site[:2] for site in _raise_sites(_closure(callers))
-             if FUNNEL not in site[2]} - {site[:2] for site in _all_refusals()}
+    added = {site[:2] for site in _said_first(_closure(callers))} - {site[:2] for site in _all_refusals()}
 
     # assert
     assert added == {("workflowgen", "_refuse_foreign_files")}, (
@@ -3854,28 +4104,47 @@ def test_every_unresolved_key_read_is_named():
         f"gone: {sorted(set(KEY_READS_COVERED) - set(blind))}")
 
 
-def test_the_only_excluded_raise_is_the_funnel_that_re_raises_the_model():
+def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
     """The population's edge, seen rather than asserted.
 
-    Two raises inside the walk's reach are dropped, one per model funnel:
-    `raise ValueError(_validation_message(exc))`, which re-raises what `_ManifestModel` already raised,
-    and `artifactsection._validated`, which re-raises what a generated artifact model raised (si#344 B2).
-    Every rule they carry is counted at its own site, so counting a funnel again would double a refusal.
+    What the walk reaches and drops is what `_says_again` names: `load`'s funnel, which re-raises what
+    `_ManifestModel` already raised, `artifactsection._validated`, which re-raises what a generated artifact
+    model raised (si#344 B2), and since si#1303 `cipipeline._reports`, which repeats `testrun.declared`'s
+    refusal with who asked in front. Each is counted at its own site, so counting the messenger would double it.
+    A refusal of its own in an `except` stays: red when the rule comes to drop one.
 
     The `NOT_LOAD_TIME` class list that used to sit beside it is GONE and that is the point of the new
     walk: `Manifest`, `PlanNode` and `Suites` have methods that raise, and they are simply not reachable
     from either seam, so nothing has to remember to exclude them.
     """
     # arrange: the walk with nothing dropped
-    everything = _raise_sites(_closure([LOADER_ENTRY, *_document_entries()]))
+    everything = _raise_sites(_closure(_entries()))
 
     # act
-    dropped = [site for site in everything if site not in _all_refusals()]
+    dropped = sorted(site for site in everything if site not in _all_refusals())
 
-    # assert: exactly the two funnels - the loader's, and the artifact section's (si#344 B2) - each
-    # re-raising what a model raised, which the census counts at its own site
-    assert sorted(site[0] for site in dropped) == ["artifactsection", "load"], dropped
-    assert all(FUNNEL in site[2] for site in dropped)
+    # assert: site by site and not function by function - a second refusal dropped in one of these three
+    # functions is a new one. This is the only thing that watches `_says_again`'s known limit
+    expected = [("artifactsection", "_validated", "{_validation_message(error)}"),
+                ("cipipeline", "_reports", "archives `suites: reports:`, and it cannot be read: {missing}"),
+                # si#1313: the container route is the run's (`os.environ`), and `str(exc)` is `parse_servers` again
+                ("devservers", "_parsed", "this run is in the kernel's container"),
+                ("devservers", "_parsed", "str(exc)"),
+                ("load", "load", "_validation_message(exc)")]
+    assert len(dropped) == len(expected) and all(
+        site[:2] == (module, function) and fragment in site[2]
+        for site, (module, function, fragment) in zip(dropped, expected)), (
+        "the refusals the census leaves out, as said again or as the environment's, are not the ones named here. "
+        "Either the new one repeats a refusal that is counted at its own site: name it here. Or it is a new diagnosis: split its "
+        "`try`, so that no kernel refusal can be raised in the part it answers for, and classify it in CENSUS. "
+        f"Dropped: {dropped}")
+
+    # assert: what `_reports` repeats is counted where it is first said
+    assert ("testrun", "declared") in {site[:2] for site in _all_refusals()}
+
+    # assert: and a refusal that starts from a foreign exception is counted (an `int()`, an import, a YAML parser)
+    for site in (("carrierspec", "_positive"), ("task", "resolve_ref"), ("workflowgen", "validate")):
+        assert site in {counted[:2] for counted in _all_refusals()}, site
 
     # assert: and the classes that used to need a list really are out of reach on their own
     reachable = {(module, function) for module, function, _ in _all_refusals()}
@@ -4512,6 +4781,8 @@ def test_refusals_decided_on_a_with_value_are_excluded_by_rule():
     # assert: a with:-decided site is in, and the run-time verdicts beside it are not
     by_function = {(module, function) for module, function, _ in excluded}
     assert ("imagefile", "extract") in by_function            # `inside:` not absolute
+    assert any("is not a regular expression" in m             # raised from `re.error` (si#1303)
+               for module, function, m in excluded if (module, function) == ("denylist", "_needles"))
     assert sum(1 for module, function, _ in excluded          # raised in a loop over a with: list (si#1221)
                if (module, function) in {("denylist", "_needles"), ("denylist", "_joined"),
                                          ("denylist", "_excluded")}) >= 6
@@ -4623,6 +4894,85 @@ def test_a_refusal_raised_in_a_loop_over_a_with_list_is_decided_on_it():
     # assert
     assert sorted(decided) == ["'a blank exclude entry'", "'a needle is empty'",
                                "f'exclude entry {number} is no path'"]
+
+
+_IN_AN_EXCEPT = """
+import os
+import re
+
+
+def _joined(pieces, what):
+    if not pieces:
+        raise ValueError("nothing to join")
+    return "".join(pieces)
+
+
+def _asked(name):
+    return os.environ.get(name)
+
+
+def check(pattern, pieces, seconds):
+    try:
+        re.compile(pattern)
+    except re.error as broken:
+        raise ValueError("own: no regular expression") from broken
+    joined = _joined(pieces, "a pattern")
+    try:
+        found = re.compile(joined)
+    except re.error:
+        raise ValueError("own: through a helper that only computes")
+    try:
+        int(seconds)
+    except (TypeError, ValueError):
+        log.error("own: no number, said by a log line")
+        return 1
+    try:
+        _joined(pieces, "a name")
+    except ValueError as refused:
+        raise ValueError(f"again: {refused}")
+    try:
+        if not pieces:
+            raise ValueError("said in the try itself")
+    except ValueError as refused:
+        raise ValueError(f"again, from the same body: {refused}")
+    try:
+        open(pattern)
+    except OSError:
+        raise ValueError("the disk's")
+    try:
+        int(_asked(pattern))
+    except ValueError:
+        raise ValueError("the environment's, through a helper")
+    try:
+        int("7")
+    except ValueError:
+        raise ValueError("decided on no with: value")
+"""
+
+
+def test_a_refusal_in_an_except_is_told_apart_by_what_its_try_can_raise(monkeypatch):
+    """si#1303: a refusal in an `except` was in neither set. One that starts from a foreign exception over a
+    `with:` value is class B, like an `if` on the value; one that says a refusal again is not a second
+    refusal; one whose `try` asked the disk or the environment is a run-time verdict."""
+    # arrange
+    module = _Module.__new__(_Module)
+    module.dotted = "snippet"
+    module.tree = ast.parse(_IN_AN_EXCEPT)
+    module.funcs, module.classes, module.imports, module.names = {}, {}, {}, {}
+    module._index(module.tree)
+    function = module.funcs["check"][0]
+    kernel = _module
+    monkeypatch.setitem(globals(), "_module", lambda dotted: module if dotted == "snippet" else kernel(dotted))
+
+    # act
+    decided = _decided_on_handed(function, _handed_on(function, {"pattern", "pieces", "seconds"}, module), module)
+    again = [message for statement, message in _refusal_statements(function)
+             if _says_again(statement, function, module)]
+
+    # assert
+    assert sorted(decided) == ["'own: no number, said by a log line'", "'own: no regular expression'",
+                               "'own: through a helper that only computes'", "'said in the try itself'"]
+    assert sorted(again) == ["f'again, from the same body: {refused}'", "f'again: {refused}'"]
 
 
 def test_refusals_decided_on_disk_are_outside_the_population():

@@ -454,8 +454,9 @@ def test_a_toolchain_name_that_is_no_pinned_file_gets_no_cache_and_one_sha256_ge
     assert workflowgen.dist_cache_steps(["bin", "undeclared"], artifacts) == ([], [])
 
 
-@pytest.mark.parametrize("moved", [{"url": "https://mirror/j.zip"}, {"path": "build/dist/other.zip"}])
-def test_a_moved_url_or_file_name_with_the_same_sha256_is_another_key(moved):
+@pytest.mark.parametrize("moved", [{"url": "https://mirror/j.zip"}, {"path": "build/dist/other.zip"},
+                                   {"mirrors": ["https://mirror/j.zip"]}])
+def test_a_moved_url_mirror_or_file_name_with_the_same_sha256_is_another_key(moved):
     """A key that hits must name an entry `fetchfile._restore` takes: it refuses one recorded for another url, and
     looks under another file name, so a hit on the sha256 alone would restore a dead entry and skip the save forever."""
     body = {"kind": "file", "path": "build/dist/j.zip", "url": "https://x/j.zip", "sha256": "a" * 64}

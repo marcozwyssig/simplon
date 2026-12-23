@@ -586,6 +586,48 @@ def test_an_ordinary_failure_to_land_is_not_dressed_up_as_a_hold(base, tmp_path,
     assert "held by another process" not in message and "virus scanner" not in message
 
 
+def test_a_full_disk_and_a_refused_rename_are_this_machines_fault(base, tmp_path, monkeypatch):
+    """si#1299: a caller with a second source asks it for a server that does not deliver, and not for a full disk.
+    `/dev/full` answers every write with the real ENOSPC, so the disk is constructed and the failure is not."""
+    # act / assert: the body meets the full disk
+    with monkeypatch.context() as patched:
+        patched.setattr(fetch, "_sink", lambda *args: open("/dev/full", "wb"))
+        with pytest.raises(fetch.LocalFault, match="No space left on device"):
+            fetch.download(f"{base}/whole", tmp_path / "f.bin")
+
+    # act / assert: the rename is refused
+    def refused(src, target, *args, **kwargs):
+        raise PermissionError(errno.EACCES, "Permission denied")
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", refused)
+        with pytest.raises(fetch.LocalFault, match="Permission denied"):
+            fetch.download(f"{base}/whole", tmp_path / "f.bin")
+
+
+@pytest.mark.parametrize("path", ["half", "blackhole", "nowhere"])
+def test_what_the_server_or_the_network_did_is_no_fault_of_this_machine(base, tmp_path, path):
+    with pytest.raises(fetch.DownloadError) as raised:
+        fetch.download(f"{base}/{path}", tmp_path / "f.bin", timeout=0.5)
+
+    assert not isinstance(raised.value, fetch.LocalFault)
+
+
+def test_a_read_that_breaks_mid_body_is_no_fault_of_this_machine(base, tmp_path, monkeypatch):
+    """A stall and a reset are an `OSError` as a full disk is; when it happened tells them apart."""
+    real = fetch._respond
+
+    def breaking(*args):
+        response = real(*args)
+        response.read = lambda size: (_ for _ in ()).throw(ConnectionResetError(errno.ECONNRESET, "reset by peer"))
+        return response
+    monkeypatch.setattr(fetch, "_respond", breaking)
+
+    with pytest.raises(fetch.DownloadError, match="reset by peer") as raised:
+        fetch.download(f"{base}/whole", tmp_path / "f.bin")
+
+    assert not isinstance(raised.value, fetch.LocalFault)
+
+
 def test_a_server_that_accepts_and_never_answers_fails_instead_of_hanging(base, tmp_path):
     """`urlretrieve` has no timeout, so a hung server hangs the command forever with no output at all -
     the second half of the same complaint that motivates the ticket."""

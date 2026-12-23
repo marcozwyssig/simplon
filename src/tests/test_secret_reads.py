@@ -339,6 +339,7 @@ _LAUNCHER = "the launcher's own parameter, set by the kernel's rendered launcher
 #: here. A credential is read through `secrets.read` instead, which needs no entry.
 PLAIN: dict[str, str] = {
     "COLIMA_PROFILE": _DOCKER,
+    "DELIVERY_BUILD_COPY": _SWITCH,
     "DELIVERY_DEGRADED_FILE": _PATH,
     "DELIVERY_DIR_CACHE": _PATH,
     "DELIVERY_FORWARDED": "the fixed names the launcher was rendered to forward, as a list (si#1156)",
@@ -598,6 +599,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
         "wrapped stream",
     ("simplon.kernel.secrets", "_mask_stream"): _MASK,
     ("simplon.kernel.secrets", "register"): _MASK,
+    ("simplon.kernel.run", "feed"): "a child's own stdin, the way a secret is meant to reach it (si#833)",
     ("simplon.kernel.steps", "write"): _ROUTER,
     ("simplon.kernel.verdict", "write_stamp"): _RECORD,
     ("simplon.kernel.verdict", "write_gate_record"): _RECORD,

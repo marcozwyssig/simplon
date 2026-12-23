@@ -2491,10 +2491,7 @@ def _copy_archive(argv: list[str], ref: str, manifests: int) -> tuple[int, str]:
     PROGRESS, NOT ONE COUNT. A copy skips what is there, so each one gets as far as the next new manifest, and every
     manifest can be hit: v0.75.1 needed four copies, for its two attestation manifests and the index. So each DIGEST has
     `_SETTLE_PAUSES` of its own, and a digest that stays not found ends red however few others there were.
-    `manifests`, what the archive holds, bounds the whole.
-
-    A SIGTERM to this process alone leaves the running oras behind: `run_stream` does not hand it on as `stream`
-    does (si#649). A SIGINT ends both."""
+    `manifests`, what the archive holds, bounds the whole."""
     tries: dict[str, int] = {}
     most = manifests * len(_SETTLE_PAUSES) + 1
     for attempt in range(1, most + 1):
