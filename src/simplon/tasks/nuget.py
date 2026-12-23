@@ -1,4 +1,4 @@
-"""`build:nuget-pack`, `release:nuget`, `build:nuget-config`, `build:nuget-restore` - hand a .NET library over, and take one (si#127, si#344 C.3).
+"""`build:nuget-pack`, `test:nuget`, `release:nuget`, `build:nuget-config`, `build:nuget-restore` - hand a .NET library over, and take one (si#127, si#344 C.3).
 
 WHY ALL THREE ARE THE KERNEL'S, AND WHY THEY ARE ONE MODULE. si#102 landed a uniform build that
 compiles a .NET solution in a container and runs the assembly; what it could not do was hand the result
@@ -60,23 +60,51 @@ TWO FACTS INHERITED FROM si#102, both of which cost a measurement there:
   - The target framework must match the SDK image. `net8.0` BUILDS in a 9.0 image and then refuses to
     run with rc 150. This module cannot check that - it is a property of the product's `.csproj` - but
     the docs page says it, because the failure names neither.
+
+WHAT A PUSH IS HELD TO (si#1315, Marco 2026-12-23). Until then `release:nuget` pushed every package of the version
+it found, with `--skip-duplicate`: measured against a local BaGet, other bytes under a version the feed already had
+answered 409 and exit code 0, so a release was green and the old package stayed. Now:
+
+  - TO THE TEST RECORD BY sha256 (`results.refused_untested`), and any other package in the folder is refused.
+  - TO THE FEED BY CONTENT (`differences`), because a pack is not reproducible byte for byte: two packs of one source,
+    by `dotnet pack` and by `choco pack`, differ in the random name of the `.psmdcp`, in `_rels/.rels`, which names it,
+    and in the zip times. The same content is done, other content is red, a missing package is pushed.
+  - WITHOUT `--skip-duplicate`, so a 409 is red.
+
+Measured against nuget.pkg.github.com on 2026-12-23: a GET of `download/<id>/<version>/<id>.<version>.nupkg` with a
+Bearer token answers 302 and then the file, 404 where there is none, 401 without a valid token; HEAD is 405. A 404
+SAYS NOTHING ABOUT THE TOKEN: an invalid one got 404 too, for a package that is not there. So a search follows it,
+`query?q=&take=1`, which answered an invalid token with 401 and a valid one with 200, no match included. UNMEASURED: what
+it answers a valid token without `read:packages`. GitHub adds no signature.
+nuget.org adds a `.signature.p7s`; `_github_registry` lets this task push to GitHub Packages alone, so that entry
+gets no exception here and counts like any other. Reopens when a foreign feed is allowed.
 """
 from __future__ import annotations
 
+import hashlib
+import io
+import json
+import lzma
 import os
 import re
+import shutil
 import stat
 import tempfile
+import zipfile
+import zlib
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote
+from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
 from simplon.manifest import artifactsection, context, outputs
+from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
 from simplon.adapters import docker, githubpackages, hostpath
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import stream
 from simplon.tasks import buildcopy
 
@@ -359,7 +387,8 @@ def pack_argv(project: str, version: str, out: str) -> list[str]:
 
 
 def push_argv(source_name: str, package: str) -> list[str]:
-    """`dotnet nuget push` of ONE package (relative to the product root), with NO api key. Pure.
+    """`dotnet nuget push` of ONE package (relative to the product root), with NO api key and no
+    `--skip-duplicate` (si#1315: it answers a version that is taken with exit code 0). Pure.
 
     One file and not a glob (si#344 C.3): the directory may still hold an older version's package, and a
     glob would push it beside this one. MEASURED, and the module head carries the transcript: `--api-key`
@@ -367,7 +396,7 @@ def push_argv(source_name: str, package: str) -> list[str]:
     config section cannot hold one on Linux at all, and a push against a source that carries credentials
     needs none.
     """
-    return ["dotnet", "nuget", "push", f"{WORKDIR}/{package}", "--source", source_name, "--skip-duplicate"]
+    return ["dotnet", "nuget", "push", f"{WORKDIR}/{package}", "--source", source_name]
 
 
 def packed(directory: Path, version: str) -> list[Path]:
@@ -437,8 +466,9 @@ def pack(name: str = "", tag: str = "") -> int:
         log.error(fault)
         raise ValueError(fault)
     target.mkdir(parents=True, exist_ok=True)
-    for old in target.glob("*.nupkg"):
-        old.unlink()
+    for pattern in ("*.nupkg", "*.snupkg"):      # si#1315: a push refuses a symbol package beside the one it pushes
+        for old in target.glob(pattern):
+            old.unlink()
     outputs.ensure_home()
 
     with _env_file(githubpackages.token()) as env_file:
@@ -467,35 +497,482 @@ def _to_push(document: Mapping[str, Any], name: str,
     return registry, pinned, spec, _source_name(spec, name), _version(spec, name, tag)
 
 
-def push(name: str = "", tag: str = "") -> int:
-    """Push the package `build:nuget-pack` wrote for this version to the GitHub feed `name` names."""
+#: The coordinates of the push and of the test whose record it reads.
+PUSH_COORDINATE = "release:nuget"
+TEST_COORDINATE = "test:nuget"
+
+#: The parts of a package every pack writes anew: the relation file, which names the core properties file, the content
+#: types, and the core properties file itself, whose name is random and whose content is compared under a fixed one.
+NOT_COMPARED = frozenset({"_rels/.rels", "[Content_Types].xml"})
+CORE_PROPERTIES = "package/services/metadata/core-properties/"
+
+
+def contents(data: bytes) -> dict[str, tuple[str, ...]] | None:
+    """What the package `data` holds, entry name -> the sha256 of each entry of that name, without what a second pack
+    of the same source writes differently (`NOT_COMPARED`, the core properties file's name, zip times and order). None
+    when it is no readable zip archive. Pure."""
+    found: dict[str, tuple[str, ...]] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for entry in archive.infolist():
+                name = entry.filename
+                if name in NOT_COMPARED:
+                    continue
+                if name.startswith(CORE_PROPERTIES) and name.endswith(".psmdcp"):
+                    name = f"{CORE_PROPERTIES}*.psmdcp"
+                found[name] = (*found.get(name, ()), hashlib.sha256(archive.read(entry)).hexdigest())
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError, OSError):
+        return None
+    return found
+
+
+def differences(tested: Mapping[str, object], there: Mapping[str, object]) -> list[str]:
+    """Each entry in which the package on the feed (`there`) is not the tested one; [] for the same content. Pure."""
+    return [f"{name}: " + ("only in the tested package" if name not in there else
+                           "only in the feed's package" if name not in tested else "other bytes")
+            for name in sorted({*tested, *there}) if tested.get(name) != there.get(name)]
+
+
+#: The package type `dotnet pack` writes for a project with `PackAsTool`.
+TOOL_TYPE = "DotnetTool"
+
+
+class Package(NamedTuple):
+    """One packed file, read once: what is compared with the record and with the feed is this reading."""
+    reference: str
+    data: bytes
+    #: `contents(data)`; empty where `problem` is set.
+    entries: Mapping[str, tuple[str, ...]]
+    id: str
+    dependencies: tuple[str, ...]
+    #: Whether its nuspec calls it a .NET tool (`PackAsTool`), which no project can reference.
+    tool: bool
+    #: Why it is no package for its file name, or "".
+    problem: str
+
+    @property
+    def sha256(self) -> str:
+        return "sha256:" + hashlib.sha256(self.data).hexdigest()
+
+
+def _local(tag: str) -> str:
+    """An XML tag without its namespace; a nuspec's differs from one schema year to the next. Pure."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def read_package(reference: str, data: bytes, version: str) -> Package:
+    """The package `data`, with the id and the dependencies its own nuspec names. The id is READ and not cut out of
+    the file name, where `Foo.2.1.0.0.nupkg` could be `Foo.2` at `1.0.0` as well as `Foo` at `2.1.0.0`. Pure."""
+    def refused(why: str) -> Package:
+        return Package(reference, data, {}, "", (), False, why)
+
+    entries = contents(data)
+    if entries is None:
+        return refused("it is no readable zip archive")
+    nuspecs = [name for name in entries if "/" not in name and name.lower().endswith(".nuspec")]
+    if len(nuspecs) != 1:
+        return refused(f"it holds {len(nuspecs)} .nuspec files at its root, not one")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            root = ElementTree.fromstring(archive.read(nuspecs[0]))
+    except ElementTree.ParseError as unreadable:
+        return refused(f"{nuspecs[0]} is not readable XML: {unreadable}")
+    metadata = next((each for each in root if _local(each.tag) == "metadata"), None)
+    id_ = next(((each.text or "").strip() for each in (metadata if metadata is not None else ())
+                if _local(each.tag) == "id"), "")
+    name = Path(reference).name
+    if not id_ or name.lower() != f"{id_}.{version}.nupkg".lower():
+        return refused(f"{nuspecs[0]} names the id {id_!r}, and {name} is not that id at {version}")
+    dependencies = tuple(sorted({str(each.get("id")) for each in root.iter()
+                                 if _local(each.tag) == "dependency" and each.get("id")}))
+    tool = any(_local(each.tag) == "packageType" and each.get("name") == TOOL_TYPE for each in root.iter())
+    return Package(reference, data, entries, id_, dependencies, tool, "")
+
+
+def _packed_only(where: str, directory: Path, version: str, relative: str) -> list[Path] | None:
+    """The packages of `version` in `directory`, or None, said, when another package lies beside them (si#1315): one of
+    another version was not packed by this run, and `dotnet nuget push` sends a `.snupkg` beside the package along."""
+    found = packed(directory, version)
+    others = sorted(p.name for p in directory.iterdir()
+                    if p.name.lower().endswith((".nupkg", ".snupkg")) and p not in found) if directory.is_dir() else []
+    if others:
+        log.error(f"{where}: {relative} holds {', '.join(others)} beside the package of {version}, and only a tested "
+                  f"package is published. Pack again, which empties the folder first; a symbol package (.snupkg) that "
+                  f"comes back is the project's `IncludeSymbols`, which GitHub's feed has no place for")
+        return None
+    return found
+
+
+def package_url(registry: str, id_: str, version: str) -> str:
+    """Where GitHub's feed serves the file of one package version; both names are lower case there. Pure."""
+    (id_, version) = (quote(id_.lower()), quote(version.lower()))
+    return f"https://{_without_a_scheme(registry)}/download/{id_}/{version}/{id_}.{version}.nupkg"
+
+
+def search_url(registry: str) -> str:
+    """The smallest question to GitHub's feed that an invalid token does not get past: 401. Pure."""
+    return f"https://{_without_a_scheme(registry)}/query?q=&take=1"
+
+
+#: What the feed says about one package: it holds the tested content, other content or none; the token may not read
+#: it; or it gave no answer that settles the question.
+SAME = "same"
+DIFFERENT = "different"
+ABSENT = "absent"
+MAY_NOT_READ = "may-not-read"
+UNKNOWN = "unknown"
+
+
+def on_feed(registry: str, package: Package, version: str, token: str) -> tuple[str, str]:
+    """What the feed holds for `package`, as one of the five states above, and what to say about it."""
+    # Imported here: `tasks.maven` imports this module at its top. Its `_get` keeps the token off the redirect.
+    from simplon.tasks.maven import _get
+    status, there = _get(package_url(registry, package.id, version), token)
+    if status == 404:
+        # Only an answer if the feed knows the token: an invalid one gets 404 here as well (the module head).
+        status, _ = _get(search_url(registry), token)
+        if 200 <= status < 300:
+            return ABSENT, ""
+        said = f"404 for the package, and {f'HTTP {status}' if status else 'no answer'} to a search with the same token"
+        return (MAY_NOT_READ if status in (401, 403) else UNKNOWN), said
+    if status in (401, 403):
+        return MAY_NOT_READ, f"HTTP {status}"
+    if not 200 <= status < 300:
+        return UNKNOWN, f"HTTP {status}" if status else "no answer"
+    held = contents(there)
+    if held is None:
+        return UNKNOWN, f"HTTP {status} with {len(there)} bytes that are no package"
+    differs = differences(package.entries, held)
+    return (DIFFERENT, "\n    ".join(differs)) if differs else (SAME, "")
+
+
+def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
+    """Push the package packed for this version to the GitHub feed `name` names, held to its test and to the feed
+    (si#1315, the module head).
+
+    ONLY TESTED BYTES: every package in the folder must be one the bound record ran, by path and sha256, before the
+    token is asked for; one of another version, or a `.snupkg`, is refused.
+
+    A RE-RUN IS DONE WHERE THE FEED HOLDS THE SAME CONTENT, and red, naming the entries, where it holds other content.
+    A feed that gives no answer is red and nothing is pushed. A token that may not read (401, 403) is not a version
+    that is taken (si#330): the real run warns and pushes, and a taken version is then the feed's 409, red.
+
+    ONE FEED: what is asked is `registry:`, and what `dotnet` pushes to is the source of the committed `nuget.config`, so
+    the two are held to be the same before anything else.
+
+    `dry_run`: everything but the push. 401 and 403 are RED here, because a rehearsal that cannot tell what the real
+    run would meet is none (si#1284). It cannot rehearse the write.
+    """
     registry, pinned, spec, source_name, resolved = _to_push(context.current().manifest_data(), name, tag)
     root = context.current().root
+    _config_or_refuse(root, source_name)
+    _pushes_where_it_asks(root, source_name, index_url(registry))
     out = spec.path or ""
-    found = packed((root / out).resolve(), resolved)
+    found = _packed_only(PUSH_COORDINATE, (root / out).resolve(), resolved, out)
+    if found is None:
+        return 1
     if not found:
         raise ValueError(f"nothing packed for {resolved} under {out}: run `build:nuget-pack` first")
-    _config_or_refuse(root, source_name)
+    packages = [read_package(p.relative_to(root.resolve()).as_posix(), p.read_bytes(), resolved) for p in found]
+    if results_mod.refused_untested(
+            PUSH_COORDINATE, [(package.reference, {package.sha256}) for package in packages],
+            f"run {TEST_COORDINATE} on this package (test:choco for a Chocolatey one) with its result bound to "
+            f"`evidence`, then release"):
+        return 1
+    broken = [f"{package.reference}: {package.problem}" for package in packages if package.problem]
+    if broken:
+        log.error("nothing was pushed:\n  " + "\n  ".join(broken))
+        return 1
 
     docker.ensure_docker()
+    token = githubpackages.token()
+    feed = index_url(registry)
+    asked = [(package, *on_feed(registry, package, resolved, token)) for package in packages]
+    differ = [f"{package.reference}\n    {said}" for package, state, said in asked if state == DIFFERENT]
+    if differ:
+        log.error(f"{feed} already holds {resolved} with other content than the tested package, so nothing was "
+                  f"pushed:\n  " + "\n  ".join(differ)
+                  + "\nA published version is not replaced: cut a new version, or delete that one on GitHub first. Two "
+                    "packs of one commit have the same content only if the build writes no time or random value into it")
+        return 1
+    unknown = [f"{package.reference}: {said}" for package, state, said in asked if state == UNKNOWN]
+    if unknown:
+        log.error(f"{feed} did not say whether it already holds {resolved}, so nothing was pushed; run it again:\n  "
+                  + "\n  ".join(unknown))
+        return 1
+    unread = [f"{package.reference}: {said}" for package, state, said in asked if state == MAY_NOT_READ]
+    if unread and dry_run:
+        log.error(f"the token may not read {feed}, so this rehearsal cannot tell what the release would meet there:\n  "
+                  + "\n  ".join(unread) + "\n" + githubpackages.scope_advice())
+        return 1
+    if unread:
+        log.warn(f"the token may not read {feed}, so whether it already holds {resolved} is not known:\n  "
+                 + "\n  ".join(unread) + "\nPushing: the feed refuses a version that is taken")
+    there = [package.reference for package, state, _ in asked if state == SAME]
+    missing = [package.reference for package, state, _ in asked if state != SAME]
+    if there:
+        log.info(f"{feed} already holds {', '.join(there)} with the tested content")
+    if not missing:
+        log.ok(f"{resolved} is already at {feed} with the tested content: nothing to push")
+        return 0
+    if dry_run:
+        log.ok(f"dry run: would push {', '.join(missing)} to {feed}, the tested bytes, and push nothing. The feed "
+               f"answered 404 and took the token for a search; whether the token may write there only the push shows")
+        return 0
+
     outputs.ensure_home()
-    rc = 0
-    with _env_file(githubpackages.token()) as env_file:
-        for package in found:
-            relative = package.relative_to(root.resolve()).as_posix()
-            log.info(f"pushing {package.name} to {index_url(registry)}")
+    with _env_file(token) as env_file:
+        for relative in missing:
+            log.info(f"pushing {Path(relative).name} to {feed}")
             rc = _contained(pinned, root, env_file, push_argv(source_name, relative))
             if rc != 0:
-                break
-    if rc != 0:
-        # The scope advice is a HINT tied to a host and a condition, never appended to every failure -
-        # image.py's rule, and the reason is that a push fails on a full disk and a dead network too.
-        log.error(f"dotnet nuget push to {registry} failed (rc={rc}; see output above)\n"
-                  "if the registry refused it rather than the network, the usual cause is a token "
-                  "without the package scopes:\n" + githubpackages.scope_advice())
-        return rc
-    log.ok(f"published {resolved} to {index_url(registry)}")
+                # The scope advice is a HINT tied to a host and a condition, never appended to every failure -
+                # image.py's rule, and the reason is that a push fails on a full disk and a dead network too.
+                log.error(f"dotnet nuget push to {registry} failed (rc={rc}; see output above)\n"
+                          "a 409 (Conflict) means the feed already holds this version and it could not be compared.\n"
+                          "if the registry refused it rather than the network, the usual cause is a token "
+                          "without the package scopes:\n" + githubpackages.scope_advice())
+                return rc
+    log.ok(f"published {resolved} to {feed}")
     return 0
+
+
+# --- test:nuget (si#1315) -------------------------------------------------------------------------------
+#
+# The smallest thing a consumer does: an all but empty project references the package, restores it and builds. IN A DIRECTORY
+# OF ITS OWN, and that directory is all the container sees, so no `Directory.Build.props`, `global.json` or package
+# cache of the product can decide the result.
+#
+# THE PACKAGE COMES FROM ITS FILE. A folder with a copy of the tested bytes is the one source mapped to its id, so a
+# feed that already holds this version cannot stand in for it, and the restored file's sha256 is read back.
+#
+# THE PROJECT'S ONE LINE NAMES THE PACKAGE (`extern alias`). MSBuild leaves a reference out that is no readable assembly
+# and goes on, so a project without that line built green against a package of garbage (measured 2026-12-23, SDK
+# 9.0.321). With it the compiler answers CS0430. One readable assembly per package is enough for that line.
+# The package keeps its place in the global namespace too (`global,`): source a package compiles into its consumer names
+# the package's types there, and failed with CS0400 without it (measured).
+#
+# DEPENDENCIES NEED THEIR FEEDS. Without any, both steps run with `--network none` and no token. With one the folder
+# does not hold, the restore gets the network and the product's own `nuget.config` (nuget.org where there is none),
+# the sources `build:nuget-pack` resolved it from, and the token if that file names it. A first restore runs no code
+# of a package. The build can, through a package's `build/*.targets`, and it always runs without network and token.
+#
+# WHAT IT DOES NOT SAY: nothing of the library is called, and the project targets the SDK image's own framework only,
+# so a package for Windows or for a newer framework than the image is red here. A .NET tool is not covered: no project
+# references one, and a task of the product's own can install and run it and write the record.
+
+#: The seconds each step may run when the command names none.
+DEFAULT_TIMEOUT = 600
+
+#: Where the consumer project lives, under the output root, one directory per entry.
+WORK = "nuget-test"
+
+#: The empty project, and the name of the folder source it reads the package from.
+CONSUMER = "simplon-consumer"
+TESTED_SOURCE = "simplon-tested"
+
+#: The compiler's warning for an analyzer it cannot load, an error here: it is all an analyzer package gives.
+UNLOADABLE_ANALYZER = "CS8034"
+
+#: NuGet's warning for a package that has nothing for the project's framework and is restored for .NET Framework.
+OTHER_FRAMEWORK = "NU1701"
+
+#: The default feed: what NuGet reads where no config clears it.
+NUGET_ORG = "nuget.org"
+NUGET_ORG_CONFIG = (f'<configuration><packageSources><clear /><add key="{NUGET_ORG}" '
+                    'value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>\n')
+
+
+def alias(index: int) -> str:
+    """The name the project knows the package at `index` by. Pure."""
+    return f"tested{index}"
+
+
+def consumer_project(packages: Sequence[Package], version: str) -> str:
+    """The empty project: the SDK image's own framework, and exactly `version` of each package. Pure."""
+    references = "".join(f'    <PackageReference Include={quoteattr(p.id)} Version="[{version}]" '
+                         f'Aliases="global,{alias(i)}" />\n' for i, p in enumerate(packages))
+    return ('<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
+            "    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>\n"
+            f"    <WarningsAsErrors>$(WarningsAsErrors);{UNLOADABLE_ANALYZER}</WarningsAsErrors>\n"
+            f"  </PropertyGroup>\n  <ItemGroup>\n{references}  </ItemGroup>\n</Project>\n")
+
+
+def consumer_config(ids: Sequence[str], outer: str) -> str:
+    """The `nuget.config` beside the project. `outer` is the text of the one above it, whose sources serve every id
+    but the tested ones, or "" for no other source at all. ValueError when `outer` is no XML. Pure."""
+    clear, mapping = "    <clear />\n", ""
+    if outer:
+        clear = ""
+        try:
+            document = ElementTree.fromstring(outer)
+        except ElementTree.ParseError as unreadable:
+            raise ValueError(f"{CONFIG_NAME} is not readable XML: {unreadable}") from None
+        sources = document.find("packageSources")
+        listed = list(sources) if sources is not None else []
+        if document.find("packageSourceMapping") is None:       # the product's own mapping stands as it is
+            names = [str(each.get("key")) for each in listed if each.tag == "add" and each.get("key")]
+            if not any(each.tag == "clear" for each in listed) and NUGET_ORG not in names:
+                names.append(NUGET_ORG)
+            mapping = "".join(f'    <packageSource key={quoteattr(each)}><package pattern="*" /></packageSource>\n'
+                              for each in names)
+    tested = "".join(f"<package pattern={quoteattr(each)} />" for each in ids)
+    return (f'<configuration>\n  <packageSources>\n{clear}    <add key="{TESTED_SOURCE}" value="../source" />\n'
+            f'  </packageSources>\n  <packageSourceMapping>\n    <packageSource key="{TESTED_SOURCE}">{tested}'
+            f"</packageSource>\n{mapping}  </packageSourceMapping>\n</configuration>\n")
+
+
+def has_assembly(assets: Mapping[str, Any], id_: str, version: str) -> bool:
+    """Whether the package gives the compiler an assembly; NuGet's placeholder `_._` is none. Pure."""
+    return any(file.lower().endswith(".dll") for target in (assets.get("targets") or {}).values()
+               for key, body in target.items() if key.lower() == f"{id_}/{version}".lower()
+               for file in body.get("compile") or ())
+
+
+def supplied(assets: Mapping[str, Any], id_: str, version: str) -> list[str]:
+    """What the package gave the project, as `project.assets.json` lists it (`compile`, `build`, `dependencies`, ...);
+    [] for a package that gave it nothing. Pure."""
+    wanted = f"{id_}/{version}".lower()
+    kinds = {kind for target in (assets.get("targets") or {}).values() for key, body in target.items()
+             if key.lower() == wanted for kind, value in body.items() if kind != "type" and value}
+    files = [file for key, body in (assets.get("libraries") or {}).items() if key.lower() == wanted
+             for file in body.get("files") or ()]
+    return sorted(kinds | ({"analyzers"} if any(file.startswith("analyzers/") for file in files) else set()))
+
+
+def _step(where: str, step: str, pinned: str, work: Path, argv: list[str], timeout: int, env_file: Path | None,
+          network: bool) -> str:
+    """Run one dotnet line with `work` as the container's whole view; "" when green, else why not."""
+    container, lifecycle = docker.lifecycle()
+    line = docker_argv(pinned, work, env_file, argv, [*lifecycle, *(() if network else ("--network", "none"))],
+                       env={"HOME": f"{WORKDIR}/home", "NUGET_PACKAGES": f"{WORKDIR}/packages", **DOTNET_ENV})
+    log.info(f"{where}: {step}{'' if network else ', without network'}")
+    result = docker.run_container(line, container, timeout=timeout)
+    if result.timed_out:
+        return f"the {step} did not finish within {timeout} s"
+    return f"the {step} failed (rc={result.rc}; see output above)" if result.rc != 0 else ""
+
+
+def _consumed(where: str, pinned: str, work: Path, packages: Sequence[Package], version: str, timeout: int) -> str:
+    """Restore and build the empty project against `packages`; "" when both are green and used these very files,
+    else why not."""
+    tools = [package.id for package in packages if package.tool]
+    if tools:
+        return (f"{', '.join(tools)} is a .NET tool (`PackAsTool`), which no project can reference, and {TEST_COORDINATE} "
+                f"does not cover one. Install and run it in a task of your own that writes this record: `verdict`, and "
+                f"per package a run with its `reference` (the path) and `id` (`sha256:...`)")
+    root = context.current().root
+    ids = [package.id for package in packages]
+    known = {each.lower() for each in ids}
+    outside = sorted({each for package in packages for each in package.dependencies if each.lower() not in known})
+    outer = ""
+    if outside:
+        config_file = root / CONFIG_NAME
+        outer = config_file.read_text(encoding="utf-8-sig") if config_file.is_file() else NUGET_ORG_CONFIG
+        log.info(f"{where}: depends on {', '.join(outside)}, resolved from "
+                 f"{CONFIG_NAME if config_file.is_file() else NUGET_ORG}")
+    try:
+        inner = consumer_config(ids, outer)
+    except ValueError as unreadable:
+        return str(unreadable)
+    for directory in ("source", "consumer", "home"):
+        (work / directory).mkdir(parents=True)
+    for package in packages:
+        (work / "source" / Path(package.reference).name).write_bytes(package.data)
+    if outer:
+        (work / CONFIG_NAME).write_text(outer, encoding="utf-8")
+    (work / "consumer" / CONFIG_NAME).write_text(inner, encoding="utf-8")
+    project = f"consumer/{CONSUMER}.csproj"
+    (work / project).write_text(consumer_project(packages, version), encoding="utf-8")
+
+    restore_line = ["dotnet", "restore", project]
+    if f"%{TOKEN_VAR}%" in outer:
+        with _env_file(githubpackages.token()) as env_file:
+            failed = _step(where, "restore", pinned, work, restore_line, timeout, env_file, True)
+    else:
+        failed = _step(where, "restore", pinned, work, restore_line, timeout, None, bool(outside))
+    if failed:
+        return failed
+    assets = json.loads((work / "consumer" / "obj" / "project.assets.json").read_text(encoding="utf-8"))
+    uses = ""
+    for index, package in enumerate(packages):
+        (low, number) = (package.id.lower(), version.lower())
+        restored = work / "packages" / low / number / f"{low}.{number}.nupkg"
+        if not restored.is_file() or restored.read_bytes() != package.data:
+            return f"the restore did not take {package.id} {version} from the packed file"
+        if any(each.get("code") == OTHER_FRAMEWORK and str(each.get("libraryId")).lower() == low
+               for each in assets.get("logs") or ()):
+            return (f"{package.id} {version} has nothing for the image's framework: NuGet restored it for .NET Framework "
+                    f"({OTHER_FRAMEWORK}; see output above)")
+        gave = supplied(assets, package.id, version)
+        if not gave:
+            return (f"{package.id} gives a project nothing: no assembly, no build file, no analyzer and no dependency "
+                    f"for the image's framework")
+        log.info(f"{where}: {package.id} {version} gives the project {', '.join(gave)}")
+        if has_assembly(assets, package.id, version):
+            uses += f"extern alias {alias(index)};\n"
+    (work / "consumer" / "Uses.cs").write_text(uses, encoding="utf-8")
+    return _step(where, "build", pinned, work, ["dotnet", "build", project, "--no-restore", "-c", "Release"],
+                 timeout, None, False)
+
+
+def _to_check(document: Mapping[str, Any], name: str, tag: str) -> tuple[str, str, str]:
+    """`test:nuget`'s manifest half, decided with nothing running (si#928): the pinned SDK image, the version, by the
+    reader the pack and the push use, and the `path:`."""
+    spec = _declared(document, name, TEST_COORDINATE)
+    pinned = docker.pinned_image(spec.image or "", f"artifact '{name}'",
+                                 hint="a published package names the SDK it was built with")
+    return pinned, _version(spec, name, tag), spec.path or ""
+
+
+def check(name: str = "", tag: str = "", timeout: int = DEFAULT_TIMEOUT, results: str = "") -> int:
+    """Build an empty project against the package packed for this version and write the verdict to `results` (si#1315).
+
+    THE RECORD names each package's path and the sha256 of the bytes the project was built against, which
+    `release:nuget` holds its push to. Written red too, so a red run says why. An earlier run's record is removed
+    first, and a refused setup writes none."""
+    record = results_mod.path_of(results) if results else None
+    if record is not None:
+        record.unlink(missing_ok=True)
+    where = f"{TEST_COORDINATE} '{name}'"
+    pinned, version, relative = _to_check(context.current().manifest_data(), name, tag)
+    if timeout <= 0:
+        log.error(f"{where}: `timeout: {timeout}` is no limit; give seconds greater than 0, or leave it out for "
+                  f"{DEFAULT_TIMEOUT}")
+        return 1
+    root = context.current().root
+    found = _packed_only(where, (root / relative).resolve(), version, relative)
+    if found is None:
+        return 1
+    if not found:
+        raise ValueError(f"nothing packed for {version} under {relative}: run `build:nuget-pack` first")
+    docker.ensure_docker()
+    # si#319: the tree the containers write must be the CALLER'S, not merely writable.
+    fault = docker.ownership_fault([outputs.root()], root)
+    if fault:
+        log.error(fault)
+        raise ValueError(fault)
+    packages = [read_package(p.relative_to(root.resolve()).as_posix(), p.read_bytes(), version) for p in found]
+    problem = "; ".join(f"{package.reference}: {package.problem}" for package in packages if package.problem)
+    if not problem:
+        work = outputs.root() / WORK / name
+        if work.exists():
+            shutil.rmtree(work)
+        problem = _consumed(where, pinned, work, packages, version, timeout)
+    verdict = 1 if problem else 0
+    if record is not None:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        # Redacted: `problem` carries names from the product's package.
+        record.write_text(secrets.redact(json.dumps({
+            "nuget": name, "verdict": verdict, "image": pinned,
+            "runs": [{"reference": package.reference, "id": package.sha256, "package": package.id, "version": version,
+                      "verdict": verdict, "problem": problem} for package in packages]}, indent=2) + "\n"),
+            encoding="utf-8")
+    if problem:
+        log.error(f"{where}: {problem}")
+    else:
+        log.ok(f"{where}: an empty project restored and built against {', '.join(p.reference for p in packages)}")
+    return verdict
 
 
 # --- consuming ----------------------------------------------------------------------------------------
@@ -526,6 +1003,23 @@ def _config_or_refuse(root: Path, source_name: str) -> None:
         raise ValueError(
             f"no {CONFIG_NAME} at the product root, so there is no source called '{source_name}' and no "
             f"credential to reach it with. Write one first: `build:nuget-config`")
+
+
+def _pushes_where_it_asks(root: Path, source_name: str, feed: str) -> None:
+    """The committed config's source `source_name` has to be `feed`, the one the manifest's `registry:` names: a file left
+    from an earlier `registry:` would have this version compared with one feed and pushed to another (si#1315)."""
+    try:
+        document = ElementTree.fromstring((root / CONFIG_NAME).read_bytes())
+    except ElementTree.ParseError as unreadable:
+        raise ValueError(f"{CONFIG_NAME} is not readable XML ({unreadable}), so whether its source '{source_name}' is "
+                         f"{feed} is not known. Write it again: `build:nuget-config`") from None
+    # The last one of a name counts, whatever its case, as NuGet reads it.
+    named = [str(each.get("value")) for each in document.iterfind("packageSources/add")
+             if str(each.get("key")).lower() == source_name.lower()]
+    if not named or named[-1].rstrip("/").lower() != feed.lower():
+        has = f"source '{source_name}' is {named[-1]}" if named else f"file has no source '{source_name}'"
+        raise ValueError(f"the {CONFIG_NAME} at the product root is not for the manifest's `registry:`: the {has}, and the "
+                         f"registry's feed is {feed}. Write it again: `build:nuget-config`")
 
 
 def _to_restore(document: Mapping[str, Any], name: str) -> tuple[str, str, str, str]:

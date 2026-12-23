@@ -83,6 +83,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                                   P("directories", "input", "directory", "", ("path",)), EVIDENCE,
                                   P("release-assets", "output", "release-assets", "assets", ("path",))),
         "release:github-publish": (P("github-release", "output", "github-release", "", ()),),
+        "test:nuget": (P("nuget", "input", "nuget", "name", ("image", "path")),
+                       P("test-result", "output", "test-result", "results", ("path",))),   # si#1315
         "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "image", "path")), EVIDENCE),
         "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),

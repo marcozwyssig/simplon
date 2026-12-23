@@ -667,6 +667,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
     ("simplon.tasks.nuget", "_env_file"): _HANDOVER,
     ("simplon.tasks.nuget", "config"): f"{_GENERATED}; the token crosses by `_env_file`, never here",
+    # si#1315: the consumer project, its config and a copy of the product's committed nuget.config
+    ("simplon.tasks.nuget", "_consumed"): f"{_GENERATED}; the token crosses by `_env_file`, never here",
     ("simplon.tasks.releasenotes", "write"): _GENERATED,
     ("simplon.tasks.site", "_renders"): _GENERATED,
     ("simplon.tasks.taskgen", "write"): _GENERATED,

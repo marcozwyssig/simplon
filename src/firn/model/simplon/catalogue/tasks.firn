@@ -2196,11 +2196,58 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
   }
 }
+// si#1315 (Marco, 2026-12-23): the test result about a plain library package, so `release:nuget` has a record to
+// hold its push against (a Chocolatey package has `test:choco`). An empty project in the entry's pinned SDK image
+// restores the packed file from a folder that is its one source for that id, and builds. Without dependencies both
+// steps run with no network and no token. With dependencies the restore, and only it, gets the product's
+// `nuget.config`, the network and the token that file names, as `build:nuget-pack` does; the build never does.
+// DECLARED, NOT PLACED: a product that publishes no NuGet library has nothing for it.
+test_nuget typeOf simplon.pipeline.CatalogueTask {
+  key = "test:nuget"
+  body = "simplon.tasks.nuget:check"
+  help = "Build an empty project against the packed NuGet package"
+  details = "In the artifact's SDK image, from the package file itself; records its sha256."
+  unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it restores the package's dependencies from GitHub Packages with the run's GITHUB_TOKEN"
+  }
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the nuget artifact whose packed package to test (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to test; without it, the entry's `tag:` as written"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds each step (restore, build) may take; a step past it is red (default 600)"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input nuget typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.nuget
+    param = "name"
+    needs = simplon.vocabulary.nuget.f_image
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
 release_nuget typeOf simplon.pipeline.CatalogueTask {
   key = "release:nuget"
   body = "simplon.tasks.nuget:push"
   help = "Push the packed package to GitHub's NuGet feed"
-  details = "The package build:nuget-pack wrote for this version."
+  details = "Only a package its test ran. The feed is asked first: the same content is done, other content is refused."
   unattended = true
   publishes = true
   token = "github"
@@ -2217,6 +2264,11 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the package version to push, for one only known after a build"
   }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the push needs, compare with what the feed holds, and say what it would push; push nothing."
+    short = "-n"
+  }
   input nuget typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.nuget
     param = "name"
@@ -2226,6 +2278,9 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    // si#1315: the `test:nuget` or `test:choco` record. The body holds the sha256 of every package in the folder
+    // against what the record ran (`results.untested`) before the feed is asked.
+    compares_evidence = true
   }
 }
 // si#128, and the comment is the ticket's own warning: GitHub Packages has NO Conan registry - the

@@ -728,7 +728,11 @@ a 401 there is a token that may not read, and a rehearsal that cannot tell what 
 The real run warns and proceeds only on a 401 or 403 to its first question, because such a token is not a version
 that is taken. On any other missing answer it uploads nothing and is red: run it again.
 
-**The derived release.yml rehearses `release:maven` too** (si#1284). On a dispatch dry run the `release` job runs it
+**`release:nuget` takes `dry_run` as well** (si#1315): the package against its test record, then the feed's own copy of
+that version, and no push
+([what the push is held to](../../what/handing-a-package-over/#the-test-and-what-the-push-is-held-to)).
+
+**The derived release.yml rehearses `release:maven` and `release:nuget` too** (si#1284, si#1315). On a dispatch dry run the `release` job runs it
 with `--dry-run` and the run's token, beside the real step it skips (`releasepipeline.REHEARSED_IN_THE_RELEASE_JOB`).
 It only reads. **That does not prove the token may write**: only the upload shows it, and the rehearsal's last line
 says so. A first release meets 404 for every file. A wrong token is a 401 (measured); what GitHub answers a valid

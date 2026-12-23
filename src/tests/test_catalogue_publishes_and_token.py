@@ -273,6 +273,7 @@ RELEASE = """
 READERS = {
     "build:nuget-pack": "with: { name: net }",
     "build:nuget-restore": "with: { name: net }",
+    "test:nuget": "with: { name: net }",
     "build:conan-cache": "with: { name: cache }",
     "build:image": "with: { name: base }",
     "build:image-file": "with: { name: base, file: binary, inside: /app }",
@@ -328,13 +329,19 @@ def test_the_readers_are_every_task_the_catalogue_gives_a_read_of_packages():
 def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_scope(kind, task, tmp_path):
     # arrange
     commands, file, key = JOB_KINDS[kind]
+    group, head = task.split(":")[0], PACKAGE_READERS
+    if group == "test":     # si#1315: a `test:` coordinate stands under `ci test`, so its commands and jobs do too
+        build, test = "  build:\n    commands:\n", "  test:\n    commands:\n"
+        head = head.replace(build, build + _PLAIN + test if _PLAIN in commands else test)
+        commands = commands.replace(_PLAIN, "")
+        file, key = file.replace("ci-build-", "ci-test-"), key.replace("build-", "test-")
 
     # act
-    job = _rendered(PACKAGE_READERS + commands % (task, READERS[task]), tmp_path)[file]["jobs"][key]
+    job = _rendered(head + commands % (task, READERS[task]), tmp_path)[file]["jobs"][key]
 
     # assert: a read and never more, and the token in the step's own env
     assert job["permissions"] == {"contents": "read", "packages": "read"}
-    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    (step,) = [each for each in job["steps"] if f" {group} leaf" in str(each.get("run", ""))]
     assert step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
 
 

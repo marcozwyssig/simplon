@@ -89,6 +89,10 @@ job that can publish declares its output under `produces:`: it runs there in a t
 only declared output comes back. Measured over the ten reachable manifests: one command, firn's `build image-fixture`,
 and its fix is two manifest lines.
 
+si#1315 added no refusal and widened one: `release:nuget` compares what it pushes with the test record now, so a
+release command on it that binds no test result is refused when the manifest loads, as for `release:maven`. Of the ten
+reachable manifests one places the task, firn's, and it binds the record.
+
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
 
@@ -687,7 +691,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **109** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **110** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
