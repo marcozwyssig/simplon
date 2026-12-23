@@ -50,8 +50,16 @@ alone, in neither when a tool, the disk or the network raised (a run-time verdic
 kind was one typed name, the funnel's, which missed `cipipeline._reports` (testrun's refusal with the asker's
 name in front, counted twice), and class B dropped every `except`, which hid `denylist`'s unreadable `allow`.
 KNOWN LIMIT: the rule reads the types and the calls, not which statement of a `try` raised, so a `try` that
-holds both `int(x)` and a kernel refusal under one `except ValueError` counts as said again. It reopens when
-such a `try` stands in the population or on a `with:` value.
+holds both `int(x)` and a kernel refusal under one `except ValueError` counts as said again. Nor does it compare
+the type raised with the type caught, and it follows calls transitively, so any refusal anywhere below the `try`
+is enough. In the population `test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted` watches this: it
+names every dropped site. ON THE `with:` SIDE NOTHING WATCHES IT: a diagnosis lost there is merely not printed.
+"Has its own site" means the first saying is written somewhere in the kernel, not that this census counts it: it
+may be a run-time verdict, or stand in a module class B does not follow into.
+TWO SHAPES IT DOES NOT SEE: `raise _helper(x)`, where the helper RETURNS the exception (no refusal type is named at
+the raise, in an `except` or out of one), and a `with:` refusal raised in a helper the handler CALLS (it is judged
+in the helper, where no `except` is around it).
+OPEN GAP beside this one: the refusals of `devservers.parse_servers` are in neither set, `except` or not (si#1313).
 
 NOT COUNTED BY RULING, and named so nobody adds it back: `workflowgen._refuse_foreign_files` (si#858), the
 refusal to overwrite a file at the derived ci.yml's path that this kernel did not generate. It is decided by
@@ -3117,8 +3125,8 @@ def _says_again(statement: ast.AST, function: ast.AST, module: _Module) -> bool:
 
     It is when it stands in an `except` that catches a refusal (a type of `_refusal_types`, or the
     `ValidationError` pydantic wraps one in) AND the `try` can raise one: a refusal is written in it, or in a
-    kernel function or a model validator it reaches. That refusal has its own site, so the handler is the
-    messenger. An `except` around anything else - `int()`, `re.compile`, a YAML parser - is where the kernel
+    kernel function or a model validator it reaches, transitively and whatever its type. That refusal has its
+    own site (which need not be one this census counts), so the handler is the messenger. An `except` around anything else - `int()`, `re.compile`, a YAML parser - is where the kernel
     refuses for the first time, so the refusal in it is a diagnosis of its own."""
     parents = _parents(function)
     at = parents.get(id(statement))
@@ -3449,8 +3457,8 @@ def _handed_on(function: ast.AST, handed: set[str], module: _Module) -> set[str]
     `for entry in exclude:` makes `entry` handed in, and so does `pieces = [needle] if ... else needle` after
     it: a refusal on either is decided on the `with:` list. A local qualifies when EVERY binding of it reads a
     handed-in value and passes `_reads_only_handed` - the same test a condition must pass - so a loop over a
-    tool's answer (`for line in result.out.split()`), a local computed by a call into a module-local helper,
-    or one rebound or mutated anywhere from the host stays out, and so does a helper's parameter nobody
+    tool's answer (`for line in result.out.split()`), a local computed by a call into a module-local helper
+    that does more than compute on its arguments (`_computes_on_its_arguments`, si#1303), or one rebound or mutated anywhere from the host stays out, and so does a helper's parameter nobody
     handed in (its incoming value is a binding `_bindings` cannot see). Followed to a fixed point, so a
     local computed from a loop variable binds too.
 
@@ -3949,10 +3957,20 @@ def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
     everything = _raise_sites(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))
 
     # act
-    dropped = {site[:2] for site in everything if site not in _all_refusals()}
+    dropped = sorted(site for site in everything if site not in _all_refusals())
 
-    # assert
-    assert dropped == {("load", "load"), ("artifactsection", "_validated"), ("cipipeline", "_reports")}
+    # assert: site by site and not function by function - a second refusal dropped in one of these three
+    # functions is a new one. This is the only thing that watches `_says_again`'s known limit
+    expected = [("artifactsection", "_validated", "{_validation_message(error)}"),
+                ("cipipeline", "_reports", "archives `suites: reports:`, and it cannot be read: {missing}"),
+                ("load", "load", "_validation_message(exc)")]
+    assert len(dropped) == len(expected) and all(
+        site[:2] == (module, function) and fragment in site[2]
+        for site, (module, function, fragment) in zip(dropped, expected)), (
+        "the refusals the census leaves out as said again are not the ones named here. Either the new one "
+        "repeats a refusal that is counted at its own site: name it here. Or it is a new diagnosis: split its "
+        "`try`, so that no kernel refusal can be raised in the part it answers for, and classify it in CENSUS. "
+        f"Dropped: {dropped}")
 
     # assert: what `_reports` repeats is counted where it is first said
     assert ("testrun", "declared") in {site[:2] for site in _all_refusals()}
