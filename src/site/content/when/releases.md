@@ -68,6 +68,8 @@ This release closes M2.2 (the model as an interface). A product can write its ma
   they are written, so check what they contain first.
 - The unit suite no longer carries a product context from one test into the next (si#1326).
 
+**Also in this release:** the kernel pins its own 0.79.0 image (#1342). si#1336 came out with 0.79.0 already.
+
 ## 0.79.0
 
 This release closes M2.1 (a product is its manifest).
