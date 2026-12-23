@@ -8,7 +8,7 @@ wheel installed into it with its dependencies, and one command run from the venv
 THE WHEEL AND NEVER THE CHECKOUT (si#1304): measured with the checkout's `src` on PYTHONPATH, a broken wheel was
 green, because the command imported the checkout, and with the `egg-info` a build leaves there pip called the wheel
 installed, installed nothing and exited 0. So every child runs without the caller's `PYTHONPATH` and `PYTHONHOME`
-(`environment`), and the command in an empty directory, which `python -m` puts first on the path; pip and venv keep the
+(`without_python_paths`), and the command in an empty directory, which `python -m` puts first on the path; pip and venv keep the
 caller's directory, for a relative path in pip's configuration, and `-P` keeps it off theirs. The user site needs
 nothing: a venv made without `--system-site-packages` does not read it.
 
@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from simplon.kernel import log, secrets
-from simplon.kernel.run import run
+from simplon.kernel.run import run, without_python_paths
 from simplon.manifest import artifactsection, context
 from simplon.manifest import results as results_mod
 from simplon.manifest.context import TaskRefused
@@ -44,15 +44,6 @@ ARTIFACTS = "artifacts"
 INSTALL_TIMEOUT_S = 600
 #: The one command run from the venv.
 RUN_TIMEOUT_S = 120
-
-
-#: What makes a venv's interpreter import from elsewhere; every other variable, pip's configuration included, is kept.
-FOREIGN = ("PYTHONPATH", "PYTHONHOME")
-
-
-def environment() -> dict[str, str]:
-    """This process's environment without `FOREIGN`: the whole environment of whatever runs an installed wheel."""
-    return {name: value for name, value in os.environ.items() if name not in FOREIGN}
 
 
 def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") -> int:
@@ -96,7 +87,7 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
 
 def _run(work: Path, wheel: Path, words: list[str], expect: str) -> tuple[int, str]:
     """(verdict, why) for one install and one command in a fresh venv under the empty directory `work`."""
-    venv, empty, env = work / "venv", work / "cwd", environment()
+    venv, empty, env = work / "venv", work / "cwd", without_python_paths()
     empty.mkdir()
     made = run([sys.executable, "-P", "-m", "venv", str(venv)], timeout=INSTALL_TIMEOUT_S, terminal=False, env=env,
                inherit=False)

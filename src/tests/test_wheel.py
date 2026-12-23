@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
-from simplon.tasks import wheeltest
+from simplon.kernel.run import without_python_paths
 
 PROBE = (
     "import simplon.manifest.catalogue as c, pathlib;"
@@ -63,7 +63,7 @@ def _installed(argv: list[str], cwd: Path, **options) -> subprocess.CompletedPro
     """Run `argv` out of a venv the wheel was installed into, in `test:wheel`'s own environment (si#1304): with
     `PYTHONPATH=src`, as a worktree runs this suite, pip took the checkout's `egg-info` for the installed package and
     installed nothing. `cwd` has no default, because `python -c` imports from it before site-packages."""
-    return subprocess.run(argv, cwd=cwd, env=wheeltest.environment(), capture_output=True, text=True, **options)
+    return subprocess.run(argv, cwd=cwd, env=without_python_paths(), capture_output=True, text=True, **options)
 
 
 def _build_wheel(tmp_path_factory) -> Path:
