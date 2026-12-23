@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -36,7 +37,7 @@ import typer
 from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs, treeform
-from simplon.tasks import firneditor, firngen, generated, profiles, toolchain
+from simplon.tasks import buildcopy, firneditor, firngen, generated, profiles, toolchain
 
 #: The aggregate's folder at the product root (D1, fixed: no manifest key, one consumer and no collision).
 AGGREGATE = "editor"
@@ -427,6 +428,10 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     is not green. An image older than firn v0.27.1, or whose tag does not read as vX.Y.Z, is refused before
     anything runs. A `firn-workspace.toml` that does not list `editor` is firn's own E535, which names the
     folder before anything builds; its rc 2 is named so (one source for firn's folder comparison: firn's).
+
+    In a job that can publish it builds in a throwaway copy of the tree (si#1311, `tasks.buildcopy`), mounted at the
+    root's own path all the same, so `lsp.args` names the paths it names elsewhere; the directory of `BINARY` and
+    `ARGUMENTS` comes back.
     """
     where = ctx.command_path or TASK
     root = context.current().root
@@ -444,13 +449,21 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
         log.error(f"{where}: {why} (simplon's verdict, rc 1)")
         return 1
     same = hostpath.translate(root)
-    got = toolchain.invocation(where, image=image,
-                               argv=["firn", "projects", "run", "binary", "--only", AGGREGATE,
-                                     *(["--jobs", str(jobs)] if jobs else [])],
-                               workdir=same, env=None, caches=None, network=network or "none", cwd=None, extra=[])
-    if got is None:
+    try:
+        with buildcopy.tree(where, [posixpath.dirname(BINARY)]) as tree:
+            got = toolchain.invocation(where, image=image,
+                                       argv=["firn", "projects", "run", "binary", "--only", AGGREGATE,
+                                             *(["--jobs", str(jobs)] if jobs else [])],
+                                       workdir=same, env=None, caches=None, network=network or "none", cwd=None,
+                                       extra=[], tree=tree.root)
+            if got is None:
+                return 1
+            result = docker.run_container(*got, capture=False, timeout=timeout)
+            if result.rc == 0:
+                tree.bring_back()
+    except ValueError as refused:
+        log.error(f"{refused} (simplon's verdict, rc 1)")
         return 1
-    result = docker.run_container(*got, capture=False, timeout=timeout)
     if firngen.past_limit(where, "firn projects run binary", result, timeout):
         return 1
     if result.rc != 0:

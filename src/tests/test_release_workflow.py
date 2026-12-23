@@ -175,6 +175,8 @@ def test_simplons_release_yml_is_derived():
     # si#1311: it can publish, so it starts from an empty workspace, right after the two steps every job starts with
     old["release"]["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
         step for step in new if step.get("name") == workflowgen.EMPTY_NAME))
+    # and its container builds run in a throwaway copy
+    old["release"]["env"] = {**old["release"]["env"], "DELIVERY_BUILD_COPY": "1"}
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own

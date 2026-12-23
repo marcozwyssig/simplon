@@ -1912,6 +1912,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("handoff", "_refuse_untested_archive", "holds a build that was not tested"): DIAGNOSIS,
     ("handoff", "visit", "form the loop; remove one of them"): DIAGNOSIS,
     ("handoff", "visit", "is produced by a job that waits for it"): DIAGNOSIS,
+    # si#1311 (Marco, 2026-12-23): EXPRESSION - the command would have run. In a job that can publish it runs in a
+    # throwaway copy of the tree, so without a declared output all it writes would be gone behind a green step. The
+    # cost, measured over the ten reachable manifests: one command of firn's declares its output, two lines. A
+    # command that only checks has nothing true to declare there and belongs in a job that cannot publish; reopen
+    # when a reachable product needs one in its release job.
+    ("workflowgen", "_refuse_a_build_with_no_output", "NO_OUTPUT"): EXPRESSION,
     # A `short:` on a parameter that renders as a positional renders nothing: a flag that does nothing where it
     # is written. Reached here through `_parameters` (a `false` flag's `--no-` form).
     ("signatures", "shape", "renders as a POSITIONAL argument"): DIAGNOSIS,
@@ -2277,6 +2283,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
     # si#1311. MERGED: every job's hand-off is planned here, simplon's own ci.yml and release.yml included.
     ("handoff", "plan", "covers what this job runs"): REACH_MERGED,
+    # si#1311. MERGED: every rendered job that can publish is asked, simplon's own release.yml included.
+    ("workflowgen", "_refuse_a_build_with_no_output", "NO_OUTPUT"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
     # si#1122. MERGED as a claim about the parser: the load runs every `kind: vsix` entry through
     # `vsixregistry.check`, published or not, one the kernel's own manifest declared included. simplon declares

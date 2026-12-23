@@ -67,8 +67,11 @@ jobs:
       contents: write
       actions: read
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -908,8 +911,11 @@ jobs:
       contents: read
       id-token: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1320,8 +1326,11 @@ jobs:
       contents: read
       packages: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1778,8 +1787,11 @@ jobs:
       pull-requests: write
       actions: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -2107,8 +2119,11 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no

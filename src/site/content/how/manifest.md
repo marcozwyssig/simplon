@@ -2197,10 +2197,9 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
   **`build:maven-pack` gets none either** (si#1309): its container runs your Gradle build, where every plugin and
   dependency could read it, and in a release job that token may write. A `GITHUB_TOKEN` or a `gh` login on the host
-  does not reach the container. That stops the build from reading the token and nothing more: the container can write the
-  product root, so a hostile plugin could change a file that a later step of the same job runs, and that step may hold a
-  token. It is no isolation. A build that resolves from a private registry cannot be packed with it today. The
-  first product that needs it reopens the decision: it would get a job of its own with read access.
+  does not reach the container. What that container may write is a second question, answered by
+  [a job that can publish](#a-job-that-can-publish). A build that resolves from a private registry cannot be packed
+  with it today. The first product that needs it reopens the decision: it would get a job of its own with read access.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other
@@ -2920,6 +2919,47 @@ machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windo
 native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
 
+#### A job that can publish
+
+A generated job **can publish** when its `permissions:` carry a write scope, when it mints a GitHub App token, or when
+it runs a command whose task publishes. `checks: write` alone does not count: `test:failures` needs it in the job that
+runs the tests, and check runs publish nothing. In such a job three things differ
+([si#1311](https://github.com/marcozwyssig/simplon/issues/1311)). There is no manifest key for any of them.
+
+- **It starts from an empty workspace.** On a runner of your own the workspace outlives the job, and
+  `actions/checkout` keeps its `.git`. A step before the checkout empties it, so the checkout fetches everything again
+  (`sources:` too). A GitHub-hosted machine starts empty and skips the step. What a job leaves outside the workspace
+  (images, cache volumes, the runner's home) stays.
+- **The kernel's container builds run in a throwaway copy of the tree.** These are `build:maven-pack`,
+  `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary` and `toolchain:run`. The copy holds everything the tree
+  holds, `.git` and what earlier steps built included. Only the declared output comes back: the entry's `path:`, the
+  editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. The workflow switches this on
+  with `DELIVERY_BUILD_COPY: '1'`; set it by hand to try it. Everywhere else, on your machine too, a build writes into
+  the tree as before.
+- **A `toolchain:run` command there declares its output**, or the workflow is not generated: everything else it writes
+  is thrown away, and the step would be green. Declare the directory or file it writes and bind it:
+
+  ```yaml
+  artifacts:
+    fixture: { kind: directory, path: build/fixture }
+  ci:
+    build:
+      commands:
+        fixture: { task: "toolchain:run", produces: { out: fixture }, with: { ... } }
+  ```
+
+  A command that writes nothing, such as a check or a tool that uploads by itself, has nothing true to declare. Run a
+  check in a job that cannot publish, and give an upload a task of your own.
+
+**In every job, whether it can publish or not, an artifact another job handed over is taken in by its declared `path:`
+alone.** The archive is unpacked in an empty directory. The step is red when the path leads through a link, holds
+anything but files, directories and links, or holds a link that leads out of it. A path that covers what the job runs
+(the checkout itself, `.git`, `build/tools/bin`) does not cross and does not come back from a copy.
+
+**What this does not do.** A build still decides what its own output contains; the checks and the test record say what
+was tested, not that it is good. It does not cover a build that runs on the host (`build:compile`), a container your own
+task starts, or a cache volume that several jobs share.
+
 #### ci, release, nightly: the three workflows every product runs
 
 **Every product runs three derived workflows, and each test level has one home** (Marco, 2026-12-13, si#1167):
@@ -3458,6 +3498,9 @@ ci:
         env: { pass: [VSCE_PAT] }
         with: { image: ..., argv: [...] }
 ```
+
+In the release job such a command also has to declare an output, or be a task of your own
+([a job that can publish](#a-job-that-can-publish)).
 
 **A name a workflow's `env:` sets is not on that list** (si#1156). `workflows: <wf>: env:`, a job's or a
 step's `env:` set the variable on the runner, and on the venv route the kernel inherits it; on the

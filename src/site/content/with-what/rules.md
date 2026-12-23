@@ -72,12 +72,15 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 616 | nothing - the declaration had no working meaning |
-| expression rule | 84 | something it could otherwise have said |
-| **all load-time refusals** | **700** | |
+| expression rule | 85 | something it could otherwise have said |
+| **all load-time refusals** | **701** | |
 
-si#1311 added one expression rule: an artifact that crosses from one job to another may not have a `path:` that covers
+si#1311 added two expression rules. An artifact that crosses from one job to another may not have a `path:` that covers
 what the consuming job runs (the checkout itself, `.git`, or the directory of the programs the kernel fetched), because
-what another job wrote would then be run there. Measured over the ten reachable manifests first, with no violation.
+what another job wrote would then be run there; no reachable manifest declares one. And a `toolchain:run` command in a
+job that can publish declares its output under `produces:`: it runs there in a throwaway copy of the tree, from which
+only declared output comes back. Measured over the ten reachable manifests: one command, firn's `build image-fixture`,
+and its fix is two manifest lines.
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -636,7 +639,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 76 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 77 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

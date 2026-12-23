@@ -180,7 +180,8 @@ def test_the_release_aggregates_ci_names_the_machine_and_the_time_limit():
 
     # assert: the kind's own env beside the version's
     assert job["runs-on"] == "firn" and job["timeout-minutes"] == 45
-    assert job["env"] == {"RELEASE_VERSION": "${{ inputs.version }}", "DELIVERY_DOCKER_BOOTSTRAP": "1"}
+    assert job["env"] == {"RELEASE_VERSION": "${{ inputs.version }}", "DELIVERY_DOCKER_BOOTSTRAP": "1",
+                          "DELIVERY_BUILD_COPY": "1"}  # si#1311: it can publish
 
 
 @pytest.mark.parametrize("blank", ["{ runner: }", "{ runner: null }", "{ runner: ~ }"])

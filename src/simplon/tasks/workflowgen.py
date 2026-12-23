@@ -75,7 +75,7 @@ from simplon.model import task, workflowschema
 from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
-from simplon.tasks import handoff
+from simplon.tasks import buildcopy, handoff
 
 #: The manifest section this module owns. A product that declares no section declares no workflows, and
 #: is told so rather than handed an empty report - "nothing declared" and "nothing wrong" are different
@@ -2383,6 +2383,10 @@ def _receive(artifact: str, path: str, condition: str = "", first: bool = True) 
                            "run": UNPACK_SCRIPT + "\n"}, note=UNPACK_NOTE if first else ""))
 
 
+#: si#1311: said above the job's `env:` where the kernel sets `buildcopy.ENV`.
+BUILD_COPY_NOTE = """si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+tree here ({variable}), and only what their commands declare as output comes back into it."""
+
 #: si#1311: the one write scope that publishes nothing. `test:failures` needs it in the job that runs the tests, to
 #: write its check runs, so counting it would hold every product that lists its failures to a publishing job's rules.
 REPORTING_SCOPES = frozenset({"checks"})
@@ -2403,6 +2407,15 @@ def _can_publish(job: Job, workflow_extras: "Mapping[str, object]", steps: "Sequ
             or any(leaf.token == "app" or leaf.publishes for leaf in leaves))
 
 
+def _refuse_a_build_with_no_output(leaves: "Sequence[tuple[str, TaskCommand]]",
+                                   artifacts: "Mapping[str, artifactsection.Declared]", where: str) -> None:
+    """Refuse a `toolchain:run` leaf of a job that can publish when it declares no output with a `path:` (si#1311,
+    Marco 2026-12-23): it runs in a throwaway copy of the tree, so all it wrote would be gone and its step green."""
+    for words, leaf in leaves:
+        if leaf.task == buildcopy.DECLARES_ITS_OUTPUT and not buildcopy.produced(leaf, artifacts):
+            raise ValueError(f"{where}: '{words}' {buildcopy.NO_OUTPUT}")
+
+
 def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handoff",
                 artifacts: "Mapping[str, artifactsection.Declared]", manifest: Manifest, product: str,
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
@@ -2418,9 +2431,14 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         for key, value in job.extras.items():
             called += _key_and_value(key, value, "    ")
         return called
-    publishing = _can_publish(job, workflow_extras, expanded,
-                              [leaf for at, step in enumerate(expanded)
-                               for _, leaf in _leaves(manifest, step, f"{where}, step {at + 1}")])
+    leaves = [each for at, step in enumerate(expanded)
+              for each in _leaves(manifest, step, f"{where}, step {at + 1}")]
+    publishing = _can_publish(job, workflow_extras, expanded, [leaf for _, leaf in leaves])
+    extras = dict(_with_needs(job.extras, crossing.needs))
+    if publishing and leaves:
+        _refuse_a_build_with_no_output(leaves, artifacts, where)
+        # The kernel's value last: a product's `env:` naming it would switch the copy off with nobody told.
+        extras["env"] = {**cast("Mapping[str, object]", extras.get("env") or {}), buildcopy.ENV: buildcopy.ON}
     steps: list[Step] = []
     pending: list[str] = []
     for at, step in enumerate(expanded):
@@ -2446,7 +2464,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     lines += _comment(job.note, "  ", manifest)
     lines.append(f"  {_scalar(job.name)}:")
     lines.append(f"    runs-on: {_scalar(job.runs_on)}")
-    for key, value in _with_needs(job.extras, crossing.needs).items():
+    for key, value in extras.items():
+        if key == "env" and publishing and leaves:
+            lines += _comment(BUILD_COPY_NOTE.format(variable=buildcopy.ENV), "    ", manifest)
         lines += _key_and_value(key, value, "    ")
     lines.append("    steps:")
 
