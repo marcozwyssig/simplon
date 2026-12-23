@@ -230,6 +230,9 @@ run_module._STOP_GRACE = 5.0
 run_module.run(sys.argv[1:], capture=False, terminal=False)
 """
 
+#: The same through `run_stream` (si#1310).
+_STREAMING_KERNEL = _KERNEL.replace("run(sys.argv[1:], capture=False,", "run_stream(sys.argv[1:], print,")
+
 
 def _kernel_env(pidfile) -> dict[str, str]:
     return {**os.environ, "SI739_PIDFILE": str(pidfile),
@@ -250,10 +253,11 @@ def _wait_for_pid(pidfile, kernel) -> int:
     return int(pidfile.read_text())
 
 
-def test_a_SIGTERM_to_the_kernel_reaches_what_its_child_started(tmp_path):
+@pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
+def test_a_SIGTERM_to_the_kernel_reaches_what_its_child_started(tmp_path, code):
     # arrange
     pidfile = tmp_path / "grandchild.pid"
-    kernel = subprocess.Popen([sys.executable, "-c", _KERNEL, *_SHELL], env=_kernel_env(pidfile),
+    kernel = subprocess.Popen([sys.executable, "-c", code, *_SHELL], env=_kernel_env(pidfile),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     grandchild = _wait_for_pid(pidfile, kernel)
     try:
@@ -268,7 +272,28 @@ def test_a_SIGTERM_to_the_kernel_reaches_what_its_child_started(tmp_path):
         kill_if_alive(grandchild)
 
 
-def test_a_ctrl_c_typed_at_the_terminal_still_reaches_a_child_in_its_own_group(tmp_path):
+@pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
+def test_what_ignores_the_stop_behind_a_child_that_ends_on_it_is_killed(tmp_path, code):
+    # arrange: a shell starts its background jobs with SIGINT ignored, and this one holds no output either
+    pidfile = tmp_path / "grandchild.pid"
+    shell = ["sh", "-c", 'sleep 60 >/dev/null 2>&1 & echo $! > "$SI739_PIDFILE"; wait']
+    kernel = subprocess.Popen([sys.executable, "-c", code, *shell], env=_kernel_env(pidfile),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    grandchild = _wait_for_pid(pidfile, kernel)
+    try:
+        # act
+        kernel.send_signal(signal.SIGINT)
+        rc = kernel.wait(30)
+
+        # assert
+        assert rc == -signal.SIGINT
+        assert _gone_within([grandchild], 2), "an orphan of the cancelled run is still there"
+    finally:
+        kill_if_alive(grandchild)
+
+
+@pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
+def test_a_ctrl_c_typed_at_the_terminal_still_reaches_a_child_in_its_own_group(tmp_path, code):
     """Measured for si#739: the terminal sends Ctrl-C to its FOREGROUND group only, and a child in a group of
     its own is not in it. So `run` hands the stop on itself, always, where it used to skip a Ctrl-C the
     child had already had."""
@@ -276,7 +301,7 @@ def test_a_ctrl_c_typed_at_the_terminal_still_reaches_a_child_in_its_own_group(t
     pidfile = tmp_path / "grandchild.pid"
     pid, fd = pty.fork()
     if pid == 0:                                                  # the kernel, on the pty
-        os.execve(sys.executable, [sys.executable, "-c", _KERNEL, *_SHELL], _kernel_env(pidfile))
+        os.execve(sys.executable, [sys.executable, "-c", code, *_SHELL], _kernel_env(pidfile))
     grandchild = 0
     try:
         deadline = time.monotonic() + 30

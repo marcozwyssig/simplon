@@ -428,7 +428,8 @@ def test_an_exception_out_of_a_run_says_what_it_left_running(pidfile, monkeypatc
 
 
 @on_posix
-def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_path, pidfile):
+@pytest.mark.parametrize("call", ["r.run({})", "r.run_stream({}, print)"], ids=["run", "run_stream"])
+def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_path, pidfile, call):
     """The same unbounded drain on every system: a stop, a child that ends on it, and one that holds the pipe."""
     # arrange: a kernel of its own, because the stop ends it
     script = tmp_path / "kernel.py"
@@ -437,7 +438,7 @@ def test_a_stopped_run_does_not_wait_for_a_process_that_outlives_its_child(tmp_p
         from simplon.kernel import run as r
         r._has_terminal = lambda: True
         r._STOP_GRACE = r._UNWIND_GRACE = 0.5
-        r.run({_child("running", pidfile)!r})
+        {call.format(repr(_child("running", pidfile)))}
     """))
     src = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(run_module.__file__))))
     kernel = subprocess.Popen([sys.executable, str(script)], env={**os.environ, "PYTHONPATH": src},
