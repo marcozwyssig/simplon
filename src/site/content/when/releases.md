@@ -75,7 +75,7 @@ This release closes M2.1 (a product is its manifest).
   ```
 
   Elsewhere the command is gone. cleon-firn is the one reachable product that uses it.
-- **netctl** generates its CLI module again, which lists that command (si#1061).
+- **netctl** generates its CLI module again with `support tasks generate` (si#1061, si#1336).
 
 **What changed in every release:**
 
@@ -85,6 +85,10 @@ This release closes M2.1 (a product is its manifest).
   - To give it up, bump the pin, delete the package except the modules an `impl:` names, and run
     `simplon init <product> --dir . --launchers-only`. A deployment backend is then registered by such a module.
   - The launcher says which of the two it runs, so a package that is missing or does not import stays a failure.
+- **`deploy:run` hands its extra arguments on word by word** (si#1336, reported by biz-cockpit). `deploy restore
+  <file>` ran with the file name taken apart into letters. The kernel now reads a quoted list annotation like an
+  unquoted one, in a product's own functions too. A parameter whose annotation a command line cannot write refuses a
+  text by name instead of handing it on; bind it with `with:`.
 - **`test:plantuml` is new** (si#1328, requested by cleon-firn): it renders every `.puml` file and every `[plantuml]`
   block of the `.adoc` files in a pinned PlantUML image and names each diagram that does not render, with file and
   line. A block that never closes is named too, and no diagram found is red. The container has no network unless the

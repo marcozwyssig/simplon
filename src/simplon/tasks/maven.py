@@ -972,8 +972,8 @@ def _to_check(document: Mapping[str, Any], name: str,
     return spec, _modules(spec, name), _not_a_snapshot(_resolved(spec, name, tag), name, TEST_COORDINATE)
 
 
-def check(name: str = "", tag: str = "", results: str = "", forbid_classifiers: "list[str] | None" = None,
-          forbid_entries: "list[str] | None" = None) -> int:
+def check(name: str = "", tag: str = "", results: str = "", forbid_classifiers: list[str] | None = None,
+          forbid_entries: list[str] | None = None) -> int:
     """Check every module the maven artifact `name` declares, and the marker of every plugin in its
     `gradle_plugins:`, as staged at the version, and write the verdict to `results` (si#1239). 0 when each is fit
     to upload; 1 after naming each that is not and why.
