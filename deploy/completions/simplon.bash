@@ -24,7 +24,7 @@ _simplon_nodes() {
         'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model') ;;
         'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'model-verify' 'generated' 'walk' 'image' 'wheel' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
         'release') _simplon_reply=('check' 'notes' 'tag' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
-        'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census') ;;
+        'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'model' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;
         'support.firn') _simplon_reply=('editor') ;;
         'support.github') _simplon_reply=('workflows') ;;
@@ -32,6 +32,7 @@ _simplon_nodes() {
         'support.git') _simplon_reply=('commit' 'push' 'prune-branches' 'clean' 'submodules' 'auth-scopes') ;;
         'support.tasks') _simplon_reply=('catalogue' 'generate') ;;
         'support.manifest') _simplon_reply=('migrate' 'model') ;;
+        'support.model') _simplon_reply=('show') ;;
     esac
 }
 

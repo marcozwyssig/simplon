@@ -659,6 +659,11 @@ support:
           with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
 ```
 
+`support:model-show` (`support model show`, si#1333) prints the manifest a start works with as YAML on stdout: the
+file, or what firn makes of the product's model
+([The manifest as a firn model](../../how/manifest/#the-manifest-as-a-firn-model)). Two commits compare by
+redirecting it.
+
 `support:model` (`support manifest model <path>`, si#346) writes the validated manifest as a firn model,
 `package product.<product>`, and it writes only after the manifest has loaded: a manifest the kernel
 refuses leaves no file, so a model on disk is always one of a manifest that worked - a refused run leaves

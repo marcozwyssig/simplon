@@ -124,6 +124,9 @@ manifest typeOf simplon.architecture.Component {
   module m_manifest_launcherenv typeOf simplon.architecture.Module {
     path = "manifest.launcherenv"
   }
+  module m_manifest_modelfiles typeOf simplon.architecture.Module {
+    path = "manifest.modelfiles"
+  }
   module m_manifest_outputs typeOf simplon.architecture.Module {
     path = "manifest.outputs"
   }
@@ -252,6 +255,9 @@ adapters typeOf simplon.architecture.Component {
   }
   module m_adapters_linux typeOf simplon.architecture.Module {
     path = "adapters.linux"
+  }
+  module m_adapters_modelstart typeOf simplon.architecture.Module {
+    path = "adapters.modelstart"
   }
   module m_adapters_nexusproxy typeOf simplon.architecture.Module {
     path = "adapters.nexusproxy"
@@ -628,4 +634,13 @@ e_tasks___init typeOf simplon.architecture.Excluded {
 e_test_impls typeOf simplon.architecture.Excluded {
   path = "test_impls"
   reason = "Bodies for the generator tests, not part of any component; it imports `tasks.testrun`, and no module imports it."
+}
+
+// Every reader of the manifest asks `ProductContext`, a product's own code at import included, and there is no
+// layer above it by then that could have registered a way to start firn.
+x_the_start_from_a_model typeOf simplon.architecture.Exception {
+  importer = simplon.components.manifest.m_manifest_context
+  imported = simplon.components.adapters.m_adapters_modelstart
+  reason = "The manifest of a product on a firn model comes from firn's container, and starting one is an adapter's work. The import is inside the function, so a product on YAML never reaches it."
+  ticket = "si#1333"
 }

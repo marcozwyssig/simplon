@@ -287,4 +287,12 @@ support typeOf simplon.pipeline.CatalogueGroup {
       task = simplon.catalogue.support_model
     }
   }
+  // model: the product's manifest as a firn model (si#1333). PLACED: `show` answers in every product, on a model
+  // or on YAML.
+  group model typeOf simplon.pipeline.CatalogueGroup {
+    help = "Show the manifest this product starts from"
+    command show typeOf simplon.pipeline.CatalogueCommand {
+      task = simplon.catalogue.support_model_show
+    }
+  }
 }

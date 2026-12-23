@@ -3359,6 +3359,16 @@ support_migrate typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// The manifest a start works with, for a reviewer and for tools that have no launcher (si#1333): with a firn
+// model in place of the YAML there is no such file in the checkout.
+support_model_show typeOf simplon.pipeline.CatalogueTask {
+  key = "support:model-show"
+  body = "simplon.tasks.manifestmodel:show"
+  help = "Print the manifest"
+  details = "As YAML on stdout: the file, or what firn makes of the product's model."
+  unattended = true
+}
+
 support_model typeOf simplon.pipeline.CatalogueTask {
   key = "support:model"
   body = "simplon.tasks.manifestmodel:model"

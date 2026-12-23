@@ -207,6 +207,8 @@ def _tool_class(argv: list[ast.expr]) -> str:
 EXEMPT = {
     ("tasks/gitops.py", "gh auth refresh"):
         "interactive: gh opens a browser and waits for a person's one-time code",
+    ("adapters/modelstart.py", "docker pull --quiet"):
+        "limits.FIRN_PULL: one known image of 41 MB, pulled before a command a person waits for (si#1333)",
 }
 
 

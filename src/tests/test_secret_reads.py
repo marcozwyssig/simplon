@@ -342,6 +342,8 @@ PLAIN: dict[str, str] = {
     "DELIVERY_BUILD_COPY": _SWITCH,
     "DELIVERY_DEGRADED_FILE": _PATH,
     "DELIVERY_DIR_CACHE": _PATH,
+    "DELIVERY_MODEL_RESULT": "si#1333: where a run's manifest lies and its sha256, handed from a command to the ones "
+                             "it starts",
     "DELIVERY_FORWARDED": "the fixed names the launcher was rendered to forward, as a list (si#1156)",
     "DELIVERY_DIR_CACHE_HOST": _PATH,
     "DELIVERY_DIST_CACHE": _PATH,
@@ -590,6 +592,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.githubpackages", "scoped_credentials"):
         "a scoped docker config: the caller's settings with every credential key (`_CREDENTIAL_KEYS`) removed",
     ("simplon.adapters.labhost", "_fix_docker_credstore"): _HOST,
+    ("simplon.adapters.modelstart", "hand_over"):
+        "the manifest of this run, which its children compare with a sha256: the committed model as firn renders it "
+        "(si#1333)",
     ("simplon.tasks.dockerpreflight", "_hand_static_client_to_the_job"):
         "one line naming the kernel's own tool directory, appended to `$GITHUB_PATH` (si#1141)",
     ("simplon.adapters.oras", "_fetch_release"): _FETCHED,

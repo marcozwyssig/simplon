@@ -297,6 +297,14 @@ simplon typeOf simplon.manifest.Product {
         task = simplon.catalogue.support_model
       }
     }
+    group model typeOf simplon.pipeline.Group {
+      key = "model"
+      area = simplon.pipeline.Area.support
+      command show typeOf simplon.pipeline.TaskCommand {
+        key = "show"
+        task = simplon.catalogue.support_model_show
+      }
+    }
   }
   tasks t_wheel typeOf simplon.pipeline.Task {
     key = "wheel"
