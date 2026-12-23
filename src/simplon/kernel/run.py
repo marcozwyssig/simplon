@@ -39,6 +39,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import ctypes
+import errno
 import os
 import queue
 import re
@@ -88,6 +89,10 @@ _UNWIND_GRACE = 5.0
 #: holding the pipe ended by itself. So a pipe still being read is left to its reader there, which lets go of it
 #: when the read ends. On POSIX `communicate` reads in the calling thread and a close is at once.
 _CLOSE_WAITS_FOR_A_READER = os.name == "nt"
+
+#: Whether `communicate` writes the whole input before it looks at the limit (si#1305), as CPython does on Windows. On
+#: POSIX it writes under the same `select` that watches the clock.
+_LIMIT_STARTS_AFTER_THE_WRITE = os.name == "nt"
 
 #: The stop signals `run` and `run_stream` hand on to their child (si#649, si#1310).
 _STOPS = ("SIGINT", "SIGTERM")
@@ -431,9 +436,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
 
     ON WINDOWS THE LIMIT ENDS THE WHOLE TREE TOO (si#1302), whatever `terminal` says: `choco.exe` on PATH is a
     small shim that starts the real program, and killing the shim alone left the program running and this call
-    waiting for it. The child runs in a job object (`_Job`, which also says what a job does not reach). NOT
-    BOUNDED THERE: `input_text` larger than the pipe takes, for a child that never reads it. CPython writes it
-    before it looks at the limit; measured, 200000 characters and a 5 s limit returned after 60 s, 1000 after 5 s.
+    waiting for it. The child runs in a job object (`_Job`, which also says what a job does not reach). It holds
+    while a large `input_text` is still being written as well (si#1305, `_communicate`).
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     full_env = dict(env or {}) if not inherit else {**os.environ, **env} if env else None
@@ -463,7 +467,7 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     try:
         try:
             stops.install()
-            out, err = proc.communicate(input_text, timeout=timeout)
+            out, err = _communicate(proc, input_text, timeout)
             stops.waiting = False
         except _Stopped:
             stops.waiting = False
@@ -508,6 +512,50 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     if check and not result.ok:
         raise subprocess.CalledProcessError(proc.returncode, argv, out, err)
     return result
+
+
+def _communicate(proc: subprocess.Popen, input_text: str | None, timeout: float | None) -> tuple[str, str]:
+    """`proc.communicate(input_text, timeout)`, with a limit that also holds while the input is being written (si#1305).
+
+    MEASURED on a hosted Windows runner (si#1302): 200000 characters to a child that never reads them, under a 5 s
+    limit, returned after 60 s, when the child ended by itself; 1000 characters, which the pipe takes, after 5 s. So
+    where the write comes before the clock, a thread writes and `communicate` starts at once. The thread owns the
+    pipe: `proc.stdin` is cleared, because a close from here would wait for the write in progress. The kill ends that
+    write, and where something outlives the kill holding the pipe, the thread is a daemon and is left to it.
+
+    Without a limit nothing is different: the write has all the time there is.
+    """
+    if not (_LIMIT_STARTS_AFTER_THE_WRITE and input_text and timeout is not None):
+        return proc.communicate(input_text, timeout=timeout)
+    stdin, proc.stdin = proc.stdin, None
+    assert stdin is not None
+    unwritten: list[OSError] = []
+    end = time.monotonic() + timeout
+
+    def write() -> None:
+        for step in (lambda: stdin.write(input_text), stdin.close):
+            try:
+                step()
+            except OSError as error:
+                # A child that ended or closed its input is not a failure, by either name Windows has for it. That is
+                # `communicate`'s own rule, and so is that anything else is one.
+                if not isinstance(error, BrokenPipeError) and error.errno != errno.EINVAL:
+                    unwritten.append(error)
+
+    writer = threading.Thread(target=write, name="run stdin", daemon=True)
+    writer.start()
+    try:
+        said = proc.communicate(timeout=timeout)
+        # The child has ended, but one it started may still be reading: `communicate` would have waited for that too.
+        writer.join(max(0.0, end - time.monotonic()))
+        if writer.is_alive():
+            raise subprocess.TimeoutExpired(proc.args, timeout)
+    except subprocess.TimeoutExpired:
+        if not unwritten:
+            raise
+    if unwritten:
+        raise unwritten[0]
+    return said
 
 
 def _drain_killed(proc: subprocess.Popen) -> tuple[str, str, bool]:
