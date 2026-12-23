@@ -1145,7 +1145,7 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:host-file"
   body = "simplon.tasks.hostnative:check"
   help = "Run a bare file on this host"
-  details = "For a file whose platform is this host's, built here; writes the result record."
+  details = "For a file whose platform is this host's, built here; writes the result record. It runs without the caller's PYTHONPATH and PYTHONHOME, and with the user site off (PYTHONNOUSERSITE=1)."
   unattended = true
   params p_file typeOf simplon.pipeline.TaskParam {
     key = "file"

@@ -342,9 +342,11 @@ PYTHON_PATHS = ("PYTHONPATH", "PYTHONHOME")
 
 
 def without_python_paths() -> dict[str, str]:
-    """This process's environment without `PYTHON_PATHS` and otherwise unchanged, for `run(..., inherit=False)`: what
-    a built artifact is tested in (si#1304), so that it cannot import from the checkout what it does not hold."""
-    return {name: value for name, value in os.environ.items() if name not in PYTHON_PATHS}
+    """This process's environment without `PYTHON_PATHS`, with the user site off (PYTHONNOUSERSITE) and otherwise
+    unchanged, for `run(..., inherit=False)`: what a built artifact is tested in (si#1304), so that it cannot import
+    from the checkout, or from what the caller has installed for itself, what it does not hold."""
+    return {**{name: value for name, value in os.environ.items() if name not in PYTHON_PATHS},
+            "PYTHONNOUSERSITE": "1"}
 
 
 def run(argv: list[str], *, check: bool = False, capture: bool = True,

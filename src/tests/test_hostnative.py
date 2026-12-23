@@ -532,20 +532,26 @@ def _smoke(root: Path, body: str) -> Path:
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="a zipapp starts by its #! line, which Windows does not read")
-@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONHOME"])
+@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"])
 def test_a_python_file_is_run_without_the_callers_python_variables(tmp_path, monkeypatch, capfd, name):
     """si#1304: a zipapp that forgot to bundle its module was green, because it found the module on the caller's
-    PYTHONPATH; under a foreign PYTHONHOME no interpreter starts, so its own error is not reached."""
+    PYTHONPATH or in the user site (the kernel's container route sets PYTHONUSERBASE); under a foreign PYTHONHOME no
+    interpreter starts, so its own error is not reached."""
     # arrange
     root = _product(tmp_path / "p", monkeypatch)
     app, checkout = tmp_path / "app", tmp_path / "checkout"
     app.mkdir()
-    checkout.mkdir()
+    # The base interpreter, not this suite's venv: a venv never reads the user site.
+    base = sys._base_executable
+    modules = checkout if name != "PYTHONUSERBASE" else Path(subprocess.run(
+        [base, "-c", "import site; print(site.getusersitepackages())"], check=True, capture_output=True, text=True,
+        env={**os.environ, name: str(checkout)}).stdout.strip())
+    modules.mkdir(parents=True)
     (app / "__main__.py").write_text("import smoke_unbundled\n", encoding="utf-8")
-    (checkout / "smoke_unbundled.py").write_text("print('usage: smoke')\n", encoding="utf-8")
+    (modules / "smoke_unbundled.py").write_text("print('usage: smoke')\n", encoding="utf-8")
     target = root / "build" / "release" / "files" / "demo-bin"
     target.parent.mkdir(parents=True)
-    zipapp.create_archive(app, target, interpreter=sys.executable)
+    zipapp.create_archive(app, target, interpreter=base)
     monkeypatch.setenv(name, str(checkout))
 
     # act

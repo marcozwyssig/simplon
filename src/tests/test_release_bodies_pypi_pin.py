@@ -260,6 +260,77 @@ def test_a_sound_wheel_is_installed_and_green_whatever_the_callers_python_variab
     assert rc == 0, record["runs"][0]["problem"]
 
 
+@pytest.mark.parametrize("name, value", [("PIP_DRY_RUN", "1"), ("PIP_TARGET", "elsewhere")])
+def test_a_wheel_pip_did_not_put_into_the_venv_is_red_even_if_the_command_answers(product, tmp_path, monkeypatch,
+                                                                                  name, value):
+    """Review of si#1304: pip exits 0 having installed nothing there, and a command that never touches the package
+    was green about it."""
+    # arrange
+    _wheel(product)
+    monkeypatch.setenv(name, value if value == "1" else str(tmp_path / value))
+
+    # act
+    rc = wheeltest.check(wheel="dist", results="wheel-check", argv="python --version", expect="Python")
+
+    # assert
+    record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
+    assert rc == 1 and record["verdict"] == 1
+    assert "pip put it elsewhere or nowhere" in record["runs"][0]["problem"]
+
+
+def test_another_wheels_bytes_in_the_venv_are_red(product):
+    # arrange: what pip recorded is another file's digest
+    path = _wheel(product)
+    (product / "work").mkdir()
+
+    # act
+    verdict, why = wheeltest._run(product / "work", path, "sha256:" + "0" * 64, ["smoke"], "")
+
+    # assert
+    assert verdict == 1 and "pip put it elsewhere or nowhere" in why
+
+
+@pytest.mark.parametrize("hashed, name, expected", [
+    ("a", "other.whl", True), ("b", "my wheel.whl", False), (None, "my wheel.whl", True), (None, "other.whl", False)])
+def test_what_pip_recorded_decides_by_the_hash_and_without_one_by_the_file(tmp_path, hashed, name, expected):
+    """pip before 23.1 records no hash (measured: 23.0.1 and 22.3), and a sound wheel must be green there too."""
+    # arrange
+    info = tmp_path / "lib" / "smoke-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "direct_url.json").write_text(json.dumps({
+        "url": (tmp_path / name).as_uri(),
+        "archive_info": {"hashes": {"sha256": hashed * 64}} if hashed else {}}), encoding="utf-8")
+
+    # act / assert
+    assert wheeltest._installed(tmp_path, tmp_path / "my wheel.whl", "sha256:" + "a" * 64) is expected
+
+
+@pytest.mark.parametrize("word", ["/bin/echo", "../../../../../../../../bin/echo", "./smoke"])
+def test_a_command_named_by_a_path_is_refused_before_anything_is_installed(product, monkeypatch, capsys, word):
+    # arrange: an absolute path or `../` leaves the venv, and what ran was not the wheel's
+    _wheel(product)
+    monkeypatch.setattr(wheeltest, "_run", lambda *a: pytest.fail("installed"))
+
+    # act
+    rc = wheeltest.check(wheel="dist", results="wheel-check", argv=f"{word} usage: smoke", expect="usage: smoke")
+
+    # assert
+    assert rc == 1 and not (product / "build/test/wheel.json").exists()
+    assert "is a path" in _said(capsys)
+
+
+def test_a_command_that_fails_is_told_it_ran_in_an_empty_directory(product):
+    # arrange
+    _wheel(product, code=BROKEN)
+
+    # act
+    wheeltest.check(wheel="dist", results="wheel-check", argv="smoke tests/data.yaml")
+
+    # assert
+    record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
+    assert "in an empty directory by design" in record["runs"][0]["problem"]
+
+
 # --- release:image's record ---------------------------------------------------------------------------------------
 
 

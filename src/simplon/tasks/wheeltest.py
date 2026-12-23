@@ -7,10 +7,10 @@ wheel installed into it with its dependencies, and one command run from the venv
 
 THE WHEEL AND NEVER THE CHECKOUT (si#1304): measured with the checkout's `src` on PYTHONPATH, a broken wheel was
 green, because the command imported the checkout, and with the `egg-info` a build leaves there pip called the wheel
-installed, installed nothing and exited 0. So every child runs without the caller's `PYTHONPATH` and `PYTHONHOME`
-(`without_python_paths`), and the command in an empty directory, which `python -m` puts first on the path; pip and venv keep the
-caller's directory, for a relative path in pip's configuration, and `-P` keeps it off theirs. The user site needs
-nothing: a venv made without `--system-site-packages` does not read it.
+installed, installed nothing and exited 0. So every child runs without the caller's Python paths
+(`without_python_paths`), and the command in an empty directory, which `python -m` puts first on the path. pip and
+venv keep the caller's directory, for a relative path in pip's configuration, and `-P` keeps it off theirs. pip's
+exit 0 is not taken for an install either (`_installed`): under PIP_DRY_RUN or PIP_TARGET the venv stays empty.
 
 THE RECORD is the one every evidence reader takes (`results`): an integer `verdict`, 0 for green, and one run
 naming the wheel by its path in the checkout and its `sha256:` digest, so `release:pypi` holds the bytes it
@@ -29,6 +29,8 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from simplon.kernel import log, secrets
 from simplon.kernel.run import run, without_python_paths
@@ -59,6 +61,10 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
     if not words:
         log.error("which command? pin one with `with: { argv: \"<command> <args>\" }`; it runs from the venv's bin")
         return 1
+    if Path(words[0]).name != words[0]:
+        log.error(f"`argv:` starts with {words[0]!r}, which is a path and could lead out of the venv; give the bare "
+                  f"name of a command the wheel installs into the venv's bin")
+        return 1
     try:
         path = homebrewformula.the_wheel(directory)
     except TaskRefused as refused:
@@ -67,7 +73,7 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
     digest = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
     work = Path(tempfile.mkdtemp(prefix="test-wheel-"))
     try:
-        verdict, why = _run(work, path, words, expect)
+        verdict, why = _run(work, path, digest, words, expect)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     reference = path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else str(path)
@@ -85,7 +91,7 @@ def check(wheel: str = "", results: str = "", argv: str = "", expect: str = "") 
     return verdict
 
 
-def _run(work: Path, wheel: Path, words: list[str], expect: str) -> tuple[int, str]:
+def _run(work: Path, wheel: Path, digest: str, words: list[str], expect: str) -> tuple[int, str]:
     """(verdict, why) for one install and one command in a fresh venv under the empty directory `work`."""
     venv, empty, env = work / "venv", work / "cwd", without_python_paths()
     empty.mkdir()
@@ -99,6 +105,9 @@ def _run(work: Path, wheel: Path, words: list[str], expect: str) -> tuple[int, s
                     env=env, inherit=False)
     if not installed.ok:
         return 1, f"pip could not install it (rc {installed.rc}): {(installed.err or installed.out).strip()}"
+    if not _installed(venv, wheel, digest):
+        return 1, (f"pip exited 0 and the venv does not hold this wheel ({digest}): pip put it elsewhere or nowhere; "
+                   f"look for PIP_TARGET, PIP_DRY_RUN and the like in the environment and in pip's configuration")
     command = bin_dir / words[0]
     if not command.exists():
         return 1, (f"the venv has no '{words[0]}' in {bin_dir.name}/ after installing it - the wheel declares no "
@@ -107,10 +116,25 @@ def _run(work: Path, wheel: Path, words: list[str], expect: str) -> tuple[int, s
               inherit=False)
     said = f"{ran.out}\n{ran.err}"
     if not ran.ok:
-        return 1, f"`{shlex.join(words)}` exited {ran.rc}: {said.strip()[-2000:]}"
+        return 1, (f"`{shlex.join(words)}` exited {ran.rc}: {said.strip()[-2000:]}\n(it runs in an empty directory by "
+                   f"design, so a path relative to the checkout names nothing there)")
     if expect and expect not in said:
         return 1, f"`{shlex.join(words)}` exited 0 and its output does not contain {expect!r}"
     return 0, ""
+
+
+def _installed(venv: Path, wheel: Path, digest: str) -> bool:
+    """Whether the venv holds a package pip installed from `wheel`, the bytes of `digest`: pip records that in the
+    package's `direct_url.json` for whatever it installs from a file. No such record is False: nothing says it is
+    there. pip before 23.1 records no hash (measured: Debian 12's 23.0.1, Python 3.11.0's 22.3), so there the path it
+    installed from is compared, which in a venv made a moment ago can only be this run's."""
+    for path in venv.rglob("*.dist-info/direct_url.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        said = record.get("archive_info", {}).get("hashes", {}).get("sha256")
+        if (f"sha256:{said}" == digest if said else
+                url2pathname(urlsplit(record.get("url", "")).path) == os.path.abspath(wheel)):
+            return True
+    return False
 
 
 def _entry(document: Mapping[str, Any], name: str, param: str,
