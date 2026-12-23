@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 616 | nothing - the declaration had no working meaning |
+| diagnosis | 615 | nothing - the declaration had no working meaning |
 | expression rule | 83 | something it could otherwise have said |
-| **all load-time refusals** | **699** | |
+| **all load-time refusals** | **698** | |
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -254,6 +254,13 @@ Python literal, two commands rendering one function, a parameter both pinned by 
 `params:`, an undeclared group selected for generation, and a `passes:` aggregate a generated module
 cannot dispatch. All of these are diagnoses: the module would not parse, or would dispatch or describe the
 wrong thing.
+
+si#1303 changed the count without changing a refusal. A refusal raised in an `except` is either the same failure
+said again, or a diagnosis of its own that starts from a foreign exception (a number that is none, a file that is
+no YAML). The census now tells the two apart by what the `try` can raise instead of by one name, and it found one
+refusal counted twice: a report upload that repeats what `suites: reports:` was already refused for. So the total
+went down by one and no product may say anything new. On a `with:` value the same reading adds a refusal to the
+printed set that was in neither: an `allow` pattern of the denied-words check that is no regular expression.
 
 si#1016 added one diagnosis and no expression rule, by moving a refusal from run time to load: `archive:`
 bound on `build:image` or `release:image` beside an image that declares no `platforms:`. The body refused it
