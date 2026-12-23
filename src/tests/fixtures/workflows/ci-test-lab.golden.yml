@@ -314,11 +314,8 @@ jobs:
   # decide job's verdict, so a run the gate skipped only ever shares a group with skipped runs and
   # never replaces a pending run that would have run.
   #
-  # si#1279: nothing of `test system` is uploaded right after its step: it is no gate of `suites:`,
-  # so the manifest does not say what it leaves.
-  #
-  # si#1279: nothing of `test acceptance-dataplane` is uploaded right after its step: it is no gate
-  # of `suites:`, so the manifest does not say what it leaves.
+  # si#1279: right after its step, nothing is uploaded of `test system`, `test
+  # acceptance-dataplane`: no gate of `suites:`, so the manifest does not say what it leaves.
   test-lab:
     runs-on: ghr-1
     needs: decide

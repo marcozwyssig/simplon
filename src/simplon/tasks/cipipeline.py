@@ -1209,7 +1209,7 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     for words, found in gates_of.items():
         if words in accepts or not found:
             out[words] = Phase((), why="it runs every gate in one step" if words in accepts else
-                               "it is no gate of `suites:`, so the manifest does not say what it leaves")
+                               "no gate of `suites:`, so the manifest does not say what it leaves")
             continue
         gate = found[0]
         left = (*files(gate), *((record(gate),) if own[words] or files(gate) else ()))
@@ -1252,18 +1252,20 @@ PHASES_END_NOTE = " The uploads at the end stay."
 
 
 def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
-    """The job's comment about `phases`: which are uploaded early, and every one that is not, with the reason.
+    """The job's comment about `phases`: which are uploaded early, and every one that is not, by reason.
     `ends`: the job has uploads at its end."""
     parts = []
     if early := [f"`{words}`" for words, phase in phases.items() if phase.paths]:
         parts.append(PHASES_NOTE.format(members=", ".join(early)) + (PHASES_END_NOTE if ends else ""))
+    late: dict[tuple[str, str], list[str]] = {}  # by what is said of them, so one reason is one paragraph
     for words, phase in phases.items():
         why = phase.why or (f"another test member of this job may write {', '.join(f'`{p}`' for p in phase.shared)} too "
                             f"(`{ACCEPT_TASK}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
         if why:
-            parts.append(f"si#1279: {'only part of the results' if phase.paths else 'nothing'} of `{words}` is uploaded "
-                         f"right after its step: {why}.")
-    return "\n\n".join(textwrap.fill(part, width=95) for part in parts)
+            late.setdefault(("only part of the results" if phase.paths else "nothing", why), []).append(f"`{words}`")
+    parts += [f"si#1279: right after its step, {what} is uploaded of {', '.join(members)}: {why}."
+              for (what, why), members in late.items()]
+    return "\n\n".join(textwrap.fill(part, width=95, break_on_hyphens=False) for part in parts)
 
 
 def derive(manifest: Manifest, data: Mapping[str, object]) -> Derivation:

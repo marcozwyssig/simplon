@@ -1557,7 +1557,7 @@ def _phases_said(text: str, path: str = _LAB_PATH) -> str:
 def test_a_phase_whose_gate_names_no_file_is_said_in_the_job_rather_than_uploaded_as_nothing():
     """netctl's `test acceptance-ui` today: its own body, so no gate record, and no `results_from:`."""
     assert "test acceptance-ui" not in _phase_uploads(_lab_doc(_phased()))
-    assert ("nothing of `test acceptance-ui` is uploaded right after its step: its gate names no file it leaves"
+    assert ("right after its step, nothing is uploaded of `test acceptance-ui`: its gate names no file it leaves"
             in _phases_said(_phased()))
     # `test:gate` leaves the record of any gate it runs, so there the phase has a file
     ran = _phase_uploads(_lab_doc(_phased(ui_task="test:gate")))
@@ -1585,8 +1585,9 @@ def test_a_file_two_phases_may_write_is_uploaded_as_neithers(change):
     assert uploads["test system"]["with"]["path"].splitlines() == ["tests/reports/gate-verdict-system.json"]
     assert "tests/reports/junit.xml" not in uploads["test acceptance-dataplane"]["with"]["path"]
     assert "gate-verdict-acceptance-dataplane.json" in uploads["test acceptance-dataplane"]["with"]["path"]
-    assert ("only part of the results of `test system` is uploaded right after its step: another test member of this "
-            "job may write `tests/reports/junit.xml` too") in _phases_said(change(_phased()))
+    said = _phases_said(change(_phased()))
+    assert "right after its step, only part of the results is uploaded of `test system`" in said
+    assert "another test member of this job may write `tests/reports/junit.xml` too" in said
 
 
 def test_a_record_a_body_of_its_own_may_not_have_written_is_shared_like_any_file():
@@ -1608,7 +1609,7 @@ def test_accept_beside_a_phase_leaves_that_phase_its_record_alone():
     # assert
     assert {words: step["with"]["path"].splitlines() for words, step in uploads.items()} == {
         "test system": ["tests/reports/gate-verdict-system.json"]}
-    assert "nothing of `test acceptance-ui` is uploaded right after its step: it runs every gate in one step" in (
+    assert "right after its step, nothing is uploaded of `test acceptance-ui`: it runs every gate in one step" in (
         _phases_said(text))
 
 
@@ -1617,8 +1618,20 @@ def test_one_phase_before_a_test_that_is_no_gate_uploads_and_that_test_is_named(
     text = _phased().replace("name: acceptance-ui, impl", "name: acceptance-web, impl").replace(
         "system, acceptance-dataplane, acceptance-ui, report]", "system, acceptance-ui, report]")
     assert list(_phase_uploads(_lab_doc(text))) == ["test system"]
-    assert "nothing of `test acceptance-ui` is uploaded right after its step: it is no gate of `suites:`" in (
+    assert "right after its step, nothing is uploaded of `test acceptance-ui`: no gate of `suites:`" in (
         _phases_said(text))
+
+
+def test_the_comment_gives_one_reason_once_with_every_member_it_holds_for():
+    """netctl's `test all` has eight tests that are no gate; a paragraph each would hide the one that is one."""
+    said = _phases_said(_phased().replace("name: system, suite", "name: system-x, suite").replace(
+        "with: { name: system }", "with: { name: system-x }").replace('task: "test:gate", with: { name: system-x }',
+                                                                      "task: ship").replace(
+        "      acceptance-ui: {", "      lint: { task: ship, unattended: true }\n      acceptance-ui: {").replace(
+        "acceptance-ui, report]", "acceptance-ui, lint, report]"))
+    assert "nothing is uploaded of `test system`, `test lint`: no gate of `suites:`" in said
+    assert said.count("no gate of `suites:`") == 1
+    assert "nothing is uploaded of `test acceptance-ui`: its gate names no file it leaves" in said
 
 
 @pytest.mark.parametrize("flags", ["before_all: true", "before_all: true, after_all: true"])
