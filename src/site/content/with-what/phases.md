@@ -713,7 +713,8 @@ changed, or says there was nothing to format. Both run firn through the same cod
 `network` and `timeout`, so pin the same image in both; the red check names the product's own command for the fix.
 firn formats the files of the path dependencies too, and its check reports the same ones, so a run in one project can
 change files in another. A file firn cannot parse or resolve stays as it is and makes the run red, while the other
-files are written. It is offered, not placed, because the firn image is the product's pin, and it sits under `support`
+files are written. firn replaces a file it writes: its mode stays, its owner becomes whoever runs the command.
+It is offered, not placed, because the firn image is the product's pin, and it sits under `support`
 because a derived CI runs what is under `ci: build:`: a job that formats its own checkout would pass the check on a
 commit that is not formatted.
 

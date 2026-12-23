@@ -23,6 +23,8 @@ produced nothing or reported a file that is not there, and its line says the ver
 import json
 import os
 import posixpath
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -139,6 +141,10 @@ def validate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 #: The task that writes what `test:model-format` asks for (si#1317).
 FORMAT_TASK = "support:firn-fmt"
+#: How firn begins a diagnostic of its own on `fmt`'s output (measured on v0.27.1 and v0.28.1).
+_DIAGNOSTIC = re.compile(r"error\[E\d+\]")
+#: An rc 1 without one: firn's rc says MODEL_ERROR, and nothing it printed bears that out.
+_UNKNOWN_RED = "and what it printed is not an output this kernel knows, so why it failed cannot be told"
 
 
 def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
@@ -149,14 +155,21 @@ def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     if got is None:
         return 1
     result, files, rest = got
+    if past_limit(where, "firn", result, timeout):
+        return 1
     if result.out.strip():
         print(result.out, end="" if result.out.endswith("\n") else "\n")
     # firn exits 1 for an unformatted file and for a model error alike; only its report tells them apart.
-    name_rc(result.rc, who=where, meanings={
-        1: f"{len(files)} file(s) not formatted as `firn fmt` would write them - they are listed above; "
-           f"{_format_hint(image, cwd)} and commit the result"
-           + ("; the model or a template is wrong too, see firn's diagnostics above" if rest else "")}
-            if files and result.rc == 1 else None)
+    diagnosed = _diagnosed(rest)
+    red = None if diagnosed else _UNKNOWN_RED
+    if files and result.rc == 1:
+        red = (f"{len(files)} file(s) not formatted as `firn fmt` would write them - they are listed above; "
+               f"{_format_hint(image, cwd)} and commit the result")
+        if diagnosed:
+            red += "; the model or a template is wrong too, see firn's diagnostics above"
+        elif any(line.strip() for line in rest):
+            red += "; firn also printed what this kernel does not know, see above"
+    name_rc(result.rc, who=where, meanings={1: red} if red else None)
     return result.rc
 
 
@@ -167,7 +180,9 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     WHAT firn DOES, measured on v0.27.1 and v0.28.1: it writes the files of the path dependencies too, and
     `--check` reports the same ones. It leaves a file it cannot parse or resolve as it is, writes the others
     and exits 1. It names a file BEFORE it writes it, so on any other red code the last one named may be
-    unwritten, and this does not claim it changed. An empty list is "nothing to format" on rc 0 only.
+    unwritten, and this does not claim it changed; nor on a run past its limit, which may have written files
+    all the same. An empty list is "nothing to format" on rc 0 only. firn REPLACES a file it writes: the mode
+    stays, the owner becomes whoever runs the task.
     """
     where = ctx.command_path or FORMAT_TASK
     got = _fmt(where, image, [], cwd, network, timeout)
@@ -176,8 +191,15 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     result, files, rest = got
     if rest:
         print("\n".join(rest), file=sys.stderr)
+    if past_limit(where, "firn", result, timeout):
+        log.error(f"{where}: files may have been changed before the stop; firn had named {len(files)}"
+                  + (":" if files else " so far"))
+        for name in files:
+            print(f"  {name}", file=sys.stderr)
+        return 1
+    diagnosed = _diagnosed(rest)
     if files:
-        print(f"{where}: changed {len(files)} file(s):" if result.rc in (0, 1) else
+        print(f"{where}: changed {len(files)} file(s):" if result.rc == 0 or (result.rc == 1 and diagnosed) else
               f"{where}: firn named {len(files)} file(s) before it stopped, and may not have written the last:")
         for name in files:
             print(f"  {name}")
@@ -188,16 +210,18 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     elif result.rc == 0:
         print(f"{where}: nothing to format - every file is as `firn fmt` writes it (firn said 0)")
     name_rc(result.rc, who=where, meanings={
-        1: "the model or a template is wrong, and firn left the files its diagnostics above name as they were"})
+        1: "the model or a template is wrong, and firn left the files its diagnostics above name as they were"
+           if diagnosed else _UNKNOWN_RED})
     return result.rc
 
 
 def _fmt(where: str, image: str, flags: list[str], cwd: str | None, network: str | None,
          timeout: int) -> tuple[Result, list[str], list[str]] | None:
     """The one `firn fmt` run behind the check and the fix (si#1317): its outcome, the files it named and the
-    other lines it printed, or None as `_run` says. firn prints its diagnostics and the bare paths, relative
+    other lines it printed, or None when it could not start. A run past its limit comes back too, for the caller
+    to name: what it had printed by then is all that says which files the fix may have written. firn prints its diagnostics and the bare paths, relative
     to where it started, on one stream, so a path is a line that names a file there."""
-    result = _run(where, image, ["fmt", *flags], cwd, network, "", timeout)
+    result = _started(where, image, ["fmt", *flags], cwd, network, "", timeout)
     if result is None:
         return None
     base = context.current().root / (cwd or "")
@@ -208,19 +232,27 @@ def _fmt(where: str, image: str, flags: list[str], cwd: str | None, network: str
     return result, files, rest
 
 
+def _diagnosed(rest: list[str]) -> bool:
+    """Whether firn's other lines hold a diagnostic of its own."""
+    return any(_DIAGNOSTIC.match(line) for line in rest)
+
+
 def _format_hint(image: str, cwd: str | None) -> str:
     """How this product writes the format: its own command on `support:firn-fmt`, as a person types it, or,
     when it places none that can run on `cwd`, the task to place."""
+    here = posixpath.normpath(cwd or ".")
     found = []
     for group, members in context.current().manifest().commands.items():
         for name, spec in members.items():
             if not isinstance(spec, TaskCommand) or spec.task != FORMAT_TASK:
                 continue
             pinned = spec.with_.get("cwd")
-            if pinned is not None and pinned != (cwd or ""):
+            if pinned is not None and posixpath.normpath(str(pinned) or ".") != here:
                 continue
-            line = context.typed(group, name) + (f" --cwd {cwd}" if cwd and pinned is None else "")
             other = spec.with_.get("image")
+            line = (context.typed(group, name)
+                    + (f" --image {shlex.quote(image)}" if image and not other else "")
+                    + (f" --cwd {shlex.quote(here)}" if here != "." and pinned is None else ""))
             found.append(f"`{line}`" + (f" (it pins {other}, this check {image}: pin the same)"
                                         if other and other != image else ""))
     if found:
@@ -368,6 +400,13 @@ def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str 
          binary: str, timeout: int) -> Result | None:
     """One firn run in its container, or None when it cannot start or ran past `timeout` (the reason is
     printed)."""
+    result = _started(where, image, argv, cwd, network, binary, timeout)
+    return None if result is None or past_limit(where, "firn", result, timeout) else result
+
+
+def _started(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
+             binary: str, timeout: int) -> Result | None:
+    """`_run` before its limit is ruled on: None only when firn cannot start (the reason is printed)."""
     if no_limit(where, timeout):
         return None
     entrypoint = ""
@@ -385,7 +424,7 @@ def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str 
     result = docker.run_container(*got, capture=True, timeout=timeout)
     if result.err.strip():
         print(result.err, file=sys.stderr, end="")
-    return None if past_limit(where, "firn", result, timeout) else result
+    return result
 
 
 def verdict(rc: int, out: str, root: Path) -> int:

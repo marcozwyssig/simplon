@@ -1,7 +1,8 @@
 """si#1317: `support:firn-fmt` and `test:model-format` against the real firn, over a project with a path dependency.
 
 Holds what the task's reading of firn rests on: the fix and the check cover the same files, those of the
-dependency included; firn formats the other files beside one it cannot parse; comments and owners stay.
+dependency included; firn formats the other files beside one it cannot parse; comments stay. firn
+replaces a file it writes, so the file belongs to whoever ran the task, whoever owned it before.
 """
 import os
 from pathlib import Path
@@ -80,7 +81,7 @@ def test_the_fix_makes_the_check_green_and_a_second_run_changes_nothing(product,
     assert listed.split() == ["model/app.firn", "../lib/model/lib.firn"]
     assert "changed 2 file(s):\n  model/app.firn\n  ../lib/model/lib.firn\n" in said
     assert "nothing to format" in said_again and (app.read_text(), lib.read_text()) == formatted
-    # assert: comments stay, and the files are the caller's
+    # assert: comments stay, and the files are owned by whoever ran it
     assert all(c in formatted[0] for c in ("// copy this one", "// trailing", "/* a block */", "// inner"))
     assert "// what a thing is" in formatted[1]
     assert {p.stat().st_uid for p in (app, lib)} == {os.getuid()}

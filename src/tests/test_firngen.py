@@ -8,6 +8,7 @@ those becomes an answer. The cases of the `whole-files` task it replaces (si#344
 AAA; the name states the behaviour under test.
 """
 import json
+import os
 import re
 import shutil
 import stat
@@ -932,7 +933,7 @@ def test_a_hanging_firn_is_stopped_at_its_limit_and_leaves_no_container(tmp_path
     # arrange
     import time
     from simplon.kernel.run import run
-    product = f"si976-{tmp_path.name}".lower()
+    product = f"si976-{os.getpid()}-{tmp_path.name}".lower()   # two sessions share tmp_path.name
     (tmp_path / "sample.yaml").write_text(f"product: {product}\n")
     hang = tmp_path / "m" / "hang"
     hang.parent.mkdir()
@@ -1151,6 +1152,8 @@ def test_the_check_names_both_when_the_model_is_wrong_too(ran, tmp_path, capsys)
      "run `./sample.sh support firn tidy` and commit"),
     ([("tidy", "image: 'firn:2', cwd: m")], "it pins firn:2, this check firn:1: pin the same"),
     ([("other", "image: 'firn:1', cwd: n")], "place `support:firn-fmt`"),
+    ([("tidy", "image: 'firn:1', cwd: ./m/")], "run `./sample.sh support firn tidy` and commit"),
+    ([("tidy", "network: none")], "run `./sample.sh support firn tidy --image firn:1 --cwd m` and commit"),
 ])
 def test_the_check_names_the_products_own_command(ran, tmp_path, capsys, commands, said):
     # arrange
@@ -1164,3 +1167,57 @@ def test_the_check_names_the_products_own_command(ran, tmp_path, capsys, command
 
     # assert
     assert said in capsys.readouterr().err
+
+
+def test_the_cited_command_quotes_a_folder_a_shell_would_split(ran, tmp_path, capsys):
+    _, answer = ran
+    (tmp_path / "my model").mkdir()
+    (tmp_path / "my model" / "a.firn").write_text("package a\n")
+    _manifest(tmp_path, ("tidy", "image: 'firn:1'"))
+    answer.update(rc=1, out="a.firn\n")
+
+    firngen.format_check(_Ctx(), image="firn:1", cwd="my model/")
+
+    assert "support firn tidy --cwd 'my model'` and commit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("out,said", [("model/a.firn\n", "firn had named 1:\n  model/a.firn\n"),
+                                      ("", "firn had named 0 so far")])
+def test_a_fix_past_its_limit_says_files_may_have_changed(ran, tmp_path, capsys, out, said):
+    # arrange
+    _, answer = ran
+    _formattable(tmp_path)
+    answer.update(rc=-9, out=out, timed_out=True)
+
+    # act
+    fixed = firngen.format_write(_Fmt(), cwd="m", timeout=7)
+    fix = capsys.readouterr()
+    checked = firngen.format_check(_Ctx(), cwd="m", timeout=7)
+    check = capsys.readouterr()
+
+    # assert: the check writes nothing, so it says nothing of the kind
+    assert (fixed, checked) == (1, 1)
+    assert "within 7 s" in fix.err and "files may have been changed" in fix.err and said in fix.err
+    assert "changed 1 file" not in fix.out and "within 7 s" in check.err and "may have been changed" not in check.err
+
+
+@pytest.mark.parametrize("task", [firngen.format_check, firngen.format_write])
+@pytest.mark.parametrize("out", ["", "something new went wrong\n"])
+def test_an_rc_1_in_words_the_kernel_does_not_know_is_not_a_model_error(ran, capsys, task, out):
+    _, answer = ran
+    answer.update(rc=1, out=out)
+
+    assert task(_Fmt()) == 1
+    err = capsys.readouterr().err
+    assert "not an output this kernel knows" in err
+    assert "MODEL_ERROR" not in err and "diagnostics above" not in err and "model or a template is wrong" not in err
+
+
+def test_an_unknown_rc_1_does_not_claim_the_named_file_changed(ran, tmp_path, capsys):
+    _, answer = ran
+    _formattable(tmp_path)
+    answer.update(rc=1, out="something new went wrong\nmodel/a.firn\n")
+
+    assert firngen.format_write(_Fmt(), cwd="m") == 1
+    out = capsys.readouterr().out
+    assert "may not have written the last" in out and "changed" not in out
