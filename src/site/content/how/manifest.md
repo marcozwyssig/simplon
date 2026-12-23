@@ -958,7 +958,8 @@ assets:
 ```
 
 `file:` is a file of `KEY=value` lines under the product root, read when the task needs the tag, and taken as written (no
-quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together, and for an image it stands
+quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together (where a site
+includes the package at a constant `tag:`, that is a second entry for the same package), and for an image it stands
 before the derived `VERSION`. A missing file, a missing key, one written twice and an empty value are red, each naming
 the file and the key: none of them falls back to another tag.
 
@@ -3412,6 +3413,8 @@ ci:
   the artifact's own `path:`. From several, each cell's lies at `build/cells/<cell>/<path>`, and a member of your own
   puts it where the next one reads it. When the dispatch leaves a named cell out, the job is skipped and the summary of
   `plan` says so.
+- **A website that includes what this release publishes** (`pages: push`) is built again after the cells and every job
+  that publishes such an artifact (si#1223). It is not when the dispatch leaves out a cell one of those jobs needs.
 - **Beside `platforms:`** `ci:` holds `timeout_minutes:` and `env:`; **beside `cells:`** also `runner:` and `emulates:`.
   The scopes come from `workflows: release: permissions:`, raised to what the kernel's own tasks need. A product
   task that publishes needs its scope written there, and `publishes: true` to be skipped on a dry run.

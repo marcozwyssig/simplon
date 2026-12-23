@@ -383,3 +383,36 @@ def test_a_matrix_of_the_products_own_is_no_cell_and_still_hands_nothing_over():
 def test_cells_belong_to_an_aggregate_of_the_release(place, says):
     with pytest.raises(ValueError, match=says):
         _files(_text().replace("make: { task: make, produces: { dist: dist } }", place))
+
+
+# --- the website that includes what this release publishes (si#1223) ------------------------------------------------
+
+_SITE = """
+website: { image: "hugomods/hugo:exts-0.148.2", pages: push, by: "build site", include: { updates: dist } }
+"""
+
+
+def _with_site(text: str, publisher: str) -> str:
+    return text.replace("tag_from: { file: build/dist/tags.env, key: TAG } }\n  checked", "tag: latest }\n  checked").replace(
+        "consumes: { directory: dist, evidence: checked } }", "consumes: { directory: dist, evidence: checked }, with: { "
+        "also: [latest], tag: x } }").replace("[build stage, release image]", publisher).replace(
+        "  test:\n    commands:\n", '      site: { task: "docs:site" }\n  test:\n    commands:\n') + textwrap.dedent(_SITE)
+
+
+def test_the_website_is_built_again_after_the_cells_that_published_what_it_includes():
+    jobs = _release(_with_site(_text(), "[build stage, release image]"))["jobs"]
+
+    assert jobs["refresh-pages"]["needs"] == "cells"
+    assert jobs["refresh-pages"]["if"] == "${{ !inputs.dry_run }}"
+    assert jobs["refresh-pages"]["permissions"] == {"actions": "write"}
+
+
+def test_and_after_the_later_job_where_that_one_publishes_it():
+    text = _with_site(_text(), "[release dist]").replace("test check, release dist, release asset]", "test check, release asset]")
+    jobs = _release(text)["jobs"]
+
+    assert jobs["refresh-pages"]["needs"] == ["cells", "release-later"]
+
+
+def test_a_site_that_includes_nothing_of_this_release_is_left_alone():
+    assert "refresh-pages" not in _release(_text())["jobs"]

@@ -30,7 +30,7 @@ from typing import NamedTuple
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
 from simplon.manifest import runners, signatures, sources
 from simplon.manifest.load import Manifest, release_commands
-from simplon.model import artifactschema, task, workflowschema
+from simplon.model import task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, TaskCommand
 from simplon.tasks import asset, cipipeline, releasepipeline, workflowgen
 
@@ -266,7 +266,7 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
            found: tuple[Planned, tuple[Planned, ...]], *,
            nightlies: Sequence[tuple[str, Mapping[str, str]]] = ()) -> workflowschema.Workflow:
     """release.yml as the model: `plan`, a job per nightly file (si#1167, the complete test before anything is
-    published), the cells behind them, and the jobs after the cells.
+    published), the cells behind them, the jobs after the cells, and the one that refreshes the website.
 
     A job's token starts from the entry's `permissions:` (else `contents: read`) and is raised to what the catalogue
     gives its tasks, as the release job's is (si#984); `plan` reads, whatever the entry says."""
@@ -277,7 +277,7 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
 
     def token(planned: Planned) -> tuple[workflowschema.Permission, ...]:
         return releasepipeline._permissions(releasepipeline._raised(
-            {"contents": "read", **scopes}, *(artifactschema.PERMISSIONS.get(leaf.task, {}) for _, leaf in planned.leaves)))
+            {"contents": "read", **scopes}, *(cipipeline.scopes_of(leaf) for _, leaf in planned.leaves)))
 
     plan = workflowschema.Job(
         key=PLAN_JOB, runner=_hosted("github-ubuntu"), no_checkout=True, starts_no_container=True,
@@ -310,12 +310,25 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
             step=(*((workflowschema.Step(kernel_step=releasepipeline.EMULATION),) if planned.ci.emulates else ()),
                   workflowschema.Step(kernel_step=releasepipeline.PROVISION),
                   *releasepipeline._prepare(manifest, runner.platform), *_steps(planned, data))))
+    jobs += _pages_refresh(manifest, data, entry, jobs[1 + len(tested):])
     if entry is not None:
         _refuse_beside_the_cells(entry, release.words, [job.key for job in jobs])
     return releasepipeline.logged_in(workflowschema.Workflow(
         path=entry.path if entry is not None else f"{workflowgen.DIRECTORY}/{workflowgen.RELEASE_KEY}.yml",
         title=entry.name if entry is not None else workflowgen.RELEASE_KEY, trigger=(_trigger(release),),
         job=tuple(jobs), permission=releasepipeline._permissions(scopes)), manifest, data)
+
+
+def _pages_refresh(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
+                   jobs: Sequence[workflowschema.Job]) -> tuple[workflowschema.Job, ...]:
+    """si#1223: the job that starts pages.yml once `jobs`, the cells and the ones after them, or a declared job published
+    what the website includes; none where nothing does. It needs the cells and every job that publishes an include, so it
+    is skipped with one the dispatch left out, and by a red cell."""
+    publishers = releasepipeline.include_publishers(manifest, data, entry, jobs)
+    publishing = {publisher.job for publisher in publishers}
+    return releasepipeline.refresh_job(
+        data, publishers, [job for job in jobs if job.key == CELLS_JOB or job.key in publishing],
+        needs_declared=releasepipeline._declared_that_publish(publishers), condition=releasepipeline._NOT_DRY_RUN)
 
 
 def _secrets_check(model: workflowschema.Workflow) -> tuple[workflowgen.Step, ...]:
@@ -377,7 +390,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
             jobs.append(releasepipeline._call_job(job))
             continue
         made = releasepipeline._to_job(job, manifest, data, None, product=product, emulates=emulates.get(job.key, ()))
-        jobs.append(replace(made, note=notes[job.key]))
+        jobs.append(replace(made, note=notes.get(job.key, made.note)))
     extras = {"permissions": {p.scope: p.access for p in model.permission}, "concurrency": dict(_CONCURRENCY),
               **{key: value for key, value in base.extras.items() if key != "permissions"}}
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,

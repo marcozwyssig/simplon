@@ -425,6 +425,9 @@ def _publishing(task: str, keys: str = "") -> str:
     """The chain with `release zip`, an instance of `task`, as its last member: asbundle's and cleon's cells."""
     text = _text().replace("\ntasks:\n", "\ntasks:" + _PUSHERS, 1)
     text = text.replace("depends_on: [fetch, compile, package]", "depends_on: [fetch, compile, package, release zip]")
+    # Product builds, since a container build in a job that can publish declares its output (si#1311).
+    text = text.replace('"toolchain:run"', "ship").replace(", produces: { out: tree }", "").replace(
+        ", consumes: { source: tree }", "")
     return text + f"  release:\n    commands:\n      zip: {{ task: {task}{keys} }}\n"
 
 
@@ -444,9 +447,7 @@ def test_a_publishing_member_of_a_matrix_is_refused_naming_it_and_the_release(ta
 
 
 def test_a_publishing_member_with_a_secret_of_its_own_is_let_stand():
-    # arrange: product builds, since a container build in a job that can publish declares its output (si#1311)
-    text = _publishing("uploader", ", env: { pass: [STORE_TOKEN] }").replace('"toolchain:run"', "ship").replace(
-        ", produces: { out: tree }", "").replace(", consumes: { source: tree }", "")
+    text = _publishing("uploader", ", env: { pass: [STORE_TOKEN] }")
 
     doc, _ = _files(text)[_MANUAL]
 
