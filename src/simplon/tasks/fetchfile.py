@@ -79,7 +79,21 @@ not deliver; `url` is asked first, then the mirrors in the order written, each o
     so a mirror's file is a hit next time. The host cell's cache key hashes the mirrors too, for the reason it hashes
     the url: a key that hits must name an entry `_restore` takes.
   - A MIRROR STEPPING IN IS A WARNING, on the run that downloads. A later hit asks nobody, so it only names the source.
-No source is sent a credential: a mirror behind a login answers as if the file were not there.
+
+THE PRODUCT'S OWN RELEASE MAY BE A MIRROR, AND ONLY `build:fetch` MAY READ IT (si#1299, Marco 2026-12-23). A mirror that
+is a release asset of the product's own repository is read with the run's token; no other source gets one, `url` included.
+  - THE MANIFEST WRITES THE BROWSER URL, THE BODY ASKS THE API. Measured 2026-12-23 on netctl's private release
+    `vyos-2026.12.22-0014`: the browser url answers 404 with a valid token too, and the asset's API url answers 302 to
+    object storage. The token goes to the API unredirected (`fetch.download(headers=...)`), never to the storage.
+  - "OWN" IS `GITHUB_REPOSITORY`, else origin's: `adapters.github.where`, which every release question asks. Where the
+    two disagree the variable wins, because the run's token is that repository's. On github.com only.
+  - THE `toolchains:` READERS GET NONE (`without_token`): they run the product's build in the same step, and a
+    credential of the host's is not theirs either (si#1309). A file `build:fetch` left in place or in the cache is a hit
+    for them.
+  - NO TOKEN IS NOT "GONE". Such a mirror is then asked without one, which serves a public repository, and a 404 is
+    reported with why no token was sent, because GitHub answers 404 for a private asset that is there.
+The step's token is derived by the loader for an entry with such a mirror (`artifactsection.mirrored_on_github`), not
+declared in the catalogue. REJECTED: `token: github` on the task, which would hand it to every fetch of a public file.
 """
 from __future__ import annotations
 
@@ -87,17 +101,18 @@ import os
 import shutil
 import time
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from simplon.adapters import checksum
+from simplon.adapters import checksum, githubpackages
 from simplon.adapters import fetch as transfer
 from simplon.manifest import artifactsection, context
 from simplon.model import artifactschema
 from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel import log
+from simplon.tasks import gitops
 
 #: The manifest section this task reads.
 SECTION = "artifacts"
@@ -337,11 +352,37 @@ def _store(dest: Path, cached: Path, url: str) -> str:
     return ""
 
 
+#: Asked only for a mirror in the product's own repository: (the token, ""), or ("", why there is none).
+Credential = Callable[[], tuple[str, str]]
+
+GITHUB_API = "https://api.github.com"
+
+
+def _run_token() -> tuple[str, str]:
+    """The run's token, or `gh`'s by hand - `githubpackages.token`, the kernel's one token story."""
+    try:
+        return githubpackages.token(), ""
+    except githubpackages.PackageError as missing:
+        return "", str(missing)
+
+
 def fetch(name: str = "") -> int:
     """Leave the file `name` declares under its `path`, with its declared sha256.
 
     `name` is normally pinned per command with `with: { name: ... }`, the shape `build:image` uses.
     """
+    return _fetch(name, _run_token)
+
+
+def without_token(name: str, reader: str) -> int:
+    """`fetch` for `reader`, a task that runs the product's own build in the same step: no token is read for it, not
+    even one the host has (si#1309)."""
+    why = (f"`{reader}` runs the product's build in the same step, so it reads no token. Run `build:fetch` for "
+           f"'{name}' before it in the same job, or have the download cache hold the file")
+    return _fetch(name, lambda: ("", why))
+
+
+def _fetch(name: str, credential: Credential) -> int:
     if not name:
         raise ValueError(f"which file? pin one with `with: {{ name: ... }}` from the `{SECTION}:` section, or "
                          f"pass --name")
@@ -377,20 +418,83 @@ def fetch(name: str = "") -> int:
     handle, staged = transfer.unique_file(dest.parent, f"{dest.name}.", STAGING)
     os.close(handle)
     try:
-        return _verified(name, spec, sources, version, dest, staged, cached, held)
+        return _verified(name, spec, sources, version, dest, staged, cached, held, credential)
     finally:
         staged.unlink(missing_ok=True)
 
 
+def _not_ours(asset: artifactsection.ReleaseAsset) -> str:
+    """Why `asset` is not in the product's own repository, "" when it is."""
+    from simplon.adapters import github  # lazy: it imports the GitHub client, which only such a mirror needs
+    try:
+        own, api = github.where(gitops.origin_url())
+    except github.Unanswered as unknown:
+        return f"whether {asset.repository} is this product's repository is unknown ({unknown})"
+    if api != GITHUB_API:
+        return f"this run's GitHub is {api}, not github.com's"
+    if own.lower() != asset.repository.lower():
+        return f"this product's repository is {own}, not {asset.repository}"
+    return ""
+
+
+def _from_mirror(url: str, staged: Path, label: str, credential: Credential) -> None:
+    """Download the mirror `url`, with the run's token where it is a release asset of the product's own repository.
+    `DownloadError` and nothing else, as `fetch.download`."""
+    asset = artifactsection.release_asset(url)
+    if asset is None:
+        transfer.download(url, staged, label=label)
+        return
+    token, why = "", _not_ours(asset)
+    if not why:
+        token, why = credential()
+    if token:
+        _asset_with(token, asset, url, staged, label)
+        return
+    try:
+        transfer.download(url, staged, label=label)
+    except transfer.DownloadError as failure:
+        raise transfer.DownloadError(f"{failure}\n  asked without a token, and GitHub answers 404 for an asset of a "
+                                     f"private repository that is there: {why}") from failure
+
+
+def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, staged: Path, label: str) -> None:
+    """Download `asset`, which `url` names, through its API url, reading only."""
+    from simplon.adapters import github  # lazy, as in `_not_ours`
+    try:
+        release = github.published(github.other(asset.repository, token), asset.tag)
+        held = github.assets(release) if release is not None else []
+    except github.Unanswered as unanswered:
+        raise transfer.DownloadError(f"could not download {url}: {unanswered}") from unanswered
+    if release is None:
+        raise transfer.DownloadError(f"could not download {url}: the token sees {asset.repository}, and it has no "
+                                     f"published release {asset.tag}")
+    found = next((each for each in held if each.name == asset.name), None)
+    if found is None:
+        carried = ", ".join(sorted(each.name for each in held)) or "nothing"
+        raise transfer.DownloadError(f"could not download {url}: release {asset.tag} of {asset.repository} carries no "
+                                     f"{asset.name} (it carries {carried})")
+    if not found.url.startswith(f"{GITHUB_API}/"):
+        raise transfer.DownloadError(f"could not download {url}: GitHub names {found.url} for it, which is not its API, "
+                                     f"so no token is sent there")
+    try:
+        transfer.download(found.url, staged, label=label,
+                          headers={"Accept": "application/octet-stream", "Authorization": f"token {token}"})
+    except transfer.DownloadError as failure:
+        raise transfer.DownloadError(f"could not download {url}: {failure}") from failure
+
+
 def _verified(name: str, spec: File, sources: tuple[str, ...], version: str, dest: Path, staged: Path,
-              cached: Path | None, held: str) -> int:
+              cached: Path | None, held: str, credential: Credential) -> int:
     """Download into `staged` from the first of `sources` that delivers, and move it to `dest` only when its sha256 is
     the declared one. `held` is what the download cache held instead (`_restore`), said when no source delivers."""
     failures: list[str] = []
     for at, url in enumerate(sources):
         started = time.monotonic()
         try:
-            transfer.download(url, staged, label=dest.name)
+            if at == 0:
+                transfer.download(url, staged, label=dest.name)
+            else:
+                _from_mirror(url, staged, dest.name, credential)
             break
         except transfer.DownloadError as failure:
             # si#1265: the attempts, the time and what the cache held as well as the url, so a stall reads as one.

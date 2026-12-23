@@ -157,6 +157,9 @@ TOKEN_READER = ("adapters.githubpackages", "token")
 #: The tasks whose body reaches the reader and which declare no token, each with its reason. A task in neither
 #: place is a derived step that is red for want of a token nobody handed it.
 ASKS_WITHOUT_DECLARING = {
+    "build:fetch": "only for a mirror in the product's own release (si#1299): the loader derives `token: github` for a "
+                   "command whose entry names one, so a fetch of a public file gets none. No scope to name: every "
+                   "derived job holds `contents: read`, which its checkout needs",
     "docs:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
                  "hands the token over itself. NOT covered: a leaf in ci.yml beside an include (no reachable product)",
     "docs:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "
@@ -210,6 +213,8 @@ def test_every_task_whose_body_asks_for_the_runs_token_declares_it():
 
     # assert: the walk sees the direct call, the login two hops away and the login handed on as a value
     assert {"release:maven", "build:conan-cache", "release:image"} <= asking
+    # si#1299: they fetch their toolchains through `build:fetch`'s body, and run the product's build in the same step
+    assert not {"build:compile", "test:host-gradle", "build:msi"} & asking
     assert "build:maven-pack" not in asking   # si#1309: it runs the product's Gradle build, which gets no token
     undeclared = {key for key in asking if tasks[key].get("token") is None}
     assert undeclared == set(ASKS_WITHOUT_DECLARING), (
@@ -331,6 +336,55 @@ def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_s
     assert job["permissions"] == {"contents": "read", "packages": "read"}
     (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
     assert step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+
+
+MIRRORED = PACKAGE_READERS.replace("  app-release:", """\
+  iso: { kind: file, path: build/a.iso, url: "https://e.org/a.iso", sha256: "%s", mirrors: ["https://%s"] }
+  app-release:""" % ("0" * 64, "%s"))
+OWN_ASSET = "github.com/o/r/releases/download/a-1/a.iso"
+_FETCH = "with: { name: iso }"
+
+
+@pytest.mark.parametrize("kind", JOB_KINDS)
+def test_a_fetch_with_a_release_asset_for_a_mirror_is_handed_the_token_and_no_other_step_is(kind, tmp_path):
+    """si#1299: the step and only it, in a job that may read the repository's contents and write nothing."""
+    # arrange
+    commands, file, key = JOB_KINDS[kind]
+    text = MIRRORED.replace("%s", OWN_ASSET) + commands % ("build:fetch", _FETCH)
+
+    # act
+    workflow = _rendered(text, tmp_path)[file]
+
+    # assert
+    job = workflow["jobs"][key]
+    scopes = job.get("permissions", workflow.get("permissions"))
+    assert scopes["contents"] == "read" and "write" not in scopes.values()
+    holders = [step["run"] for step in job["steps"] if "GITHUB_TOKEN" in step.get("env", {})
+               and "build other" not in str(step.get("run"))]
+    assert len(holders) == 1 and " build leaf" in holders[0]
+
+
+@pytest.mark.parametrize("mirror", ["mirror.example.org/a.iso", "github.com/o/r/raw/main/a.iso",
+                                    "github.com.example.org/o/r/releases/download/a-1/a.iso"])
+def test_a_fetch_whose_mirrors_are_no_release_asset_is_handed_no_token(mirror, tmp_path):
+    commands, file, key = JOB_KINDS["the main job"]
+
+    job = _rendered(MIRRORED.replace("%s", mirror) + commands % ("build:fetch", _FETCH), tmp_path)[file]["jobs"][key]
+
+    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    assert "GITHUB_TOKEN" not in step.get("env", {})
+
+
+def test_a_command_that_only_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(tmp_path):
+    text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
+                                                      "darwin/arm64 }\n  iso:")
+            + '      leaf: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
+            + "      many: { depends_on: [leaf], help: m, ci: { " + _CADENCE + " } }\n" + _PLAIN)
+
+    job = _rendered(text, tmp_path)["ci-build-many.yml"]["jobs"]["build-many"]
+
+    assert any(" build leaf" in str(step.get("run", "")) for step in job["steps"])
+    assert not any("GITHUB_TOKEN" in step.get("env", {}) for step in job["steps"])
 
 
 def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):

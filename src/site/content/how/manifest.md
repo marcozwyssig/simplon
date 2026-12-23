@@ -1179,8 +1179,20 @@ ci:
   in, the run is green with a warning that names it. A later run that finds the file in place or in the
   download cache asks no source and only says where the file came from. With `version_from:` every mirror
   writes `{version}`, as `url:` does. An empty list, a url named twice and a mirror that is not https are
-  refused. No source is sent a credential, so an asset of a private repository's release cannot be a
-  mirror: GitHub answers 404 for it.
+  refused.
+
+  **A mirror may be an asset of the product's own release**, a private repository's too. Write the url the
+  browser shows, `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: `build:fetch` reads it
+  through GitHub's API with the run's token, or with `gh`'s by hand. The product's own repository is
+  `GITHUB_REPOSITORY`, else origin's; no other source gets a token, not `url:` either, and none follows a
+  redirect. A derived step gets `GITHUB_TOKEN` only where the entry names such a mirror, and its job needs no
+  more than `contents: read`. Without a token the mirror is asked anonymously, which is enough for a public
+  repository, and a 404 is reported with why no token was sent.
+
+  **Only `build:fetch` holds that token.** `build:compile`, `test:host-gradle` and `build:msi` fetch what
+  `toolchains:` names in the step that runs your build, so they read none, not even one the host has. With
+  such a mirror, place a `build:fetch` of the entry before them in the same job: the file it leaves in place or in the
+  download cache is a hit for them. A `ci: prepare:` command gets no token either.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.
@@ -2213,6 +2225,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
   never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
+  `build:fetch` gets the token only for an entry with a mirror in a GitHub release (si#1299), and no scope beyond
+  `contents: read`.
   **`build:maven-pack` gets none either** (si#1309): its container runs your Gradle build, where every plugin and
   dependency could read it, and in a release job that token may write. A `GITHUB_TOKEN` or a `gh` login on the host
   does not reach the container. That stops the build from reading the token and nothing more: the container can write the

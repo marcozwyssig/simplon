@@ -1084,7 +1084,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # registered and runnable but were invisible to the taxonomy, so they were never env-gated and never
     # counted towards ambiguity. A typo in a nested path has to fail at load, not disable a gate.
     taxonomy = CommandTaxonomy.from_tree(tree)
-    commands = {group: {name: _command(spec, group, name, taxonomy, areas, product_tasks)
+    mirrored = artifactsection.mirrored_on_github(data)
+    commands = {group: {name: _command(spec, group, name, taxonomy, areas, product_tasks, mirrored)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1762,8 +1763,12 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
             for key, item in value.items()}
 
 
+#: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
+FETCH = "build:fetch"
+
+
 def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,
-             areas: dict[str, str], product_tasks: dict) -> Command:
+             areas: dict[str, str], product_tasks: dict, mirrored: frozenset[str] = frozenset()) -> Command:
     """The object of the class a validated spec's kind names (si#400 4d), carrying only that kind's fields:
     an aggregate that names its release bundle is a `ReleaseCommand`, any other one an `AggregateCommand`;
     a task command in an env-first group is a `Deploy`, any other one a `TaskCommand`. Only a TASK command
@@ -1818,6 +1823,8 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
         return ReleaseCommand(**common, **planned, release=spec.produces["release"][0],
                               ci=_ci_release(spec, f"{group.replace('.', ' ')} {name}"))
     kind = Deploy if taxonomy.group_requires_env(group) else TaskCommand
+    # si#1299: derived and not the catalogue's, so a fetch of a public file runs without a token it has no use for.
+    token = spec.token or ("github" if spec.task == FETCH and spec.with_.get("name") in mirrored else "")
     if spec.advisory and not aggregate and spec.publishes:
         # si#1248 point 5 (Marco, 2026-12-18): a release whose publish is tolerated is no release - the run would go
         # green past an act that cannot be taken back and did not happen, or happened half.
@@ -1835,7 +1842,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
+                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=token, env_pass=env_pass,
                 ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,

@@ -28,8 +28,10 @@ are HANDED and give `entry` the SECTION; the census walks them from that hand-of
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import NamedTuple, TypeVar
+from urllib.parse import unquote
 
 from pydantic import ValidationError
 
@@ -158,6 +160,38 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
                                 str(body.get("sha256") or "").strip().lower(),
                                 str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
+
+
+class ReleaseAsset(NamedTuple):
+    """The release asset a browser url names (si#1299)."""
+
+    repository: str
+    tag: str
+    name: str
+
+
+#: The one spelling: https, github.com and nothing else as the host, no query. `releases/latest/download/` is not it.
+_RELEASE_ASSET = re.compile(r"https://github\.com/(?P<repository>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)/releases/download/"
+                            r"(?P<tag>[^?#]+)/(?P<name>[^/?#]+)")
+
+
+def release_asset(url: str) -> ReleaseAsset | None:
+    """The GitHub release asset `url` names, or None for any other url. The parts become the path of a request that
+    carries a token, so one that could climb out of the repository's own path (`..`) names no asset."""
+    found = _RELEASE_ASSET.fullmatch(url)
+    if found is None:
+        return None
+    asset = ReleaseAsset(found["repository"], unquote(found["tag"]), unquote(found["name"]))
+    parts = (*asset.repository.split("/"), *asset.tag.split("/"), asset.name)
+    return None if "/" in asset.name or any(part in ("", ".", "..") for part in parts) else asset
+
+
+def mirrored_on_github(document: Mapping[str, object]) -> frozenset[str]:
+    """si#1299: the entries with a mirror that is a GitHub release asset. A `build:fetch` of one is the only one whose
+    step gets the run's token. WHOSE repository it is is not asked: a workflow rendered from the manifest may not differ
+    by the checkout that renders it. The body asks (`fetchfile._not_ours`), before it reads the token."""
+    return frozenset(name for name, entry in declared(document).items()
+                     if any(release_asset(mirror) for mirror in entry.mirrors))
 
 
 def image_coordinates(document: Mapping[str, object], name: str) -> tuple[str, str, str]:

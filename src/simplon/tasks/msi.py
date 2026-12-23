@@ -392,7 +392,7 @@ def build(name: str = "", binary: str = "", toolchains: Sequence[str] | None = N
     exe_path, _ = ready
     tools = None
     for each, spec in pinned:
-        if fetchfile.fetch(each) != 0:
+        if fetchfile.without_token(each, BUILD) != 0:
             log.error(f"{where}: toolchain '{each}' could not be fetched (above); nothing ran")
             return 1
         dest = outputs.root() / hostnative.TOOLCHAINS / each
