@@ -91,7 +91,7 @@ from typing import TypeVar
 
 from simplon.adapters import checksum
 from simplon.kernel import log
-from simplon.kernel.run import Result, run
+from simplon.kernel.run import Result, run, without_python_paths
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
@@ -658,9 +658,12 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
 
 def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
               timeout: int) -> tuple[int, int | None]:
-    """One run of the file: its verdict and its own rc, None when it gave none."""
+    """One run of the file: its verdict and its own rc, None when it gave none. Without the caller's Python paths
+    (si#1304): a zipapp that forgot to bundle its module was green, because it found it on `PYTHONPATH`
+    or in the user site."""
     shown = PurePosixPath(path.as_posix()).name
-    result = run([str(path), *words_of(argv, windows())], timeout=timeout, input_text=stdin_text, cwd=str(path.parent))
+    result = run([str(path), *words_of(argv, windows())], timeout=timeout, input_text=stdin_text, cwd=str(path.parent),
+                 env=without_python_paths(), inherit=False)
     if result.timed_out:
         log.error(f"{shown} gave no answer within {timeout} s; it was stopped")
         return (1, None)

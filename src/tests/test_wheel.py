@@ -28,6 +28,8 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
+from simplon.kernel.run import without_python_paths
+
 PROBE = (
     "import simplon.manifest.catalogue as c, pathlib;"
     "p = pathlib.Path(c.__file__).parent;"
@@ -57,6 +59,13 @@ _MYPY_INI = ("[mypy]\nfiles = src/python/orchestrator\n"
              "mypy_path = src/python/orchestrator\n")
 
 
+def _installed(argv: list[str], cwd: Path, **options) -> subprocess.CompletedProcess:
+    """Run `argv` out of a venv the wheel was installed into, in `test:wheel`'s own environment (si#1304): with
+    `PYTHONPATH=src`, as a worktree runs this suite, pip took the checkout's `egg-info` for the installed package and
+    installed nothing. `cwd` has no default, because `python -c` imports from it before site-packages."""
+    return subprocess.run(argv, cwd=cwd, env=without_python_paths(), capture_output=True, text=True, **options)
+
+
 def _build_wheel(tmp_path_factory) -> Path:
     """Build the wheel once; each fixture below installs it into its OWN throwaway venv."""
     work = tmp_path_factory.mktemp("build")
@@ -75,8 +84,7 @@ def _venv_with_wheel(wheel: Path, tmp_path_factory, *, extra: str = "") -> Path:
     bindir = env / ("Scripts" if sys.platform == "win32" else "bin")
     py = bindir / ("python.exe" if sys.platform == "win32" else "python")
     target = f"{wheel}[{extra}]" if extra else str(wheel)
-    subprocess.run([str(py), "-m", "pip", "install", "-q", target],
-                   check=True, capture_output=True)
+    _installed([str(py), "-m", "pip", "install", "-q", target], bindir, check=True)
     return bindir
 
 
@@ -201,7 +209,7 @@ def test_the_wheel_carries_its_catalogue(installed):
     py = installed / ("python.exe" if sys.platform == "win32" else "python")
 
     # act
-    out = subprocess.run([str(py), "-c", PROBE], capture_output=True, text=True)
+    out = _installed([str(py), "-c", PROBE], installed)
 
     # assert
     assert out.returncode == 0, out.stderr
@@ -218,7 +226,7 @@ def test_the_installed_kernel_finds_and_stages_its_own_m2(installed, tmp_path):
              "print(m.stage(pathlib.Path(sys.argv[1]), 'p', 'package product.p\\n', src, '0') or 'staged')")
 
     # act
-    out = subprocess.run([str(py), "-c", probe, str(tmp_path / "s")], capture_output=True, text=True)
+    out = _installed([str(py), "-c", probe, str(tmp_path / "s")], tmp_path)
 
     # assert
     assert out.returncode == 0, out.stderr
@@ -235,8 +243,7 @@ def test_the_installed_console_script_scaffolds_a_product(installed, tmp_path):
     product = tmp_path / "product"
 
     # act
-    out = subprocess.run([str(exe), "init", "demo", "--dir", str(product)],
-                         capture_output=True, text=True)
+    out = _installed([str(exe), "init", "demo", "--dir", str(product)], tmp_path)
 
     # assert: the launcher is rendered from a templates/*.j2 package-data file and the manifest from a
     # module constant, so between them they cover both ways a scaffolded file can be absent from a wheel
@@ -261,19 +268,16 @@ def test_the_generated_cli_passes_its_own_type_gate(installed_typecheck, tmp_pat
     exe = installed_typecheck / ("simplon.exe" if sys.platform == "win32" else "simplon")
     py = installed_typecheck / ("python.exe" if sys.platform == "win32" else "python")
     product = tmp_path / "product"
-    out = subprocess.run([str(exe), "init", "demo", "--dir", str(product)],
-                         capture_output=True, text=True)
+    out = _installed([str(exe), "init", "demo", "--dir", str(product)], tmp_path)
     assert out.returncode == 0, out.stderr
 
     # act: render demo.yaml's CLI the way `support tasks generate` would, then run the exact gate a
     # product declaring test:typecheck-python runs over it
-    out = subprocess.run([str(py), "-c", _GENERATE_CLI], cwd=product,
-                         capture_output=True, text=True)
+    out = _installed([str(py), "-c", _GENERATE_CLI], product)
     assert out.returncode == 0, out.stderr
 
     (product / "mypy.ini").write_text(_MYPY_INI, encoding="utf-8")
-    out = subprocess.run([str(py), "-m", "mypy", "--config-file", "mypy.ini"], cwd=product,
-                         capture_output=True, text=True)
+    out = _installed([str(py), "-m", "mypy", "--config-file", "mypy.ini"], product)
 
     # assert
     assert out.returncode == 0, out.stdout + out.stderr
@@ -324,8 +328,7 @@ def test_the_installed_package_reports_the_version_the_tag_gives_it(installed):
     tag = _nearest_tag()
 
     # act: run OUTSIDE the repo, so no stray `.git` and no source tree can answer for the installed package
-    out = subprocess.run([str(py), "-c", _VERSION_PROBE], cwd=str(Path(py).parent),
-                         capture_output=True, text=True)
+    out = _installed([str(py), "-c", _VERSION_PROBE], installed)
 
     # assert
     assert out.returncode == 0, out.stderr
@@ -346,7 +349,7 @@ def test_a_product_scaffolded_by_the_installed_kernel_pins_an_installable_kernel
     tag = _nearest_tag()
 
     # act
-    out = subprocess.run([str(exe), "init", "demo", "--dir", str(product)], capture_output=True, text=True)
+    out = _installed([str(exe), "init", "demo", "--dir", str(product)], tmp_path)
     assert out.returncode == 0, out.stderr
     text = (product / "src" / "python" / "orchestrator" / "requirements.txt").read_text(
         encoding="utf-8")

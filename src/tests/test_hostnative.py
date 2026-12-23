@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import zipapp
 import zipfile
 from pathlib import Path
 
@@ -528,6 +529,50 @@ def _smoke(root: Path, body: str) -> Path:
     binary.write_text(body, encoding="utf-8")
     binary.chmod(0o755)
     return binary
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="a zipapp starts by its #! line, which Windows does not read")
+@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"])
+def test_a_python_file_is_run_without_the_callers_python_variables(tmp_path, monkeypatch, capfd, name):
+    """si#1304: a zipapp that forgot to bundle its module was green, because it found the module on the caller's
+    PYTHONPATH or in the user site (the kernel's container route sets PYTHONUSERBASE); under a foreign PYTHONHOME no
+    interpreter starts, so its own error is not reached."""
+    # arrange
+    root = _product(tmp_path / "p", monkeypatch)
+    app, checkout = tmp_path / "app", tmp_path / "checkout"
+    app.mkdir()
+    # The base interpreter, not this suite's venv: a venv never reads the user site.
+    base = sys._base_executable
+    modules = checkout if name != "PYTHONUSERBASE" else Path(subprocess.run(
+        [base, "-c", "import site; print(site.getusersitepackages())"], check=True, capture_output=True, text=True,
+        env={**os.environ, name: str(checkout)}).stdout.strip())
+    modules.mkdir(parents=True)
+    (app / "__main__.py").write_text("import smoke_unbundled\n", encoding="utf-8")
+    (modules / "smoke_unbundled.py").write_text("print('usage: smoke')\n", encoding="utf-8")
+    target = root / "build" / "release" / "files" / "demo-bin"
+    target.parent.mkdir(parents=True)
+    zipapp.create_archive(app, target, interpreter=base)
+    monkeypatch.setenv(name, str(checkout))
+
+    # act
+    rc = hostnative.check(file="smoked-bin", expect="usage: smoke", timeout=30)
+
+    # assert: red for the file's own reason
+    said = capfd.readouterr()
+    assert rc == 1
+    assert "No module named 'smoke_unbundled'" in said.out + said.err
+
+
+@pytest.mark.skipif(not HERE or os.name == "nt", reason="the stand-in is a POSIX shell script")
+def test_the_rest_of_the_callers_environment_reaches_the_file(tmp_path, monkeypatch):
+    # arrange
+    root = _product(tmp_path / "p", monkeypatch)
+    _smoke(root, '#!/bin/sh\necho "kept=$SI1304_KEPT path=$PYTHONPATH"\n')
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setenv("SI1304_KEPT", "yes")
+
+    # act / assert
+    assert hostnative.check(file="smoked-bin", expect="kept=yes path=\n", timeout=30) == 0
 
 
 @pytest.mark.skipif(not HERE or os.name == "nt", reason="the smoke runs a POSIX shell script")

@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
+import sysconfig
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,12 +141,17 @@ def test_the_version_is_read_off_the_file_name(name, version):
 # --- test:wheel ---------------------------------------------------------------------------------------------------
 
 
-def _wheel(root: Path, script: str = "smoke") -> Path:
-    """A wheel with no dependencies and one console script that prints `usage: smoke`."""
+SOUND = "def main():\n    print('usage: smoke')\n"
+BROKEN = "def main():\n    raise SystemExit('the wheel is broken')\n"
+MAIN = "from smoke import main\nmain()\n"
+
+
+def _wheel(root: Path, script: str = "smoke", code: str = SOUND) -> Path:
+    """A wheel with no dependencies and one console script that runs `code`'s `main`."""
     path = root / "dist" / "smoke-1.0-py3-none-any.whl"
     path.parent.mkdir(parents=True, exist_ok=True)
     info = "smoke-1.0.dist-info"
-    files = {"smoke/__init__.py": "def main():\n    print('usage: smoke')\n",
+    files = {"smoke/__init__.py": code, "smoke/__main__.py": MAIN,
              f"{info}/METADATA": "Metadata-Version: 2.1\nName: smoke\nVersion: 1.0\n",
              f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
              f"{info}/entry_points.txt": f"[console_scripts]\n{script} = smoke:main\n"}
@@ -193,6 +201,134 @@ def test_a_command_the_wheel_does_not_install_is_a_red_record(product):
     record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
     assert rc == 1
     assert "no 'smoke'" in record["runs"][0]["problem"]
+
+
+def _sound_checkout(at: Path) -> Path:
+    """The same package at the same version, sound, as an importable directory: what a checkout's `src` holds once
+    the wheel was built from it, its `egg-info` included."""
+    for name, text in {"smoke/__init__.py": SOUND, "smoke/__main__.py": MAIN,
+                       "smoke.egg-info/PKG-INFO": "Metadata-Version: 2.1\nName: smoke\nVersion: 1.0\n"}.items():
+        (at / name).parent.mkdir(parents=True, exist_ok=True)
+        (at / name).write_text(text, encoding="utf-8")
+    return at
+
+
+@pytest.mark.parametrize("egg_info", [True, False], ids=["egg-info", "no-egg-info"])
+@pytest.mark.parametrize("way", ["PYTHONPATH", "user-site", "cwd"])
+def test_a_broken_wheel_is_red_with_a_sound_checkout_in_reach(product, tmp_path, monkeypatch, way, egg_info):
+    """si#1304: with the checkout on PYTHONPATH, the command imported it and the broken wheel was green."""
+    # arrange
+    _wheel(product, code=BROKEN)
+    if way == "user-site":
+        monkeypatch.setenv("PYTHONUSERBASE", str(tmp_path / "user"))
+        checkout = _sound_checkout(Path(sysconfig.get_path("purelib", f"{os.name}_user",
+                                                           {"userbase": str(tmp_path / "user")})))
+    else:
+        checkout = _sound_checkout(tmp_path / "checkout")
+    if way == "PYTHONPATH":
+        monkeypatch.setenv("PYTHONPATH", str(checkout))
+    if way == "cwd":
+        monkeypatch.chdir(checkout)
+        for shadow in ("pip.py", "venv.py"):
+            (checkout / shadow).write_text("", encoding="utf-8")
+    if not egg_info:
+        shutil.rmtree(checkout / "smoke.egg-info")
+
+    # act: `python -m` puts the working directory on the path, which a console script does not
+    rc = wheeltest.check(wheel="dist", results="wheel-check", argv="python -m smoke", expect="usage: smoke")
+
+    # assert: red for the wheel's own reason, not because nothing was installed
+    record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
+    assert rc == 1 and record["verdict"] == 1
+    assert "the wheel is broken" in record["runs"][0]["problem"]
+
+
+@pytest.mark.parametrize("name", ["PYTHONPATH", "PYTHONHOME"])
+def test_a_sound_wheel_is_installed_and_green_whatever_the_callers_python_variables_say(product, tmp_path,
+                                                                                        monkeypatch, name):
+    """si#1304: pip took the `egg-info` on PYTHONPATH for the installed package, installed nothing and exited 0;
+    under a foreign PYTHONHOME no interpreter starts at all."""
+    # arrange
+    _wheel(product)
+    monkeypatch.setenv(name, str(_sound_checkout(tmp_path / "checkout")))
+
+    # act
+    rc = wheeltest.check(wheel="dist", results="wheel-check", argv="smoke", expect="usage: smoke")
+
+    # assert
+    record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
+    assert rc == 0, record["runs"][0]["problem"]
+
+
+@pytest.mark.parametrize("name, value", [("PIP_DRY_RUN", "1"), ("PIP_TARGET", "elsewhere")])
+def test_a_wheel_pip_did_not_put_into_the_venv_is_red_even_if_the_command_answers(product, tmp_path, monkeypatch,
+                                                                                  name, value):
+    """Review of si#1304: pip exits 0 having installed nothing there, and a command that never touches the package
+    was green about it."""
+    # arrange
+    _wheel(product)
+    monkeypatch.setenv(name, value if value == "1" else str(tmp_path / value))
+
+    # act
+    rc = wheeltest.check(wheel="dist", results="wheel-check", argv="python --version", expect="Python")
+
+    # assert
+    record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
+    assert rc == 1 and record["verdict"] == 1
+    assert "pip put it elsewhere or nowhere" in record["runs"][0]["problem"]
+
+
+def test_another_wheels_bytes_in_the_venv_are_red(product):
+    # arrange: what pip recorded is another file's digest
+    path = _wheel(product)
+    (product / "work").mkdir()
+
+    # act
+    verdict, why = wheeltest._run(product / "work", path, "sha256:" + "0" * 64, ["smoke"], "")
+
+    # assert
+    assert verdict == 1 and "pip put it elsewhere or nowhere" in why
+
+
+@pytest.mark.parametrize("hashed, name, expected", [
+    ("a", "other.whl", True), ("b", "my wheel.whl", False), (None, "my wheel.whl", True), (None, "other.whl", False)])
+def test_what_pip_recorded_decides_by_the_hash_and_without_one_by_the_file(tmp_path, hashed, name, expected):
+    """pip before 23.1 records no hash (measured: 23.0.1 and 22.3), and a sound wheel must be green there too."""
+    # arrange
+    info = tmp_path / "lib" / "smoke-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "direct_url.json").write_text(json.dumps({
+        "url": (tmp_path / name).as_uri(),
+        "archive_info": {"hashes": {"sha256": hashed * 64}} if hashed else {}}), encoding="utf-8")
+
+    # act / assert
+    assert wheeltest._installed(tmp_path, tmp_path / "my wheel.whl", "sha256:" + "a" * 64) is expected
+
+
+@pytest.mark.parametrize("word", ["/bin/echo", "../../../../../../../../bin/echo", "./smoke"])
+def test_a_command_named_by_a_path_is_refused_before_anything_is_installed(product, monkeypatch, capsys, word):
+    # arrange: an absolute path or `../` leaves the venv, and what ran was not the wheel's
+    _wheel(product)
+    monkeypatch.setattr(wheeltest, "_run", lambda *a: pytest.fail("installed"))
+
+    # act
+    rc = wheeltest.check(wheel="dist", results="wheel-check", argv=f"{word} usage: smoke", expect="usage: smoke")
+
+    # assert
+    assert rc == 1 and not (product / "build/test/wheel.json").exists()
+    assert "is a path" in _said(capsys)
+
+
+def test_a_command_that_fails_is_told_it_ran_in_an_empty_directory(product):
+    # arrange
+    _wheel(product, code=BROKEN)
+
+    # act
+    wheeltest.check(wheel="dist", results="wheel-check", argv="smoke tests/data.yaml")
+
+    # assert
+    record = json.loads((product / "build/test/wheel.json").read_text(encoding="utf-8"))
+    assert "in an empty directory by design" in record["runs"][0]["problem"]
 
 
 # --- release:image's record ---------------------------------------------------------------------------------------
