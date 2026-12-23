@@ -13,7 +13,6 @@ import pytest
 import yaml
 
 from conftest import docker_is_usable
-from simplon.adapters import modelstart
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
