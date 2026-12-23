@@ -581,9 +581,11 @@ def test_a_kernel_verdict_is_never_named_as_firns(ran, tmp_path, capsys, out, ke
     assert "firn exited" not in err and "simplon's verdict" in err
 
 
-def test_fmt_check_names_its_rc_1_as_unformatted_not_a_broken_model(ran, capsys):
+def test_fmt_check_names_its_rc_1_as_unformatted_not_a_broken_model(ran, tmp_path, capsys):
     """Final review: `fmt --check`'s ordinary red is "not formatted", measured rc 1 on v0.2.0 and v0.5.0."""
     _, answer = ran
+    _file(tmp_path, "firn/model/x.firn")
+    (tmp_path / "sample.yaml").write_text("product: sample\n")
     answer.update(rc=1, out="firn/model/x.firn\n")
 
     assert firngen.format_check(_Ctx(), image="firn:v0.2.0") == 1
@@ -654,8 +656,8 @@ ci:
 # --- si#625: the docker client's own failure is not firn's MODEL_ERROR ---------------------------------
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="no docker client on PATH")
-@pytest.mark.parametrize("task", [firngen.generate, firngen.validate, firngen.format_check],
-                         ids=["build:model", "test:model", "test:model-format"])
+@pytest.mark.parametrize("task", [firngen.generate, firngen.validate, firngen.format_check, firngen.format_write],
+                         ids=["build:model", "test:model", "test:model-format", "support:firn-fmt"])
 def test_a_client_that_cannot_reach_the_daemon_is_not_named_as_firns_exit(tmp_path, monkeypatch, capsys, task):
     """CI run 42979640016 (ghr-8): the socket was not reachable, the client exited 1, and `build:model` said
     "firn exited 1, MODEL_ERROR". firn never ran. STAGED with the real toolchain line and the real client: the
@@ -859,10 +861,10 @@ def test_rc_0_without_a_decorate_report_is_simplons_rc_1_never_nothing_to_decora
 
 # --- si#976: every firn run has a time limit, and a run past it says so by name -------------------------
 
-#: The five firn tasks, each called with what it needs to reach docker (`model_binary` needs its binary).
+#: The firn tasks, each called with what it needs to reach docker (`model_binary` needs its binary).
 FIRN_TASKS = {"build:model": firngen.generate, "test:model": firngen.validate,
               "test:model-format": firngen.format_check, "build:model-binary": firngen.model_binary,
-              "build:model-decorate": firngen.decorate}
+              "build:model-decorate": firngen.decorate, "support:firn-fmt": firngen.format_write}
 
 
 @pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
@@ -890,7 +892,8 @@ def test_a_given_timeout_is_the_limit(ran, tmp_path, task):
 
 @pytest.mark.parametrize("task,what", [(firngen.generate, "firn"), (firngen.validate, "firn"),
                                        (firngen.format_check, "firn"),
-                                       (firngen.model_binary, "gradle firnBinary"), (firngen.decorate, "firn")],
+                                       (firngen.model_binary, "gradle firnBinary"), (firngen.decorate, "firn"),
+                                       (firngen.format_write, "firn")],
                          ids=FIRN_TASKS.keys())
 def test_a_run_past_its_limit_is_named_and_never_read_as_firns_exit(ran, tmp_path, capsys, task, what):
     """rc -9 is the killed client's, not firn's: it must not reach `name_rc`, nor `verdict` as a report."""
@@ -1020,3 +1023,144 @@ def test_a_checkout_of_another_firn_output_is_no_hand_edit_and_a_hand_edit_still
     assert after_checkout == "", f"the run left A's files changed:\n{after_checkout}"
     assert hand_edited == 4 and "firn W303" in second, second
     assert schema.read_text(encoding="utf-8").endswith("# a hand edit\n")
+
+
+# --- si#1317: support:firn-fmt writes what test:model-format asks for --------------------------------------
+# Every `out` below is what firn v0.27.1 and v0.28.1 printed: diagnostics and bare paths on one stream, the
+# files of a path dependency with them. The real firn holds the same in test_firn_fmt_e2e.py.
+
+BROKEN_FILE = ("error[E124]: expected '{'\n --> model/bad.firn:3:8\n  |\n3 | broken typeOf {{{\n  |        ^^^^^^\n  |\n")
+
+
+class _Fmt:
+    command_path = "support firn fmt"
+
+
+def _formattable(root):
+    for name in ("m/model/a.firn", "lib/b.firn"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("package a\n")
+
+
+def _manifest(root, *commands):
+    lines = "".join(f"      {name}: {{ task: \"support:firn-fmt\", with: {{ {pins} }} }}\n" for name, pins in commands)
+    (root / "sample.yaml").write_text("product: sample\nsupport:\n  groups:\n    firn:\n      commands:\n"
+                                      + lines.replace("      ", "        "))
+
+
+def test_the_check_and_the_fix_hand_docker_the_same_run_but_for_check(ran):
+    calls, _ = ran
+    pins = {"image": "firn:v0.27.1", "cwd": "m", "network": "none", "timeout": 7}
+
+    firngen.format_check(_Ctx(), **pins)
+    firngen.format_write(_Fmt(), **pins)
+
+    checked, wrote = calls
+    assert checked.pop("argv") == ["fmt", "--check"] and wrote.pop("argv") == ["fmt"]
+    assert checked == wrote
+
+
+def test_the_changed_files_are_named(ran, tmp_path, capsys):
+    _, answer = ran
+    _formattable(tmp_path)
+    answer.update(out="model/a.firn\n../lib/b.firn\n")
+
+    rc = firngen.format_write(_Fmt(), cwd="m")
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "changed 2 file(s):\n  model/a.firn\n  ../lib/b.firn\n" in out and "nothing to format" not in out
+
+
+def test_nothing_to_format_is_rc_0_and_says_so(ran, capsys):
+    _, answer = ran
+    answer.update(out="")
+
+    assert firngen.format_write(_Fmt()) == 0
+    assert "nothing to format" in capsys.readouterr().out
+
+
+def test_a_file_firn_cannot_parse_is_red_named_and_never_counted_as_changed(ran, tmp_path, capsys):
+    _, answer = ran
+    _formattable(tmp_path)
+    answer.update(rc=1, out=BROKEN_FILE + "model/a.firn\n")
+
+    rc = firngen.format_write(_Fmt(), cwd="m")
+
+    got = capsys.readouterr()
+    assert rc == 1
+    assert "model/bad.firn:3:8" in got.err and "firn exited 1" in got.err
+    assert "changed 1 file(s):\n  model/a.firn\n" in got.out
+
+
+@pytest.mark.parametrize("rc,out", [(1, BROKEN_FILE), (3, ""), (70, "")])
+def test_a_red_run_without_a_file_is_never_nothing_to_format(ran, capsys, rc, out):
+    _, answer = ran
+    answer.update(rc=rc, out=out)
+
+    assert firngen.format_write(_Fmt()) == rc
+    got = capsys.readouterr()
+    assert "nothing to format" not in got.out and f"firn exited {rc}" in got.err
+
+
+def test_a_file_firn_could_not_write_is_not_said_to_be_changed(ran, tmp_path, capsys):
+    """Measured on v0.27.1 as a user who may not write: rc 3, and the unwritten file is on stdout."""
+    _, answer = ran
+    _formattable(tmp_path)
+    answer.update(rc=3, out="model/a.firn\n")
+
+    assert firngen.format_write(_Fmt(), cwd="m") == 3
+    out = capsys.readouterr().out
+    assert "may not have written the last" in out and "changed" not in out
+
+
+def test_an_rc_0_whose_output_names_no_file_is_no_verdict(ran, capsys):
+    _, answer = ran
+    answer.update(out="formatted everything\n")
+
+    assert firngen.format_write(_Fmt()) == 1
+    got = capsys.readouterr()
+    assert "nothing to format" not in got.out and "simplon's verdict" in got.err and "firn exited" not in got.err
+
+
+def test_the_check_calls_a_model_error_a_model_error(ran, capsys):
+    """firn exits 1 for both; until si#1317 a file that does not parse was called "not formatted"."""
+    _, answer = ran
+    answer.update(rc=1, out=BROKEN_FILE)
+
+    assert firngen.format_check(_Ctx(), cwd="m") == 1
+    err = capsys.readouterr().err
+    assert "MODEL_ERROR" in err and "not formatted" not in err
+
+
+def test_the_check_names_both_when_the_model_is_wrong_too(ran, tmp_path, capsys):
+    _, answer = ran
+    _formattable(tmp_path)
+    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    answer.update(rc=1, out=BROKEN_FILE + "model/a.firn\n")
+
+    assert firngen.format_check(_Ctx(), cwd="m") == 1
+    err = capsys.readouterr().err
+    assert "1 file(s) not formatted" in err and "the model or a template is wrong too" in err
+
+
+@pytest.mark.parametrize("commands,said", [
+    ([("tidy", "image: 'firn:1'")], "run `./sample.sh support firn tidy --cwd m` and commit"),
+    ([("tidy", "image: 'firn:1', cwd: m")], "run `./sample.sh support firn tidy` and commit"),
+    ([("other", "image: 'firn:1', cwd: n"), ("tidy", "image: 'firn:1', cwd: m")],
+     "run `./sample.sh support firn tidy` and commit"),
+    ([("tidy", "image: 'firn:2', cwd: m")], "it pins firn:2, this check firn:1: pin the same"),
+    ([("other", "image: 'firn:1', cwd: n")], "place `support:firn-fmt`"),
+])
+def test_the_check_names_the_products_own_command(ran, tmp_path, capsys, commands, said):
+    # arrange
+    _, answer = ran
+    _formattable(tmp_path)
+    _manifest(tmp_path, *commands)
+    answer.update(rc=1, out="model/a.firn\n")
+
+    # act
+    firngen.format_check(_Ctx(), image="firn:1", cwd="m")
+
+    # assert
+    assert said in capsys.readouterr().err

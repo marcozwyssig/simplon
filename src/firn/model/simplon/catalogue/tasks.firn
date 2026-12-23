@@ -667,6 +667,35 @@ support_firn_editor typeOf simplon.pipeline.CatalogueTask {
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
 }
+// `firn fmt` (si#1317, demand from cleon-firn): the write side of `test:model-format`, which can only report. Under
+// `support` and not beside `build:model`: a derived CI runs every command under `ci: build:`, and a job that formats
+// its own checkout would then pass `test:model-format` on a commit that is not formatted. DECLARED, NOT PLACED: the
+// firn image is the product's pin. firn formats the files of the path dependencies too, and its --check reports the
+// same ones, so both tasks take firn's scope as it is.
+support_firn_fmt typeOf simplon.pipeline.CatalogueTask {
+  key = "support:firn-fmt"
+  body = "simplon.tasks.firngen:format_write"
+  help = "Format the firn model and templates with firn fmt"
+  details = "Names the files it changed, those of the projects this one depends on included."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image, the same as test:model-format's"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root where firn.toml is (a plain relative path)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+}
 support_environments typeOf simplon.pipeline.CatalogueTask {
   key = "support:environments"
   body = "simplon.tasks.env:environments"
