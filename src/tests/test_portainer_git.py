@@ -21,7 +21,7 @@ from simplon.model import carrierspec
 from simplon.manifest import deployment, environments
 from simplon.tasks import deploy as deploy_task
 
-from conftest import Recorder
+from conftest import Recorder, git_config
 
 CARRIER = carrierspec.Carrier(
     name="hausportainer",
@@ -133,7 +133,7 @@ def test_verification_is_on_unless_the_carrier_turns_it_off() -> None:
 def test_an_absent_stack_is_created_from_the_repository(monkeypatch, target) -> None:
     # arrange
     recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9,
-                         "Status": portainer.STATUS_UP})
+                         "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)})
     monkeypatch.setattr(portainer, "_request", recorder)
 
     # act
@@ -149,12 +149,11 @@ def test_an_absent_stack_is_created_from_the_repository(monkeypatch, target) -> 
     assert "created" in message
 
 
-def test_an_existing_stack_is_redeployed_and_is_not_described_a_second_time(monkeypatch, target) -> None:
-    """THE SHAPE THAT COST A MEASUREMENT. Creating and redeploying are two different calls, and the
-    second takes none of the description: Portainer already holds it. Sending it again would put a second
-    copy of the repository in Portainer's database, where nothing compares it with the manifest."""
+def test_an_existing_stack_is_redeployed_with_the_reference_and_no_second_description(monkeypatch, target) -> None:
+    """THE SHAPE THAT COST TWO MEASUREMENTS. The redeploy takes the reference and ignores a url or a compose file
+    (si#1337), so the reference is sent every time and the rest only where Portainer holds another one."""
     # arrange
-    recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": portainer.STATUS_UP}]})
+    recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}]})
     monkeypatch.setattr(portainer, "_request", recorder)
 
     # act
@@ -163,9 +162,63 @@ def test_an_existing_stack_is_redeployed_and_is_not_described_a_second_time(monk
     # assert
     method, path, body = _sent(recorder, "PUT")
     assert (method, path) == ("PUT", "/stacks/7/git/redeploy?endpointId=3")
+    assert body["repositoryReferenceName"] == "refs/heads/main"
     assert "repositoryURL" not in body and "composeFile" not in body
+    assert not [call for call in recorder.calls if call[0] == "POST"], "Portainer holds the manifest's url and file"
     assert body["pullImage"] is True, "a redeploy that keeps the old image is the defect, not the feature"
     assert "redeployed" in message
+
+
+def _existing(repository: environments.Repository, **config: object) -> Recorder:
+    """A Portainer whose stack stays as it is whatever it is sent: 200 to everything, nothing taken."""
+    return Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": portainer.STATUS_UP,
+                                  "Env": [{"name": "SIMPLON_VERSION", "value": "1.3.0"}],
+                                  "GitConfig": {**git_config(repository), **config}}]})
+
+
+@pytest.mark.parametrize("changed, said", [
+    ({"url": "github.com/acme/moved"}, "url https://github.com/acme/app"),
+    ({"compose": "other.yml"}, "compose file deploy/docker-compose.yml"),
+])
+def test_a_portainer_that_keeps_the_old_url_or_file_is_refused_before_anything_is_deployed(
+        monkeypatch, target, changed, said) -> None:
+    """MEASURED on 2.27.0 and 2.33.0: `POST /stacks/{id}/git` answers 200 and keeps both (si#1337)."""
+    # arrange
+    recorder = _existing(REPOSITORY)
+    monkeypatch.setattr(portainer, "_request", recorder)
+
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.deploy_from_repository(target, REPOSITORY._replace(ref="next", **changed), ("reader", "pat"),
+                                         {"SIMPLON_VERSION": "1.4.0"})
+
+    # assert: what is held, what is wanted and the way out; no redeploy
+    message = str(refused.value)
+    assert said in message and next(iter(changed.values())) in message and "`deploy:down`" in message
+    assert not [call for call in recorder.calls if call[0] == "PUT"]
+    # assert: the refused call left the stack's variables and reference as they were, and carried no credential
+    body = _sent(recorder, "POST")[2]
+    assert body["env"] == [{"name": "SIMPLON_VERSION", "value": "1.3.0"}]
+    assert body["repositoryReferenceName"] == "refs/heads/main"
+    assert body["repositoryAuthentication"] is False and "repositoryPassword" not in body
+
+
+@pytest.mark.parametrize("held", ["https://github.com/acme/app", "https://github.com/acme/app.git",
+                                  "https://GitHub.com/acme/app/"])
+def test_one_repository_spelt_two_ways_is_not_a_changed_url(held) -> None:
+    # act / assert
+    assert portainer._held_elsewhere({"GitConfig": {**git_config(REPOSITORY), "URL": held}}, REPOSITORY) == ""
+
+
+def test_a_reference_portainer_reports_other_than_the_manifests_is_red_and_both_are_named(monkeypatch, target) -> None:
+    # arrange
+    monkeypatch.setattr(portainer, "_request", _existing(REPOSITORY))
+
+    # act / assert
+    with pytest.raises(portainer.PortainerError,
+                       match=r"redeployed from https://github.com/acme/app \(refs/heads/main at ac4e7d108ea6\).*"
+                             r"the manifest names .*\(refs/heads/next\)"):
+        portainer.deploy_from_repository(target, REPOSITORY._replace(ref="next"))
 
 
 def test_a_public_repository_is_sent_no_authentication_fields_at_all(monkeypatch, target) -> None:
@@ -173,7 +226,7 @@ def test_a_public_repository_is_sent_no_authentication_fields_at_all(monkeypatch
     meant to supply - "nothing to do" arriving as "failed" one layer down."""
     # arrange
     recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9,
-                         "Status": portainer.STATUS_UP})
+                         "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)})
     monkeypatch.setattr(portainer, "_request", recorder)
 
     # act
@@ -190,7 +243,7 @@ def test_a_private_repository_carries_the_credential_on_every_deployment(monkeyp
     found". Sent on EVERY deployment rather than stored in Portainer (owner, 2026-09-15), so a stack
     somebody opens in the UI carries no usable read access to the source."""
     # arrange
-    recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": portainer.STATUS_UP}]})
+    recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}]})
     monkeypatch.setattr(portainer, "_request", recorder)
 
     # act
@@ -450,7 +503,7 @@ def test_a_deployment_sends_no_compose_document_and_therefore_no_ports(monkeypat
     makes adding one a decision somebody takes rather than a line somebody writes.
     """
     # arrange
-    recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP})
+    recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)})
     monkeypatch.setattr(portainer, "_request", recorder)
 
     # act
@@ -471,7 +524,7 @@ def test_the_whole_module_never_writes_a_compose_document(monkeypatch, target) -
     one field through which a compose document could reach Portainer, and on the git route nothing may
     build one - not from a template, not from a product's file, not from the version."""
     # arrange
-    recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP})
+    recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)})
     monkeypatch.setattr(portainer, "_request", recorder)
     monkeypatch.setattr(portainer, "_target_for", lambda env: (target, REPOSITORY))
     monkeypatch.setattr(portainer, "check_registry_access", lambda *args: None)  # si#785, tested below
@@ -678,7 +731,7 @@ def _registry_check(monkeypatch, compose: "str | None", answers: dict,
             raise answer
         return answer
 
-    recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP})
+    recorder = Creating({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)})
     recorder.answers["/registries"] = list(registries) if registries is not None else None
     recorder.asked = asked  # type: ignore[attr-defined]
     monkeypatch.setattr(portainer, "_request", recorder)
@@ -896,7 +949,7 @@ class Registering(Creating):
 
 
 def _registering(monkeypatch, environ: dict, answer: object = "registry") -> Registering:
-    recorder = Registering({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP},
+    recorder = Registering({"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)},
                            answer)
     for name in ("HAUS_GHCR_USER", "HAUS_GHCR_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
@@ -1056,7 +1109,7 @@ def test_the_entry_reaches_a_listening_server_as_portainer_reads_it() -> None:
 # are those shapes.
 
 def _stack(control: "dict | None") -> dict:
-    stack: dict = {"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP}
+    stack: dict = {"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}
     if control is not None:
         stack["ResourceControl"] = control
     return stack

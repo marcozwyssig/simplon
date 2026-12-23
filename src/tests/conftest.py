@@ -118,6 +118,12 @@ class Recorder:
         return None
 
 
+def git_config(repository, commit: str = "ac4e7d108ea633ea22c02cf0c626dcfa357a65e9") -> dict:
+    """What Portainer reports for a stack it cloned from `repository`, in the shape 2.45.0 answered (si#1337)."""
+    return {"URL": f"https://{repository.url}", "ReferenceName": f"refs/heads/{repository.ref}",
+            "ConfigFilePath": repository.compose, "ConfigHash": commit, "TLSSkipVerify": False}
+
+
 def docker_is_usable() -> bool:
     """Whether a real docker CLI on this machine can be run at all - the guard the e2e suites skip on.
 
