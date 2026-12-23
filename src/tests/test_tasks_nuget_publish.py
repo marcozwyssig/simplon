@@ -84,7 +84,18 @@ def lines(monkeypatch, _product):
         return 0
 
     monkeypatch.setattr(nuget, "stream", _stream)
-    monkeypatch.setattr(maven, "_get", lambda url, token: (200 if "/query?" in url else 404, b""))
+    return seen
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Every package handed to the upload, by its reference, with nothing sent (`test_nuget_push.py` sends)."""
+    seen: list = []
+    index = b'{"resources":[{"@id":"https://nuget.pkg.github.com/marcozwyssig","@type":"PackagePublish/2.0.0"}]}'
+    monkeypatch.setattr(maven, "_get", lambda url, token: (200, index) if url.endswith("/index.json") else
+                        (200 if "/query?" in url else 404, b""))
+    monkeypatch.setattr(nuget, "_publish", lambda registry, address, package, version, token:
+                        seen.append(package.reference) or 0)
     return seen
 
 
@@ -119,34 +130,31 @@ def test_the_pack_carries_the_version_the_tag_names(lines):
     assert "src/Core/Core.csproj" in packed
 
 
-def test_the_pack_and_the_push_each_name_and_label_their_own_container(lines):
-    # act: si#412 - two containers, so two names; one name for both would stop the wrong one
-    nuget.pack("corelib", tag="v2.0.1")
-    _pushed("corelib", tag="v2.0.1")
-
-    # assert
-    names = [lifecycle_name(line, "demo") for line in lines]
-    assert len(names) == 2 and names[0] != names[1]
-
-
-def test_an_interrupted_push_removes_the_container_it_named(lines, monkeypatch, removals):
-    # arrange: the pack finishes, the push is interrupted while its client runs
-    nuget.pack("corelib", tag="v2.0.1")
+def test_an_interrupted_pack_removes_the_container_it_named(lines, monkeypatch, removals):
+    # arrange: the pack is interrupted while its client runs (si#412)
     seen: list = []
 
     def _stream(argv, cwd=None):
         seen.append(list(argv))
-        if "push" in argv:
-            raise KeyboardInterrupt
-        return 0
+        raise KeyboardInterrupt
     monkeypatch.setattr(nuget, "stream", _stream)
 
     # act
     with pytest.raises(KeyboardInterrupt):
-        _pushed("corelib", tag="v2.0.1")
+        nuget.pack("corelib", tag="v2.0.1")
 
-    # assert: the push's container and not the pack's, and the interrupt still arrives
+    # assert: the container it named, and the interrupt still arrives
     assert removals == [lifecycle_name(seen[-1], "demo")]
+
+
+def test_the_push_starts_no_container(lines, sent):
+    """si#1340: the kernel sends the package itself, so no line exists that a token could be on."""
+    nuget.pack("corelib")
+    packed = list(lines)
+
+    assert _pushed("corelib") == 0
+    assert lines == packed
+    assert sent == ["build/nuget/Core.1.4.0.nupkg"]
 
 
 def test_a_tag_declared_in_the_manifest_needs_no_argument(lines):
@@ -164,7 +172,7 @@ def test_without_a_tag_anywhere_it_names_both_places_one_could_be(lines):
         nuget.push("untagged")
 
 
-def test_a_release_tag_pushes_the_package_named_for_its_version_without_the_v(lines, _product):
+def test_a_release_tag_pushes_the_package_named_for_its_version_without_the_v(sent, _product):
     """si#530: a release hands `--tag "$RELEASE_VERSION"`, `v0.74.0`. The package `choco pack` (or `dotnet pack`)
     wrote is named `<id>.0.74.0.nupkg`, so the push maps the tag the way si#1216 does for Maven and finds it;
     before, it looked for `*.v0.74.0.nupkg` and refused "nothing packed"."""
@@ -175,7 +183,7 @@ def test_a_release_tag_pushes_the_package_named_for_its_version_without_the_v(li
     rc = _pushed("corelib", tag="v0.74.0")
 
     assert rc == 0
-    assert _of(lines, "push")[-3] == f"{nuget.WORKDIR}/build/nuget/firn.0.74.0.nupkg"
+    assert sent == ["build/nuget/firn.0.74.0.nupkg"]
 
 
 @pytest.mark.parametrize("tag", ["sha-abc", "2.0.1", "v2.0", "v2.0.1-rc1"])
@@ -188,26 +196,12 @@ def test_a_tag_that_is_no_release_is_refused_naming_the_form(lines, task, tag):
     assert lines == []
 
 
-# --- pushing, and the credential ----------------------------------------------------------------------
-
-def test_the_push_names_the_source_and_carries_no_api_key(lines):
-    """MEASURED (module head): an api key is not a credential - `--api-key` alone answers 401 against an
-    authenticated feed - and a push with source credentials needs none. So there is nothing to put in
-    argv, and this asserts that nothing is."""
-    nuget.pack("corelib")
-    _pushed("corelib")
-
-    pushed = _of(lines, "push")
-    assert "--api-key" not in pushed
-    assert "--source" in pushed
-    assert nuget.DEFAULT_SOURCE in pushed
-
+# --- the credential of a pack ---------------------------------------------------------------------------
 
 def test_the_token_is_in_no_line_at_all(lines):
     """The whole argv, every line, not one element: a token that reached any of them would be readable
     in `docker inspect` and in the host's /proc for as long as the container ran."""
     nuget.pack("corelib")
-    _pushed("corelib")
 
     assert lines, "nothing was assembled, so this asserts nothing"
     for line in lines:
@@ -216,8 +210,8 @@ def test_the_token_is_in_no_line_at_all(lines):
 
 def test_the_credential_arrives_as_an_env_file(lines):
     nuget.pack("corelib")
-    _pushed("corelib")
 
+    assert lines, "nothing was assembled, so this asserts nothing"
     for line in lines:
         assert "--env-file" in line
         assert not any(str(element).startswith(f"{nuget.TOKEN_VAR}=") for element in line)
@@ -272,8 +266,8 @@ def test_every_line_gets_the_kernels_home_and_runs_as_the_caller(lines):
     passes - so a container that runs as the caller and does not set it is green on one machine and red
     on the next."""
     nuget.pack("corelib")
-    _pushed("corelib")
 
+    assert lines, "nothing was assembled, so this asserts nothing"
     for line in lines:
         assert "-u" in line and "1000:1000" in line
         assert "HOME=/work/build/home" in line
@@ -308,32 +302,6 @@ def test_a_project_that_is_not_there_is_named_before_anything_runs(lines, _produ
     with pytest.raises(ValueError, match="Core.csproj"):
         nuget.pack("corelib")
     assert lines == []
-
-
-def test_without_a_generated_config_the_push_has_no_source_and_says_which_command_writes_one(
-        lines, _product):
-    """The two halves are one feature: `--source github` means nothing without the file that names it,
-    and the failure `dotnet` would give instead ('source not found') names neither the manifest nor the
-    command that fixes it."""
-    nuget.pack("corelib")
-    (_product / "nuget.config").unlink()
-    packed = list(lines)
-
-    with pytest.raises(ValueError, match="build:nuget-config"):
-        _pushed("corelib")
-    assert lines == packed
-
-
-def test_a_failed_push_appends_the_scope_advice(lines, monkeypatch, capsys):
-    """The one hint that is worth appending, and only for GitHub: the first local publish fails with
-    `denied: permission_denied` and points at the package rather than at the token."""
-    nuget.pack("corelib")
-    monkeypatch.setattr(nuget, "stream", lambda argv, cwd=None: 7)
-
-    rc = _pushed("corelib")
-
-    assert rc == 7
-    assert "gh auth refresh" in capsys.readouterr().err
 
 
 # --- si#344 C.3: pack writes the package, push pushes exactly that one ----------------------------------
@@ -374,11 +342,11 @@ def test_a_pack_that_exits_0_and_writes_no_package_is_a_failed_step(monkeypatch,
     assert "wrote no package for 1.4.0" in capsys.readouterr().err
 
 
-def test_a_push_with_nothing_packed_for_its_version_names_the_pack_command(lines):
+def test_a_push_with_nothing_packed_for_its_version_names_the_pack_command(sent):
     # act / assert
     with pytest.raises(ValueError, match="nothing packed for 1.4.0 under build/nuget: run `build:nuget-pack` first"):
         _pushed("corelib")
-    assert not any("push" in line for line in lines)
+    assert sent == []
 
 
 def test_a_pack_path_outside_the_output_root_is_refused_before_anything_is_deleted(_product, lines):

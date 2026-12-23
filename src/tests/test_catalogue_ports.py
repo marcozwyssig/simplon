@@ -85,7 +85,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:github-publish": (P("github-release", "output", "github-release", "", ()),),
         "test:nuget": (P("nuget", "input", "nuget", "name", ("image", "path")),
                        P("test-result", "output", "test-result", "results", ("path",))),   # si#1315
-        "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "image", "path")), EVIDENCE),
+        "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "path")), EVIDENCE),
         "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
         # si#1272: the metamodel's jar, written by one task and validated against by the other
         "build:m2-library": (P("library", "output", "file", "library", ("path",)),),

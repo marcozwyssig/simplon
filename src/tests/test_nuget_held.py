@@ -1,6 +1,7 @@
 """si#1315: `release:nuget` holds what it pushes to the test record and to the feed, and `test:nuget` writes that record.
 
-What a real `dotnet`, a real feed and a real package do is `test_nuget_e2e.py`'s; here are the decisions.
+What a real `dotnet`, a real feed and a real package do is `test_nuget_e2e.py`'s, and the upload itself is
+`test_nuget_push.py`'s; here are the decisions.
 
 AAA; the name states the behaviour under test.
 """
@@ -32,14 +33,15 @@ artifacts:
 RELATIVE = "build/nuget/Core.1.4.0.nupkg"
 TOKEN = "ghp_RECOGNISABLE_SECRET"
 SEARCH = "query?q=&take=1"
+INDEX = "https://nuget.pkg.github.com/Owner/index.json"
+PUSHED_TO = "https://nuget.pkg.github.com/Owner/"
 
 
 @pytest.fixture(autouse=True)
 def product(tmp_path, monkeypatch):
     (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
-    (tmp_path / "nuget.config").write_text(nuget.config_text("github", "https://nuget.pkg.github.com/Owner/index.json",
-                                                             "Owner"), encoding="utf-8")
+    (tmp_path / "nuget.config").write_text(nuget.config_text("github", INDEX, "Owner"), encoding="utf-8")
     monkeypatch.setenv("GITHUB_TOKEN", TOKEN)
     monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
     monkeypatch.setattr(nuget.docker, "user_args", lambda: [])
@@ -50,9 +52,14 @@ def product(tmp_path, monkeypatch):
 
 @pytest.fixture
 def pushes(monkeypatch):
-    """The packages handed to `dotnet nuget push`, none of them run."""
+    """The packages handed to the upload, none of them sent."""
     seen: list = []
-    monkeypatch.setattr(nuget, "stream", lambda argv, cwd=None: seen.append(argv[argv.index("push") + 1]) or 0)
+
+    def _publish(registry, address, package, version, token):
+        assert (registry, address, version, token) == ("nuget.pkg.github.com/Owner", PUSHED_TO, "1.4.0", TOKEN)
+        seen.append(package.reference)
+        return 0
+    monkeypatch.setattr(nuget, "_publish", _publish)
     return seen
 
 
@@ -60,7 +67,8 @@ def pushes(monkeypatch):
 def feed(monkeypatch):
     """What the feed answers, by the url's last part; 404 for any other file. `asked` is every url. `SEARCH` is the
     question that needs a valid token, answered as for one."""
-    answers: dict = {SEARCH: (200, b'{"data":[]}')}
+    answers: dict = {SEARCH: (200, b'{"data":[]}'), "index.json": (200, json.dumps(
+        {"resources": [{"@id": PUSHED_TO.rstrip("/"), "@type": "PackagePublish/2.0.0"}]}).encode())}
     answers["asked"] = asked = []
 
     def _get(url, token):
@@ -90,9 +98,9 @@ def _push(subjects=None, **kwargs):
 
 def test_the_tested_package_is_pushed(pushes, feed):
     assert _push() == 0
-    assert pushes == [f"/work/{RELATIVE}"]
+    assert pushes == [RELATIVE]
     assert feed["asked"] == ["https://nuget.pkg.github.com/Owner/download/core/1.4.0/core.1.4.0.nupkg",
-                             "https://nuget.pkg.github.com/Owner/query?q=&take=1"]
+                             "https://nuget.pkg.github.com/Owner/query?q=&take=1", INDEX]
 
 
 def test_a_package_with_another_sha256_than_the_record_names_is_refused_before_the_feed_is_asked(pushes, feed, capsys):
@@ -130,42 +138,53 @@ def test_two_tested_packages_are_both_pushed(product, pushes, feed):
     (product / other).write_bytes(nupkg("Other"))
 
     assert _push(_tested(RELATIVE, other)) == 0
-    assert pushes == [f"/work/{RELATIVE}", f"/work/{other}"]
+    assert pushes == [RELATIVE, other]
 
 
-# --- pushed to the feed that is asked ---------------------------------------------------------------------
+# --- where a package is pushed to (si#1340) -----------------------------------------------------------------
 
-def _config(product, sources):
-    (product / "nuget.config").write_text(
-        f"<configuration><packageSources>{sources}</packageSources></configuration>", encoding="utf-8")
-
-
-@pytest.mark.parametrize("dry_run", [False, True])
-@pytest.mark.parametrize("sources, names", [
-    ('<add key="github" value="https://nuget.pkg.github.com/Former/index.json" />', "nuget.pkg.github.com/Former"),
-    ('<add key="other" value="https://nuget.pkg.github.com/Owner/index.json" />', "no source 'github'"),
-    ('<add key="github" value="https://nuget.pkg.github.com/Owner/index.json" />'
-     '<add key="GitHub" value="https://nuget.pkg.github.com/Former/index.json" />', "nuget.pkg.github.com/Former"),
-    ("<broken>", "not readable XML"),
-])
-def test_a_config_whose_source_is_another_feed_than_the_registry_is_refused_first(product, pushes, feed, sources, names,
-                                                                                  dry_run):
-    """The registry is asked and the source is pushed to, so a stale file would compare with one and publish to the
-    other. NuGet takes the last source of a name, whatever its case."""
-    _config(product, sources)
-    (product / RELATIVE).unlink()       # said before anything else, a missing package included
-
-    with pytest.raises(ValueError) as refused:
-        _push((), dry_run=dry_run)
-    for part in (names, "https://nuget.pkg.github.com/Owner/index.json", "`build:nuget-config`"):
-        assert part in str(refused.value)
-    assert pushes == [] and feed["asked"] == []
-
-
-def test_a_source_that_differs_in_case_and_a_last_slash_alone_is_the_same_feed(product, pushes, feed):
-    _config(product, '<add key="github" value="https://nuget.pkg.github.com/owner/index.json/" />')
+@pytest.mark.parametrize("config", [None, "<broken>",
+    '<configuration><packageSources><add key="github" value="https://nuget.pkg.github.com/Former/index.json" />'
+    "</packageSources></configuration>"])
+def test_the_push_reads_no_nuget_config_and_needs_no_image(product, pushes, feed, config):
+    """Both were `dotnet`'s: the package goes to the feed of `registry:`, whatever a file left there names."""
+    (product / "nuget.config").unlink() if config is None else (product / "nuget.config").write_text(config)
+    manifest = product / "demo.yaml"
+    manifest.write_text(MANIFEST.replace("    image: mcr.microsoft.com/dotnet/sdk:9.0\n", ""), encoding="utf-8")
 
     assert _push() == 0
+    assert pushes == [RELATIVE]
+
+
+def _index(address, type_="PackagePublish/2.0.0"):
+    return json.dumps({"resources": [{"@id": "x", "@type": "SearchQueryService"},
+                                     {"@id": address, "@type": type_}]}).encode()
+
+
+@pytest.mark.parametrize("answer, said", [
+    ((200, _index("http://nuget.pkg.github.com/Owner")), "names http://nuget.pkg.github.com for a push"),
+    ((200, _index("https://nuget.pkg.github.com.example.org/Owner")), "names https://nuget.pkg.github.com.example.org"),
+    ((200, _index("https://nuget.pkg.github.com@example.org/Owner")), "names https://example.org"),
+    ((200, _index("https://nuget.pkg.github.com:8443/Owner")), "goes to https://nuget.pkg.github.com only"),
+    ((200, _index("https://nuget.pkg.github.com/Owner", "PackagePublish/9")), "names no PackagePublish/2.0.0 address"),
+    ((200, b"<html>"), "is not readable"), ((200, b"[]"), "is not readable"), ((200, b'{"resources":[{}]}'), "is not readable"),
+    ((0, b""), "answered nothing"), ((500, b""), "answered HTTP 500"), ((401, b""), "gh auth refresh"),
+])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_feed_that_names_no_address_for_the_token_is_red_before_anything_is_sent(pushes, feed, capsys, monkeypatch,
+                                                                                    answer, said, dry_run):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    feed["index.json"] = answer
+
+    assert _push(dry_run=dry_run) == 1
+    assert said in capsys.readouterr().err
+    assert pushes == []
+
+
+@pytest.mark.parametrize("named", ["https://nuget.pkg.github.com/Owner", "https://NuGet.pkg.github.com:443/Owner/"])
+def test_the_address_ends_in_a_slash_as_nugets_own_client_writes_it(named):
+    address, problem = nuget.publish_address(_index(named, ["PackagePublish/2.0.0", "x"]), "nuget.pkg.github.com/Owner")
+    assert (address, problem) == (named.rstrip("/") + "/", "")
 
 
 # --- held to the feed -----------------------------------------------------------------------------------
@@ -205,7 +224,7 @@ def test_only_what_the_feed_lacks_is_pushed(product, pushes, feed):
     feed["core.1.4.0.nupkg"] = (200, nupkg(core="b2"))
 
     assert _push(_tested(RELATIVE, other)) == 0
-    assert pushes == [f"/work/{other}"]
+    assert pushes == [other]
 
 
 @pytest.mark.parametrize("answer, said", [((0, b""), "no answer"), ((500, b""), "HTTP 500"),
@@ -225,7 +244,7 @@ def test_a_token_that_may_not_read_warns_and_pushes(pushes, feed, capsys, status
 
     assert _push() == 0
     assert "may not read" in "".join(capsys.readouterr())
-    assert pushes == [f"/work/{RELATIVE}"]
+    assert pushes == [RELATIVE]
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -248,7 +267,7 @@ def test_a_404_to_a_token_the_feed_does_not_know_is_red_on_a_rehearsal_and_a_war
     assert pushes == []
     assert _push() == 0
     assert "may not read" in "".join(capsys.readouterr())
-    assert pushes == [f"/work/{RELATIVE}"]
+    assert pushes == [RELATIVE]
 
 
 @pytest.mark.parametrize("answer, said", [((0, b""), "no answer to a search"), ((500, b""), "HTTP 500 to a search")])
@@ -265,7 +284,8 @@ def test_the_rehearsal_of_a_missing_package_says_what_a_404_does_not_prove(pushe
     assert _push(dry_run=True) == 0
     said = capsys.readouterr().out
     assert f"would push {RELATIVE}" in said
-    assert "whether the token may write there only the push shows" in said
+    assert f"to {PUSHED_TO}" in said
+    assert "The write itself is not rehearsed: whether the token may write there only the push shows" in said
     assert pushes == []
 
 
@@ -347,7 +367,7 @@ def test_the_record_of_a_green_test_is_the_one_the_push_takes(product, steps, pu
 
     # assert: through the guard a release runs under, not through a subject written here
     assert results.guarded(["lib-check"], lambda: nuget.push("lib")) == 0
-    assert pushes == [f"/work/{RELATIVE}"]
+    assert pushes == [RELATIVE]
     (product / RELATIVE).write_bytes(nupkg(core="b2"))
     assert results.guarded(["lib-check"], lambda: nuget.push("lib")) == 1
 
