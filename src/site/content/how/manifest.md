@@ -3233,7 +3233,19 @@ ci:
   where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
   HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
   since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
-  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. An `after_all` member (the report)
+  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. **Each test member's
+  results are also uploaded as it finishes** (si#1279), where the job runs more than one: right after its step, unless
+  that step was skipped, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`,
+  the JUnit XML of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not
+  end starts no later step, `always()` or not, so what is uploaded only at the end is lost. A member's gate is the one
+  its `test:gate` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
+  and left no file is a warning at the step named after it. A failed early upload is a warning too and decides nothing
+  about the steps after it; the uploads at the end stay red on failure. The job's comment names every test member with
+  no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
+  names no file it leaves, or another member may write the same path, so nothing says whose file it is. The failure list
+  and `suites: logs:` are written after the tests, so they are in the evidence upload alone. A cadence file
+  (`ci-nightly.yml` and its siblings) has the early uploads too and, at the end, the HTML alone; ci.yml has no early
+  upload. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
   `after_all` members is refused. A member that consumes an artifact a leaf in another file produces is
   refused, naming both files: artifacts do not cross workflow files, unless the artifact has a `registry:`.
