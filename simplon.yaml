@@ -591,6 +591,11 @@ support:
         disk-cleanup: { task: "runner:disk-cleanup" }
         # si#623, load-bearing for the same reason: the generated `ci.yml` starts the self-hosted job with it.
         docker-preflight: { task: "runner:docker-preflight" }
+    # si#1061: placed here since the catalogue stopped placing it in every product. simplon's own firn project has
+    # no Java functions, so it says there is nothing to generate; it stays because simplon is a firn product.
+    firn:
+      commands:
+        editor: { task: "support:firn-editor" }
 
 # The documentation website's data (#2). Five values since si#344 B1. `source:` was ABSENT from si#183 on,
 # so this manifest was the first consumer of the kernel's `docs/site` default; it names `src/site` now,

@@ -707,6 +707,7 @@ support_claude_md typeOf simplon.pipeline.CatalogueTask {
 // every project with Java functions, so one window's server holds them all. The kernel derives it from
 // firn-workspace.toml and each listed firn.toml and renders its four files through firn (editor.firnt, in the
 // product's pinned firn image); the product commits them. Without the `firn` toolchain it says so and exits 0.
+// DECLARED, NOT PLACED since si#1061: only a product that uses firn has a use for it.
 support_firn_editor typeOf simplon.pipeline.CatalogueTask {
   key = "support:firn-editor"
   body = "simplon.tasks.firnaggregate:generate"

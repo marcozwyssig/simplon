@@ -706,8 +706,8 @@ environment.
 
 **What a product brings itself.** Nothing, for the tasks here the catalogue **places**: `support:install`,
 `support:sources`, `support:toolchain`, `support:completion`, `support:launchers`, `support:claude-plugins`, `support:claude-md`,
-`support:firn-editor`, `support:workflows`, `support:migrate` and `support:model`. Every product gets them without
-asking, under the names the catalogue gives them (`support install`, `support claude md`, `support firn editor`,
+`support:workflows`, `support:migrate` and `support:model`. Every product gets them without
+asking, under the names the catalogue gives them (`support install`, `support claude md`,
 `support github workflows`, `support manifest model`, ...). The placement itself is the catalogue's command tree (`groups.firn`), which wins where
 this list disagrees. Each is useful in every product: `support install` touches the machine and reads no
 manifest at all; `support completion` writes the product's shell completion out of the command tree every
@@ -720,6 +720,20 @@ tells a product with no `sources:` so in one line and succeeds. The rest read a 
 manifest, and a command that edits the file a product is defined by should be one the product asked for.
 si#525 made `toolchains:` a list every product has, so it is placed now. What it writes is a language's
 ready-made build, so that a product declares its parameters and receives the rest.
+
+`support:firn-editor` was placed until si#1061, and only a product with a firn project has a use for it. It is
+offered now: `support toolchain firn <version>` writes it as `support firn editor`, on a shelf the catalogue
+declares with help and no command. By hand it is:
+
+```yaml
+support:
+  groups:
+    firn:
+      commands:
+        editor: { task: "support:firn-editor" }
+```
+
+A product that had the command and does not place it gets the unknown-command error.
 
 `support:firn-fmt` (si#1317) is the write side of `test:model-format`: it runs `firn fmt` and names the files it
 changed, or says there was nothing to format. Both run firn through the same code, with the same `image`, `cwd`,
@@ -984,7 +998,7 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   - **With Java functions** (si#930, firn v0.21.0 on): when a project's `firn.toml` names a
     `[java] registry` and switches `javamodel` on, one window's server has to hold every project's
     functions, so the editor runs the product binary of an aggregate project, `editor/` (firn docs/05
-    section 7). `support firn editor` writes its four files (`firn.toml`, `build.gradle.kts`,
+    section 7). `support:firn-editor` (`support firn editor`, where the product places it) writes its four files (`firn.toml`, `build.gradle.kts`,
     `settings.gradle.kts`, `.gitignore`), rendered by the product's pinned firn from
     `firn-workspace.toml` and each listed `firn.toml`; the product commits them and lists `"editor",` in
     `firn-workspace.toml`, and `--check` (or a `generated:` entry) reports drift. `build:editor-binary`

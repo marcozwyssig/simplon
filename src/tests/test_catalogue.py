@@ -771,11 +771,12 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # `workflows:` section it refuses, naming the section. Marco placed it anyway (2026-11-22), because a
     # product that has to name a command to get its workflows is a product doing something (si#788 spec,
     # section 9), and si#858 turns the missing section into the derived case.
+    # `support:firn-editor` (si#930) was here until si#1061: a product without firn had a command for nothing.
     assert placed == {"vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean", "vcs:submodules",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:claude-plugins", "support:claude-md", "support:toolchain",
                       "support:workflows", "support:sources", "support:layout", "support:launchers",
-                      "support:firn-editor", "tasks:catalogue", "tasks:generate"}
+                      "tasks:catalogue", "tasks:generate"}
     # `release` is DECLARED and holds nothing. The group exists so a product can place its own release
     # commands into it - the rule that a coordinate opening with a phase name belongs to that phase is
     # unchanged - but the kernel places none of its own there (#39): a command that publishes has to be

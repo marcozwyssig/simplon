@@ -1214,6 +1214,8 @@ def test_every_group_the_shipped_catalogue_describes_renders_that_description():
       groups:
         # si#1194: declared with help and no command, so it renders only where a product places a member
         runner: { commands: { one: { task: one } } }
+        # si#1061: likewise
+        firn: { commands: { one: { task: one } } }
     """
     sys.modules["demo_impls"] = _impls_module()
     try:
@@ -1232,6 +1234,29 @@ def test_every_group_the_shipped_catalogue_describes_renders_that_description():
                 f"'{path}' zeigt {blurb!r} statt der deklarierten Beschreibung {help_text!r}"
     finally:
         sys.modules.pop("demo_impls", None)
+
+
+@pytest.mark.parametrize("line,rc", [("", 2), ("""
+      groups:
+        firn: { commands: { editor: { task: "support:firn-editor" } } }
+    """, 0)], ids=["not-placed", "placed"])
+def test_support_firn_editor_is_there_only_where_the_product_places_it(line, rc):
+    """si#1061: a product that had it from the catalogue and does not place it hears that the word is gone."""
+    from simplon.manifest import catalogue as catalogue_mod
+    text = textwrap.dedent("""
+    product: demo
+    support:
+      commands:
+        install: { task: "support:install" }
+    """) + textwrap.indent(textwrap.dedent(line).strip("\n"), "  ")
+    mf = manifest.load(text, catalogue=catalogue_mod.load())
+    app = typer.Typer(add_completion=False, no_args_is_help=True)
+    cli.assemble(app, mf, product="demo")
+
+    result = CliRunner().invoke(app, ["support", "firn", "editor", "--help"])
+
+    assert result.exit_code == rc, result.output
+    assert ("No such command 'firn'" in result.output) == bool(rc)
 
 
 def _catalogue_help(tree: dict, prefix: str = "") -> dict[str, str]:

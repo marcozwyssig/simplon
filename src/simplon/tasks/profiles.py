@@ -494,10 +494,12 @@ PROFILES: dict[str, Profile] = {
             # si#522: the manifest's own model checked against the M2 the kernel ships. A catalogue task of
             # its own, so its body names the task and carries no argv: the task stages firn's project.
             "manifest-model": {"task": "test:manifest-model"},
+            # si#1061: the catalogue no longer places it. `image: None`: the task takes none, it reads the pins above.
+            "editor": {"task": "support:firn-editor", "image": None},
         },
         placements={"validate": ("test", "model"), "gen": ("build", "model"),
                     "format": ("test", "model-format"), "verify": ("test", "model-verify"),
-                    "manifest-model": ("test", "manifest-model")},
+                    "manifest-model": ("test", "manifest-model"), "editor": ("support.firn", "editor")},
     ),
     # si#568: a firn project with Java functions builds its own firn (firn docs/05 section 6) in
     # `firn-builder`, which firn publishes beside `firn` under the same tag - FROM v0.5.0 ON: measured

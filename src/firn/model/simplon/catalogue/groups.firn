@@ -177,13 +177,11 @@ support typeOf simplon.pipeline.CatalogueGroup {
       task = simplon.catalogue.support_claude_md
     }
   }
-  // `support firn editor` (si#930): placed by the same argument as `claude md` - without the `firn` toolchain it
-  // says so and exits 0; with it, every product with Java functions needs the aggregate it writes.
+  // `support firn` (si#1061, Marco 2026-12-23): a shelf with help and no command, like `runner` below. Until then
+  // it placed `support:firn-editor` in every product, and most have no firn. A product that uses firn places
+  // what it needs here; `support toolchain firn` writes `editor`.
   group firn typeOf simplon.pipeline.CatalogueGroup {
     help = "Work with firn tooling"
-    command editor typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_firn_editor
-    }
   }
   // `support github` (si#867): the GitHub-facing helpers. `workflows` was a task every product had to place
   // itself until then; it is placed for every product now, because a product that has to name a command to
