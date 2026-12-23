@@ -378,7 +378,7 @@ def test_the_push_takes_the_record_of_the_install_test_and_no_other_package(monk
     (root / "nuget.config").write_text("<configuration />", encoding="utf-8")
     monkeypatch.setenv("GITHUB_TOKEN", "placeholder")
     monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
-    monkeypatch.setattr(maven, "_get", lambda url, token: (404, b""))
+    monkeypatch.setattr(maven, "_get", lambda url, token: (200 if "/query?" in url else 404, b""))
     pushed: list = []
     monkeypatch.setattr(nuget, "stream", lambda argv, cwd=None: pushed.append(argv[argv.index("push") + 1]) or 0)
 

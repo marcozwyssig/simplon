@@ -83,7 +83,7 @@ def lines(monkeypatch, _product):
         return 0
 
     monkeypatch.setattr(nuget, "stream", _stream)
-    monkeypatch.setattr(maven, "_get", lambda url, token: (404, b""))
+    monkeypatch.setattr(maven, "_get", lambda url, token: (200 if "/query?" in url else 404, b""))
     return seen
 
 

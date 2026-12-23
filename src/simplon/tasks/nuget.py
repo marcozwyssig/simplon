@@ -73,7 +73,9 @@ answered 409 and exit code 0, so a release was green and the old package stayed.
 
 Measured against nuget.pkg.github.com on 2026-12-23: a GET of `download/<id>/<version>/<id>.<version>.nupkg` with a
 Bearer token answers 302 and then the file, 404 where there is none, 401 without a valid token; HEAD is 405. A 404
-SAYS NOTHING ABOUT THE TOKEN: an invalid one got 404 too, for a package that is not there. GitHub adds no signature.
+SAYS NOTHING ABOUT THE TOKEN: an invalid one got 404 too, for a package that is not there. So a search follows it,
+`query?q=&take=1`, which answered an invalid token with 401 and a valid one with 200, no match included. UNMEASURED: what
+it answers a valid token without `read:packages`. GitHub adds no signature.
 nuget.org adds a `.signature.p7s`; `_github_registry` lets this task push to GitHub Packages alone, so that entry
 gets no exception here and counts like any other. Reopens when a foreign feed is allowed.
 """
@@ -599,6 +601,11 @@ def package_url(registry: str, id_: str, version: str) -> str:
     return f"https://{_without_a_scheme(registry)}/download/{id_}/{version}/{id_}.{version}.nupkg"
 
 
+def search_url(registry: str) -> str:
+    """The smallest question to GitHub's feed that an invalid token does not get past: 401. Pure."""
+    return f"https://{_without_a_scheme(registry)}/query?q=&take=1"
+
+
 #: What the feed says about one package: it holds the tested content, other content or none; the token may not read
 #: it; or it gave no answer that settles the question.
 SAME = "same"
@@ -614,7 +621,12 @@ def on_feed(registry: str, package: Package, version: str, token: str) -> tuple[
     from simplon.tasks.maven import _get
     status, there = _get(package_url(registry, package.id, version), token)
     if status == 404:
-        return ABSENT, ""
+        # Only an answer if the feed knows the token: an invalid one gets 404 here as well (the module head).
+        status, _ = _get(search_url(registry), token)
+        if 200 <= status < 300:
+            return ABSENT, ""
+        said = f"404 for the package, and {f'HTTP {status}' if status else 'no answer'} to a search with the same token"
+        return (MAY_NOT_READ if status in (401, 403) else UNKNOWN), said
     if status in (401, 403):
         return MAY_NOT_READ, f"HTTP {status}"
     if not 200 <= status < 300:
@@ -693,8 +705,7 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         return 0
     if dry_run:
         log.ok(f"dry run: would push {', '.join(missing)} to {feed}, the tested bytes, and push nothing. The feed "
-               f"answered 404, which shows no package and not that the token has access; whether it may write there "
-               f"only the push shows")
+               f"answered 404 and took the token for a search; whether the token may write there only the push shows")
         return 0
 
     outputs.ensure_home()

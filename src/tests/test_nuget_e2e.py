@@ -2,7 +2,8 @@
 
 THE FEED IS BAGET, a NuGet v3 server in a container of its own, because no test pushes to GitHub Packages. So two things
 stand in for GitHub's: the committed `nuget.config` names BaGet as its source `github`, which is what `dotnet nuget push`
-and a restore read, and the file GitHub serves under `/download/` is fetched from BaGet's own path for it. The answers
+and a restore read, and the file GitHub serves under `/download/` is fetched from BaGet's own path for it, as is its
+search. The answers
 (the file, 404, 409) are BaGet's; what GitHub answers was measured by hand and stands in `tasks/nuget.py`'s head.
 
 Skipped only without docker, `buildfiles_e2e`'s rule: a pull that fails is a red suite.
@@ -71,7 +72,8 @@ def product(tmp_path, monkeypatch, baget):
         '<add key="Username" value="o" /><add key="ClearTextPassword" value="%GITHUB_TOKEN%" />'
         "</github></packageSourceCredentials></configuration>\n", encoding="utf-8")
     monkeypatch.setattr(maven, "_get", lambda url, token: GET(url.replace(
-        "https://nuget.pkg.github.com/o/download", f"{baget}/v3/package"), token))
+        "https://nuget.pkg.github.com/o/download", f"{baget}/v3/package").replace(
+        "https://nuget.pkg.github.com/o/query", f"{baget}/v3/search"), token))
     _library(tmp_path, id_, "public class A { public int One() => 1; }")
     return tmp_path, id_
 

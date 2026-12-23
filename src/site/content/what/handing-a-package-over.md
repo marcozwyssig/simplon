@@ -89,15 +89,16 @@ than the image, is red here.
   is a `.snupkg`, which `dotnet nuget push` would send along. `build:nuget-pack` empties the folder of both.
 - **The feed has the version with the same content:** done, nothing is pushed. So a release can be run again.
 - **With other content:** red, and every entry that differs is named. Cut a new version.
-- **It does not have it:** the package is pushed. A version that is taken after all is a 409, and red.
+- **It does not have it** (404), and answers a search with the same token: the package is pushed. A version that is taken after all is a 409, and red.
 - **It gives no answer:** red, nothing is pushed. A token that may not read (401 or 403) only warns, and pushes.
 
 "Same content" is the same entries with the same bytes, not the same file. Two packs of one source never give the same
 file: `dotnet pack` and `choco pack` both write a random name for the core properties file, and new times.
 
 `--dry-run` does all of that except the push, and there a 401 or 403 is red. A green rehearsal does not prove that the
-token may write. A 404 does not even prove that it may read: GitHub answered one to an invalid token too (measured
-2026-12-23).
+token may write: a 404 and a search say nothing about that. The search is there because GitHub answers 404 to an invalid
+token too, and the search with 401 (measured 2026-12-23). What it answers a valid token without `read:packages` is not
+measured.
 
 ### The credential, and why it is not in the file
 

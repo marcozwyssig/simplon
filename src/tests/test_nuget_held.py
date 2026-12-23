@@ -29,6 +29,7 @@ artifacts:
 """
 RELATIVE = "build/nuget/Core.1.4.0.nupkg"
 TOKEN = "ghp_RECOGNISABLE_SECRET"
+SEARCH = "query?q=&take=1"
 
 
 @pytest.fixture(autouse=True)
@@ -55,8 +56,9 @@ def pushes(monkeypatch):
 
 @pytest.fixture
 def feed(monkeypatch):
-    """What the feed answers, by the file name asked for; 404 for any other. `asked` is every url."""
-    answers: dict = {}
+    """What the feed answers, by the url's last part; 404 for any other file. `asked` is every url. `SEARCH` is the
+    question that needs a valid token, answered as for one."""
+    answers: dict = {SEARCH: (200, b'{"data":[]}')}
     answers["asked"] = asked = []
 
     def _get(url, token):
@@ -87,7 +89,8 @@ def _push(subjects=None, **kwargs):
 def test_the_tested_package_is_pushed(pushes, feed):
     assert _push() == 0
     assert pushes == [f"/work/{RELATIVE}"]
-    assert feed["asked"] == ["https://nuget.pkg.github.com/Owner/download/core/1.4.0/core.1.4.0.nupkg"]
+    assert feed["asked"] == ["https://nuget.pkg.github.com/Owner/download/core/1.4.0/core.1.4.0.nupkg",
+                             "https://nuget.pkg.github.com/Owner/query?q=&take=1"]
 
 
 def test_a_package_with_another_sha256_than_the_record_names_is_refused_before_the_feed_is_asked(pushes, feed, capsys):
@@ -197,11 +200,35 @@ def test_a_token_that_may_not_read_makes_the_rehearsal_red(pushes, feed, capsys,
     assert pushes == []
 
 
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_404_to_a_token_the_feed_does_not_know_is_red_on_a_rehearsal_and_a_warning_before_a_push(
+        pushes, feed, capsys, status):
+    """GitHub answers an invalid token with 404 too, for a package that is not there (measured 2026-12-23)."""
+    feed[SEARCH] = (status, b"")
+
+    assert _push(dry_run=True) == 1
+    assert f"404 for the package, and HTTP {status} to a search" in capsys.readouterr().err
+    assert pushes == []
+    assert _push() == 0
+    assert "may not read" in "".join(capsys.readouterr())
+    assert pushes == [f"/work/{RELATIVE}"]
+
+
+@pytest.mark.parametrize("answer, said", [((0, b""), "no answer to a search"), ((500, b""), "HTTP 500 to a search")])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_404_and_then_no_answer_about_the_token_is_red_and_pushes_nothing(pushes, feed, capsys, answer, said, dry_run):
+    feed[SEARCH] = answer
+
+    assert _push(dry_run=dry_run) == 1
+    assert said in capsys.readouterr().err
+    assert pushes == []
+
+
 def test_the_rehearsal_of_a_missing_package_says_what_a_404_does_not_prove(pushes, feed, capsys):
     assert _push(dry_run=True) == 0
     said = capsys.readouterr().out
     assert f"would push {RELATIVE}" in said
-    assert "404, which shows no package and not that the token has access" in said
+    assert "whether the token may write there only the push shows" in said
     assert pushes == []
 
 
