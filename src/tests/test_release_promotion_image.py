@@ -123,6 +123,21 @@ def test_firns_builder_as_it_stands_is_refused_naming_the_pin_that_writes_no_arc
         "push-builder', and it crosses as that archive; or run its producer and 'release push-builder' in one job")
 
 
+def test_the_rehearsal_of_a_moving_push_is_handed_the_decision_and_no_token():
+    """si#1322: so the rehearsal cannot ask a private repository's origin, and takes the decision as handed."""
+    # act
+    text = _declared(FIRN).replace('        task: "release:image"\n',
+                                   '        task: "release:image"\n        with: { also: [latest] }\n')
+    steps = [step for step in yaml.safe_load(_release(text))["jobs"]["push-builder"]["steps"]
+             if "release push-builder" in str(step.get("run", ""))]
+
+    # assert
+    (rehearsal,) = [step for step in steps if "--dry-run" in step["run"]]
+    (real,) = [step for step in steps if "--dry-run" not in step["run"]]
+    assert rehearsal["env"] == {"RELEASE_NEWEST": "${{ needs.release.outputs.newest }}"}
+    assert set(real["env"]) == {"RELEASE_NEWEST", "GITHUB_TOKEN"}
+
+
 def test_firns_builder_declared_crosses_as_its_archive_to_the_promotion_job():
     # act
     jobs = yaml.safe_load(_release(_declared(FIRN)))["jobs"]

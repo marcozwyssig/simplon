@@ -4607,6 +4607,25 @@ def test_a_re_run_after_a_newer_release_publishes_its_version_and_leaves_the_ali
     assert "origin has v1.1.0 since" in said.out + said.err
 
 
+def test_a_rehearsal_takes_the_handed_true_without_asking_because_its_step_has_no_token(cli, logins, capsys,
+                                                                                        monkeypatch):
+    """si#1322: a private repository refuses the listing without a token, and the rehearsal step of a job of its own
+    is handed none (`test_the_rehearsal_of_a_moving_push_is_handed_the_decision_and_no_token`)."""
+    # arrange
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: None)
+
+    # act
+    rc = image.release(name="app", tag="v1.0.1", also=["latest"], dry_run=True)
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert cli.argv_starting("docker", "push") == [] and logins == []
+    assert "the real release asks origin again" in said.out + said.err
+
+
 @pytest.mark.parametrize("handed", ["", "true"])
 def test_an_alias_whose_newest_question_has_no_answer_pushes_nothing(cli, logins, capsys, monkeypatch, handed):
     # arrange: no decision handed, or one to ask again (si#1322), and origin cannot be asked
