@@ -135,20 +135,30 @@ workflows:
 """
 
 
-def _handoff_lines(ctx: ProductContext) -> dict[str, list[str]]:
-    """The hand-off's `tar` lines per job, as `workflowgen.render` writes them for `_SPLIT` over `ctx`'s manifest."""
+def _handoff_steps(ctx: ProductContext) -> dict[str, list[dict]]:
+    """The hand-off's own steps per job, as `workflowgen.render` writes them for `_SPLIT` over `ctx`'s manifest: the
+    line that packs an artifact, and the step that takes one into the checkout (si#1311)."""
     data = yaml.safe_load(ctx.manifest_path.read_text(encoding="utf-8") + _SPLIT)
     loaded = manifest_mod.load(yaml.safe_dump(data), catalogue=catalogue_mod.load(), manifest_path=ctx.manifest_path.name)
     workflow = next(w for w in workflowgen.parse(data) if w.key == "ci")
     text = workflowgen.render(workflow, manifest=loaded, product=ctx.name, source=ctx.manifest_path.name,
                               artifacts=artifactsection.declared(data))
-    return {job: [str(step["run"]) for step in body["steps"] if str(step.get("run", "")).startswith("tar ")]
+    return {job: [step for step in body["steps"]
+                  if str(step.get("run", "")).startswith("tar ") or "HANDOFF_ARCHIVE" in (step.get("env") or {})]
             for job, body in yaml.safe_load(text)["jobs"].items()}
 
 
-def _run_lines(lines: list[str], cwd: Path, temp: Path) -> None:
-    for line in lines:
-        subprocess.run(["bash", "-ec", line.replace("${{ runner.temp }}", str(temp))], cwd=cwd, check=True)
+def _run_steps(steps: list[dict], cwd: Path, temp: Path) -> None:
+    """Run them as the runner does. Between the jobs stands GitHub's upload and download, played here: the archive
+    moves into the directory the download would have put it in."""
+    for step in steps:
+        env = step.get("env") or {}
+        if "HANDOFF_ARCHIVE" in env:
+            received = temp / env["HANDOFF_FROM"]
+            received.mkdir()
+            (temp / env["HANDOFF_ARCHIVE"]).rename(received / env["HANDOFF_ARCHIVE"])
+        subprocess.run(["bash", "-ec", step["run"].replace("${{ runner.temp }}", str(temp))], cwd=cwd, check=True,
+                       env={**os.environ, "RUNNER_TEMP": str(temp), **env})
 
 
 @pytest.fixture
@@ -186,10 +196,10 @@ def test_an_image_built_in_one_job_is_pushed_from_its_archive_in_another(registr
 
         # arrange: the promotion job - a fresh checkout, the two hand-offs, and no image left in any daemon
         promoted = _checkout(tmp_path / "push-image", name, namespace)
-        lines = _handoff_lines(built)
-        assert len(lines["artifacts"]) == 2 and len(lines["push-image"]) == 2, lines
-        _run_lines(lines["artifacts"], built.root, tmp_path)
-        _run_lines(lines["push-image"], promoted.root, tmp_path)
+        steps = _handoff_steps(built)
+        assert len(steps["artifacts"]) == 2 and len(steps["push-image"]) == 2, steps
+        _run_steps(steps["artifacts"], built.root, tmp_path)
+        _run_steps(steps["push-image"], promoted.root, tmp_path)
         for platform in PLATFORMS:
             run(["docker", "image", "rm", "-f", image.platform_reference(ref, platform)])
         run(["docker", "image", "rm", "-f", ref])

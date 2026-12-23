@@ -158,7 +158,9 @@ def test_the_manifest_chapter_s_variant_example_loads_and_names_every_platform_c
     example is one the kernel reads as written, and its `platforms:` list is held against the kernel's cells,
     so the page cannot name a cell the kernel lost or miss one it gained."""
     page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
-    (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S) if "ci: { platforms:" in block]
+    # Other examples name `platforms:` too (si#1299); this one shows every key, `emulates:` with them.
+    (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S)
+                  if "ci: { platforms:" in block and "emulates:" in block]
 
     leaves = manifest.load(snippet, catalogue=catalogue.load()).commands["test"]
 
