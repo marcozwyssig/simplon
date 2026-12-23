@@ -239,6 +239,36 @@ def test_a_url_is_shown_without_its_user_and_password(url, shown) -> None:
     assert portainer._shown(url) == shown
 
 
+@pytest.mark.parametrize("url", [
+    "https://git.other#@git.lab/Acme/App", "https://git.other?@git.lab/Acme/App", "https://git.other\\@git.lab/Acme/App",
+    "https://git.lab/Acme/App?x=1", "https://git.lab/Acme/App#x", "https://git.lab:port/Acme/App", "https:///Acme/App",
+])
+def test_a_url_no_two_readers_agree_on_is_the_same_only_as_itself(url) -> None:
+    # act / assert: only the very same text counts as the same repository
+    assert not portainer._same_url(url, "https://git.lab/Acme/App")
+    assert portainer._same_url(url, url)
+
+
+@pytest.mark.parametrize("url", [
+    "https://reader:pa#ss@git.lab/App", "https://reader:pa?ss@git.lab/App", "https://reader:pa\\ss@git.lab/App",
+    "https://reader:pa/ss@git.lab/App", "reader:pa#ss@git.lab/App", "reader:pa/ss@git.lab/App",
+    "https://reader:123/ss@git.lab/App", "https://reader:p@s/secret@git.lab/App", "https://reader:pat@git.lab/App@v1",
+    "https://git.lab:8443/App@v1",
+])
+def test_an_address_that_cannot_be_read_is_not_shown_at_all(url) -> None:
+    # act / assert: neither a part of the password nor a host that is not the one contacted
+    scheme = "https://" if "://" in url else ""
+    assert portainer._shown(url) == f"{scheme}<unreadable address>"
+    if scheme:
+        assert portainer._shown(f"clone of {url} failed") == f"clone of {scheme}<unreadable address> failed"
+
+
+@pytest.mark.parametrize("url", ["https://git.lab/App@v1", "https://git.lab:8443/App", "https://git.lab/App?x=1"])
+def test_an_at_sign_in_the_path_hides_nothing(url) -> None:
+    # act / assert
+    assert portainer._shown(url) == url
+
+
 @pytest.mark.parametrize("url", ["https://reader:pat@git.lab/Acme/App", "reader:pat@git.lab/Acme/App"])
 def test_no_message_of_a_deployment_carries_the_urls_user_and_password(monkeypatch, capsys, target, url) -> None:
     """Every line that names the repository: deployed, held elsewhere, another ref, a build, an unread document."""

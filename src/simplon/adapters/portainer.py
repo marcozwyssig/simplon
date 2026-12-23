@@ -551,10 +551,26 @@ def _repository_url(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
+#: What follows `://`, or stands at the start of a text without a scheme, up to a blank or a quote, with an `@` in it.
+_WITH_AT = re.compile(r'(?:(?<=://)|^(?![a-zA-Z][\w+.-]*://))[^\s"]*@[^\s"]*')
+
+
 def _shown(text: str) -> str:
     """`text`, a repository url or a sentence of Portainer's that quotes one, without a url's `user:password@`
-    (si#1337). Every message that names a repository goes through here."""
-    return re.sub(r'(^|://)[^/\s"]*@', r"\1", text)
+    (si#1337). Every message that names a repository goes through here.
+
+    ONLY WHAT READS ONE WAY IS SHOWN. Before the last `@` stands a user with or without a password, or, with a `/`
+    and no `:`, a path. Anything else is not shown at all: what is left of it could be a part of the password, or a
+    host that is not the one contacted. `host:8443/path@ref` pays for that rule."""
+    def safe(found: "re.Match[str]") -> str:
+        before, _, after = found[0].rpartition("@")
+        if not any(mark in before for mark in "/?#\\"):
+            return after
+        first, _, rest = found[0].partition("/")
+        if not any(mark in found[0] for mark in ":?#\\"):
+            return f"{first.rpartition('@')[2]}/{rest}"
+        return "<unreadable address>"
+    return _WITH_AT.sub(safe, text)
 
 
 def _reference(ref: str) -> str:
@@ -639,11 +655,18 @@ def _same_url(one: str, other: str) -> bool:
 
     MEASURED (si#1337): 2.45.0 stores `HTTP://u:p@Git.Lab:80/Acme/App.git/` as `http://git.lab:80/Acme/App`, 2.27.0
     and 2.33.0 as written but for the trailing `/`, and none of the three changes the case of the path. So a url's
-    `user:password@` is left out as well: compared, it would differ on 2.45.0 at every deployment.
+    `user:password@` is left out as well: compared, it would differ on 2.45.0 at every deployment. A url that two
+    readers could take for two hosts, or that is none, is the same only as itself.
     """
-    def bare(url: str) -> "tuple[str, str]":
-        address, _, path = _shown(url).rstrip("/").removesuffix(".git").partition("://")[2].partition("/")
-        return f"{url.partition('://')[0]}://{address}".lower(), path
+    def bare(url: str) -> object:
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host, port = parts.hostname, parts.port
+        except ValueError:
+            return url
+        if not host or any(mark in url for mark in "?#\\"):
+            return url
+        return parts.scheme, host, port, parts.path.rstrip("/").removesuffix(".git")
     return bare(one) == bare(other)
 
 
