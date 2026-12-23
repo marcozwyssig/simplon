@@ -75,6 +75,21 @@ def test_a_backend_registered_by_the_module_an_impl_names_is_in_force_before_dis
     assert "BACKEND Mine" in ran.stdout
 
 
+def test_a_plan_runs_its_steps_through_the_entry_module_and_not_through_the_sh_launcher(product):
+    """A Windows host cannot start `fooctl.sh`; cleon's Windows cell died of exactly that (`for_module`)."""
+    # arrange: no launcher to fall back on
+    scaffolds.bodies(product, NAME, build="    print('BUILD RAN')\n    return 0\n",
+                     up="    print('UP RAN')\n    return 0\n")
+    (product / f"{NAME}.sh").unlink()
+
+    # act
+    ran = scaffolds.run(product, NAME, ["--no-tui", "all"])
+
+    # assert
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert "BUILD RAN" in ran.stdout + ran.stderr and "UP RAN" in ran.stdout + ran.stderr
+
+
 def test_an_impl_module_that_does_not_import_is_a_failure(product):
     # arrange
     scaffolds.bodies(product, NAME, head="import no_such_module_anywhere\n", build="    return 0\n")

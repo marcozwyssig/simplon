@@ -62,8 +62,10 @@ def app_for(ctx: context.ProductContext) -> typer.Typer:
     app = typer.Typer(add_completion=False, no_args_is_help=True,
                       help=f"Build, test, release, deploy and monitor {ctx.name}.")
     manifest = ctx.manifest()
-    cli.assemble(app, manifest, product=ctx.name, step_context=StepFactoryContext.for_shim(
-        ctx.name, ctx.root / context.shim(ctx.name), manifest))
+    # for_module, not for_shim: a Windows host cannot start `<product>.sh`, and what the launcher prepared is
+    # in this process' environment already
+    cli.assemble(app, manifest, product=ctx.name, step_context=StepFactoryContext.for_module(
+        ctx.name, launchers.KERNEL_ENTRY, manifest))
     return app
 
 
