@@ -14,8 +14,9 @@ root, because on the launcher's container route the daemon can mount nothing out
 (`adapters.hostpath`). It is removed when the block ends. A run killed from outside leaves it there, where
 `actions/checkout` or a product's `clean` takes it with the rest of the output; a later copy leaves it out.
 
-WHAT COMES BACK: each declared path, when it is there, in place of what the tree has at that path. The copy's own is
-emptied before the build, so what comes back is what this build wrote. A path that leads through a link, holds anything
+WHAT COMES BACK: each declared path, when it is there, in place of what the tree has at that path. What git
+does not track there is taken out of the copy before the build, and a build that changed nothing at the path wrote no
+output, so an earlier build's is never taken for this one's. A path that leads through a link, holds anything
 but files, directories and links, or holds a link that leads out of it is refused, the rule `workflowgen.UNPACK_SCRIPT`
 holds a hand-off to, and setuid and setgid bits are dropped as they are there.
 
@@ -29,7 +30,7 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
 
@@ -38,7 +39,7 @@ from simplon.kernel import log
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model.command import TaskCommand
-from simplon.tasks import handoff
+from simplon.tasks import gitops, handoff
 
 #: Set to `ON` by a generated workflow in a job that can publish. The launcher's container route passes every
 #: `DELIVERY_*` name on.
@@ -69,6 +70,7 @@ class Tree:
         self._returns = tuple(validate_relative_dir(path, f"{where}: the output path", "give a path under the "
                                                     "product root", inside="the product root") for path in returns)
         self._path: Path | None = None
+        self._before: dict[str, object] = {}
         if copied:
             covering = [path for path in self._returns if handoff.covers_what_runs(path)]
             if covering:
@@ -101,19 +103,23 @@ class Tree:
             self._path = _copy(product, outputs.root() / DIRECTORY, self._where)
             for relative in self._returns:
                 _empty(self._path, relative, self._where)
+                self._before[relative] = _state(self._path / relative)
             log.info(f"{self._where}: building in a throwaway copy of the tree; "
                      f"{', '.join(self._returns)} come{'s' if len(self._returns) == 1 else ''} back from it")
         return self._path
 
     def bring_back(self) -> tuple[str, ...]:
-        """Put every declared output the build wrote into the product tree, and return the ones it did not write: not
-        there, or a directory with nothing in it. A no-op without a copy. A ValueError names what may not come back,
+        """Put every declared output the build wrote into the product tree, and return the ones it did not write: no
+        file there, or the files that were there before it, untouched. A no-op without a copy. A ValueError names what may not come back,
         and nothing has come back then; one about a file operation that failed says how far it got."""
         if self._path is None:
             return ()
         done: list[str] = []
         try:
-            found = {relative: _checked(self._path, relative, self._where) for relative in self._returns}
+            # Compared first: the check below takes setuid and setgid bits off, which is a change of its own.
+            wrote = {relative: _state(self._path / relative) != self._before[relative] for relative in self._returns}
+            checked = {relative: _checked(self._path, relative, self._where) for relative in self._returns}
+            found = {relative: source if wrote[relative] else None for relative, source in checked.items()}
             for relative, source in found.items():
                 if source is not None:
                     _put(source, context.current().root / relative)
@@ -222,27 +228,52 @@ def _reached(tree_: Path, relative: str, where: str) -> Path | None:
 
 
 def _empty(tree_: Path, relative: str, where: str) -> None:
-    """Take an earlier build's output out of the copy, so that a build that writes nothing is seen to. A directory
-    stays, empty: the caller may have made it as a mount point."""
+    """Take out of the copy what git does not track at `relative`: an earlier build's output, which a build that writes
+    nothing would otherwise bring back. Tracked files stay, because the product put them there. So does the directory
+    itself: the caller may have made it as a mount point."""
     try:
         at = _reached(tree_, relative, where)
-        if at is None:
-            return
-        if not at.is_dir():
-            _delete(at)
-            return
-        at.chmod(stat.S_IMODE(at.lstat().st_mode) | stat.S_IRWXU)  # an earlier build may have made it read-only
-        for path in at.iterdir():
-            _delete(path)
+        if at is not None:
+            _clear(at, {tree_ / path for path in _tracked(relative, where)}, top=True)
     except OSError as failed:
         raise ValueError(f"{where}: an earlier build's output could not be taken out of the copy: "
                          f"{_one_line(failed)}") from failed
 
 
+def _clear(at: Path, tracked: Set[Path], *, top: bool = False) -> None:
+    if at in tracked:
+        return
+    if at.is_dir() and not at.is_symlink() and (top or any(path.is_relative_to(at) for path in tracked)):
+        at.chmod(stat.S_IMODE(at.lstat().st_mode) | stat.S_IRWXU)  # an earlier build may have made it read-only
+        for path in at.iterdir():
+            _clear(path, tracked)
+    else:
+        _delete(at)
+
+
+def _tracked(relative: str, where: str) -> list[str]:
+    """The files git tracks at `relative`, relative to the product root; none in a tree that is no checkout."""
+    root = context.current().root
+    listed = gitops.git(root, "ls-files", "-z", "--recurse-submodules", "--", f":(literal){relative}")
+    if not listed.ok and not (root / ".git").exists():
+        return []
+    if not listed.ok or "\ufffd" in listed.out:  # a name `run` could not decode would be taken for untracked
+        raise ValueError(f"{where}: git could not say which files it tracks at '{relative}', so nothing was taken out "
+                         f"and nothing was built: {_one_line(listed.err.strip() or 'a name is not UTF-8')}")
+    return [path for path in listed.out.split("\0") if path]
+
+
+def _state(at: Path) -> dict[str, object]:
+    """Every file and link at `at`, with what a write to it changes."""
+    paths = [Path(top) / name for top, directories, files in os.walk(at) for name in (*directories, *files)]
+    return {str(path): (seen.st_mode, seen.st_size, seen.st_ctime_ns, seen.st_ino) for path in (at, *paths)
+            if os.path.lexists(path) and not stat.S_ISDIR((seen := path.lstat()).st_mode)}
+
+
 def _checked(tree_: Path, relative: str, where: str) -> Path | None:
-    """`relative` in the copy, or None when the build wrote nothing there; refused when it reaches out of itself."""
+    """`relative` in the copy, or None when it is not there; refused when it reaches out of itself."""
     at = _reached(tree_, relative, where)
-    if at is None or at.is_dir() and not any(at.iterdir()):
+    if at is None:
         return None
     if not _is(at, stat.S_ISREG, stat.S_ISDIR):
         raise ValueError(f"{where}: its output '{relative}' is no file and no directory, so it does not come back")
