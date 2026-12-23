@@ -1459,6 +1459,119 @@ def test_the_logs_dir_is_read_and_is_a_test_output():
     assert testrun.declared(yaml.safe_load(_lab_text())).logs == ""
 
 
+# --- si#1279: each test phase of a lab publishes its results as it finishes ------------------------------------
+
+_PHASE_GATES = ('''    - { name: system, suite: tests/system, junit: junit.xml }
+    - { name: acceptance-dataplane, suite: tests/acceptance, junit: junit-dataplane.xml }
+    - { name: acceptance-ui, impl: "simplon.test_impls:nullary"%s }
+''')
+
+
+def _phased(text: str = "", ui: str = "", ui_task: str = "ship") -> str:
+    """The lab of `_LAB` as netctl has it: two pytest gates run by `test:gate`, and `acceptance-ui`, a gate with a
+    body of its own (`ui`: more keys of that gate; `ui_task`: the task its command runs)."""
+    text = text or _lab_text()
+    for old, new in (
+            ('    - { name: unit, command: "test unit", results: clear }\n',
+             '    - { name: unit, command: "test unit", results: clear }\n' + _PHASE_GATES % ui),
+            ("      system: { task: ship, unattended: true",
+             '      system: { task: "test:gate", with: { name: system }, unattended: true'),
+            ("      acceptance-dataplane: { task: ship, unattended: true }\n",
+             '      acceptance-dataplane: { task: "test:gate", with: { name: acceptance-dataplane }, unattended: true }\n'
+             '      acceptance-ui: { task: "%s", unattended: true }\n' % ui_task),
+            ("system, acceptance-dataplane, report]", "system, acceptance-dataplane, acceptance-ui, report]")):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def _phase_uploads(doc: dict, job: str = "test-lab") -> dict[str, dict]:
+    """Each phase's upload, by the command line of the step right before it."""
+    from simplon.tasks import workflowgen
+    steps = doc["jobs"][job]["steps"]
+    named = workflowgen.PHASE_UPLOAD_NAME.format(words="")
+    return {before["run"].removeprefix("exec ./netctl.sh "): step for before, step in zip(steps, steps[1:])
+            if str(step.get("name", "")).startswith(named)}
+
+
+@pytest.mark.parametrize("text", [_lab_text, lambda: _nightly_text()], ids=["gate", "scheduled"])
+def test_each_phase_of_a_lab_uploads_its_own_results_right_after_its_step(text):
+    # act
+    uploads = _phase_uploads(_lab_doc(_phased(text(), ui=", results_from: ui/reports/")))
+    # assert
+    assert {words: (step["with"]["name"], step["with"]["path"].splitlines()) for words, step in uploads.items()} == {
+        "test system": ("allure-report-test-lab-test-system",
+                        ["tests/reports/junit.xml", "tests/reports/gate-verdict-system.json"]),
+        "test acceptance-dataplane": ("allure-report-test-lab-test-acceptance-dataplane", [
+            "tests/reports/junit-dataplane.xml", "tests/reports/gate-verdict-acceptance-dataplane.json"]),
+        "test acceptance-ui": ("allure-report-test-lab-test-acceptance-ui",
+                               ["ui/reports/*.xml", "tests/reports/gate-verdict-acceptance-ui.json"])}
+
+
+def test_a_phases_upload_runs_whatever_the_phase_said_and_names_the_phase_that_left_nothing():
+    """`warn`, not `error`: a green phase that left no file stays green, and the warning stands at a step named after
+    the phase. Not `ignore`, which would say nothing."""
+    uploads = _phase_uploads(_lab_doc(_phased()))
+    assert uploads
+    for words, step in uploads.items():
+        assert step["if"] == "always()" and "continue-on-error" not in step
+        assert step["with"]["if-no-files-found"] == "warn"
+        assert step["name"] == f"Publish the results of {words}"
+
+
+def test_the_uploads_at_the_end_of_the_job_stay_and_no_name_is_taken_twice():
+    # act: upload-artifact@v4 refuses a second artifact of one name in a run
+    names = [step["with"]["name"] for step in _uploads(_lab_doc(_phased()))]
+    # assert
+    assert names[-2:] == ["allure-report-test-lab", "allure-report-test-lab-evidence"]
+    assert len(names) == len(set(names)) == 4
+
+
+def test_a_phase_whose_gate_names_no_file_is_said_in_the_job_rather_than_uploaded_as_nothing():
+    """netctl's `test acceptance-ui` today: its own body, so no gate record, and no `results_from:`."""
+    # act
+    rendered = " ".join(_lab_rendered(_phased()).replace("#", " ").split())
+    # assert
+    assert "test acceptance-ui" not in _phase_uploads(_lab_doc(_phased()))
+    assert "`test acceptance-ui`: nothing is uploaded after it, as the manifest names no file it leaves" in rendered
+    # `test:gate` leaves the record of any gate it runs, so there the phase has a file
+    ran = _phase_uploads(_lab_doc(_phased(ui_task="test:gate")))
+    assert ran["test acceptance-ui"]["with"]["path"].splitlines() == ["tests/reports/gate-verdict-acceptance-ui.json"]
+
+
+def test_a_command_gates_own_command_is_its_phase():
+    # arrange: the gate is named otherwise than the command it runs
+    text = _phased().replace('name: acceptance-ui, impl: "simplon.test_impls:nullary"',
+                             'name: ui, command: "test acceptance-ui", results_from: ui/reports')
+    # act / assert
+    assert _phase_uploads(_lab_doc(text))["test acceptance-ui"]["with"]["path"].splitlines() == [
+        "ui/reports/*.xml", "tests/reports/gate-verdict-ui.json"]
+
+
+def test_a_lab_with_one_phase_uploads_at_the_end_alone():
+    text = _phased().replace("system, acceptance-dataplane, acceptance-ui, report]", "system, report]")
+    assert _phase_uploads(_lab_doc(text)) == {}
+    assert "si#1279" not in _lab_rendered(text)
+
+
+def test_ci_yml_and_the_cadence_file_beside_it():
+    """The same two phases outside an aggregate: in ci.yml nothing is uploaded per phase, in ci-nightly.yml it is."""
+    import yaml
+    loose = _phased().replace("depends_on: [down, up, seed, system, acceptance-dataplane, acceptance-ui, report]",
+                              "depends_on: [down, up, seed, unit, report]")
+    ci = yaml.safe_load(_lab_rendered(loose, ".github/workflows/ci.yml"))
+    runs = [step.get("run") for step in ci["jobs"]["ci"]["steps"]]
+    assert "exec ./netctl.sh test system" in runs and "exec ./netctl.sh test acceptance-dataplane" in runs
+    assert _phase_uploads(ci, "ci") == {}
+    nightly = loose
+    for gate in ("system", "acceptance-dataplane"):
+        nightly = nightly.replace("with: { name: %s }, unattended: true }" % gate,
+                                  "with: { name: %s }, unattended: true, ci: { cadence: nightly } }" % gate)
+    doc = yaml.safe_load(_lab_rendered(nightly, ".github/workflows/ci-nightly.yml"))
+    assert [step["with"]["name"] for step in _phase_uploads(doc, "ci").values()] == [
+        "allure-report-test-system", "allure-report-test-acceptance-dataplane"]
+
+
 # --- si#1112: the failure list's job writes the check runs ---------------------------------------------------
 
 def test_the_failures_step_gets_the_token_and_the_head_commit_and_only_its_job_may_write_checks():

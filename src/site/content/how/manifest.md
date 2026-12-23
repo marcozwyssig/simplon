@@ -3230,7 +3230,16 @@ ci:
   where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
   HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
   since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
-  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. An `after_all` member (the report)
+  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. **Each test phase
+  publishes its own results as it finishes** (si#1279), where the job runs more than one: right after its step, whatever
+  its verdict, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`, the JUnit XML
+  of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not end
+  starts no later step, `always()` or not, so what is uploaded only at the end is lost. A phase is a member that runs
+  `test:gate`, one that is a gate's `command:`, or one named after a gate as `test <gate>`; `test:accept` runs every
+  gate in one step and is none. A phase that left no file is a warning at the step named after it. A phase whose gate
+  names no file (an `impl:` gate without `results_from:`, run by a task of the product's own) gets no upload, and the
+  job's comment says so. The failure list and `suites: logs:` are written after the phases, so they stay with the uploads
+  at the end. A cadence file (`ci-nightly.yml` and its siblings) does the same, ci.yml does not. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
   `after_all` members is refused. A member that consumes an artifact a leaf in another file produces is
   refused, naming both files: artifacts do not cross workflow files, unless the artifact has a `registry:`.

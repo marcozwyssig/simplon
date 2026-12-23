@@ -1807,6 +1807,10 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
             report_upload(reports)), ""
 
 
+#: si#1279: the step that uploads one test phase's results, where a job runs several.
+PHASE_UPLOAD_NAME = "Publish the results of {words}"
+
+
 def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
     derived CI (si#858): `if: always()` and `if-no-files-found: error`, so "no archive" is never green. `name`
@@ -1825,6 +1829,17 @@ def evidence_upload(name: str, paths: "Sequence[str]") -> Step:
     a lost report is a missing verdict."""
     return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
                           "with": {"name": f"{name}-evidence", "path": "\n".join(paths) + "\n",
+                                   "if-no-files-found": "warn", "retention-days": 90}})
+
+
+def phase_upload(words: str, name: str, paths: "Sequence[str]") -> Step:
+    """si#1279: the results of one test phase (`words`), uploaded right after its step, so they are safe before the
+    next phase starts. A job that meets its time limit usually still runs its `always()` steps, but where the runner
+    does not end the running step GitHub ends the job five minutes later with no later step started (netctl's run
+    50452574349; both staged for si#1279). A phase that left no file is a warning of this step, which names the phase and the paths, and never a red: the phase's own step carries
+    its verdict. A failed upload is red, as the evidence's is."""
+    return Step(verbatim={"name": PHASE_UPLOAD_NAME.format(words=words), "uses": UPLOAD_ACTION, "if": "always()",
+                          "with": {"name": name, "path": "\n".join(paths) + "\n",
                                    "if-no-files-found": "warn", "retention-days": 90}})
 
 

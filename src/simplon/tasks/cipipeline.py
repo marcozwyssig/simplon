@@ -1150,6 +1150,44 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
     return tuple(dict.fromkeys(paths))
 
 
+def _phases(data: Mapping[str, object], leaves: Sequence[Leaf]) -> dict[str, tuple[str, ...]]:
+    """si#1279: the test phases among a lab or cadence job's `leaves`, by command words, each with the files its gate
+    leaves: the gate's `junit:`, the JUnit XML of its `results_from:` and its own record. Empty for a job with fewer
+    than two, where the uploads at the end of the job come right after the one phase.
+
+    A leaf is the phase of the gate its `test:gate` runs, of the one whose `command:` it is, or of the one it is named
+    after as `test <gate>` (netctl's `test acceptance-ui`, a body of its own). Only `test:gate` writes the record of
+    an `impl:` or `command:` gate with no `results_from:`, so another leaf of such a gate has no file: `()`."""
+    from simplon.kernel import verdict  # lazy with the next, as in `_evidence`
+    from simplon.tasks import testrun
+    if not data.get("suites"):
+        return {}
+    cfg = testrun.declared(data)
+    reports = cfg.reports.rstrip("/")
+    out: dict[str, tuple[str, ...]] = {}
+    for leaf in leaves:
+        runs_gate = leaf.spec.task == testrun.GATE_COORDINATE
+        named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
+        gate = next((gate for gate in cfg.gates if (gate.name == named if runs_gate else
+                                                    leaf.words in (gate.command, f"test {gate.name}"))), None)
+        if gate is None:
+            continue
+        out[leaf.words] = (
+            *((f"{reports}/{gate.junit}",) if gate.suite else ()),
+            *((f"{gate.results_from.rstrip('/')}/*.xml",) if gate.results_from else ()),
+            *((f"{reports}/{verdict.GATE_RECORD.format(gate=gate.name)}",)
+              if runs_gate or gate.suite or gate.results_from else ()))
+    return out if len(out) > 1 else {}
+
+
+#: si#1279: what a job says where its test phases each publish their results.
+PHASES_NOTE = ("si#1279: the results of each test phase ({members}) are uploaded right after its step, whatever its "
+               "verdict. A job that meets its time limit in a step the runner does not end starts no later one, "
+               "`always()` or not, and what is uploaded only at the end is lost with it. The uploads at the end stay.")
+PHASES_WITHOUT_FILES = ("{members}: nothing is uploaded after it, as the manifest names no file it leaves. Its gate's "
+                        "`results_from:` under `suites:` does.")
+
+
 def derive(manifest: Manifest, data: Mapping[str, object]) -> Derivation:
     """The derived CI workflow of a product, as the generated model (si#858, spec section 5): the push run,
     `ci.yml`. The cadence workflows are `derive_all`'s (si#860).
@@ -2688,6 +2726,10 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
 
     by_spec = {id(leaf.spec): leaf for leaf in leaves}
     emulates = _emulates([by_spec[id(step.command)] for step in job.step if step.command is not None])
+    # si#1279: a lab or cadence job with several test phases publishes each one's results as it finishes; ci.yml's
+    # job and a matrix cell do not.
+    archive = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
+    phases = _phases(data, leaves) if key != KEY and job.matrix is None else {}
     steps: list[workflowgen.Step] = []
     first = True
     for step in job.step:
@@ -2703,13 +2745,12 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         elif step.kernel_step == REPORT_UPLOAD:
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
-            named = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
-            steps.append(workflowgen.report_upload(_reports(data), named))
+            steps.append(workflowgen.report_upload(_reports(data), archive))
             # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
             # upload of its own so the HTML stays required on its own.
             also = _evidence(data, leaves) if run is not None else ()
             if also:
-                steps.append(workflowgen.evidence_upload(named, also))
+                steps.append(workflowgen.evidence_upload(archive, also))
         elif step.kernel_step == ARCH_CHECK:
             steps.append(workflowgen.Step(note=ARCH_CHECK_NOTE, verbatim={
                 "name": ARCH_CHECK_NAME, **({"id": PREPARE["arch"]} if chain is not None else {}), "shell": "bash",
@@ -2767,6 +2808,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                           note=ADVISORY_NOTE.format(words=line) if step.advisory else ""))
             if step.advisory:
                 steps.append(advisory_step(line, leaf_ids[line]))
+            if phases.get(line):
+                steps.append(workflowgen.phase_upload(line, f"{archive}-{line.replace(' ', '-')}", phases[line]))
     labels = job.runner.labels
     gated: dict[str, object] = {"if": job.condition} if job.condition else {}
     if job.needs:
@@ -2855,6 +2898,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
     if stops:
         said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95)
+    if any(phases.values()):
+        said += "\n\n" + textwrap.fill(PHASES_NOTE.format(members=", ".join(f"`{w}`" for w in phases if phases[w])),
+                                       width=95)
+    if unfiled := [f"`{words}`" for words, paths in phases.items() if not paths]:
+        said += "\n\n" + textwrap.fill("si#1279: " + PHASES_WITHOUT_FILES.format(members=", ".join(unfiled)), width=95)
     note = "\n\n".join(part for part in (machine, *unplaced, gap, said) if part)
     # si#686: a gate's or a scheduled aggregate's job on a runner kind that is a platform cell (`ci: runner:
     # github-macos-arm64`): the cell's arch check, shell and launcher.
