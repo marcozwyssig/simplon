@@ -630,20 +630,6 @@ def _refuse_a_folded_release(where: str, ref: str, spec: dict, task_ports: tuple
         f"`task:` off '{where}'")
 
 
-#: Catalogue coordinates that moved, old -> new (si#1194). NOT AN ALIAS: the old one still resolves to nothing
-#: and is refused like any unknown coordinate; this only lets that refusal name where the task went, instead
-#: of leaving the reader to find it in the list of everything the catalogue carries. si#1220 removes it once firn
-#: and cleon-firn, the two products that placed these, are on this kernel.
-MOVED_COORDINATES: dict[str, str] = {
-    "support:ci-privileges": "runner:privileges",
-    "support:ci-disk-hygiene": "runner:disk-hygiene",
-    "support:ci-arm64": "runner:arm64",
-    "support:ci-disk-preflight": "runner:disk-preflight",
-    "support:ci-disk-cleanup": "runner:disk-cleanup",
-    "support:ci-docker-preflight": "runner:docker-preflight",
-}
-
-
 def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: dict,
                  section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]]) -> dict:
     if "impl" in spec:
@@ -684,10 +670,8 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
                                                                                   "this manifest")
     if ref not in (source or {}):
         offered = ", ".join(sorted(source or {})) or "(none)"
-        moved = MOVED_COORDINATES.get(ref)
-        went = f"'{ref}' moved to '{moved}' (si#1194); there is no alias. " if moved else ""
         raise ValueError(
-            f"command '{where}' names no task: '{ref}' is not declared by {kind}. {went}A name with a colon "
+            f"command '{where}' names no task: '{ref}' is not declared by {kind}. A name with a colon "
             f"is a platform coordinate, a name without one is a task in this manifest's `tasks:`. "
             f"Available there: {offered}")
 

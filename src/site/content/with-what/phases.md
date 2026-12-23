@@ -304,7 +304,7 @@ that could not run has found nothing only in the sense that it did not look.
 no tracked file and no tracked path names a word the product has ruled out. The words, the number of
 occurrences still tolerated while a cleanup runs in phases (`ceiling`, default 0) and the paths left out,
 each with its reason, are the command's `with:` values; a word can be given in pieces, so the manifest that
-names it does not trip the check. Its verdict is an equality: above the ceiling is red and names the files
+names it does not trip the check, and can carry an `allow` pattern for the identifiers that may keep it. Its verdict is an equality: above the ceiling is red and names the files
 with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
 never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
 
@@ -926,12 +926,14 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
   product's and the kernel cannot pin a digest for it. Each says present (the pinned or
   declared version is already there), installed, skipped (the container route, CI) or failed. A broken
   `node:` section fails the command naming it, says Node was skipped, and every other gate still runs.
-- **`firn`: the editor** (si#900). `support install` requires VS Code and provisions the firn extension,
+- **`firn`: the editor** (si#900). `support install` requires VS Code, unless the host says it has none
+  (`--firn-editor none`, below), and provisions the firn extension,
   its language server and a workspace for the firn release the
   manifest's commands run (the one tag of `ghcr.io/marcozwyssig/firn`; none or several is a diagnosis
   naming the commands). Three gates, in this order, each in its own words, every one attempted:
   - **firn extension:** `zwyssig.firn` at the pinned version, installed from the release's checked
-    `.vsix` through `code`; with no `code` on PATH the gate says there is no way to install it here.
+    `.vsix` through `code`; with no `code` on PATH the gate says there is no way to install it here and
+    fails, on every run, until VS Code is there or the host says it has none.
   - **firn runtime:** `--firn-runtime local` (the release's checked binary for this host, under
     `build/tools/bin`) or `docker` (a stdio wrapper, `build/tools/bin/firn-docker`, that runs the pinned
     image the manifest names, digest included, over the tree mounted at its own host path). A flag is remembered per host in
@@ -965,13 +967,22 @@ commands. `support toolchain <name>` adds the name to that top-level list. For `
     `editor`, a registry project without a `build.gradle.kts`, and a project folder whose
     `.vscode/settings.json` sets `firn.binary` or `firn.argumentFile`. On a host other than Linux it says
     there is no way to build the binary there yet.
+  - **A host without VS Code** (si#924): `--firn-editor none` says so once and is remembered per host in
+    `${XDG_CONFIG_HOME:-~/.config}/simplon/firn-editor`; `--firn-editor code` (the default) takes it back.
+    The extension and the workspace are then skipped, each naming that file, and the runtime gate runs as
+    chosen, so another editor (neovim, say) finds the language server under `build/tools/bin`. Every run
+    names the editor and its source (`flag`, `stored` or `default`). With Java functions the runtime gate is
+    skipped too, so nothing is left to run: the exit code is 0 and the last firn line warns that nothing was
+    checked or installed. A `firn.toml` that cannot be read still fails the workspace gate, because which
+    binary an editor needs could not be told.
   The release is read once per run; without a token, without access, or without the asset, the gate
   says which.
 - **The container route provisions nothing** (si#710). Inside the kernel container `support install`
   skips brew, the system packages, gh, the gh extensions, uv, Node, the plugins and the firn editor gates, each with one line saying to
   run it on the venv route, and the skip is rc 0. Before si#710 the gates saw the image's own gh and
   installed into the throwaway container. In CI the firn editor gates are skipped the same way, and a
-  `--firn-runtime` given there, or without `firn` declared, is said to be ignored and is not stored.
+  `--firn-runtime` or `--firn-editor` given there, or without `firn` declared, is said to be ignored and is
+  not stored.
 
 **And it writes every one of them under `build`** (si#111), including `unit` and `analyse`, which the
 si#95 design's own command table had put at `test unit` and `test analyse`. The split the kernel keeps is

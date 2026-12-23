@@ -51,12 +51,20 @@ cannot be removed then, or is still there after the removal, is red; a red compa
 evidence; two Windows limits of that removal are unmeasured, see `_cleared`):
 every file that differs, is missing or is extra is named, an entry that is not a regular file is a difference, and an
 empty or missing tree on either side is red, never "no differences". A written directory that would take anything
-else with it (the expected tree, the file to run, its stdin, a file git tracks, a path out of the root through a
+else with it (the expected tree, the file to run, its stdin, a file git tracks, git's own directory, a path out of the root through a
 symlink) is refused before anything is removed, on the resolved paths. The bytes are compared as they are on every system; on a Windows checkout, which converts text
 files to CRLF (core.autocrlf=true, si#1250), an expected tree is marked `-text` in the product's .gitattributes, and
 a file that differs only in its line endings is said so. A parameter rather than a sibling task, so the tree
 compared is the one this run wrote; a `test:tree` of its own is reopened when a product wants a tree compared that no
 `test:host-file` run writes.
+
+WHAT ELSE A RUN LEAVES (si#1292, Marco 2026-12-22). `removes:` lists the paths beside `written:` a run leaves behind
+(firn's `.firn-cache/`): each is removed before the run and again after a green one, under `written:`'s guards, which
+are asked again then, since the run may have moved what a path leads to; a red run keeps them. A listed path that is a symlink is removed as the link, never what it leads to. One the run did not
+leave is said, not red. It needs no `written:`: a run that is not compared leaves things too. Rejected: everything the
+run created, read off git (a git-ignored cache does not show, and with ignored files included unrelated ones go too),
+and only what is new beside `written:` (a leftover of an earlier run stays). Reopened when a product cannot name what
+its run leaves behind.
 
 A GRADLE TEST TASK ON THE HOST (si#1248, `test:host-gradle`, `gradle_test`). The same preparation as `build:compile`
 (`_stamped`, `_workdir`, `_toolchain`), then every test case of the JUnit XML the run wrote, said with its verdict;
@@ -74,11 +82,12 @@ import os
 import platform as host
 import shlex
 import shutil
-import subprocess
+import stat
 import tarfile
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
+from typing import TypeVar
 
 from simplon.adapters import checksum
 from simplon.kernel import log
@@ -230,23 +239,11 @@ def bin_of(home: Path) -> tuple[Path, bool] | None:
     return (found[0][2], False) if found else None
 
 
-def cmd_line(line: str, timeout: float) -> Result:
-    """Run one cmd command line AS WRITTEN. `run` takes a list, which `subprocess.list2cmdline` joins and quotes with
-    backslash escapes cmd does not read; cmd's `/s /c "..."` wants the line exactly as typed. Windows only."""
-    try:
-        done = subprocess.run(line, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        return Result(-1, "", "", timed_out=True)
-    except OSError as fault:
-        return Result(-1, "", str(fault), not_started=str(fault))
-    return Result(done.returncode, done.stdout, done.stderr)
-
-
-def vcvarsall_line(vcvarsall: Path) -> str:
-    """The command line that runs `vcvarsall.bat x64` and lists the environment it leaves (`/s`: cmd strips the outer
-    quotes and keeps the inner pair around the path, which has spaces)."""
-    return f'cmd /d /s /c ""{vcvarsall}" x64 >nul && set"'
+def vcvarsall_argv(vcvarsall: Path) -> list[str]:
+    """The command that runs `vcvarsall.bat x64` and lists the environment it leaves, for a run IN THE SCRIPT'S OWN
+    DIRECTORY. Its path has spaces, and a quoted path inside a list is escaped with backslashes cmd does not read; by
+    its name alone the line needs no inner quotes, so it goes through `run` and its limit ends the whole tree."""
+    return ["cmd", "/d", "/s", "/c", f".\\{vcvarsall.name} x64 >nul && set"]
 
 
 def _failed(what: str, result: Result) -> str:
@@ -258,7 +255,7 @@ def _failed(what: str, result: Result) -> str:
     return f"{what} failed (rc {result.rc}): {(result.err or result.out).strip() or '(nothing)'}"
 
 
-def msvc_environment(runner: Runner = run, shell: Callable[[str, float], Result] = cmd_line) -> dict[str, str] | None:
+def msvc_environment(runner: Runner = run) -> dict[str, str] | None:
     """The environment `vcvarsall.bat x64` sets, as setup-graalvm takes it; None, said, when no Visual Studio with
     the x64 C++ tools answers or vswhere itself fails (said as its failure, not as an absence). Only what differs from
     this process's environment is returned; `with_msvc` merges it."""
@@ -279,7 +276,7 @@ def msvc_environment(runner: Runner = run, shell: Callable[[str, float], Result]
                  + (f" ({vcvarsall} is missing)" if vcvarsall else "")
                  + "; native-image may find MSVC itself, and says so if it cannot")
         return None
-    said = shell(vcvarsall_line(vcvarsall), MSVC_TIMEOUT)
+    said = runner(vcvarsall_argv(vcvarsall), timeout=MSVC_TIMEOUT, cwd=str(vcvarsall.parent))
     if not said.ok:
         raise ValueError(f"{_failed(f'{vcvarsall} x64', said)}")
     return environment_delta(said.out, os.environ)
@@ -522,11 +519,13 @@ def build(name: str = "", tool: str = "", target: str = "", args: Sequence[str] 
 
 
 def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: str = "", stdin: str = "",
-          timeout: int = 0, results: str = "", written: str = "", expected: str = "") -> int:
+          timeout: int = 0, results: str = "", written: str = "", expected: str = "",
+          removes: Sequence[str] | None = None) -> int:
     """Run the file `file` names on this host and check its answer, writing `test:file`'s record (si#553): an
     earlier record is removed before any refusal, a refused run writes none, a red run writes its verdict. With
     `written` and `expected` (si#1249) the tree the run writes is removed first and compared byte for byte with the
-    expected one after a green run (`compare_trees`), and removed again after a green compare (si#1273)."""
+    expected one after a green run (`compare_trees`), and removed again after a green compare (si#1273). Each path
+    of `removes` (si#1292) is removed before the run and after a green one."""
     record_path = results_mod.path_of(results) if results else None
     if record_path is not None:
         record_path.unlink(missing_ok=True)
@@ -551,9 +550,15 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
             return 1
         with open(fed, encoding="utf-8", newline="") as stream:  # as written: LSP frames with \r\n
             stdin_text = stream.read()
-    trees = _trees(root, written, expected, (("file", path), *((("stdin", stdin),) if stdin else ())))
+    guarded = (("file", path), *((("stdin", stdin),) if stdin else ()))
+    trees = _looked(lambda: _trees(root, written, expected, guarded))
     if isinstance(trees, str):
         log.error(f"{CHECK}: {trees}")
+        return 1
+    wants = trees[1] if trees is not None else None
+    leftovers = _leftovers(root, removes, wants, guarded)
+    if isinstance(leftovers, str):
+        log.error(f"{CHECK}: {leftovers}")
         return 1
     if not (root / path).is_file():
         log.error(f"file '{file}' has nothing at {path}, so there is nothing to run; build it first "
@@ -568,42 +573,86 @@ def check(file: str = "", argv: str = "", expect: str = "", rc: int = 0, tag: st
         wanted = image.expand_tag(expect, resolved)
     if trees is not None:
         # si#1249: the run's own tree or none: a tree an earlier run left would compare green without this one.
-        cleared = _cleared(trees[0], "before the run",
-                           "what an earlier run left there would be compared as this run's")
+        _, cleared = _cleared(trees[0], "before the run",
+                              "what an earlier run left there would be compared as this run's")
         if cleared:
             log.error(f"{CHECK}: {cleared}")
             return 1
+    for shown, left_at in leftovers.items():
+        there, cleared = _cleared(left_at, "before the run", "the run would start from what an earlier one left",
+                                  f"`removes: {shown}` at")
+        if cleared:
+            log.error(f"{CHECK}: {cleared}")
+            return 1
+        if there:
+            log.info(f"{CHECK}: removed `removes: {shown}` before the run; an earlier run had left it")
     subject = "sha256:" + checksum.sha256_of(root / path)
     verdict, got = _run_file(root / path, argv, stdin_text, wanted, rc, timeout)
     tree: dict[str, object] | None = None
+    uncompared = {"written": written, "expected": expected, "compared": False, "verdict": None, "removed": False}
     if trees is not None and verdict == 0:
-        tree = compare_trees(*trees, written=written, expected=expected)
-        verdict = 0 if tree["verdict"] == 0 else 1
-        tree["removed"] = False
-        if verdict == 0:
+        # si#1292: the run may have moved what the paths lead to (a parent replaced by a symlink, a link repointed), so
+        # both are resolved and guarded again; a tree at another place was not cleared, and may be an earlier run's.
+        now = _looked(lambda: _trees(root, written, expected, guarded, AFTER))
+        if now != trees:
+            log.error(f"{CHECK}: " + (now if isinstance(now, str) else
+                      f"the run moved `written: {written}` or `expected: {expected}`: they led to {trees[0]} and "
+                      f"{trees[1]} before it and lead elsewhere now, so what is there may not be this run's; nothing "
+                      f"was compared or removed"))
+            verdict, tree = 1, uncompared
+        else:
+            compared = _looked(lambda: compare_trees(*trees, written=written, expected=expected))
+            if isinstance(compared, str):  # a process the run left behind may still write there
+                log.error(f"{CHECK}: `written: {written}` and `expected: {expected}` could not be compared: {compared}")
+                verdict, tree = 1, uncompared
+            else:
+                tree = {**compared, "removed": False}
+                verdict = 0 if tree["verdict"] == 0 else 1
+            if verdict:
+                log.info(f"{CHECK}: kept `written: {written}` as the evidence of the difference")
+    elif trees is not None:
+        log.error(f"{CHECK}: the run was red, so `written: {written}` was not compared with `expected: {expected}`")
+        tree = uncompared
+    swept: dict[str, str] = {}
+    if verdict == 0:
+        # Every `removes:` path is looked at before anything goes: one under `written:` was there, and one refused stops
+        # all of it. Each is guarded once more directly before its own removal, `written:` too.
+        def aim(name: str) -> tuple[Path, bool] | str:
+            return _looked(lambda: _aim(root, name, leftovers[name], wants, guarded))
+
+        aims = {name: aim(name) for name in leftovers}
+        refused = any(isinstance(each, str) for each in aims.values())
+        if tree is not None and trees is not None and not refused:
             # si#1273: a tree left after a green compare is picked up by a later step (firn's acceptance level copied
             # a fixture whole and saw gen/). `_trees` already made it the run's own: no tracked file, not the file,
             # its stdin or the expected tree. A red compare keeps it: it is the evidence of the difference.
-            left = _cleared(trees[0], "after the green compare",
-                            "a later step would pick it up as its own input")
-            if left:
-                log.error(f"{CHECK}: {left}")
+            now = _looked(lambda: _trees(root, written, expected, guarded, AFTER))
+            if now != trees:
+                refused = True
                 verdict = 1
+                log.error(f"{CHECK}: `written: {written}` was not removed: "
+                          + (now if isinstance(now, str) else "what it leads to was moved after the compare"))
             else:
-                tree["removed"] = True
-                log.ok(f"{CHECK}: removed `written: {written}` after the green compare")
-        else:
-            log.info(f"{CHECK}: kept `written: {written}` as the evidence of the difference")
-    elif trees is not None:
-        log.error(f"{CHECK}: the run was red, so `written: {written}` was not compared with `expected: {expected}`")
-        tree = {"written": written, "expected": expected, "compared": False, "verdict": None, "removed": False}
+                _, left = _cleared(trees[0], "after the green compare",
+                                   "a later step would pick it up as its own input")
+                if left:
+                    log.error(f"{CHECK}: {left}")
+                    verdict = 1
+                else:
+                    tree["removed"] = True
+                    log.ok(f"{CHECK}: removed `written: {written}` after the green compare")
+        swept = _sweep(aims, aim, refused)
+        verdict = 1 if "failed" in swept.values() else verdict
+    elif leftovers:
+        swept = _kept(leftovers)
     if record_path is not None:
         record_path.parent.mkdir(parents=True, exist_ok=True)
         record_path.write_text(json.dumps({
             "file": file, "verdict": verdict,
             "runs": [{"reference": path, "id": subject, "platform": entry.platform, "argv": argv, "expected_rc": rc,
                       "rc": got, "verdict": verdict}],
-            **({"tree": tree} if tree is not None else {})}, indent=2) + "\n", encoding="utf-8")
+            **({"tree": tree} if tree is not None else {}),
+            **({"removes": swept} if swept else {})}, indent=2) + "\n", encoding="utf-8")
     return verdict
 
 
@@ -629,8 +678,27 @@ def _run_file(path: Path, argv: str, stdin_text: str, expect: str, rc: int,
     return (0, result.rc)
 
 
-def _trees(root: Path, written: str, expected: str,
-           guarded: Sequence[tuple[str, str]] = ()) -> tuple[Path, Path] | str | None:
+#: When a `written:` or `removes:` path is removed, as the refusals say it.
+BEFORE, AFTER = "before the run", "after the green run"
+
+#: The variables that make git answer for another repository or another index, or read a pathspec another way. A git
+#: hook hands the first ones to what it runs, and each of them made a tracked file read as untracked (si#1292).
+FOREIGN = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+           "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+T = TypeVar("T")
+
+
+def _looked(look: Callable[[], T]) -> T | str:
+    """What `look` finds, or why the disk did not answer, as a refusal: a path nobody could look at is not absent."""
+    try:
+        return look()
+    except (OSError, RuntimeError) as exc:  # RuntimeError: `Path.resolve` on a symlink loop before Python 3.13
+        return f"a path could not be looked at ({exc}), and nothing is removed that was not looked at first"
+
+
+def _trees(root: Path, written: str, expected: str, guarded: Sequence[tuple[str, str]] = (),
+           when: str = BEFORE) -> tuple[Path, Path] | str | None:
     """si#1249: the written and the expected tree, resolved, None when neither is named, or what is wrong.
 
     Both or neither: a written tree with nothing to compare it with, or the reverse, would be a check that checks
@@ -659,48 +727,277 @@ def _trees(root: Path, written: str, expected: str,
                     f"(a symlink on the way leads out); {hint}")
     if _holds(out_r, want_r) or _holds(want_r, out_r):
         return (f"`written: {out}` and `expected: {want}` overlap ({out_r} and {want_r}), and the written tree is "
-                f"removed before the run, so the expected one would go with it; give two separate directories")
-    for word, path in guarded:
-        if _holds(out_r, (root / path).resolve()):
-            return (f"`written: {out}` holds {path}, the {word} this run needs, and the written tree is removed before "
-                    f"the run; give a directory the run writes and nothing else lives in")
-    listed = gitops.git(base, "ls-files", "-z", "--", out_r.relative_to(base).as_posix())
-    if not listed.ok:
-        return (f"git could not say whether `written: {out}` holds tracked files (rc {listed.rc}: "
-                f"{(listed.err or listed.not_started or 'no answer').strip()}), and the written tree is removed before "
-                f"the run; run it in the product's git checkout")
-    tracked = [name for name in listed.out.split("\0") if name]
-    if tracked:
-        return (f"`written: {out}` holds {len(tracked)} file(s) git tracks (first: {tracked[0]}), and the written tree "
-                f"is removed before the run; give a directory the run writes and git does not track")
+                f"removed {when}, so the expected one would go with it; give two separate directories")
+    if taken := _taken(base, "written", out, "the written tree", (out_r,), root, guarded, when):
+        return taken
     if not any(kind == "file" for kind, _ in _entries(want_r).values()):
         return (f"`expected: {want}` holds no file under {root}, so nothing could differ from it; check in the "
                 f"expected tree, or check out the commit that has it")
     return (out_r, want_r)
 
 
+def _taken(base: Path, word: str, given: str, what: str, places: Sequence[Path], root: Path,
+           guarded: Sequence[tuple[str, str]], when: str) -> str:
+    """What the removal of `places` would take with it that is not the run's - a path `guarded` names, a git directory,
+    or anything git tracks - or "". `word: given` is the declaration, `what` the name of the thing removed, `when` the
+    removal asked about. One guard for `written:` and `removes:`; a git that cannot answer is a refusal, never "nothing
+    tracked".
+
+    GIT'S OWN DIRECTORY IS ASKED FOR (si#1292): `git ls-files -- .git` answers nothing with rc 0. In a worktree `.git`
+    is a file, and the checkout's and the common directory lie elsewhere. A path with a `.git` component is refused in
+    whatever repository it lies.
+
+    WHAT GIT LISTS IS HELD TO THE DISK. Git matches a path by its spelling, and a disk that folds case (macOS, Windows)
+    finds `tests/case` under `Tests/case` too, so git is asked for every spelling (`:(icase)`), and a match counts when
+    `_holds` finds it at the path: on a disk that keeps case, `gen/` beside a tracked `Gen/` is another path. Git folds
+    ASCII only.
+
+    THE INNER REPOSITORY IS ASKED TOO: the product's index names a submodule, and a nested clone not at all, and none of
+    their files. Asked from the parent of the path, so an inner repository named as a whole is not asked about itself:
+    a clone the run made (CMake's `build/_deps`) can be named, a submodule is in the product's index."""
+    shown = f"`{word}: {given}`"
+    for need, path in guarded:
+        if any(_holds(place, (root / path).resolve()) for place in places):
+            return (f"{shown} holds {path}, the {need} this run needs, and {what} is removed {when}; give a path the "
+                    f"run writes and nothing else lives in")
+    own_dir = (f"{shown} would take git's own directory or a part of it (%s), and {what} is removed {when}; give a "
+               f"path the run writes and nothing else lives in")
+    for inside in (given, *(place.relative_to(base).as_posix() for place in places)):
+        if any(part.casefold() == ".git" for part in inside.split("/")):
+            return own_dir % inside
+    asked: list[Path] = []
+    for at in (base, *(_directory_above(place) for place in places)):
+        repository = _repository(at)
+        if not isinstance(repository, str) and not _holds(repository[0], at):
+            repository = f"it answers for {repository[0]}, which does not hold {at}"
+        if isinstance(repository, str):
+            return (f"git could not say whether {shown} holds tracked files ({repository}), and {what} is removed "
+                    f"{when}; run it in the product's git checkout")
+        top, directories = repository
+        if top in asked:
+            continue
+        asked.append(top)
+        for own in directories:
+            if any(_holds(place, own) or _holds(own, place) for place in places):
+                return own_dir % own
+        tracked = _tracked_in(top, places)
+        if isinstance(tracked, str):
+            return (f"git could not say whether {shown} holds tracked files ({tracked}), and {what} is removed {when}; "
+                    f"run it in the product's git checkout")
+        if tracked:
+            first = tracked[0].relative_to(base).as_posix() if tracked[0].is_relative_to(base) else str(tracked[0])
+            return (f"{shown} holds {len(tracked)} file(s) git tracks (first: {first}), and {what} is removed {when}; "
+                    f"give a path the run writes and git does not track")
+    return ""
+
+
+def _directory_above(place: Path) -> Path:
+    """The nearest directory above `place` that is there: where git is asked which repository `place` lies in."""
+    for each in place.parents:
+        found = _lstat(each)
+        if found is not None and stat.S_ISDIR(found.st_mode):
+            return each
+    return place.parent
+
+
+def _answer(result: Result) -> str:
+    return f"rc {result.rc}: {(result.err or result.not_started or 'no answer').strip()}"
+
+
+def _repository(at: Path) -> tuple[Path, tuple[Path, ...]] | str:
+    """The repository git finds from `at`: its top directory and its own directories; or why it gave no answer.
+
+    An index that is not there is no answer once something was committed: `git ls-files` lists nothing with rc 0 then."""
+    said = gitops.git(at, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir", "--git-path", "index",
+                      without=FOREIGN)
+    lines = said.out.splitlines()
+    if not said.ok or len(lines) != 4:
+        return _answer(said)
+    top, own, common, index = ((at / line).resolve() for line in lines)
+    if _lstat(index) is None:
+        head = gitops.git(at, "rev-parse", "--verify", "--quiet", "HEAD", without=FOREIGN)
+        if head.rc != 1:  # 1: no commit yet, so nothing can be missing from the index
+            return f"its index {index} is not there, and it has commits"
+    return (top, (own, common))
+
+
+def _tracked_in(top: Path, places: Sequence[Path]) -> list[Path] | str:
+    """The files the repository at `top` tracks at or under `places`, or why git gave no answer."""
+    asked = []
+    for place in places:
+        above = next((each for each in (place, *place.parents) if each == top or _same_entry(each, top)), None)
+        if above is not None:  # none: the place lies outside this repository
+            asked.append(f":(icase){place.relative_to(above).as_posix()}")
+    if not asked:
+        return []
+    listed = gitops.git(top, "ls-files", "-z", "--", *asked, without=FOREIGN)
+    if not listed.ok:
+        return _answer(listed)
+    return [top / name for name in listed.out.split("\0")
+            if name and any(_holds(place, top / name) for place in places)]
+
+
+def _leftovers(root: Path, removes: Sequence[str] | None, expected: Path | None,
+               guarded: Sequence[tuple[str, str]]) -> dict[str, Path] | str:
+    """si#1292: each path of `removes:` with the place it is removed at, or what is wrong, before anything is removed."""
+    example = "`removes: [tests/case/.cache]`"
+    if removes is None:
+        return {}
+    if not isinstance(removes, (list, tuple)) or not all(isinstance(each, str) for each in removes):
+        return f"`removes:` is a list of paths under the product root, and it is {removes!r}; write it as {example}"
+    found: dict[str, Path] = {}
+    for given in removes:
+        try:
+            name = validate_relative_dir(given, "`removes:`", f"give a path under the product root, e.g. {example}",
+                                         inside="the product root")
+        except ValueError as exc:
+            return str(exc)
+        place = _looked(lambda: _leftover(root, name, expected, guarded, BEFORE))
+        if isinstance(place, str):
+            return place
+        found[name] = place
+    return found
+
+
+def _place(root: Path, name: str) -> Path:
+    """Where the path itself is, its parent resolved: a symlink is removed as the link and what it leads to stays."""
+    return (root / name).parent.resolve() / PurePosixPath(name).name
+
+
+def _leftover(root: Path, name: str, expected: Path | None, guarded: Sequence[tuple[str, str]],
+              when: str) -> Path | str:
+    """The place `removes: name` is removed at `when`, or why it is not. The guards are `written:`'s, asked of the path
+    itself and of what it leads to."""
+    base, shown = root.resolve(), f"`removes: {name}`"
+    places = tuple(dict.fromkeys((_place(root, name), (root / name).resolve())))
+    for each in places:
+        if each == base or not each.is_relative_to(base):
+            return (f"{shown} resolves to {each}, which is not a path under the product root {base} (a symlink on "
+                    f"the way leads out), and it is removed {when}; name what the run leaves inside it")
+        if expected is not None and (_holds(each, expected) or _holds(expected, each)):
+            return (f"{shown} and the `expected:` tree overlap ({each} and {expected}), and what `removes:` names "
+                    f"is removed {when}; name only what the run leaves")
+    return _taken(base, "removes", name, "what it names", places, root, guarded, when) or places[0]
+
+
+def _aim(root: Path, name: str, before: Path, expected: Path | None,
+         guarded: Sequence[tuple[str, str]]) -> tuple[Path, bool] | str:
+    """`_leftover` asked again after the run, with whether anything is there. The place must be the one from `before`
+    the run: another one was never cleared, so what is there may be somebody else's."""
+    place = _leftover(root, name, expected, guarded, AFTER)
+    if isinstance(place, str):
+        return place
+    if place != before:
+        return (f"the run moved `removes: {name}`: it led to {before} before the run and leads to {place} now, which "
+                f"was not cleared before the run, so what is there may not be this run's")
+    return (place, _lstat(place) is not None)
+
+
+def _deepest_first(names: Iterable[str]) -> list[str]:
+    """The order to remove in: a path through a link before the link, or it would lead elsewhere once the link is
+    gone."""
+    return sorted(names, key=lambda name: -name.count("/"))
+
+
+def _sweep(aims: Mapping[str, tuple[Path, bool] | str], again: Callable[[str], tuple[Path, bool] | str],
+           stopped: bool) -> dict[str, str]:
+    """Remove what a green run left at each `removes:` path, each said: `removed`, `absent` when the run left nothing
+    there, or `failed`, refused or still there, which is red like a written tree that stays.
+
+    `stopped`: one of `aims` or the `written:` tree was refused, so nothing is removed and the others are `kept`.
+    Each path is asked `again` directly before its own removal, since a process the run left behind may move a parent
+    in between; a refusal then stops what is still to go."""
+    said: dict[str, str] = {}
+    for name, aim in aims.items():
+        if isinstance(aim, str):
+            log.error(f"{CHECK}: `removes: {name}` was refused, so nothing was removed: {aim}")
+            said[name] = "failed"
+    for name in _deepest_first(aims):
+        aim = aims[name]
+        if isinstance(aim, str):
+            continue
+        place, there = aim
+        now = aim if stopped else again(name)
+        if isinstance(now, str):
+            log.error(f"{CHECK}: `removes: {name}` was refused, so it and what was still to go stay: {now}")
+            said[name] = "failed"
+            stopped = True
+            continue
+        if stopped:
+            said[name] = _state(name, place)
+            continue
+        found, left = _cleared(place, AFTER, "a later step would pick it up as its own input", f"`removes: {name}` at")
+        if left:
+            log.error(f"{CHECK}: {left}")
+        elif there or found:
+            log.ok(f"{CHECK}: removed `removes: {name}` after the green run")
+        else:
+            log.info(f"{CHECK}: `removes: {name}` was not there after the run, so there was nothing to remove")
+        said[name] = "failed" if left else "removed" if there or found else "absent"
+    if kept := [name for name in aims if said[name] == "kept"]:
+        log.info(f"{CHECK}: kept what `removes:` names: {', '.join(kept)}")
+    return {name: said[name] for name in aims}
+
+
+def _state(name: str, place: Path) -> str:
+    """What is at a `removes:` path nothing removes: `kept`, `absent`, or `unknown` when the disk did not answer."""
+    there = _looked(lambda: _lstat(place) is not None)
+    if isinstance(there, str):
+        log.warn(f"{CHECK}: whether the run left `removes: {name}` is not known: {there}")
+        return "unknown"
+    return "kept" if there else "absent"
+
+
+def _kept(leftovers: Mapping[str, Path]) -> dict[str, str]:
+    """What a red run left at each `removes:` path, which stays as the evidence."""
+    said = {name: _state(name, place) for name, place in leftovers.items()}
+    if kept := [name for name, state in said.items() if state == "kept"]:
+        log.info(f"{CHECK}: the run was red, so what `removes:` names is kept as the evidence: {', '.join(kept)}")
+    if absent := [name for name, state in said.items() if state == "absent"]:
+        log.info(f"{CHECK}: `removes:` names what was not there after the red run: {', '.join(absent)}")
+    return said
+
+
+def _lstat(path: Path) -> os.stat_result | None:
+    """What is at `path`, a symlink taken as itself, None when nothing is. Any other answer of the disk is raised, never
+    read as nothing (`Path.exists` answers False for a directory nobody may look into)."""
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 def _holds(tree: Path, path: Path) -> bool:
-    """Whether `path` is `tree` or lies under it (both resolved)."""
-    return path == tree or tree in path.parents
+    """Whether `path` is `tree` or lies under it, by its spelling (both resolved) or, where both are on the disk, as
+    the same entry under another spelling (si#1292): a disk that folds case has one directory for both."""
+    return any(each == tree or _same_entry(each, tree) for each in (path, *path.parents))
 
 
-def _cleared(out: Path, when: str, harm: str) -> str:
-    """Remove what is at `out`, "" when nothing is left there, else why not and the `harm` a tree that stayed does.
+def _same_entry(one: Path, other: Path) -> bool:
+    """Whether both paths are one entry on the disk, a symlink taken as itself; False when either is not there."""
+    first, second = _lstat(one), _lstat(other)
+    return first is not None and second is not None and os.path.samestat(first, second)
+
+
+def _cleared(out: Path, when: str, harm: str, what: str = "the written tree") -> tuple[bool, str]:
+    """Remove what is at `out`: whether anything was there, and "" when nothing is left, else why not and the `harm` a
+    tree that stayed does.
 
     Nothing left is observed after the removal, not assumed from it returning. Two Windows limits are UNMEASURED
     (si#1273): a handle another process holds on a fresh file (Defender, the indexer) fails the removal with
     WinError 32, so a green compare turns red; and `shutil.rmtree` does not remove a read-only file. No retry and
     no `onexc` handler until a Windows host-cell run measures either."""
+    found = None
     try:
-        if out.is_dir() and not out.is_symlink():
+        found = _lstat(out)
+        if found is not None and stat.S_ISDIR(found.st_mode):
             shutil.rmtree(out)
-        elif out.exists() or out.is_symlink():
+        elif found is not None:
             out.unlink()
+        stays = _lstat(out) is not None
     except OSError as exc:
-        return f"the written tree {out} could not be removed {when} ({exc}), and {harm}"
-    if out.exists() or out.is_symlink():
-        return f"the written tree {out} is still there after it was removed {when}, and {harm}"
-    return ""
+        return (found is not None, f"{what} {out} could not be removed {when} ({exc}), and {harm}")
+    return (found is not None, f"{what} {out} is still there after it was removed {when}, and {harm}" if stays else "")
 
 
 def _entries(tree: Path) -> dict[str, tuple[str, Path]]:

@@ -11,7 +11,7 @@ import textwrap
 import pytest
 import yaml
 
-from simplon.manifest import catalogue, load as manifest_mod, manifestmodel
+from simplon.manifest import artifactsection, catalogue, load as manifest_mod, manifestmodel
 from simplon.tasks import cipipeline, workflowgen
 
 _HEAD = """
@@ -445,7 +445,7 @@ def test_on_a_platform_runner_neither_ci_yml_nor_release_yml_prepares(text, prod
     workflow = cipipeline.to_workflow(cipipeline.derive(loaded, yaml.safe_load(written)), loaded,
                                       yaml.safe_load(written), product=product)
     out = workflowgen.render(workflow, manifest=loaded, product=product, source=f"{product}.yaml",
-                             artifacts={}, reports="tests/reports")
+                             artifacts=artifactsection.declared(yaml.safe_load(written)), reports="tests/reports")
     ci = yaml.safe_load(out)["jobs"]["ci"]
     assert ci["runs-on"] == "macos-latest"
     assert not any(str(step.get("run", "")).endswith(" support install") for step in ci["steps"])

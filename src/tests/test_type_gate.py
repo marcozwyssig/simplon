@@ -74,6 +74,7 @@ import tomllib
 import pytest
 import yaml
 
+from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen, workflows
@@ -314,7 +315,8 @@ def test_a_suite_cell_without_its_type_gate_cell_is_red() -> None:
     loaded = manifest_mod.load(yaml.safe_dump(edited), catalogue=catalogue_mod.load())
     ci = next(w for w in workflows.assemble(loaded, edited, product="simplon", root=ROOT)
               if w.path == ".github/workflows/ci.yml")
-    text = workflowgen.render(ci, manifest=loaded, product="simplon", source=MANIFEST.name, artifacts={})
+    text = workflowgen.render(ci, manifest=loaded, product="simplon", source=MANIFEST.name,
+                              artifacts=artifactsection.declared(edited))
     rows = _rows("ci.yml", yaml.safe_load(text)) + [r for r in _all_rows() if r[0] != "ci.yml"]
 
     assert "ci.yml:test-suite-python" in _ungated(rows)

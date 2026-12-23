@@ -158,6 +158,27 @@ ci:
   too, so a word spelt out here would trip the check it configures; the pieces do not. The run never
   prints a needle: it counts them, and every path it prints has each match masked with `*`. Matches of
   one needle are counted without overlap; the counts of several needles are summed.
+- `allow` - what a needle does not count. A needle may be a mapping, `{ needle, allow }`, where `allow` is a
+  regular expression (a string or pieces: it spells the word too). An occurrence that lies whole inside a
+  match is allowed, and the run says how many were. **The pattern is case-sensitive although the needle is
+  not**; `(?i:...)` around the word gives it any case. Ruling out "acme" in prose while identifiers such as
+  `acmeName` and `AcmeNamespace` stay:
+
+  ```yaml
+  needles:
+    - needle: ["ac", "me"]
+      allow: ["[A-Za-z](?i:ac", "me)|(?i:ac", "me)[A-Z_]"]
+  ```
+
+  Without the `(?i:...)`, `[A-Za-z]acme|acme[A-Z_]` leaves `AcmeNamespace` counted. On firn's tree
+  (commit a5a88c6, 2026-12-22, its own word in this pattern) the form above allowed 454 of 1180 occurrences
+  and left 726, all of them the bare word; without `(?i:...)` it allowed 59. If the whole pattern ignored
+  case, `[A-Z_]` would allow "acmes" in a sentence as well. A pattern that allows nothing is green. One that
+  has not finished after 60 seconds is stopped and is red, and so is an invalid or empty one.
+
+  The pattern sees a file's whole content and, separately, the whole path, not one line at a time: `^` and
+  `$` mean a line only after `(?m)`. It reads characters, not a language, so the form above also allows a
+  bare word right after an escape in source code: in `"\nacme"` the `n` is a letter before the word.
 - `ceiling` - how many occurrences are still tolerated while a cleanup runs in phases. The verdict is
   an equality: above it is red and names the files with the most, below it is red and says "lower the
   ceiling to N", so the ground a phase won is not given back quietly.
@@ -836,6 +857,10 @@ coordinate the test did not run, is refused before the token, and nothing on dis
 not uploaded: no test runs it. si#436 measured that GitHub serves metadata of its own when one was uploaded;
 that a release with none uploaded resolves is not measured, and the first real upload shows it.
 
+**A re-run uploads only what is missing** (si#1284). A file the registry already holds with the tested bytes is
+done, and one that differs refuses the release before any upload:
+[releasing](../releasing/#a-dispatch-release-that-stopped-half-way) says what that rests on.
+
 **A snapshot is refused** by `test:maven` and `release:maven` (Marco, 2026-12-19). Gradle stages a snapshot under
 timestamped file names (`core-1.0-20261218.213359-1.jar`), and a release publishes only what a test ran, so
 `release:maven` is placed for a tagged version: `--tag vX.Y.Z`. `build:maven-pack` still stages a snapshot; its
@@ -1372,9 +1397,30 @@ ci:
 
   `written` is removed before the run, so the tree compared is this run's, never one an earlier run left.
   Because it is removed, it is refused before anything is removed when it would take something else with
-  it: the `expected` tree, the file to run or the `stdin:` file, anything git tracks (and a git that cannot
-  answer is a refusal too, never "nothing tracked"), or a path a symlink leads out of the product root.
-  These are decided on the resolved paths. After a green run every file that differs, is missing or is
+  it: the `expected` tree, the file to run or the `stdin:` file, anything git tracks, a git directory (any
+  path with a `.git` component, and in a worktree also the directories its `.git` file points to), or a path
+  a symlink leads out of the product root. These are decided on the resolved paths, and asked again after the
+  run before anything is removed, since the run may have replaced a parent with a symlink (si#1292): a refusal
+  then is red and removes nothing, and so is a path the run moved elsewhere: nothing cleared that place before
+  the run, so a `written` tree there is not compared. Each path is guarded once more directly before its own
+  removal, and a refusal at that point stops what is still to go; between that check and the removal a process
+  the run left behind can still swap a parent, a window that stays open. What the guard asks git, and where it stops:
+  - A submodule and a nested clone are asked about their own files. A nested clone or a linked worktree that is
+    named **as a whole**, or lies under a named directory, is removed: it may be the run's own output, like CMake's `build/_deps`.
+  - A git that cannot answer is a refusal, never "nothing tracked": no repository, one whose work tree is
+    elsewhere, an index that is unreadable, or one that is gone although there are commits. `GIT_DIR`,
+    `GIT_INDEX_FILE` and the like in the environment are ignored.
+  - **Open:** a product that lies in a directory of another repository without tracking it gets that
+    repository's answer, "nothing tracked", and only the other guards hold.
+    The same holds after a run that deletes the product's own `.git` inside a larger repository.
+  - Where the disk folds case, `Tests/case` is refused for a tracked `tests/case`; where it does not, `gen/`
+    beside a tracked `Gen/` is another path. The folding half is measured on a Linux tmpfs with `casefold`;
+    macOS and Windows are **unmeasured**. Git folds ASCII letters only, so a tracked path that differs in the
+    case of another letter is not found.
+  - The kernel's own directories (`build/test`, `build/logs`) are not guarded: naming one removes the records
+    and logs of the other commands.
+
+  After a green run every file that differs, is missing or is
   extra is named, and the run is red; so is a symlink, an empty directory or a special file in either
   tree, named with its kind, since it has no bytes to compare and no symlink is followed. A run that wrote
   no file is red, never "no differences", and an `expected` tree that holds no file is refused before
@@ -1393,6 +1439,31 @@ ci:
   `.gitattributes` and no checkout converts it. A parameter rather than a task of its own, so the tree is tied
   to the run that wrote it; a `test:tree` is reopened when a product wants a tree compared that no
   `test:host-file` run writes.
+- **What else a run leaves is named with `removes:`** (si#1292), a list of paths relative to the product root.
+  `firn gen` writes its `gen/` and also a build cache beside it, and a later step that copies the fixture
+  picks up both:
+
+  ```yaml
+  native-windows-gen-03:
+    task: "test:host-file"
+    consumes: { file: firn-windows-amd64 }
+    with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
+            written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected,
+            removes: [tests/acceptance/03-hello-entity/.firn-cache] }
+  ```
+
+  Each path, a file or a directory, is removed before the run, so the run does not start from what an earlier
+  one left, and again after a green run (with `written:`, after a green compare). A red run keeps them, as the
+  evidence. The guards are those of `written:`, its limits included, before the run and again before the
+  removal after it; a path that would take part of the `expected` tree is refused too. A path that is a symlink is removed as the link; what it leads to stays. A path that
+  was not there after the run is said in the log and is not red; one that cannot be removed is red. The record
+  carries `removes:`, each path with `removed`, `absent`, `failed` (refused or still there, which is red), and
+  where nothing is removed (a red run, or another path refused) `kept`, `absent`, or `unknown` when the disk
+  did not answer. It works without `written:` too.
+  Rejected: removing everything the run created, read off git, because a git-ignored cache does not show in a
+  plain `git status` and with ignored files included unrelated new files go too; and removing only what is new
+  beside `written:`, because a leftover of an earlier run stays. Reopened when a product cannot name what its
+  run leaves behind.
 - **The cadence costs billed minutes: give it a weekly cron** (Marco, 2026-12-15), as above. The release calls
   only the `cadence: nightly` aggregates as its complete test, so a weekly one runs once in a release, in its
   host job. `cadence: nightly` would bill the machine every night and twice in every release.
@@ -1543,6 +1614,12 @@ ci:
   default) or cannot start, for a light that left no file at `path:` (removed before the build, so an old one never
   passes for the new one), and for a file that is no MSI by its header. A binary or an installer declared for
   another platform than the host's is refused before anything is fetched.
+- **A `timeout:` on Windows ends everything the command started, with three exceptions** (si#1302). The
+  kernel runs a command there in a job object, so the program behind a shim such as `choco.exe` ends with the
+  shim. Not reached are: the work of the Windows Installer service, to which `msiexec` hands an installation, so
+  one past its limit may still go on after the step is red; a process started through WMI
+  (`Win32_Process.Create`), which the WMI service starts; and a process started to leave the job
+  (`CREATE_BREAKAWAY_FROM_JOB`).
 - **`test:host-msi`** runs `msiexec /i /qn`, then a fresh PowerShell that reads `PATH` as the registry holds it
   (Machine and User, not the job's own environment, which predates the install). The command must resolve to the
   one `.exe` in the install directory, and its `--version` must say the tag. Then `msiexec /x /qn`, and afterwards
@@ -2113,9 +2190,11 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
   The build tasks that ask for the token to read GitHub Packages declare it too (si#1278): `build:maven-pack`,
-  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. Their job gets `packages: read` in the main job of
-  ci.yml, in the `release` and `artifacts` jobs and in a host aggregate's own file, but not yet in a host job inside
-  release.yml or in a `python:`, `routes:` or `platforms:` cell (si#1301).
+  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. The job that runs one of them, or `build:image` or
+  `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
+  or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
+  promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
+  never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other
@@ -2501,8 +2580,8 @@ support:
 
 They are placed there and nowhere else: a `runner:` task under another group is refused at load.
 Until si#1194 these were `support:ci-docker-preflight`, `support:ci-disk-preflight` and
-`support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown, and the refusal
-names the new one. [Preparing a CI host](../ci-hosts/) has the other three.
+`support:ci-disk-cleanup`. There is no alias: an old coordinate is refused as unknown.
+[Preparing a CI host](../ci-hosts/) has the other three.
 
 **`ci: prepare:` names the preparation yourself** (si#992). A derived job installs nothing on its own:
 beside the phase groups under `ci:`, `prepare:` lists the commands every derived job runs before its
@@ -2521,6 +2600,14 @@ cadence or gate job and every python or route cell job, whatever body the comman
 `support:install` or one of the product's own, `override: true`), and every later leaf waits for each one's
 success. A command the merged tree does not hold is refused at load, naming it, and so is a value that is not
 a non-empty list. Without the key no derived job prepares, and the file says nothing about it.
+
+**A preparation step gets no token** (si#1301), whatever its task declares: neither the run's `GITHUB_TOKEN` nor an
+`env: pass:` secret, in ci.yml and in release.yml alike. A preparation runs in every derived job off a platform cell, so a
+token there would reach every one of them, the publishing ones with their write scopes included. So a command that
+reads GitHub Packages (`build:conan-cache`, `build:nuget-restore`, or a `build:image` whose Dockerfile names a private ghcr.io image) does not
+belong in `ci: prepare:`: place it as a leaf, ahead of the leaf that needs what it fetches. Rejected: handing the token
+to a preparation whose task declares `token: github`. **Reopen** when a reachable product needs a preparation that
+reads GitHub Packages and cannot be a leaf.
 
 **A job on a platform cell runs none of them** (si#1247, Marco 2026-12-17): a job on a runner kind that is
 one (`github-macos-arm64` or `github-windows-x64`, as an aggregate's `ci: runner:` or as the product's own

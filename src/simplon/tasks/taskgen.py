@@ -197,6 +197,12 @@ DRY_RUN_HELP = ("Rehearse the plan: run every leaf that publishes nothing, hand 
                 "publishes and takes it, and refuse before anything runs where a publishing leaf takes none.")
 
 
+#: si#1300: tasks that publish nothing and still get their `dry_run` on a rehearsal: they read what
+#: `release:github-attach` leaves behind, which a rehearsal does not attach, so run as they are they could only be
+#: red. Here for the command line (`rehearsal`) and for the derived release (`releasepipeline`) alike.
+REHEARSED_UNPUBLISHED: frozenset[str] = frozenset({"build:homebrew-binary-formula", "test:homebrew-binary-formula"})
+
+
 class Rehearsal(NamedTuple):
     """What a plan rehearsed with `--dry-run` hands its leaves (si#1124): the flag each publishing leaf that takes
     `dry_run` unpinned gets, by leaf word, and, for each publishing leaf that cannot be rehearsed, why."""
@@ -217,7 +223,8 @@ def rehearsal(mf: Manifest, group: str, name: str, *, exclude: str = "") -> Rehe
     """How command `group name`'s plan is rehearsed (si#1124), decided once for both CLI mechanisms - the rule
     the derived release workflow already reads off `publishes:` (si#490 decision 5, si#916):
 
-    - a leaf whose task does not publish runs as it is: building and testing IS the rehearsal;
+    - a leaf whose task does not publish runs as it is: building and testing IS the rehearsal - but for
+      `REHEARSED_UNPUBLISHED`, handed `dry_run` unless `with:` pins it (si#1300);
     - a publishing leaf that takes `dry_run` unpinned is handed its own flag for it (`signatures.shape`);
     - one that pins `dry_run: true` with `with:` is rehearsed already and handed nothing;
     - one that takes no `dry_run`, pins it to anything but true, or reads it positionally cannot be rehearsed,
@@ -231,6 +238,8 @@ def rehearsal(mf: Manifest, group: str, name: str, *, exclude: str = "") -> Rehe
     blocked: list[str] = []
     for leaf in mf.plan_tree_for(name, group=group).leaves():
         spec = cast(TaskCommand, leaf.spec)
+        if leaf.name != exclude and spec.task in REHEARSED_UNPUBLISHED and DRY_RUN not in (spec.with_ or {}):
+            flags[leaf.name] = DRY_RUN_FLAG
         if leaf.name == exclude or not spec.publishes:
             continue
         what = f"`{leaf.path}` ({spec.task or spec.impl})"

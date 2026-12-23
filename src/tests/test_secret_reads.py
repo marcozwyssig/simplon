@@ -577,6 +577,8 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.checksum", "_write"): _RECORD,
     ("simplon.adapters.clabrender", "render_to_file"): _GENERATED,
+    ("simplon.tasks.denylist", "_answer"):
+        "the child's answer to its parent: a JSON list of counts, no text of the tree or the pattern (si#1211)",
     ("simplon.tasks.devservers", "_provision"): _RECORD,
     ("simplon.adapters.fetch", "_remember"): _RECORD,
     ("simplon.adapters.fetch", "download"): _FETCHED,
@@ -634,6 +636,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#1268: the binary formula (from the release-assets record and the repository's public metadata), its twin in
     # the host's throwaway tap, and the verdict record
     ("simplon.tasks.homebrewbinary", "build"): _GENERATED,
+    ("simplon.tasks.homebrewbinary", "_rehearsed_build"): _GENERATED,
     ("simplon.tasks.homebrewbinary", "_host"): _GENERATED,
     ("simplon.tasks.homebrewbinary", "check"): _RECORD,
     ("simplon.tasks.image", "_resolver_passed_through"): _HOST,

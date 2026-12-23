@@ -6,6 +6,9 @@ The flag wins and is remembered per host; with no flag the stored choice is used
 comes from the release: `local` when it ships a binary for this host, else `docker`. A default is never stored,
 so a later release that gains this host's binary changes it. A release that cannot be read gives no default
 (NoToken, ReleaseUnreadable propagate): guessing docker there would turn "could not tell" into an answer.
+
+Whether the host has VS Code at all is remembered the same way (si#924), in a store of its own: `code` (the
+default) or `none`, with which the extension and the workspace are SKIPPED and the runtime still runs as chosen.
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from simplon.manifest import context
 from simplon.tasks import firnaggregate, gitops
 
 RUNTIMES = ("local", "docker")
+EDITORS = ("code", "none")
 EXTENSION_ID = "zwyssig.firn"
 
 
@@ -40,8 +44,17 @@ class Choice:
 
 def runtime_file(env: Mapping[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
-    base = env.get("XDG_CONFIG_HOME") or str(Path(env.get("HOME") or Path.home()) / ".config")
+    base = env.get("XDG_CONFIG_HOME")
+    if not base:
+        try:
+            base = str(Path(env.get("HOME") or Path.home()) / ".config")
+        except RuntimeError as e:  # no HOME, and a uid without a passwd entry
+            raise ValueError(f"no folder for this host's stored choices ({e}); set XDG_CONFIG_HOME") from e
     return Path(base) / "simplon" / "firn-runtime"
+
+
+def editor_file(env: Mapping[str, str] | None = None) -> Path:
+    return runtime_file(env).with_name("firn-editor")
 
 
 def _replace(path: Path, text: str | bytes, mode: int = 0o644) -> None:
@@ -77,19 +90,40 @@ def _current(path: Path) -> str | None:
         return None
 
 
-def _stored(path: Path) -> str | None:
+def _stored(path: Path, what: str, values: tuple[str, ...]) -> str | None:
+    """The one of `values` that `path` holds for `--firn-<what>`, or None when nothing is stored."""
     if not os.path.lexists(path):
         return None
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        raise ValueError(f"{path} exists but cannot be read as the stored runtime ({type(e).__name__}: {e}). "
-                         f"Delete it or pass --firn-runtime to replace it.") from e
-    for runtime in RUNTIMES:
-        if text == f"{runtime}\n":
-            return runtime
-    raise ValueError(f"{path} holds {text!r}; it must hold exactly one of {' | '.join(RUNTIMES)} and a newline. "
-                     f"Delete it or pass --firn-runtime to replace it.")
+        raise ValueError(f"{path} exists but cannot be read as the stored {what} ({type(e).__name__}: {e}). "
+                         f"Delete it or pass --firn-{what} to replace it.") from e
+    for value in values:
+        if text == f"{value}\n":
+            return value
+    raise ValueError(f"{path} holds {text!r}; it must hold exactly one of {' | '.join(values)} and a newline. "
+                     f"Delete it or pass --firn-{what} to replace it.")
+
+
+def _store(path: Path, what: str, value: str) -> None:
+    try:
+        _replace(path, f"{value}\n")
+    except OSError as e:
+        raise ValueError(f"--firn-{what} {value} could not be stored in {path}: {e}; set XDG_CONFIG_HOME to a "
+                         f"folder that can be written") from e
+
+
+def choose_editor(flag: str, env: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """The host's editor (`code` or `none`) and where that was said: "flag", "stored" or "default" (si#924)."""
+    path = editor_file(env)
+    if flag:
+        if flag not in EDITORS:
+            raise ValueError(f"unknown firn editor {flag!r}; use one of {' | '.join(EDITORS)}")
+        _store(path, "editor", flag)
+        return flag, "flag"
+    stored = _stored(path, "editor", EDITORS)
+    return (stored, "stored") if stored is not None else ("code", "default")
 
 
 def choose_runtime(flag: str, release_of: Callable[[], firnrelease.Release],
@@ -98,9 +132,9 @@ def choose_runtime(flag: str, release_of: Callable[[], firnrelease.Release],
     if flag:
         if flag not in RUNTIMES:
             raise ValueError(f"unknown firn runtime {flag!r}; use one of {' | '.join(RUNTIMES)}")
-        _replace(path, f"{flag}\n")
+        _store(path, "runtime", flag)
         return Choice(flag, "flag")
-    stored = _stored(path)
+    stored = _stored(path, "runtime", RUNTIMES)
     if stored is not None:
         return Choice(stored, "stored")
     release = release_of()
@@ -228,7 +262,8 @@ def extension_gate(tag: str, release_of: Callable[[], firnrelease.Release], scra
     code = shutil.which("code")
     if code is None:
         return hostinstall.Outcome(hostinstall.State.NO_ROUTE,
-                                   "`code` is not on PATH; install VS Code and its `code` command")
+                                   "`code` is not on PATH; install VS Code and its `code` command, or say "
+                                   "this host has none with --firn-editor none")
     listed = run([code, "--list-extensions", "--show-versions"], timeout=hostinstall.VERSION_TIMEOUT_S,
                  terminal=False)
     if not listed.ok:
@@ -458,19 +493,32 @@ def _pinned(document: Mapping[str, object], source: str) -> tuple[Mapping[str, o
     return document, tag, image
 
 
-def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
+def _extension(tag: str, release_of: Callable[[], firnrelease.Release]) -> hostinstall.Outcome:
+    """`extension_gate` in a scratch directory of its own; FAILED when that directory cannot be made."""
+    try:
+        scratch = tempfile.TemporaryDirectory(prefix="simplon-firn-vsix-", ignore_cleanup_errors=True)
+    except OSError as e:
+        return hostinstall.Outcome(hostinstall.State.FAILED,
+                                   f"could not make a scratch directory for the .vsix: {e}")
+    with scratch as directory:
+        return extension_gate(tag, release_of, Path(directory))
+
+
+def editor(container: bool, flag: str, declared: tuple[str, ...], editor_flag: str = "") -> list[str]:
     """`support install`'s firn editor gates (si#900): extension, runtime, workspace, in that order, each
     reported in its own words. Says nothing and reads nothing when `firn` is not declared; on the container
-    route and in CI all three are SKIPPED before the manifest's pin or the release is read. The names of the
-    gates that failed, as each reported itself (si#923); empty when none did."""
+    route and in CI all three are SKIPPED before the manifest's pin or the release is read. On a host whose
+    editor is `none` (si#924) extension and workspace are SKIPPED and the runtime runs as chosen. The names of
+    the gates that failed, as each reported itself (si#923); empty when none did."""
+    given = [f"--firn-{what} {value}" for what, value in (("runtime", flag), ("editor", editor_flag)) if value]
     if "firn" not in declared:
-        if flag:
-            log.info(f"--firn-runtime {flag} ignored: `firn` is not in toolchains:")
+        for option in given:
+            log.info(f"{option} ignored: `firn` is not in toolchains:")
         return []
     skip = hostinstall.machine_skip_reason(os.environ, container, "editor tools")
     if skip:
-        if flag:
-            log.info(f"--firn-runtime {flag} ignored: the firn editor gates are skipped ({skip})")
+        for option in given:
+            log.info(f"{option} ignored: the firn editor gates are skipped ({skip})")
         for name in EDITOR_GATES:
             hostinstall.report(name, hostinstall.Outcome(hostinstall.State.SKIPPED, skip))
         return []
@@ -492,6 +540,18 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
         found = firnaggregate.members(root, folders, listed=workspace_toml is not None)
     except ValueError as e:
         unknown = f"could not tell which projects carry Java functions: {e}"
+    failed: list[str] = []
+    no_editor = ""  # why extension and workspace are skipped; empty when they run
+    not_chosen = ""  # why neither can run: a flag or a store that is not one of EDITORS
+    try:
+        host_editor, said = choose_editor(editor_flag)
+        log.info(f"firn editor: {host_editor} ({said})")
+        if host_editor == "none":
+            no_editor = f"{editor_file()} says this host has no VS Code; --firn-editor code changes it"
+    except (ValueError, OSError) as e:
+        not_chosen = str(e)
+        log.error(f"firn editor: could not be chosen: {not_chosen}; not run: firn extension, firn workspace")
+        failed.append("firn editor")
     release_of = _once(lambda: firnrelease.read(tag))
     choice: Choice | None = None
     unchosen = ""
@@ -505,24 +565,31 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
             log.info(f"firn runtime: {choice.runtime} ({choice.source})")
         except (ValueError, OSError, firnrelease.NoToken, firnrelease.ReleaseUnreadable) as e:
             unchosen = str(e)
-    try:
-        scratch = tempfile.TemporaryDirectory(prefix="simplon-firn-vsix-", ignore_cleanup_errors=True)
-    except OSError as e:
-        extension = hostinstall.Outcome(hostinstall.State.FAILED,
-                                        f"could not make a scratch directory for the .vsix: {e}")
-    else:
-        with scratch as directory:
-            extension = extension_gate(tag, release_of, Path(directory))
-    hostinstall.report("firn extension", extension)
-    failed = ["firn extension"] if hostinstall.rc(extension) else []
+    if no_editor:
+        hostinstall.report("firn extension", hostinstall.Outcome(hostinstall.State.SKIPPED, no_editor))
+    elif not not_chosen:
+        extension = _extension(tag, release_of)
+        hostinstall.report("firn extension", extension)
+        if hostinstall.rc(extension):
+            failed.append("firn extension")
     if found:
         # O4: the runtime's binary or docker script would be used by no window, and a green line for an unused
         # binary is presence reported as capability.
         hostinstall.report("firn runtime", hostinstall.Outcome(hostinstall.State.SKIPPED,
                                                                f"the editor runs {firnaggregate.BINARY}"))
-        workspace = aggregate_gate(root, ctx.name, data, str(ctx.manifest_path), tag, folders, workspace_toml, found)
-        hostinstall.report("firn workspace", workspace)
-        return failed + (["firn workspace"] if hostinstall.rc(workspace) else [])
+        if no_editor:
+            hostinstall.report("firn workspace", hostinstall.Outcome(hostinstall.State.SKIPPED, no_editor))
+            # Three skips and rc 0 would read as a pass, and nothing here looked at the binary (si#924).
+            log.warn(f"firn editor: nothing was checked or installed, all {len(EDITOR_GATES)} gates were skipped: "
+                     f"this host has no VS Code, and another editor would need {firnaggregate.BINARY}, which this "
+                     f"run did not look for")
+        elif not not_chosen:
+            workspace = aggregate_gate(root, ctx.name, data, str(ctx.manifest_path), tag, folders, workspace_toml,
+                                       found)
+            hostinstall.report("firn workspace", workspace)
+            if hostinstall.rc(workspace):
+                failed.append("firn workspace")
+        return failed
     if choice is None:
         # nothing was installed, so not the gate's "install failed": the runtime could not be chosen
         log.error(f"firn runtime: could not be chosen: {unchosen}")
@@ -532,13 +599,21 @@ def editor(container: bool, flag: str, declared: tuple[str, ...]) -> list[str]:
         hostinstall.report("firn runtime", runtime)
     if hostinstall.rc(runtime):
         failed.append("firn runtime")
+    if unknown:
+        # Before every other reason the workspace is not written, `none` included: whether the runtime above is
+        # the one an editor of this product needs could not be told, and a skip would hide that.
+        hostinstall.report("firn workspace", hostinstall.Outcome(hostinstall.State.FAILED, unknown))
+        return failed + ["firn workspace"]
+    if not_chosen:
+        return failed
+    if no_editor:
+        hostinstall.report("firn workspace", hostinstall.Outcome(hostinstall.State.SKIPPED, no_editor))
+        return failed
     if binary is None:
         log.error(f"firn workspace: not written, because the runtime gate left no firn binary to point the editor "
                   f"at ({runtime.state.value})")
         return failed + ["firn workspace"]
     try:
-        if unknown:
-            raise ValueError(unknown)
         workspace = workspace_gate(ctx.root, ctx.name, binary, data, docker=choice is not None and choice.runtime == "docker")
     except ValueError as e:
         workspace = hostinstall.Outcome(hostinstall.State.FAILED, str(e))

@@ -98,8 +98,7 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
 // help and no command, and a product places there what its hosts need (`support runner disk-preflight`).
 // `runner` names no TOP-LEVEL group, and it is still not a family: `treeform.NAMESPACE_SHELVES` binds it to the
 // nested group `support runner` (Marco 2026-12-15), and `treeform.check_coordinate_placement` refuses a `runner:`
-// task placed anywhere else. There is no alias: an old coordinate is refused
-// as unknown, and `treeform.MOVED_COORDINATES` lets that refusal name the new one.
+// task placed anywhere else. There is no alias: an old coordinate is refused as unknown.
 // `support:docker-preflight` (the editor's check) is no runner task and keeps its coordinate.
 
 // --- runner: the privileges a CI host has to be given (si#92) ----------------------------------------
@@ -407,6 +406,9 @@ test_kernel_pins typeOf simplon.pipeline.CatalogueTask {
 // not trip it. The verdict is an equality: above `ceiling` is red, BELOW it is red too ("lower the ceiling to
 // N"), and an unreadable tracked file or a failed listing is red, never 0.
 //
+// A needle may carry an `allow` pattern (Marco, 2026-12-22): identifiers that hold the word stay, the word in
+// prose does not. The pattern is case-sensitive although the needle is not.
+//
 // DECLARED, NOT PLACED: without a needle there is nothing to look for, so a product opts in.
 test_denylist typeOf simplon.pipeline.CatalogueTask {
   key = "test:denylist"
@@ -417,7 +419,7 @@ test_denylist typeOf simplon.pipeline.CatalogueTask {
   params p_needles typeOf simplon.pipeline.TaskParam {
     key = "needles"
     required = true
-    help = "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it"
+    help = "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it, or { needle, allow } with a case-sensitive regular expression for the occurrences that do not count"
   }
   params p_ceiling typeOf simplon.pipeline.TaskParam {
     key = "ceiling"
@@ -610,6 +612,10 @@ support_install typeOf simplon.pipeline.CatalogueTask {
   params p_firn_runtime typeOf simplon.pipeline.TaskParam {
     key = "firn_runtime"
     help = "how the editor reaches firn's language server: local (the binary) or docker (the image); remembered per host"
+  }
+  params p_firn_editor typeOf simplon.pipeline.TaskParam {
+    key = "firn_editor"
+    help = "this host's editor for firn: code (VS Code, the default) or none (skip its extension and workspace); remembered per host"
   }
 }
 support_sources typeOf simplon.pipeline.CatalogueTask {
@@ -1133,7 +1139,8 @@ test_file typeOf simplon.pipeline.CatalogueTask {
 // si#1249: `written:` and `expected:` compare the tree the run writes with a checked-in one, byte for byte; a
 // parameter and not a sibling task, so the tree compared is this run's (reopened when a product wants a tree
 // compared that no run of this task writes). si#1273: a green compare removes the written tree again, so no later
-// step picks up its output; a red one keeps it as the evidence.
+// step picks up its output; a red one keeps it as the evidence. si#1292: `removes:` names what else the run leaves
+// (firn's .firn-cache), removed under the same guards; reopened when a product cannot name it.
 test_host_file typeOf simplon.pipeline.CatalogueTask {
   key = "test:host-file"
   body = "simplon.tasks.hostnative:check"
@@ -1181,6 +1188,10 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
   params p_expected typeOf simplon.pipeline.TaskParam {
     key = "expected"
     help = "the checked-in directory `written:` must equal byte for byte; differing, missing and extra files are named"
+  }
+  params p_removes typeOf simplon.pipeline.TaskParam {
+    key = "removes"
+    help = "what else the run leaves, a list of paths under the product, each removed before the run and after a green one; a red one keeps them"
   }
   input file typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
@@ -2366,7 +2377,7 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   key = "release:maven"
   body = "simplon.tasks.maven:push"
   help = "Upload the staged Maven modules to GitHub's registry"
-  details = "What build:maven-pack staged; the coordinates are read back."
+  details = "What build:maven-pack staged; the coordinates are read back. A re-run uploads only what is missing and refuses other bytes."
   unattended = true
   publishes = true
   token = "github"
@@ -2385,7 +2396,7 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
   }
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
-    help = "Run every check the upload needs, ask the registry whether the version is taken, and say each file it would upload; upload nothing."
+    help = "Run every check the upload needs, compare with what the registry holds, and say each file it would upload; upload nothing."
     short = "-n"
   }
   input maven typeOf simplon.pipeline.Port {
@@ -2541,6 +2552,11 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
     required = true
     help = "the homebrew-formula artifact to write (normally bound with `produces:`)"
   }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Render the formula with a placeholder url and the local binary's sha256; read no release-assets record."
+    short = "-n"
+  }
   input binary typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.binary
     param = "binary"
@@ -2565,7 +2581,8 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
 // download strategy does not run there. `where: image` in the release job: the formula `build:homebrew-binary-formula`
 // rendered, `brew audit --strict`, `brew style` and `brew fetch` in the pinned brew image, the fetch through the
 // strategy against the draft's asset with the run's GITHUB_TOKEN. Only the image run's record is evidence for
-// `release:homebrew-tap`: it names the formula's digest.
+// `release:homebrew-tap`: it names the formula's digest. On a dry run (si#1300) there is no asset: the image run audits
+// and styles the placeholder formula the build's dry run rendered, and names what it did not check.
 test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   key = "test:homebrew-binary-formula"
   body = "simplon.tasks.homebrewbinary:check"
@@ -2594,6 +2611,11 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   params p_results typeOf simplon.pipeline.TaskParam {
     key = "results"
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked. `where: host` runs for real."
+    short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.binary

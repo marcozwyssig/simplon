@@ -175,6 +175,15 @@ path relative to the checkout and the mode bits, so the next job finds exactly w
 The archive is kept {days} days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
 upload it again (one producer is guaranteed, so nothing else writes that name)."""
 
+#: The `if:` of a step that runs on a dry run of the release alone, and of one that runs on a real run alone.
+DRY_RUN_IF = "${{ inputs.dry_run }}"
+REAL_RUN_IF = "${{ !inputs.dry_run }}"
+#: si#1300: added to `HANDOFF_NOTE` where every step that produces the artifact runs under one of the two alone.
+HANDOFF_CONDITION_NOTE = """
+
+Its producer runs only `if: {condition}`. On the other kind of run there is nothing to hand over, so
+the hand-off has the same `if:` (si#1300)."""
+
 #: The clone depth si#3 measured. A shallow clone has the tag without the history behind it, so
 #: setuptools-scm derives a version that is wrong rather than failing, and PyPI accepts the wheel.
 FETCH_DEPTH = 0
@@ -2050,13 +2059,15 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         # registered ProductContext to render.
         artifacts = artifactsection.declared(context.current().manifest_data())
     handoffs = handoff.plan(workflow.key, runs, artifacts or {})
+    conditions = _crossing_conditions(runs, expanded)
     estate = _CiEstate(environments)
     for job in jobs:
         lines += _render_job(job, expanded=expanded[job.name], crossing=handoffs[job.name],
                              artifacts=artifacts or {}, manifest=manifest, product=product, workflow=workflow.key,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
                              declared_sources=workflow.sources, estate=estate,
-                             pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name])
+                             pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name],
+                             conditions=conditions)
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -2234,20 +2245,43 @@ def _with_needs(extras: Mapping[str, object], added: Sequence[str]) -> Mapping[s
     return {**extras, "needs": merged[0] if len(merged) == 1 else merged}
 
 
-def _send(artifact: str, path: str) -> tuple[Step, Step]:
+def _crossing_conditions(runs: "Sequence[handoff.Run]", expanded: Mapping[str, Sequence[Step]]) -> dict[str, str]:
+    """si#1300: artifact -> the `if:` its hand-off gets, for each artifact whose every producing step runs under the
+    same one of `DRY_RUN_IF` and `REAL_RUN_IF`. On the other kind of run nothing produced it, and an archive of nothing
+    is a red job. An artifact with a producing step for either run, or under any other `if:`, is not here: its hand-off
+    stays unconditional, because another job cannot evaluate an expression that names this job's steps."""
+    found: dict[str, set[str]] = {}
+    for run in runs:
+        for step, leaves in zip(expanded[run.job], run.steps):
+            for _, spec in leaves:
+                for artifact in (a for names in spec.produces.values() for a in names):
+                    found.setdefault(artifact, set()).add(str(step.modifiers.get("if") or ""))
+    return {artifact: next(iter(conditions)) for artifact, conditions in found.items()
+            if len(conditions) == 1 and conditions <= {DRY_RUN_IF, REAL_RUN_IF}}
+
+
+def _handoff_note(artifact: str, condition: str) -> str:
+    return (HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)
+            + (HANDOFF_CONDITION_NOTE.format(condition=condition) if condition else ""))
+
+
+def _send(artifact: str, path: str, condition: str = "") -> tuple[Step, Step]:
     archive = archive_name(artifact)
-    return (Step(verbatim={"run": f'tar -cf "{archive}" {shlex.quote(path)}'},
-                 note=HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)),
-            Step(verbatim={"uses": UPLOAD_ACTION,
+    when = {"if": condition} if condition else {}
+    return (Step(verbatim={**when, "run": f'tar -cf "{archive}" {shlex.quote(path)}'},
+                 note=_handoff_note(artifact, condition)),
+            Step(verbatim={**when, "uses": UPLOAD_ACTION,
                            "with": {"name": artifact, "path": archive, "if-no-files-found": "error",
                                     "retention-days": HANDOFF_RETENTION_DAYS, "overwrite": True}}))
 
 
-def _receive(artifact: str) -> tuple[Step, Step]:
+def _receive(artifact: str, condition: str = "") -> tuple[Step, Step]:
     archive = archive_name(artifact)
-    return (Step(verbatim={"uses": DOWNLOAD_ACTION, "with": {"name": artifact, "path": "${{ runner.temp }}"}},
-                 note=HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)),
-            Step(verbatim={"run": f'tar -xf "{archive}"'}))
+    when = {"if": condition} if condition else {}
+    return (Step(verbatim={**when, "uses": DOWNLOAD_ACTION,
+                           "with": {"name": artifact, "path": "${{ runner.temp }}"}},
+                 note=_handoff_note(artifact, condition)),
+            Step(verbatim={**when, "run": f'tar -xf "{archive}"'}))
 
 
 def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handoff",
@@ -2256,7 +2290,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 workflow_extras: "Mapping[str, object]",
                 declared_sources: "Sequence[sources.Source]" = (),
                 estate: "_CiEstate | None" = None, pull_request: bool = False,
-                toolchains: "Sequence[str]" = ()) -> list[str]:
+                toolchains: "Sequence[str]" = (),
+                conditions: "Mapping[str, str]") -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     if job.calls:
         # si#1167: a job that runs another workflow file has no machine and no step of its own.
@@ -2268,14 +2303,14 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     pending: list[str] = []
     for at, step in enumerate(expanded):
         for artifact in crossing.downloads.get(at, ()):
-            steps.extend(_receive(artifact))
+            steps.extend(_receive(artifact, conditions.get(artifact, "")))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
         steps.extend(minted or (step,))
         pending += crossing.uploads.get(at, ())
         if at + 1 < len(expanded) and expanded[at + 1].holds_handoff:
             continue
         for artifact in pending:
-            steps.extend(_send(artifact, artifacts[artifact].path))
+            steps.extend(_send(artifact, artifacts[artifact].path, conditions.get(artifact, "")))
         pending = []
     # si#1265: the download cache restored right after the arch check (`on_host` puts it first), saved last of all.
     restores, saves = dist_cache_steps(toolchains, artifacts)
@@ -2725,9 +2760,8 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     Decided by the body the manifest places at the command's path, not by the path's words: a product may put its
     own body under `support install` (`override: true`), and that command is the product's, which a match on the
     coordinate's words would hide. Only a command the manifest places nowhere (a step an older kernel wrote, under a
-    name the tree no longer carries) falls back to the coordinate's own words - and to the words of the coordinate
-    it moved from (si#1194): `support ci-disk-preflight` is what a file written before `runner:disk-preflight` runs,
-    and the coordinate's new words no longer say that.
+    name the tree no longer carries) falls back to the coordinate's own words, a `runner:` one under the shelf it may
+    only stand on (`support runner disk-preflight`, `treeform.NAMESPACE_SHELVES`).
     """
     def under(path: str) -> bool:
         return command == path or command.startswith(path + " ")
@@ -2739,8 +2773,9 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     if matches:
         _, spec = max(matches, key=lambda match: len(match[0]))
         return isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in kernel
-    moved = tuple(old for old, new in treeform.MOVED_COORDINATES.items() if new in KERNEL_SUPPORT)
-    return any(under(coordinate.replace(":", " ")) for coordinate in KERNEL_SUPPORT + moved)
+    words = (coordinate.split(":", 1) for coordinate in KERNEL_SUPPORT)
+    return any(under(f"{treeform.NAMESPACE_SHELVES.get(namespace, namespace).replace('.', ' ')} {name}")
+               for namespace, name in words)
 
 
 def _lost(path: str, current: str, new: str, *, manifest: Manifest, product: str) -> "Lost | None":

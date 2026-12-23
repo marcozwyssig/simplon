@@ -80,6 +80,31 @@ def test_the_producing_job_archives_and_uploads_after_its_producing_step():
                                  "retention-days": workflowgen.HANDOFF_RETENTION_DAYS, "overwrite": True}}
 
 
+@pytest.mark.parametrize("first, second, crosses", [
+    ("${{ !inputs.dry_run }}", None, "${{ !inputs.dry_run }}"),
+    ("${{ inputs.dry_run }}", None, "${{ inputs.dry_run }}"),
+    ("${{ inputs.dry_run }}", "${{ !inputs.dry_run }}", None),      # one of the two always produces it
+    ("${{ !inputs.dry_run }}", "", None),                           # a step that always runs produces it too
+    ("${{ steps.newest.outputs.newest == 'true' }}", None, None),   # no other job can evaluate it
+])
+def test_a_handoff_runs_when_its_producer_does(first, second, crosses):
+    # arrange (si#1300)
+    def step(when):
+        return {"command": "test image", **({"if": when} if when else {})}
+    body = yaml.safe_load(SPLIT)
+    body["workflows"]["ci"]["jobs"]["test"]["steps"][1:] = [step(first), *([] if second is None else [step(second)])]
+    picked = next(w for w in workflowgen.parse(body) if w.key == "ci")
+
+    # act
+    jobs = yaml.safe_load(workflowgen.render(picked, manifest=LOADED, product="demo", source="demo.yaml",
+                                             artifacts=ARTIFACTS))["jobs"]
+
+    # assert: the archive, the upload, the download and the unpacking, all four alike
+    crossing = [s for job in ("test", "release") for s in jobs[job]["steps"]
+                if "simplon-handoff-app-checked" in str(s) or (s.get("with") or {}).get("name") == "app-checked"]
+    assert len(crossing) == 4 and {s.get("if") for s in crossing} == {crosses}
+
+
 def test_a_handoff_outlives_a_single_job_rerun():
     """si#944: one kernel value for every hand-off, long enough that a red job rerun days later still finds what it
     takes. A day meant a red `homebrew-tap` or `image` job could only be rerun by rebuilding the whole run."""
@@ -213,11 +238,10 @@ def test_a_refusal_stops_generation_and_names_the_workflow():
         _render(body, key="release")
 
 
-def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_canary():
-    """Since si#639 simplon hands one artifact across jobs, the canary that exists for it, and nothing else:
-    a second hand-off appearing here would be a job split nobody decided. Since si#863 the canary has a
-    workflow of its own (spec 5.3a) and ci.yml is derived, so the hand-off is held in handoff-canary.yml and
-    ci.yml uploads the report and downloads nothing."""
+def test_simplons_own_workflows_render_byte_identical_and_hand_over_only_the_wheel_and_the_canary():
+    """simplon hands two artifacts across jobs and nothing else: the canary that exists for it (si#639), in
+    handoff-canary.yml since si#863, and the wheel, from the job `ci` of the derived ci.yml to the Python cell of
+    `test wheel` (si#1119). Another hand-off appearing here would be a job split nobody decided."""
     # arrange
     text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="simplon.yaml")
@@ -236,9 +260,9 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_canary()
     assert rendered["handoff-canary"].count("actions/upload-artifact@") == 1
     assert rendered["handoff-canary"].count("actions/download-artifact@") == 1
     assert "name: handoff-canary" in rendered["handoff-canary"]
-    # the allure report's alone: nothing is kept for a release to promote (si#789)
-    assert rendered["ci"].count("actions/upload-artifact@") == 1
-    assert rendered["ci"].count("actions/download-artifact@") == 0
+    # the allure report's and the wheel's: nothing is kept for a release to promote (si#789)
+    assert rendered["ci"].count("actions/upload-artifact@") == 2
+    assert rendered["ci"].count("actions/download-artifact@") == 1
 
 
 def _lines(doc):

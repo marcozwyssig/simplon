@@ -393,7 +393,7 @@ it because they consume that job's input, and they come after the upload because
 `published` record of `release:pypi`. They run in the release workflow, not from a checkout: the last one
 needs the App token.
 
-A product that ships a native binary through Homebrew (si#1268) uses `build:homebrew-binary-formula` and
+A product that ships a native binary through Homebrew (si#1268, si#1300) uses `build:homebrew-binary-formula` and
 `test:homebrew-binary-formula` instead, with the same `release:homebrew-tap`. The manifest names the
 `binary` entry and the tap. The rest is derived: the command is the binary's file name and the formula's
 test runs it with `--version`. `desc`, `homepage` and `license` come from the product's GitHub repository.
@@ -431,14 +431,41 @@ What this rests on, measured and assumed apart:
 - Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
   equal) and refuses it without one (404). The token was the maintainer's own.
 - **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
-  If it cannot, the image check refuses for lack of an answer and is never green.
+  If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
 - **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
   documents the id as the asset's identity; nobody has watched it across a publish.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
   (one repository, contents: write) and the contents API; it has not been measured on a private repository.
-- **The window:** the tap commit lands before `release:github-publish`. Until the publish, the formula's url
-  serves only members of the repository: everyone else gets a 404. A publish that fails leaves the tap
-  pointing at a draft, and that lasts until a re-run publishes it.
+
+**Where the leaves stand is the product's choice** (Marco, 2026-12-22, si#1300). They run where the release
+aggregate plans them, always after `release:github-attach`, whose record they read, or outside it on the tag. The
+kernel moves none of them.
+Each order has its own risk:
+
+| `build` and `test` stand | A red formula | Mind |
+| --- | --- | --- |
+| before `release:tag` | stops the release while nothing is public and origin has no tag; a re-run starts clean | Homebrew can stop a release, and the check reads a draft's asset (assumed above) |
+| between the tag and `release:github-publish` | stops the publish; the tag, and whatever was published before the leaves, is out already | as above; a re-run uploads the assets again under new API urls, and renders the formula again |
+| after `release:github-publish` | the release is out | where the leaves decide, the `release` job is red, the jobs that need it are skipped, and **re-running it is refused**, because the version is published: at `release:github-unpublished`, or at `release:github-draft` where the plan has no such check. So make them `advisory: true` there: a red one is a warning in the run. A tap cannot consume what an advisory leaf made |
+| outside the aggregate, both with `ci: { skip: <why>, cadence: tag }`, and a tap outside it consumes the result | is found after the publish, in the `artifacts` job; `release` stays green | the leaves may decide, and the red job is re-run alone. The jobs that need `artifacts` are skipped with it, the tap among them, so a product that builds other things there holds those back too |
+
+`release:homebrew-tap` has two places:
+
+- **Outside the aggregate** it gets a job of its own. That job needs `release`, so the tap commit lands **after** the
+  publish. The formula never names a draft, a red tap holds back nothing else, and its job is re-run alone.
+- **In the aggregate** it must stand before `release:github-publish` (the load refuses it after). The tap commit then
+  lands **before** the publish: until then the formula's url serves only those who may write to the repository, and
+  everyone else gets a 404. A publish that fails leaves the tap pointing at a draft until a re-run publishes it.
+
+**On a dry run nothing is attached, so the leaves check what needs no asset** (si#1300). `build` renders the formula
+with a placeholder url, the local binary's sha256 and the version the checkout derives. `test` with `where: image`
+runs `brew audit --strict` and `brew style` on it. They do not check that the asset exists, its API url, its sha256 on
+GitHub, the download through the strategy, or the token's right to read it. The log, the run's summary and the test's
+record (`not_checked`, with a `fetch_rc` of null) say so. `release:homebrew-tap` refuses a formula with the
+placeholder url. The derived workflow gives both leaves a step for each kind of run, advisory or not. On a
+dry run only the build gets the run's token, to read the repository's description; the test downloads nothing and gets
+none. `where: host` needs no asset, so `--dry-run` changes nothing there: it really installs the twin and removes it,
+and says so.
 
 Notice what is not on that list: editing a version number. There is nowhere to edit one.
 
@@ -642,6 +669,8 @@ published once, at the end.
 - **The tag was pushed, then `release:image` failed.** Re-run.
 - **The image was pushed, then the publish failed.** Re-run: the image is rebuilt and pushed again,
   which costs a full release's runner time. Running only the publish command by hand avoids that.
+- **The jars were uploaded (`release:maven`), then a later step failed.** Re-run: files already in the registry with
+  the tested bytes count as done, and only missing ones are uploaded (si#1284).
 - **The default branch moved after the tag was pushed.** Nothing to do about it: the run is on the commit
   it fixed first and never asks the default branch's tip again (si#1170). Re-run it; a *new* dispatch
   without `commit:` finds the tag on origin and finishes the release at its commit. A new dispatch that
@@ -652,7 +681,7 @@ published once, at the end.
 - **A draft was abandoned.** A draft is not public. Delete it by hand.
 
 A **dry run** (the default) builds and checks everything and publishes nothing. Every step whose task
-declares `publishes: true` is skipped, and the last step prints the notes the release would have carried.
+declares `publishes: true` is skipped (`release:maven` has a `--dry-run` step in its place, si#1284), and the last step prints the notes the release would have carried.
 A publishing task that forgot the field would run on a rehearsal, which is why the catalogue's own
 release tasks are held to it by a test.
 
@@ -660,7 +689,8 @@ release tasks are held to it by a test.
 plans rehearses its plan with its own `--dry-run` where its task takes one. A plan that publishes nothing
 (`test all`, `deploy all`) is offered no `--dry-run`: there it would run everything for real. A rehearsal
 runs every leaf that publishes nothing as it is, hands `--dry-run` to every publishing leaf whose task
-takes it (`release:image` checks everything a push needs and pushes nothing), and treats a leaf pinned
+takes it (`release:image` checks everything a push needs and pushes nothing) and to the two Homebrew leaves of a native
+binary, which read what the attach did not write (si#1300), and treats a leaf pinned
 `with: { dry_run: true }` as rehearsed already. A publishing leaf that takes no `dry_run`, or pins it
 false, is neither run for real nor skipped: the rehearsal is refused before anything runs, with exit 1,
 naming each such leaf and its task. Running it would publish under a dry run, and skipping it would
@@ -686,11 +716,32 @@ nothing:
 
 **`release:maven` takes `dry_run` too** (si#1239). Its rehearsal runs every check the upload makes - the
 staged files, and every one of them but the checksums against the bound `test:maven` record - and asks GitHub
-Packages
-whether the version is already published, with the token a real run uses. Then it lists each file it would
-upload, the checksums it derives included, and uploads nothing. A taken release version is red, as in the real run. A registry that answers
-neither 200 nor 404 is the real run's warning and not red: the real run proceeds there too, because that
-answer is a token that may not read and not a version that is taken.
+Packages which of those files it already holds, with the token a real run uses. Then it lists each file it would
+upload, the checksums it derives included, and uploads nothing. A file the registry holds with other bytes is red,
+as in the real run. So is a registry that answers neither with the file nor with 404 (si#1284, Marco 2026-12-22):
+a 401 there is a token that may not read, and a rehearsal that cannot tell what the real run would meet is none.
+The real run warns and proceeds only on a 401 or 403 to its first question, because such a token is not a version
+that is taken. On any other missing answer it uploads nothing and is red: run it again.
+
+**The derived release.yml rehearses `release:maven` too** (si#1284). On a dispatch dry run the `release` job runs it
+with `--dry-run` and the run's token, beside the real step it skips (`releasepipeline.REHEARSED_IN_THE_RELEASE_JOB`).
+It only reads. **That does not prove the token may write**: only the upload shows it, and the rehearsal's last line
+says so. A first release meets 404 for every file. A wrong token is a 401 (measured); what GitHub answers a valid
+token that has no access to a private package is not measured, so a green rehearsal over 404s does not prove access.
+
+**A release that failed after `release:maven` is re-run as it is** (si#1284). Before it uploads, it reads each file
+that is already in the registry and compares its sha256 with the tested bytes. A file that is there with the same
+bytes is done, a missing one is uploaded, and one different file refuses the release with both digests before any
+upload. `maven-metadata.xml` is not compared, because the registry writes its own. When the registry does not
+answer for a file, nothing is uploaded, because that file may hold other bytes: run it again. A file reported as
+different is worth a look before the next version: the message gives both sizes, and an empty body or a login page is
+not the registry's file.
+
+This works because a pack is reproducible: a re-run of the job packs again. Measured on 2026-12-22 with Gradle 9.7.1,
+two fresh checkouts each: every file the release uploads was byte-identical, for a small composite with a plugin
+marker and for firn's own modules. The module's `maven-metadata.xml` differed, by its timestamp, and is never
+uploaded. A build that writes a time or a random value into a jar, or a re-run with another JDK or Gradle, gives other
+bytes and is refused; then the way out is the next version.
 
 **The tag's rehearsal also asks the release job's last commit-step question** (si#1251, Marco's option A).
 The question: does this commit's `.github/workflows` differ from the default branch's? GitHub refuses
@@ -723,8 +774,8 @@ could reach the end. A question GitHub or origin does not answer is red, because
 cannot tell what the real run would do is no rehearsal. A published release, two drafts, an untested
 file and an empty notes file are red, as in the real run.
 
-The derived release.yml does not change. Its `release` job skips every publishing step on a dispatch
-dry run, whether or not the task takes `dry_run`. A promotion job (a publishing command of `ci:
+In the derived release.yml the `release` job skips every publishing step on a dispatch dry run, whether or not
+the task takes `dry_run`; `release:maven` alone has a rehearsal step beside it (si#1284). A promotion job (a publishing command of `ci:
 release:` outside the release aggregate) rehearses with no token (si#916), and these four dry runs must
 ask GitHub. So a promotion job skips them on a rehearsal, as it skips a task with no `dry_run`, and its
 note says why (Marco's option P1; `releasepipeline.REHEARSED_WITH_A_TOKEN` names the four, and `release:maven`

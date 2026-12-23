@@ -8,7 +8,9 @@ is firn's: `release open-vsx` outside `release all`, publishing the .vsix and it
 AAA throughout.
 """
 import json
+import os
 import re
+import subprocess
 
 import pytest
 import yaml
@@ -17,7 +19,7 @@ from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.model import artifactschema
-from simplon.tasks import cipipeline, releasepipeline, workflowgen
+from simplon.tasks import cipipeline, homebrewbinary, releasepipeline, workflowgen
 
 _DIGEST = "a" * 64
 
@@ -790,3 +792,259 @@ def test_a_maven_release_bound_to_no_test_result_is_refused_at_load_even_consumi
 def test_a_maven_promotion_is_skipped_on_a_rehearsal_that_holds_no_token():
     # arrange: its dry run asks GitHub Packages whether the version is taken, which needs the token
     assert "release:maven" in releasepipeline.REHEARSED_WITH_A_TOKEN
+
+
+def test_the_release_job_rehearses_the_maven_upload_with_the_runs_token():
+    """si#1284 (Marco, 2026-12-22): the release job holds the token already, so a dispatch dry run reads the registry."""
+    # act
+    steps = _jobs(_MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]"))["release"]["steps"]
+    runs = [(step["if"], step["run"], step["env"]) for step in steps if "release maven" in str(step.get("run", ""))]
+
+    # assert: the rehearsal first, then the real run, never both
+    token = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert runs == [
+        ("${{ inputs.dry_run }}", 'exec ./app.sh release maven --tag "$RELEASE_VERSION" --dry-run', token),
+        ("${{ !inputs.dry_run }}", 'exec ./app.sh release maven --tag "$RELEASE_VERSION"', token)]
+
+
+def test_the_other_publishers_of_the_release_job_stay_skipped_on_a_rehearsal():
+    # act
+    steps = _jobs(_MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]"))["release"]["steps"]
+
+    # assert
+    assert [step["if"] for step in steps if "app.sh release tag" in str(step.get("run", ""))] == ["${{ !inputs.dry_run }}"]
+
+
+def test_a_maven_upload_pinned_to_a_real_run_is_not_rehearsed():
+    # arrange: `with:` decided it, so a step under `inputs.dry_run` would upload
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
+        '{ task: "release:maven",', '{ task: "release:maven", with: { dry_run: false },')
+
+    # act
+    steps = _jobs(text)["release"]["steps"]
+
+    # assert
+    assert [step["if"] for step in steps if "release maven" in str(step.get("run", ""))] == ["${{ !inputs.dry_run }}"]
+
+
+def test_a_maven_promotion_job_still_gets_no_token_and_no_rehearsal():
+    # arrange: the same upload outside the release aggregate, so in a job of its own (si#916)
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace("maven-jars, maven, tag]", "tag]")
+
+    # act
+    job = _jobs(text)["maven"]
+
+    # assert
+    assert [step["if"] for step in job["steps"] if "release maven" in str(step.get("run", ""))] == [
+        "${{ !inputs.dry_run }}"]
+
+
+def test_the_maven_rehearsal_is_handed_no_secret_the_command_passes():
+    # arrange: the upload's own secret, which reading the registry does not need
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
+        '{ task: "release:maven",', '{ task: "release:maven", env: { pass: [SIGNING_KEY] },')
+
+    # act
+    steps = _jobs(text)["release"]["steps"]
+    rehearsed, real = [sorted(step["env"]) for step in steps if "app.sh release maven" in str(step.get("run", ""))]
+
+    # assert
+    assert rehearsed == ["GITHUB_TOKEN"]
+    assert real == ["GITHUB_TOKEN", "SIGNING_KEY"]
+
+
+def test_the_maven_rehearsal_keeps_the_mark_that_its_plan_has_run():
+    # arrange: a `release maven` with a plan of its own, which the job runs as steps before it (si#1126)
+    text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
+        '{ task: "release:maven",', '{ task: "release:maven", depends_on: [build maven-pack, test maven-jars], stop_on_failure: true, '
+        'env: { pass: [SIGNING_KEY] },')
+
+    # act
+    steps = _jobs(text)["release"]["steps"]
+    rehearsed, real = [step["env"] for step in steps if "app.sh release maven" in str(step.get("run", ""))]
+
+    # assert: without the mark the rehearsal would run its whole plan again; the secret alone is dropped
+    assert rehearsed == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "DELIVERY_PLANNED": "release maven"}
+    assert real == {**rehearsed, "SIGNING_KEY": "${{ secrets.SIGNING_KEY }}"}
+
+
+# --- si#1300: firn's Homebrew leaves on a rehearsal, which attaches no asset for them to read ------------------
+
+_FORMULA = """
+product: app
+artifacts:
+  mac: {{ kind: binary, path: build/native/app, platform: linux/amd64, asset_name: "app-{{tag}}-linux-amd64" }}
+  mac-check: {{ kind: test-result, path: build/test/app.json }}
+  assets: {{ kind: release-assets, path: build/release/assets.json }}
+  formula: {{ kind: homebrew-formula, path: build/homebrew/app.rb }}
+  formula-check: {{ kind: test-result, path: build/test/formula.json }}
+  app-notes: {{ kind: release-notes, path: build/release/notes.md }}
+  app-tag: {{ kind: tag }}
+  app-release: {{ kind: release }}
+ci:
+  build:
+    commands:
+      binary: {{ task: "build:compile", produces: {{ binary: mac }}, with: {{ tool: gradle, target: x, timeout: 60 }} }}
+      formula: {{ task: "build:homebrew-binary-formula", {build} consumes: {{ binary: mac, assets: assets }},
+                 produces: {{ formula: formula }} }}
+  test:
+    commands:
+      binary: {{ task: "test:host-file", consumes: {{ file: mac }}, produces: {{ test-result: mac-check }},
+                with: {{ argv: "--version", timeout: 60 }} }}
+      formula: {{ task: "test:homebrew-binary-formula", {test} consumes: {{ binary: mac, formula: formula }},
+                 produces: {{ test-result: formula-check }}, with: {{ where: {where} }} }}
+  release:
+    commands:
+      check: {{ task: "release:check" }}
+      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
+      draft: {{ task: "release:github-draft", consumes: {{ release-notes: app-notes }} }}
+      attach: {{ task: "release:github-attach", consumes: {{ files: [mac], evidence: [mac-check] }},
+                produces: {{ release-assets: assets }} }}
+      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      publish: {{ task: "release:github-publish" }}
+      {tap}
+      all: {{ depends_on: [check, notes, draft, build binary, test binary, attach, {planned} tag, publish],
+              passes: [tag], produces: {{ release: app-release }}, stop_on_failure: true, help: 'The release.' }}
+"""
+_TAP = ('homebrew-tap: { task: "release:homebrew-tap", consumes: { formula: formula, evidence: [formula-check] }, '
+        'with: { repository: o/homebrew-tap } }')
+_ON_THE_TAG = 'ci: { skip: "reads what the release attached", cadence: tag },'
+
+
+def _formula_release(build: str = 'ci: { skip: "release" },', test: str = 'ci: { skip: "release" },',
+                     where: str = "image", tap: str = "", planned: str = "build formula, test formula,") -> str:
+    return _FORMULA.format(build=build, test=test, where=where, tap=tap, planned=planned)
+
+
+def _formula_steps(job: dict) -> list[tuple]:
+    return [(step.get("if"), step["run"].removeprefix("exec ./app.sh "), step.get("env")) for step in job["steps"]
+            if " formula" in str(step.get("run", "")) and "./app.sh" in step["run"]]
+
+
+_RUNS_TOKEN = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+_FORMULA_PAIRS = [
+    ("${{ inputs.dry_run }}", "build formula --dry-run", _RUNS_TOKEN),
+    ("${{ !inputs.dry_run }}", "build formula", _RUNS_TOKEN),
+    ("${{ inputs.dry_run }}", 'test formula --tag "$RELEASE_VERSION" --dry-run', None),
+    ("${{ !inputs.dry_run }}", 'test formula --tag "$RELEASE_VERSION"', _RUNS_TOKEN)]
+
+
+def _not_checked_steps(job: dict) -> list[dict]:
+    return [step for step in job["steps"] if "NOT_CHECKED" in (step.get("env") or {})]
+
+
+def test_the_release_job_rehearses_the_formula_leaves_and_hands_the_token_to_the_one_that_reads_it():
+    # act
+    job = _jobs(_formula_release())["release"]
+
+    # assert
+    assert _formula_steps(job) == _FORMULA_PAIRS
+
+
+def test_the_summary_of_a_rehearsal_names_what_the_formula_check_did_not():
+    # act
+    job = _jobs(_formula_release())["release"]
+
+    # assert: right after the rehearsed test, and on a rehearsal alone
+    [said] = _not_checked_steps(job)
+    assert said["if"] == "${{ inputs.dry_run }}" and '>> "$GITHUB_STEP_SUMMARY"' in said["run"]
+    assert said["env"] == {"WORDS": "test formula", "NOT_CHECKED": ", ".join(homebrewbinary.NOT_CHECKED)}
+    assert job["steps"][job["steps"].index(said) - 1]["run"].endswith("--dry-run")
+
+
+def test_the_summary_line_is_written_as_a_shell_writes_it(tmp_path):
+    # arrange
+    [said] = _not_checked_steps(_jobs(_formula_release())["release"])
+    page = tmp_path / "summary.md"
+
+    # act
+    subprocess.run(["bash", "-euo", "pipefail", "-c", said["run"]], check=True,
+                   env={**os.environ, **said["env"], "GITHUB_STEP_SUMMARY": str(page)})
+
+    # assert
+    assert page.read_text(encoding="utf-8") == (
+        "- **not checked**: `test formula` on a dry run did not check, because nothing was attached: "
+        + ", ".join(homebrewbinary.NOT_CHECKED) + ".\n")
+
+
+def test_advisory_formula_leaves_are_rehearsed_and_each_run_reports_its_own_step():
+    # arrange: firn's shape
+    advisory = 'ci: { skip: "release" }, advisory: true,'
+
+    # act
+    job = _jobs(_formula_release(build=advisory, test=advisory))["release"]
+    reports = [step for step in job["steps"] if "(advisory)" in str(step.get("name", ""))]
+    ran = {step["id"]: step for step in job["steps"] if step.get("continue-on-error")}
+
+    # assert
+    assert _formula_steps(job) == _FORMULA_PAIRS and len(ran) == 4
+    assert [step["if"] for step in reports] == 2 * ["${{ always() && inputs.dry_run }}",
+                                                    "${{ always() && !inputs.dry_run }}"]
+    for step in reports:
+        read = ran[step["env"]["OUTCOME"].split(".")[1]]
+        assert step["if"] == "${{ always() && " + read["if"].removeprefix("${{ ")
+
+
+def test_a_formula_leaf_that_reads_no_asset_or_pins_its_dry_run_is_one_step():
+    # act: the twin on the binary's own machine, and a build pinned with `with:`
+    job = _jobs(_formula_release(where="host", build='ci: { skip: "release" }, with: { dry_run: true },'))["release"]
+
+    # assert
+    assert [(when, run) for when, run, _ in _formula_steps(job)] == [
+        (None, "build formula"), (None, 'test formula --tag "$RELEASE_VERSION"')]
+    assert _not_checked_steps(job) == []
+
+
+def test_formula_leaves_on_the_tag_are_rehearsed_and_the_record_crosses_on_a_real_run_alone():
+    # act: in `artifacts`, so the attach's record crosses a job boundary
+    jobs = _jobs(_formula_release(build=_ON_THE_TAG, test=_ON_THE_TAG, tap=_TAP, planned=""))
+
+    # assert
+    assert _formula_steps(jobs["artifacts"]) == _FORMULA_PAIRS and len(_not_checked_steps(jobs["artifacts"])) == 1
+    crossing = [step for job in ("release", "artifacts") for step in jobs[job]["steps"]
+                if "handoff-assets.tar" in str(step) or (step.get("with") or {}).get("name") == "assets"]
+    assert len(crossing) == 4 and {step.get("if") for step in crossing} == {"${{ !inputs.dry_run }}"}
+    # what the pair makes exists on either run, so it crosses on either
+    made = [step for step in jobs["artifacts"]["steps"] if (step.get("with") or {}).get("name") == "formula"]
+    assert len(made) == 1 and "if" not in made[0]
+
+
+def test_formula_leaves_placed_in_the_tap_job_keep_the_runs_token_on_a_rehearsal():
+    # arrange: the attach outside the aggregate is a promotion of its own, and what reads its record runs with the tap
+    text = _formula_release(tap=_TAP, planned="").replace("test binary, attach,", "test binary,")
+
+    # act
+    jobs = _jobs(text)
+
+    # assert
+    assert _formula_steps(jobs["homebrew-tap"]) == _FORMULA_PAIRS and len(_not_checked_steps(jobs["homebrew-tap"])) == 1
+
+
+def test_a_rehearsal_typed_by_hand_hands_the_formula_leaves_their_dry_run():
+    # arrange
+    from simplon.tasks import taskgen
+    loaded = _load(_formula_release())
+
+    # act
+    planned = taskgen.rehearsal(loaded, "release", "all")
+
+    # assert
+    given = {loaded.path_by_name(leaf) for leaf in planned.flags}
+    assert planned.blocked == () and {"build.formula", "test.formula"} <= given
+    assert "build.binary" not in given
+
+
+def test_the_formula_rehearsals_keep_the_mark_that_their_plan_has_run_and_get_no_passed_secret():
+    # arrange: both leaves with a plan of their own, which the job runs as steps before them (si#1126), and a secret
+    planning = 'ci: { skip: "release" }, depends_on: [test binary], stop_on_failure: true, env: { pass: [SIGNING_KEY] },'
+
+    # act
+    job = _jobs(_formula_release(build=planning, test=planning))["release"]
+    rehearsed_build, real_build, rehearsed_test, real_test = [env for _, _, env in _formula_steps(job)]
+
+    # assert: without the mark a rehearsal would run its whole plan again; the token goes where it is read
+    secret = {"SIGNING_KEY": "${{ secrets.SIGNING_KEY }}"}
+    assert rehearsed_build == {**_RUNS_TOKEN, "DELIVERY_PLANNED": "build formula"}
+    assert real_build == {**rehearsed_build, **secret}
+    assert rehearsed_test == {"DELIVERY_PLANNED": "test formula"}
+    assert real_test == {**_RUNS_TOKEN, **rehearsed_test, **secret}

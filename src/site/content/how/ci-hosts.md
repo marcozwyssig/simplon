@@ -43,13 +43,8 @@ workflow calls it by the name placed.
 
 Until si#1194 the six were `support:ci-privileges`, `support:ci-disk-hygiene`, `support:ci-arm64`,
 `support:ci-disk-preflight`, `support:ci-disk-cleanup` and `support:ci-docker-preflight`. There is no
-alias: a manifest that still names one is refused at load as an unknown coordinate, and the refusal names
-the new one:
-
-```
-command 'support ci-arm64' names no task: 'support:ci-arm64' is not declared by the platform catalogue.
-'support:ci-arm64' moved to 'runner:arm64' (si#1194); there is no alias. ...
-```
+alias: a manifest that still names one is refused at load as an unknown coordinate. The new name is the old
+one with `runner:` in place of `support:ci-`.
 
 The way out is the manifest edit above and a regeneration of the derived workflows
 (`support github workflows`), which then run `support runner disk-preflight` and so on.

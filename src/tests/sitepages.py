@@ -148,7 +148,7 @@ def without_code(text: str) -> str:
     A transcript holds strings that LOOK like links and coordinates and are neither - Hugo renders none
     of them - so reading them as claims would make a checker rule on the wrong text.
     """
-    return re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
+    return re.sub(r"^( *)```.*?^\1```", "", text, flags=re.S | re.M)      # indented too: a block inside a list item
 
 
 # --- headings and their ids -----------------------------------------------------------------------------

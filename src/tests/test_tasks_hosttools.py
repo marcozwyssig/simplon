@@ -761,6 +761,204 @@ def test_a_project_whose_firn_toml_cannot_be_read_fails_the_workspace_not_none(f
     assert "firn.toml cannot be read" in out, out
 
 
+# --- si#924: a host that says it has no VS Code -----------------------------------------------------------------
+
+def _store_editor(value):
+    path = firneditor.editor_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value, encoding="utf-8")
+    return path
+
+
+def test_editor_none_skips_extension_and_workspace_and_runs_the_runtime(firn, tmp_path, capsys):
+    # arrange: the extension would fail on this host
+    order, answers, _ = firn
+    answers["firn extension"] = Outcome(State.NO_ROUTE, "`code` is not on PATH")
+    _declare_firn(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="docker", firn_editor="none")
+
+    # assert: green, the choice stored, and each skip names the store
+    out = "".join(capsys.readouterr())
+    store = firneditor.editor_file()
+    assert rc == 0, out
+    assert [g for g in order if g in FIRN_GATES] == ["firn runtime"]
+    assert store.read_text() == "none\n"
+    assert "firn editor: none (flag)" in out, out
+    for gate in ("firn extension", "firn workspace"):
+        assert f"{gate} skipped: {store} says this host has no VS Code" in out, out
+    assert "nothing was checked" not in out, out
+
+
+def test_a_stored_editor_none_holds_without_the_flag_until_code_replaces_it(firn, tmp_path, capsys):
+    # arrange
+    order, _, _ = firn
+    store = _store_editor("none\n")
+    _declare_firn(tmp_path)
+
+    # act
+    first = hosttools.install(firn_runtime="docker")
+    ran_first = [g for g in order if g in FIRN_GATES]
+    said = "".join(capsys.readouterr())
+    order.clear()
+    second = hosttools.install(firn_editor="code")
+
+    # assert
+    assert (first, second) == (0, 0)
+    assert "firn editor: none (stored)" in said, said
+    assert ran_first == ["firn runtime"]
+    assert [g for g in order if g in FIRN_GATES] == FIRN_GATES
+    assert store.read_text() == "code\n"
+
+
+def test_with_nothing_said_the_editor_is_code_and_nothing_is_stored(firn, tmp_path, capsys):
+    # arrange
+    order, _, _ = firn
+    _declare_firn(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="docker")
+
+    # assert
+    out = "".join(capsys.readouterr())
+    assert rc == 0, out
+    assert "firn editor: code (default)" in out, out
+    assert order[-3:] == FIRN_GATES
+    assert not firneditor.editor_file().exists()
+
+
+def test_editor_none_does_not_hide_a_failed_runtime(firn, tmp_path, capsys):
+    # arrange
+    _, answers, _ = firn
+    answers["firn runtime"] = Outcome(State.FAILED, "the docker daemon does not answer")
+    _declare_firn(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="docker", firn_editor="none")
+
+    # assert: only the runtime failed; the workspace was never wanted
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert err.splitlines()[-1].endswith("support install: 1 gate(s) failed: firn runtime"), err
+
+
+@pytest.mark.parametrize("flag, stored", [("vim", None), ("", "vim\n"), ("", "none")])
+def test_an_editor_that_cannot_be_chosen_is_red_and_still_runs_the_runtime(firn, tmp_path, capsys, flag, stored):
+    # arrange: a typo in the flag, or a store that holds something else, must not buy a skip
+    order, _, _ = firn
+    if stored is not None:
+        _store_editor(stored)
+    _declare_firn(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_runtime="docker", firn_editor=flag)
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert [g for g in order if g in FIRN_GATES] == ["firn runtime"]
+    assert "firn editor: could not be chosen: " in err and "code | none" in err, err
+    assert "not run: firn extension, firn workspace" in err, err
+    assert err.splitlines()[-1].endswith("support install: 1 gate(s) failed: firn editor"), err
+    if flag:
+        assert not firneditor.editor_file().exists()
+
+
+def test_editor_none_with_java_functions_ends_on_a_warning_that_nothing_was_checked(
+        firn, tmp_path, monkeypatch, capsys):
+    # arrange: the runtime is skipped for Java functions, so `none` leaves no gate at all
+    order, _, reads = firn
+    monkeypatch.setattr(firneditor, "aggregate_gate", lambda *a: order.append("firn workspace"))
+    _declare_firn(tmp_path)
+    _with_java_functions(tmp_path)
+
+    # act
+    rc = hosttools.install(firn_editor="none")
+
+    # assert: not red, and not a pass either
+    said = capsys.readouterr()
+    out = said.out + said.err
+    assert rc == 0, out
+    assert not set(FIRN_GATES) & set(order) and reads == []
+    for gate in FIRN_GATES:
+        assert f"{gate} skipped: " in out, out
+    assert "firn editor: nothing was checked or installed, all 3 gates were skipped" in (
+        (said.err or said.out).splitlines()[-1]), out
+
+
+def test_editor_none_still_fails_a_firn_toml_that_cannot_be_read(firn, tmp_path, capsys):
+    # arrange: "could not tell which binary an editor needs" is not a skip
+    _declare_firn(tmp_path)
+    (tmp_path / "repo" / "firn.toml").write_text("name = [", encoding="utf-8")
+
+    # act
+    rc = hosttools.install(firn_runtime="docker", firn_editor="none")
+
+    # assert
+    out = "".join(capsys.readouterr())
+    assert rc == 1
+    assert "firn workspace: install failed: could not tell which projects carry Java functions" in out, out
+
+
+@pytest.mark.parametrize("ci, toolchains, why", [
+    ("true", ("firn",), "the firn editor gates are skipped (CI=true"),
+    ("", (), "`firn` is not in toolchains:")])
+def test_an_editor_flag_where_no_firn_gate_runs_is_said_to_be_ignored(
+        firn, tmp_path, monkeypatch, capsys, ci, toolchains, why):
+    # arrange
+    monkeypatch.setenv("CI", ci)
+    _declare_firn(tmp_path, toolchains=toolchains)
+
+    # act
+    rc = hosttools.install(firn_editor="none")
+
+    # assert
+    out = "".join(capsys.readouterr())
+    assert rc == 0, out
+    assert out.count(f"--firn-editor none ignored: {why}") == 1, out
+    assert not firneditor.editor_file().exists()
+
+
+@pytest.mark.parametrize("editor", ["vim", "none", "code"])
+def test_a_firn_toml_that_cannot_be_read_is_said_whatever_else_failed(firn, tmp_path, capsys, editor):
+    # arrange: a runtime gate that failed too, which used to answer for the workspace
+    _, answers, _ = firn
+    answers["firn runtime"] = Outcome(State.FAILED, "the docker daemon does not answer")
+    _declare_firn(tmp_path)
+    (tmp_path / "repo" / "firn.toml").write_text("name = [", encoding="utf-8")
+
+    # act
+    rc = hosttools.install(firn_runtime="docker", firn_editor=editor)
+
+    # assert: one run names every cause
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "firn runtime: install failed: the docker daemon does not answer" in err, err
+    assert "firn workspace: install failed: could not tell which projects carry Java functions" in err, err
+    assert ("unknown firn editor 'vim'" in err) is (editor == "vim"), err
+
+
+def test_a_host_with_no_home_at_all_is_red_with_the_way_out_not_a_traceback(firn, tmp_path, monkeypatch, capsys):
+    # arrange: no XDG_CONFIG_HOME, no HOME, and a uid without a passwd entry; Java functions, so that only the
+    # editor's store is asked for
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setattr(firneditor.Path, "home", no_home)
+    _declare_firn(tmp_path)
+    _with_java_functions(tmp_path)
+
+    # act
+    rc = hosttools.install()
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "firn editor: could not be chosen: " in err and "set XDG_CONFIG_HOME" in err, err
+
+
 # --- si#921: the uv and node host toolchains ------------------------------------------------------------------
 
 from simplon.adapters import nodetool, uvtool  # noqa: E402

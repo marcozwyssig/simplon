@@ -202,7 +202,7 @@ tasks:
     help: "Check that no tracked file or path names a forbidden word\n\nScans the path names and contents git ls-files lists, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
     unattended: true
     params:
-      needles: { help: "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it" }
+      needles: { help: "the forbidden words, a list; each a string or a list of pieces joined with nothing, so the manifest need not spell it, or { needle, allow } with a case-sensitive regular expression for the occurrences that do not count" }
       ceiling: { help: "the number of occurrences still tolerated (default 0); a count below it is red too, to be lowered" }
       exclude: { help: "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is tracked is red" }
   test:report:
@@ -261,6 +261,7 @@ tasks:
     unattended: true
     params:
       firn_runtime: { help: "how the editor reaches firn's language server: local (the binary) or docker (the image); remembered per host" }
+      firn_editor: { help: "this host's editor for firn: code (VS Code, the default) or none (skip its extension and workspace); remembered per host" }
   support:sources:
     help: "Check out the sources at their pinned commits\n\nEach submodule under sources: is checked out with its own token. Safe to repeat."
     unattended: true
@@ -393,6 +394,7 @@ tasks:
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
       written: { help: "a directory under the product the run writes, removed before it, compared with `expected:` (both or neither), and removed after a green compare; a red one keeps it" }
       expected: { help: "the checked-in directory `written:` must equal byte for byte; differing, missing and extra files are named" }
+      removes: { help: "what else the run leaves, a list of paths under the product, each removed before the run and after a green one; a red one keeps them" }
   test:host-gradle:
     help: "Run a Gradle test task on this host and say every test case\n\nReads the JUnit XML it wrote; no report means it did not run, which is never green."
     unattended: true
@@ -645,14 +647,14 @@ tasks:
       forbid_classifiers: { help: "classifiers no staged jar may carry (`<module>-<version>-<classifier>.jar`); default sources and javadoc, `[]` for none" }
       forbid_entries: { help: "globs no entry of a staged jar may match; default `**/*.java`, `[]` for none" }
   release:maven:
-    help: "Upload the staged Maven modules to GitHub's registry\n\nWhat build:maven-pack staged; the coordinates are read back."
+    help: "Upload the staged Maven modules to GitHub's registry\n\nWhat build:maven-pack staged; the coordinates are read back. A re-run uploads only what is missing and refuses other bytes."
     unattended: true
     publishes: true
     token: github
     params:
       name: { help: "the artifact to upload (normally bound with `consumes:`)" }
       tag: { help: "the release tag vX.Y.Z whose version X.Y.Z to upload; without it, the entry's `tag:` as written" }
-      dry_run: { help: "Run every check the upload needs, ask the registry whether the version is taken, and say each file it would upload; upload nothing.", short: "-n" }
+      dry_run: { help: "Run every check the upload needs, compare with what the registry holds, and say each file it would upload; upload nothing.", short: "-n" }
   build:homebrew-formula:
     help: "Render a Homebrew formula for the wheel\n\nWith its install closure as resources, into the artifact's path."
     unattended: true
@@ -681,6 +683,7 @@ tasks:
       binary: { help: "the binary artifact the formula installs (normally bound with `consumes:`)" }
       assets: { help: "the release-assets record release:github-attach wrote (normally bound with `consumes:`)" }
       formula: { help: "the homebrew-formula artifact to write (normally bound with `produces:`)" }
+      dry_run: { help: "Render the formula with a placeholder url and the local binary's sha256; read no release-assets record.", short: "-n" }
   test:homebrew-binary-formula:
     help: "Check the Homebrew formula of a native binary\n\nInstalls a twin on the binary's machine, or audits and fetches the formula in the brew image."
     unattended: true
@@ -691,6 +694,7 @@ tasks:
       where: { help: "host: install and test a twin with this machine's brew; image: audit, style and fetch the formula in the brew image" }
       tag: { help: "the release tag the twin's version is, for `where: host`, when it is not the version the checkout derives" }
       results: { help: "the test result to write the verdict record to (normally bound with `produces:`)" }
+      dry_run: { help: "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked. `where: host` runs for real.", short: "-n" }
   release:homebrew-tap:
     help: "Commit the tested Homebrew formula to the tap\n\nAs Formula/<name>.rb in the tap repository."
     unattended: true
@@ -824,4 +828,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,1f627a0078624086]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,fd261ddf4e03d84c]

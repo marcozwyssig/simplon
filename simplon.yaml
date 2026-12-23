@@ -414,11 +414,14 @@ ci:
       # The wheel, installed into a clean venv and asked `simplon --help` (si#916, Marco 2026-12-08): the evidence
       # `release pypi` holds the bytes it uploads against. In ci.yml too, so a wheel that does not install is red
       # on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
+      # `python: ["3.14"]` (si#1119): the wheel also installs on the interpreter the Homebrew formula uses, in a job of
+      # its own, so `dist` crosses from the job `ci` to that one: the hand-off of a derived workflow, on every push.
       wheel:
         task: "test:wheel"
         consumes: { wheel: dist }
         produces: { test-result: wheel-checked }
         with: { argv: "simplon --help", expect: "usage: simplon" }
+        ci: { python: ["3.14"] }
       # `brew audit` and `brew style` over the formula in the pinned brew image, and its digests against PyPI
       # and the local wheel (si#536). The verdict record is the evidence `release homebrew-tap` consumes.
       # `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.

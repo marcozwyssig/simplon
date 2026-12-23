@@ -56,3 +56,12 @@ def test_desc_problems_names_a_problem_exactly_where_the_real_audit_is_red():
     fallback = texts.index("Command-line tool for firn")
     assert rcs[fallback] == 0, "the fallback desc the build renders is red in the real audit"
 
+
+@needs_docker
+def test_the_formula_a_dry_run_renders_is_green_in_the_real_audit_and_style():
+    """si#1300: the placeholder url, over the versions a checkout derives: a release tag, and `git describe` past one
+    or on a dirty tree."""
+    for version in ("1.2.3", "1.2.3-14-gbe986262-dirty"):
+        text = hb.render("firn", "firn", version, hb.PLACEHOLDER, "a" * 64, f"firn-v{version}-darwin-arm64",
+                         "darwin/arm64", hb.Repo("Command-line tool for firn", "https://github.com/o/n", "MIT"))
+        assert retry_once(lambda: hb.image_run(text, "firn", "", fetch=False)) == (0, 0, None, False), version
