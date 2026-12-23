@@ -627,7 +627,7 @@ def _opening(steps):
                                                                 workflowgen.EMPTY_REF_NAME)
             and not str(step.get("uses", "")).startswith(("actions/checkout", "actions/setup-python",
                                                            workflowgen.DOWNLOAD_ACTION))
-            and not str(step.get("run", "")).startswith("tar -xf ")]
+            and step.get("run") != workflowgen.UNPACK_SCRIPT + "\n"]
 
 
 def test_every_product_job_rehearses_with_the_cut_and_requires_the_pushed_tag(workflow):

@@ -3,9 +3,11 @@
 AAA; the name states the behaviour under test. The tar lines are run for real: they are what crosses, and a
 claim about them that was never executed is not yet a claim.
 """
+import io
 import os
 import stat
 import subprocess
+import tarfile
 import textwrap
 
 import pytest
@@ -129,7 +131,10 @@ def test_the_consuming_job_needs_the_producer_and_downloads_before_its_first_ste
     steps = _steps(doc, "release")
     assert steps[1] == {"uses": "actions/download-artifact@v4",
                         "with": {"name": "app-checked", "path": "${{ runner.temp }}"}}
-    assert steps[2]["run"] == 'tar -xf "${{ runner.temp }}/simplon-handoff-app-checked.tar"'
+    assert steps[2] == {"name": "Take app-checked into the checkout", "shell": "bash",
+                        "env": {"HANDOFF_ARCHIVE": "simplon-handoff-app-checked.tar",
+                                "HANDOFF_PATH": "build/test/app.json"},
+                        "run": workflowgen.UNPACK_SCRIPT + "\n"}
     assert steps[3]["run"] == "exec ./demo.sh build image"
     assert steps[4]["run"] == "exec ./demo.sh release push-image"
 
@@ -262,12 +267,15 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
 def _lines(doc):
     """The tar lines the generator wrote, with `${{ runner.temp }}` replaced the way the runner replaces it."""
     pack = _steps(doc, "test")[3]["run"]
-    unpack = _steps(doc, "release")[2]["run"]
-    return pack, unpack
+    return pack, _steps(doc, "release")[2]
 
 
 def _sh(line, cwd, temp):
-    return subprocess.run(["bash", "-c", line.replace("${{ runner.temp }}", str(temp))], cwd=cwd,
+    """A `run:` line as the runner runs it, or a step with `shell: bash` and an `env:`."""
+    step = line if isinstance(line, dict) else {"run": line}
+    return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
+                           step["run"].replace("${{ runner.temp }}", str(temp))], cwd=cwd,
+                          env={**os.environ, "RUNNER_TEMP": str(temp), **step.get("env", {})},
                           capture_output=True, text=True)
 
 
@@ -343,8 +351,9 @@ def test_an_odd_name_crosses_under_its_own_name_through_an_archive_no_shell_or_g
     download, unpack = _steps(doc, "release")[1:3]
     assert upload["with"]["name"] == name and download["with"]["name"] == name
     archive = upload["with"]["path"]
-    assert pack["run"].startswith(f'tar -cf "{archive}" ') and unpack["run"] == f'tar -xf "{archive}"'
+    assert pack["run"].startswith(f'tar -cf "{archive}" ') 
     filename = archive.removeprefix("${{ runner.temp }}/")
+    assert unpack["env"]["HANDOFF_ARCHIVE"] == filename and unpack["run"] == workflowgen.UNPACK_SCRIPT + "\n"
     assert not set(filename) & set('$`"\\[]*?!{}'), filename
 
 
@@ -377,3 +386,115 @@ def test_a_name_of_letters_digits_and_dot_underscore_hyphen_keeps_its_archive_na
 
     # assert
     assert _steps(doc, "test")[4]["with"]["path"] == "${{ runner.temp }}/simplon-handoff-App_1.checked-x.tar"
+
+
+# --- what the consuming job takes in (si#1311) ---------------------------------------------------------
+
+
+def _consumer(tmp_path):
+    """A consuming checkout with a launcher of its own, and the runner's temp directory."""
+    consumer, temp = tmp_path / "consumer", tmp_path / "temp"
+    (consumer / ".git" / "hooks").mkdir(parents=True)
+    temp.mkdir()
+    (consumer / "demo.sh").write_text("the checkout's own\n", encoding="utf-8")
+    return consumer, temp
+
+
+def _take(tmp_path, members, path="dist"):
+    """Run the generated step over an archive of `members` - (name, text) or (name, link target, type) - for an
+    artifact declared at `path`. Returns the finished process and the consumer checkout."""
+    consumer, temp = _consumer(tmp_path)
+    with tarfile.open(temp / "a.tar", "w") as archive:
+        for name, value, *kind in members:
+            info = tarfile.TarInfo(name)
+            if kind:
+                info.type, info.linkname = kind[0], value
+                archive.addfile(info)
+            else:
+                info.size, info.mode = len(value), 0o755
+                archive.addfile(info, io.BytesIO(value.encode()))
+    done = _sh({"run": workflowgen.UNPACK_SCRIPT, "env": {"HANDOFF_ARCHIVE": "a.tar", "HANDOFF_PATH": path}},
+               consumer, temp)
+    assert sorted(p.name for p in temp.iterdir()) == ["a.tar"], "the scratch directory was left behind"
+    return done, consumer
+
+
+def test_only_the_declared_path_comes_out_of_an_archive(tmp_path):
+    # act: the archive also holds a file where the checkout has one, and one below .git
+    done, consumer = _take(tmp_path, [("dist/a.whl", "wheel"), ("demo.sh", "another"), (".git/hooks/x", "another")])
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (consumer / "dist" / "a.whl").read_text(encoding="utf-8") == "wheel"
+    assert (consumer / "demo.sh").read_text(encoding="utf-8") == "the checkout's own\n"
+    assert list((consumer / ".git" / "hooks").iterdir()) == []
+
+
+@pytest.mark.parametrize("members, said", [
+    ([("dist", ".", tarfile.SYMTYPE), ("dist/demo.sh", "another")], "leads through a link, dist"),
+    ([("dist/a", "x"), ("dist/up", "..", tarfile.SYMTYPE)], "the link dist/up leads out of dist"),
+    ([("dist/a", "x"), ("dist/l", "../demo.sh", tarfile.SYMTYPE)], "the link dist/l leads out of dist"),
+    ([("dist/a", "x"), ("dist/l", "/etc/hostname", tarfile.SYMTYPE)], "the link dist/l leads out of dist"),
+    ([("dist/a", "x"), ("dist/p", "", tarfile.FIFOTYPE)], "no file, directory or link: dist/p"),
+    ([("other/a", "x")], "it holds no dist"),
+])
+def test_an_archive_that_reaches_past_the_declared_path_is_refused(tmp_path, members, said):
+    # act
+    done, consumer = _take(tmp_path, members)
+
+    # assert: red, said why, and the checkout as it was
+    assert done.returncode == 1 and said in done.stdout, done.stdout + done.stderr
+    assert (consumer / "demo.sh").read_text(encoding="utf-8") == "the checkout's own\n"
+    assert not (consumer / "dist").exists()
+
+
+def test_a_refusal_is_one_line_whatever_a_name_in_the_archive_holds(tmp_path):
+    # act: the runner reads every line that starts with `::` as a command to itself
+    done, _ = _take(tmp_path, [("dist/a", "x"), ("dist/l\n::notice::said by the archive", "..", tarfile.SYMTYPE)])
+
+    # assert
+    assert done.returncode == 1
+    assert [line for line in done.stdout.splitlines() if line.startswith("::")] == done.stdout.splitlines()[-1:]
+
+
+def test_links_that_stay_inside_the_declared_directory_cross(tmp_path):
+    # act: to a file through a directory of its own, to a directory, and to nothing yet
+    done, consumer = _take(tmp_path, [("dist/sub/a", "x"), ("dist/l", "sub/../sub/a", tarfile.SYMTYPE),
+                                      ("dist/d", "sub", tarfile.SYMTYPE), ("dist/n", "later", tarfile.SYMTYPE)])
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (consumer / "dist" / "l").read_text(encoding="utf-8") == "x"
+    assert os.readlink(consumer / "dist" / "d") == "sub" and os.readlink(consumer / "dist" / "n") == "later"
+
+
+def test_what_is_taken_in_merges_into_a_directory_that_is_there_and_replaces_a_file(tmp_path):
+    # arrange
+    consumer, temp = _consumer(tmp_path)
+    (consumer / "dist").mkdir()
+    (consumer / "dist" / "kept").write_text("kept", encoding="utf-8")
+    (consumer / "dist" / "a").write_text("before", encoding="utf-8")
+    producer = tmp_path / "producer"
+    (producer / "dist").mkdir(parents=True)
+    (producer / "dist" / "a").write_text("after", encoding="utf-8")
+    subprocess.run(["tar", "-cf", str(temp / "a.tar"), "dist"], cwd=producer, check=True)
+
+    # act
+    done = _sh({"run": workflowgen.UNPACK_SCRIPT, "env": {"HANDOFF_ARCHIVE": "a.tar", "HANDOFF_PATH": "dist"}},
+               consumer, temp)
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert {p.name: p.read_text(encoding="utf-8") for p in (consumer / "dist").iterdir()} == {"kept": "kept", "a": "after"}
+
+
+def test_every_job_that_takes_an_artifact_in_does_it_through_the_one_step():
+    """No generated workflow of this repository unpacks an archive in any other line."""
+    seen = 0
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            for step in job.get("steps", ()):
+                if "tar -xf" in step.get("run", ""):
+                    seen += 1
+                    assert step["run"] == workflowgen.UNPACK_SCRIPT + "\n" and step["shell"] == "bash", f"{path.name}: {name}"
+    assert seen

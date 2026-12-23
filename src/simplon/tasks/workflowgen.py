@@ -150,6 +150,60 @@ RELEASE_TIMEOUT_MINUTES = 120
 HANDOFF_ARCHIVE = "${{{{ runner.temp }}}}/simplon-handoff-{artifact}.tar"
 
 
+#: si#1311: the step that unpacks one archive (`_receive`). Its two values come through the step's `env:`, never into
+#: the script's text: the archive's file name under the runner's temp directory, and the artifact's declared path.
+UNPACK_ARCHIVE = "HANDOFF_ARCHIVE"
+UNPACK_PATH = "HANDOFF_PATH"
+
+UNPACK_NOTE = """si#1311: what crosses is a file another job wrote, after that job ran a build, so it is unpacked in an
+empty directory of its own and only the declared path goes on into this checkout. Whatever else the archive
+holds stays behind, so a hand-off cannot put a file over the launcher or into .git. The step is red when a part
+of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+against the test record it reads."""
+
+#: `shell: bash` on every machine: a Windows cell's own shell is cmd, and Git for Windows brings this one with the same
+#: tar and find. `cd` turns the runner's temp path into the form those tools read, on Windows too. The checked tree is
+#: packed once more into the checkout rather than moved: that merges into a directory that is already there and
+#: replaces a file, as unpacking always did here.
+UNPACK_SCRIPT = """temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+trap 'rm -rf -- "$into"' EXIT
+refuse() {
+  # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+  echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\\n\\r' '  ')"
+  exit 1
+}
+(cd -- "$into" && tar -xf -) < "$temp/$HANDOFF_ARCHIVE"
+at="$into"
+rest="$HANDOFF_PATH/"
+while [ -n "$rest" ]; do
+  at="$at/${rest%%/*}"
+  rest="${rest#*/}"
+  if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+  if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+done
+other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+if [ -d "$at" ]; then
+  while IFS= read -r -d '' link; do
+    to="$(readlink "$link")"
+    # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+    if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+    case "$to" in
+      /*) real="" ;;
+      *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+    esac
+    case "$real/" in
+      "$at"/*) ;;
+      *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+    esac
+  done < <(find "$at" -type l -print0)
+fi
+tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+echo "unpacked $HANDOFF_PATH\""""
+
+
 def archive_name(artifact: str) -> str:
     """The archive's path for `artifact`: its name percent-encoded but for letters, digits and `. _ - ~` (si#1024).
 
@@ -166,7 +220,7 @@ HANDOFF_RETENTION_DAYS = 30
 
 HANDOFF_NOTE = """si#344 C.4: '{artifact}' is produced in one job of this workflow and consumed in another, and every
 job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
 
 An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
 tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -2275,13 +2329,17 @@ def _send(artifact: str, path: str, condition: str = "") -> tuple[Step, Step]:
                                     "retention-days": HANDOFF_RETENTION_DAYS, "overwrite": True}}))
 
 
-def _receive(artifact: str, condition: str = "") -> tuple[Step, Step]:
-    archive = archive_name(artifact)
+def _receive(artifact: str, path: str, condition: str = "", first: bool = True) -> tuple[Step, Step]:
+    """The download of `artifact` and the step that takes its declared path into the checkout (si#1311), whose note
+    stands above the `first` one of a job only."""
     when = {"if": condition} if condition else {}
     return (Step(verbatim={**when, "uses": DOWNLOAD_ACTION,
                            "with": {"name": artifact, "path": "${{ runner.temp }}"}},
                  note=_handoff_note(artifact, condition)),
-            Step(verbatim={**when, "run": f'tar -xf "{archive}"'}))
+            Step(verbatim={"name": f"Take {artifact} into the checkout", **when, "shell": "bash",
+                           "env": {UNPACK_ARCHIVE: PurePosixPath(archive_name(artifact)).name,
+                                   UNPACK_PATH: PurePosixPath(path).as_posix()},
+                           "run": UNPACK_SCRIPT + "\n"}, note=UNPACK_NOTE if first else ""))
 
 
 def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handoff",
@@ -2303,7 +2361,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     pending: list[str] = []
     for at, step in enumerate(expanded):
         for artifact in crossing.downloads.get(at, ()):
-            steps.extend(_receive(artifact, conditions.get(artifact, "")))
+            steps.extend(_receive(artifact, artifacts[artifact].path, conditions.get(artifact, ""),
+                                  first=not any(UNPACK_NOTE == each.note for each in steps)))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
         steps.extend(minted or (step,))
         pending += crossing.uploads.get(at, ())

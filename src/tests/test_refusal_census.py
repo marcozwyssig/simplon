@@ -1903,6 +1903,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # expression breaks the file).
     ("handoff", "plan", "expression. GitHub would"): DIAGNOSIS,
     ("handoff", "plan", "is absolute or leaves the checkout"): DIAGNOSIS,
+    # si#1311 (Marco, 2026-12-23): EXPRESSION - an artifact whose `path:` holds more than itself would cross and be
+    # read. It covers what the consuming job runs, so what another job wrote would be run there, by a step that may
+    # hold a token. Measured over the ten reachable manifests first: none declares one.
+    ("handoff", "plan", "covers what this job runs"): EXPRESSION,
     ("handoff", "plan", "and a skipped job is not a red one"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "declares no `path:`, so there is no file to hand over"): DIAGNOSIS,
     ("handoff", "_refuse_untested_archive", "holds a build that was not tested"): DIAGNOSIS,
@@ -2271,6 +2275,8 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#1010. MERGED: every workflow the kernel renders goes through `_app_token`, simplon's own release.yml
     # included, whose `homebrew-tap` job runs the catalogue's `release:homebrew-tap`, the one `token: app` leaf.
     ("workflowgen", "_app_token", "runs {len(leaves)} leaves"): REACH_MERGED,
+    # si#1311. MERGED: every job's hand-off is planned here, simplon's own ci.yml and release.yml included.
+    ("handoff", "plan", "covers what this job runs"): REACH_MERGED,
     ("workflowgen", "_app_token", "so which value wins would be hidden"): REACH_MERGED,
     # si#1122. MERGED as a claim about the parser: the load runs every `kind: vsix` entry through
     # `vsixregistry.check`, published or not, one the kernel's own manifest declared included. simplon declares

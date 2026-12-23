@@ -188,6 +188,7 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
         # nor does si#756's reap, which runs before the checkout the launcher lives in
         runs = [step["run"] for job in doc["jobs"].values() for step in job["steps"]
                 if "run" in step and HANDOFF_PREFIX not in step["run"]
+                and step["run"] != workflowgen.UNPACK_SCRIPT + "\n"
                 and step.get("name") not in workflowgen.KERNEL_STEP_NAMES
                 and step.get("name") != cipipeline.REGISTRY_LOGIN_NAME]
 
@@ -411,7 +412,7 @@ def test_the_wheel_crosses_a_job_boundary_in_the_derived_ci():
     built = writer.index(f"exec ./{PRODUCT}.sh build wheel")
     assert writer[built + 1] == f'tar -cf "{archive}" dist'
     assert writer[built + 2].startswith("actions/upload-artifact")
-    unpacked = cell.index(f'tar -xf "{archive}"')
+    unpacked = cell.index(workflowgen.UNPACK_SCRIPT + "\n")
     assert cell[unpacked - 1].startswith("actions/download-artifact")
     assert unpacked < cell.index(f"exec ./{PRODUCT}.sh test wheel")
     assert f"exec ./{PRODUCT}.sh build wheel" not in cell

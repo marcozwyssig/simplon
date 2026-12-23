@@ -376,7 +376,7 @@ jobs:
         run: exec ./simplon.sh build wheel
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1257,7 +1257,7 @@ jobs:
           python-version: '${{ matrix.python }}'
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1269,7 +1269,54 @@ jobs:
         with:
           name: dist
           path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-dist.tar"
+      # si#1311: what crosses is a file another job wrote, after that job ran a build, so it is unpacked in an
+      # empty directory of its own and only the declared path goes on into this checkout. Whatever else the archive
+      # holds stays behind, so a hand-off cannot put a file over the launcher or into .git. The step is red when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take dist into the checkout
+        shell: bash
+        env:
+          HANDOFF_ARCHIVE: simplon-handoff-dist.tar
+          HANDOFF_PATH: dist
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          (cd -- "$into" && tar -xf -) < "$temp/$HANDOFF_ARCHIVE"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
       # ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
       # anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository

@@ -555,3 +555,24 @@ def test_a_pin_to_the_one_declared_platform_gets_the_plain_way_out():
     # assert
     assert "bind a `directory` artifact with a `path:` as `archive:` on 'build image'" in str(refused.value)
     assert "pins `platform:" not in str(refused.value)
+
+
+@pytest.mark.parametrize("path, covers", [(".", True), (".git", True), (".git/hooks", True), ("build", True),
+                                          ("build/tools", True), ("build/tools/bin/oras", True), ("./build/", True),
+                                          ("dist", False), ("build/toolset", False), ("build/test/app.json", False),
+                                          (".github", False)])
+def test_a_path_that_covers_what_the_job_runs_is_told_apart(path, covers):
+    """si#1311: the checkout itself, git's directory, and the directory of the programs the kernel fetched."""
+    assert handoff.covers_what_runs(path) is covers
+
+
+def test_an_artifact_that_covers_what_the_consuming_job_runs_does_not_cross():
+    # arrange
+    text = TEXT.replace("path: build/left", "path: build")
+    loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    build = loaded.commands["build"]
+    runs = [handoff.Run("one", ((("build left", build["left"]),),)), handoff.Run("two", ((("build right", build["right"]),),))]
+
+    # act / assert
+    with pytest.raises(ValueError, match="'build right' consumes 'left' from job 'one', and its `path:` 'build' covers"):
+        handoff.plan("ci", runs, artifactsection.declared(yaml.safe_load(text)))
