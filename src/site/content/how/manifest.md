@@ -643,7 +643,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 
 | key | read by | what it carries |
 | --- | --- | --- |
-| `artifacts:` | `release:artifact`, `build:nuget-pack`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
+| `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
 | `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, and a self-hosted actions `runner:` |
@@ -788,7 +788,7 @@ Each kind's keys and their shapes are checked when the manifest loads - a list w
 string or a number where a string does (`tag: 25` is the tag `25`) - and a key the kind does not take is
 refused by name, with the nearest key it does take, because otherwise it would be ignored without a word.
 What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry`, `image` and
-`path`; `build:nuget-pack` needs `image`, `project` and `path`; `build:nuget-config` only `registry`, so one entry
+`path`; `build:nuget-pack` needs `image`, `project` and `path`; `test:nuget` needs `image` and `path`; `build:nuget-config` only `registry`, so one entry
 can serve both. The refusal of an unknown key
 lists the keys the kind does take; your own code asks `simplon.manifest.artifactsection.is_a(kind, "image")` rather
 than comparing `kind` to a string, so a kind that refines `image` is one too. Before si#344 B2 `path:` was called `source:`,
@@ -1709,7 +1709,7 @@ ci:
 `test:choco` installs it with choco, runs it and removes it again. Both run on the Windows host job after
 `build:msi` (Chocolatey 2.8 is on the windows-2025 runner). The package is a plain **`kind: nuget`** entry, so the
 existing `release:nuget` pushes it to GitHub Packages in the release job: the package directory and the install
-test's record cross to that job through the hand-off, and `dry_run` skips the push. `release:nuget` needs the
+test's record cross to that job through the hand-off, and a dry run rehearses the push. `release:nuget` needs the
 entry's `registry:`, `image:` (the pinned .NET SDK image it pushes with) and `path:`, and the committed
 `nuget.config` that `build:nuget-config` writes.
 
@@ -1743,8 +1743,10 @@ ci:
         consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
 ```
 
-Place `release:nuget` in the release aggregate **before `release:tag`**, so a red push cuts no tag. `dry_run`
-skips the push step, so a dry run does not exercise it: the first real release is the push's first measurement.
+Place `release:nuget` in the release aggregate **before `release:tag`**, so a red push cuts no tag. A dry run compares
+the package with the test's record and with the feed (si#1315,
+[what the push is held to](../../what/handing-a-package-over/#the-test-and-what-the-push-is-held-to)) and pushes
+nothing: whether the token may write is first measured by a real release.
 
 - **The msi is inside the package.** It goes into the package's `tools/`, so nothing is downloaded at install and
   the checksum is inherent. The kernel writes the nuspec and both scripts under `build/choco-work/<entry>/`: the
@@ -2242,7 +2244,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
   The build tasks that ask for the token to read GitHub Packages declare it too (si#1278):
-  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. The job that runs one of them, or `build:image` or
+  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`, and `test:nuget` for a package's dependencies
+  (si#1315). The job that runs one of them, or `build:image` or
   `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and

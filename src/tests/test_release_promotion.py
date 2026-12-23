@@ -791,7 +791,7 @@ def test_a_maven_release_bound_to_no_test_result_is_refused_at_load_even_consumi
 
 def test_a_maven_promotion_is_skipped_on_a_rehearsal_that_holds_no_token():
     # arrange: its dry run asks GitHub Packages whether the version is taken, which needs the token
-    assert "release:maven" in releasepipeline.REHEARSED_WITH_A_TOKEN
+    assert {"release:maven", "release:nuget"} <= releasepipeline.REHEARSED_WITH_A_TOKEN
 
 
 def test_the_release_job_rehearses_the_maven_upload_with_the_runs_token():

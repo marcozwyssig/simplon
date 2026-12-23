@@ -23,9 +23,11 @@ from xml.etree import ElementTree
 import pytest
 
 from simplon.kernel.run import Result
-from simplon.manifest import context
+from simplon.manifest import context, results
 from simplon.manifest.context import ProductContext
-from simplon.tasks import binary, choco, msi, nuget
+from simplon.tasks import binary, choco, maven, msi, nuget
+
+from nugetpackage import nupkg
 
 WIN = "windows/amd64"
 MSI_PATH = "build/release/files/demo.msi"
@@ -364,6 +366,31 @@ def test_the_package_is_installed_found_on_a_fresh_path_and_removed(monkeypatch,
         ("removed-package", 0), ("removed-file", 0), ("removed-path-entry", 0)]
     assert not machine.target.exists()
     assert "uninstalled without a trace" in _said(capsys)
+
+
+def test_the_push_takes_the_record_of_the_install_test_and_no_other_package(monkeypatch, machine, capsys):
+    """si#1315, firn's wiring: `release:nuget` on the entry `test:choco` tested, held to that test's own record."""
+    # arrange
+    root = _product(machine.root, monkeypatch)
+    made = _package(root)
+    made.write_bytes(nupkg("demo", "1.2.3", None, extra=[("tools/demo.msi", MSI_BYTES)]))
+    assert _check() == 0
+    (root / "nuget.config").write_text("<configuration />", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_TOKEN", "placeholder")
+    monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
+    monkeypatch.setattr(maven, "_get", lambda url, token: (404, b""))
+    pushed: list = []
+    monkeypatch.setattr(nuget, "stream", lambda argv, cwd=None: pushed.append(argv[argv.index("push") + 1]) or 0)
+
+    def release() -> int:
+        return results.guarded(["demo-choco-check"], lambda: nuget.push("demo-choco", tag="v1.2.3"))
+
+    # act / assert
+    assert release() == 0
+    assert pushed == [f"/work/{PKG_DIR}/demo.1.2.3.nupkg"]
+    made.write_bytes(nupkg("demo", "1.2.3", None, extra=[("tools/demo.msi", b"another")]))
+    assert release() == 1
+    assert len(pushed) == 1
 
 
 def test_a_version_without_the_tag_is_red_and_the_package_is_still_uninstalled(monkeypatch, machine):

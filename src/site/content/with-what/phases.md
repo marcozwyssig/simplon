@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 20 |
-| `test` | phase, agnostic | 27 |
+| `test` | phase, agnostic | 28 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and nine coordinates: ninety-five carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and ten coordinates: ninety-six carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -246,7 +246,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 27 tasks.**
+**In the catalogue today: 28 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -262,6 +262,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:homebrew-formula`
 - `test:vsix`
 - `test:maven`
+- `test:nuget`
 - `test:image`
 - `test:manifest-model`
 - `test:model`
@@ -430,6 +431,7 @@ transport would have been the weaker shape. What it adds beyond `release:nuget` 
 it reads the coordinates back out of the registry - and the reason is specific to this tool: a
 `gradle publish` with no `maven-publish` publication configured has **no work to do and does not fail for
 it**, so a green publish that uploaded nothing is reachable here in a way it is not for `dotnet nuget push`.
+(`release:nuget` had a false green of its own, `--skip-duplicate`; since si#1315 it asks the feed before it pushes.)
 Its verification has three outcomes rather than two, because a `401` means the token may not look and is not
 the same answer as a missing jar.
 

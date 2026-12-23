@@ -757,14 +757,16 @@ PROMOTION_SKIPPED = "A rehearsal skips it: its task takes no `dry_run`."
 #: si#1251: the publishers whose `dry_run` asks GitHub or origin what the real run would meet, which a promotion
 #: rehearsal cannot: it runs with no token (si#916). A promotion job skips them on a rehearsal, as it skips a task
 #: with no `dry_run`, rather than run a rehearsal that can only be red; the CLI rehearses them with the caller's token.
-#: si#1239: `release:maven`'s asks GitHub Packages whether the version is already published.
+#: si#1239: `release:maven`'s asks GitHub Packages whether the version is already published; si#1315: `release:nuget`'s
+#: too.
 REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
-    {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish", "release:maven"})
+    {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish", "release:maven",
+     "release:nuget"})
 #: si#1284 (Marco, 2026-12-22): of those, the ones the `release` JOB rehearses on a dispatch dry run, beside the real
 #: step it skips. That job holds the run's token already, and the task's dry run only reads the registry with it. A
 #: promotion job still rehearses none of them (si#916). The other four ask about a tag and a draft the same
 #: dispatch does not make; whether the job should rehearse them too is not decided.
-REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven"})
+REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven", "release:nuget"})
 #: si#1300 (Marco, 2026-12-22): the step after the rehearsed `test:homebrew-binary-formula` that names in the run's
 #: summary what the rehearsal did not check. A step and not the task's own line: on the container route the kernel
 #: cannot write the summary file (`launcherenv.HELD_BACK`).

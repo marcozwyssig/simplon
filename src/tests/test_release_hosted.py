@@ -323,10 +323,11 @@ def test_the_choco_package_is_packed_and_tested_on_the_windows_host_job_and_push
     fetched = [step["with"]["name"] for step in jobs["release"]["steps"] if "download-artifact" in step.get("uses", "")]
     assert {"app-choco", "app-choco-check"} <= set(fetched)
     pushed = [step for step in jobs["release"]["steps"] if "release choco" in step.get("run", "")]
-    assert [step["run"] for step in pushed] == ['exec ./app.sh release choco --tag "$RELEASE_VERSION"']
-    # dry_run skips the push, and the token is handed to that step alone
-    assert pushed[0]["if"] == "${{ !inputs.dry_run }}"
-    assert pushed[0]["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    # a dispatch dry run rehearses the push (si#1315), and the token is handed to these two steps alone
+    token = {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+    assert [(step["if"], step["run"], step["env"]) for step in pushed] == [
+        ("${{ inputs.dry_run }}", 'exec ./app.sh release choco --tag "$RELEASE_VERSION" --dry-run', token),
+        ("${{ !inputs.dry_run }}", 'exec ./app.sh release choco --tag "$RELEASE_VERSION"', token)]
 
 
 def test_the_release_needs_a_host_job_whose_outputs_it_does_not_consume(tmp_path):

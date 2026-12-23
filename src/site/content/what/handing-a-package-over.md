@@ -13,7 +13,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 
 | you have | you publish with | a consumer gets it with |
 |---|---|---|
-| a .NET library | `build:nuget-pack`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
+| a .NET library | `build:nuget-pack`, `test:nuget`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
 | a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
 | a Python wheel (your own build) | `test:wheel`, then `release:pypi` | `pip install`, from PyPI |
@@ -39,9 +39,9 @@ artifacts:
 ```
 
 `build:nuget-pack` runs `dotnet pack` inside the pinned SDK image and writes `<id>.<version>.nupkg` into the
-artifact's `path:`. `release:nuget` then runs `dotnet nuget push` on exactly that file. They are two commands so
-that a test can consume the package in between: the release rule asks for a test result about every artifact a
-release publishes (si#344). The jar side has the same shape: `build:maven-pack` stages the modules into the
+artifact's `path:`. `test:nuget` builds a project against that file, and `release:nuget` then runs `dotnet nuget push`
+on exactly what the test ran. They are separate commands so that a test can consume the package in between: the
+release rule asks for a test result about every artifact a release publishes (si#344). The jar side has the same shape: `build:maven-pack` stages the modules into the
 artifact's `path:`, `test:maven` checks what was staged, and `release:maven` uploads exactly what that test
 ran and reads it back.
 
@@ -51,6 +51,53 @@ and some only after it. For the package and the jar alike, a `--tag` is the rele
 and any other `--tag` is refused, because a version published to a feed cannot be taken back; a `tag:` on the entry
 is used as written
 ([`kind: maven`](../../how/manifest/#kind-maven---the-jar)).
+
+### The test, and what the push is held to
+
+```yaml
+artifacts:
+  corelib-check: { kind: test-result, path: build/test/corelib.json }
+ci:
+  build:
+    commands:
+      corelib: { task: "build:nuget-pack", produces: { nuget: corelib } }
+  test:
+    commands:
+      corelib: { task: "test:nuget", consumes: { nuget: corelib }, produces: { test-result: corelib-check } }
+  release:
+    commands:
+      corelib: { task: "release:nuget", consumes: { nuget: corelib, evidence: [corelib-check] } }
+```
+
+**`test:nuget`** (si#1315) does the smallest thing a consumer does. In the artifact's SDK image, an otherwise empty
+project references the package, restores it from the packed file and builds. The project targets the image's own
+framework. The test is red when the restore or the build fails or takes longer than `timeout:` (600 s each by default),
+when the package gives a project nothing, and when its assembly is not readable. The record names the file's sha256. It
+calls nothing in your library: that stays your own tests' work. A package for Windows only, or for a newer framework
+than the image, is red here.
+
+- **A package without dependencies** is tested without network and without a token.
+- **A package with dependencies** needs its feeds. The restore then gets the network and your committed `nuget.config`
+  (nuget.org if there is none), and the token if that file names `%GITHUB_TOKEN%`: the same feeds `build:nuget-pack`
+  resolved it from. The build gets neither. The tested package itself still comes from the packed file, even if a feed
+  already has that version. A source given as a relative path in `nuget.config` is not reachable from the test.
+- A Chocolatey package has a test of its own, `test:choco`.
+
+**`release:nuget` pushes only what that test ran** (si#1315), and asks the feed first:
+
+- The sha256 of the package has to be the one in the bound record. Any other `.nupkg` in the folder is refused, and so
+  is a `.snupkg`, which `dotnet nuget push` would send along. `build:nuget-pack` empties the folder of both.
+- **The feed has the version with the same content:** done, nothing is pushed. So a release can be run again.
+- **With other content:** red, and every entry that differs is named. Cut a new version.
+- **It does not have it:** the package is pushed. A version that is taken after all is a 409, and red.
+- **It gives no answer:** red, nothing is pushed. A token that may not read (401 or 403) only warns, and pushes.
+
+"Same content" is the same entries with the same bytes, not the same file. Two packs of one source never give the same
+file: `dotnet pack` and `choco pack` both write a random name for the core properties file, and new times.
+
+`--dry-run` does all of that except the push, and there a 401 or 403 is red. A green rehearsal does not prove that the
+token may write. A 404 does not even prove that it may read: GitHub answered one to an invalid token too (measured
+2026-12-23).
 
 ### The credential, and why it is not in the file
 
