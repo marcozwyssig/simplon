@@ -132,14 +132,17 @@ class _Stops:
     Only on POSIX and on the main thread, the one place Python lets a handler be installed. Elsewhere `install` does
     nothing, `received` stays empty, and a stop ends this process without reaching the child.
 
-    A GAP REMAINS between the child's start and `install`: a stop in it ends this process with the child just started.
-    The handler needs the child to hand the stop to, so it cannot be there first.
+    INSTALLED BEFORE THE CHILD STARTS (si#1330). `install` used to follow the start, and a stop between the two ended
+    this process by the signal's default action with the child just started and left running: seen once in CI, and
+    every time when staged there. A stop that comes before `hand_to` names the child is kept and handed on by it.
     """
 
-    def __init__(self, proc: subprocess.Popen, group: bool, *, waiting: bool) -> None:
+    def __init__(self, group: bool, *, waiting: bool) -> None:
         self.received: list[int] = []
-        self.waiting = waiting
-        self._proc, self._group = proc, group
+        self.waiting = False                    # not before there is a child to wait for
+        self._raises, self._group = waiting, group
+        self._proc: subprocess.Popen | None = None
+        self._early: list[int] = []             # what came before there was a child
         self._previous: dict[int, Callable[[int, FrameType | None], Any] | int | signal.Handlers] = {}
 
     def install(self) -> None:
@@ -153,8 +156,20 @@ class _Stops:
                 self._previous[s] = handler
                 signal.signal(s, self._hand_on)
 
+    def hand_to(self, proc: subprocess.Popen) -> None:
+        """Name the child, hand it what came while it started, and raise `_Stopped` for that where `run` waits."""
+        self._proc = proc                       # from here on `_hand_on` reaches it, and `_early` is complete
+        for signum in self._early:
+            # A terminal's Ctrl-C too: it may have come before there was a child for the terminal to send it to.
+            _signal(proc, signum, self._group)
+        self.waiting = self._raises
+        if self.waiting and self.received:
+            raise _Stopped(self.received[0])
+
     def _hand_on(self, signum: int, frame: object) -> None:
-        if self._group or not (signum == signal.SIGINT and _terminal_sent_it()):
+        if self._proc is None:
+            self._early.append(signum)
+        elif self._group or not (signum == signal.SIGINT and _terminal_sent_it()):
             _signal(self._proc, signum, self._group)
         self.received.append(signum)
         if len(self.received) == 1 and self.waiting:
@@ -473,13 +488,17 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     pipe = subprocess.PIPE if capture else None
     group = _own_group(terminal)
     job = _job()
+    stops = _Stops(group, waiting=True)
     try:
+        stops.install()
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE if input_text is not None else None,
                                 stdout=pipe, stderr=pipe, text=True, encoding="utf-8", errors="replace",
                                 cwd=cwd, env=full_env, process_group=0 if group else None)
     except BaseException as error:
+        stops.restore()
         if job is not None:
             job.close()
+        stops.deliver()
         if not isinstance(error, OSError):
             raise
         why = str(error)
@@ -491,11 +510,10 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         return refused
     if job is not None:
         job.hold(proc)
-    stops = _Stops(proc, group, waiting=True)
     timed_out = held = False
     try:
         try:
-            stops.install()
+            stops.hand_to(proc)
             out, err = _communicate(proc, input_text, timeout)
             stops.waiting = False
         except _Stopped:
@@ -732,12 +750,16 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     group = _own_group(terminal)
     names = getattr(_STEP_ENV, "names", {})
     job = _job()
+    stops = _Stops(group, waiting=False)
     try:
+        stops.install()
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
                                 process_group=0 if group else None, env={**os.environ, **names} if names else None)
     except BaseException:
+        stops.restore()
         if job is not None:
             job.close()
+        stops.deliver()
         raise
     if job is not None:
         job.hold(proc)
@@ -768,14 +790,12 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
                 return
 
     thread = threading.Thread(target=pump, name=_PUMP_THREAD, daemon=True)
-    thread.start()
     # An INCREMENTAL decoder: a chunk boundary can fall inside a multi-byte character, which `text=True`
     # used to hide. `errors="replace"` keeps the old contract - output is shown, never raised on.
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
     abandoned = killed = held = False
     until: float | None = None          # once a stop was handed on: when the child's grace, then the drain, is over
-    stops = _Stops(proc, group, waiting=False)
 
     def given_up() -> bool:
         """After a stop: kills the child when its grace is over, and is true once the drain after that is over too."""
@@ -795,7 +815,8 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         return False
 
     try:
-        stops.install()
+        stops.hand_to(proc)
+        thread.start()
         while True:
             held = given_up()
             if held:
@@ -843,7 +864,8 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         # close waits for that read (Windows, si#1302), a pipe still being read is left to the pump.
         # After a stop that gave up, the grace was already spent.
         stops.restore()
-        thread.join(0 if held else _UNWIND_GRACE)
+        if thread.ident is not None:           # None when it could not be started, which is what is being raised
+            thread.join(0 if held else _UNWIND_GRACE)
         if abandoned or stops.received:
             _say_left_running(argv, thread.is_alive(), job)     # still reading: something holds the pipe
         if not (_CLOSE_WAITS_FOR_A_READER and thread.is_alive()):

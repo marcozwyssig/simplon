@@ -1861,6 +1861,40 @@ def phase_upload(words: str, name: str, paths: "Sequence[str]", phase: str, iden
     return Step(verbatim=upload), Step(verbatim=said)
 
 
+#: si#1324: how long one collection of the logs between two test phases may take, unless the command says so itself
+#: (`ci: timeout_minutes:`). netctl's takes 2 to 4 s; one that hangs would hold up the next phase.
+LOGS_TIMEOUT_MINUTES = 5
+LOGS_UPLOAD_NAME = "Publish the logs up to the end of {words}"
+LOGS_LOST_NAME = "Say that the logs of {words} are not complete"
+LOGS_LOST_SCRIPT = r"""echo "::warning title=The logs of $WORDS are not complete::Collecting: $COLLECTED, uploading: $UPLOADED. The step above that failed says why; after a failed collection, what was uploaded may be from an earlier phase. The run goes on, and the verdict of $WORDS is its own step's."
+echo "The logs of \`$WORDS\` are not complete (collecting: $COLLECTED, uploading: $UPLOADED); the run went on." >> "$GITHUB_STEP_SUMMARY"
+"""
+
+
+def phase_logs(words: str, name: str, logs: str, phase: str, collect: Step, gathered: str,
+               ident: str) -> tuple[Step, Step, Step]:
+    """si#1324: the logs of one test phase, after its results are safe (`phase_upload`): the product's own command
+    that writes them (`collect`: its command, parameters and environment, as the job runs it at its end), their
+    upload, and the step that says either failed. `gathered` is the command's step id, `ident`
+    the upload's.
+
+    After the results and not with them, because the command asks docker, and one that hangs would cost the results
+    too. A phase that was skipped has no logs of its own. A failed collection is uploaded all the same: a part of the
+    logs of a lab that is breaking down is worth more than none, and the last step says that it is a part."""
+    ran = f"always() && steps.{phase}.outcome != 'skipped'"
+    collected = collect._replace(modifiers={"id": gathered, "if": f"${{{{ {ran} }}}}", "continue-on-error": True,
+                                            "timeout-minutes": LOGS_TIMEOUT_MINUTES, **collect.modifiers})
+    upload = {"name": LOGS_UPLOAD_NAME.format(words=words), "id": ident, "uses": UPLOAD_ACTION,
+              "if": f"${{{{ {ran} }}}}", "continue-on-error": True,
+              "with": {"name": name, "path": f"{logs.rstrip('/')}/\n", "if-no-files-found": "warn",
+                       "retention-days": 90}}
+    said = {"name": LOGS_LOST_NAME.format(words=words),
+            "if": f"${{{{ always() && (steps.{gathered}.outcome == 'failure' || steps.{ident}.outcome == 'failure') }}}}",
+            "shell": "bash", "env": {"WORDS": words, "COLLECTED": f"${{{{ steps.{gathered}.outcome }}}}",
+                                     "UPLOADED": f"${{{{ steps.{ident}.outcome }}}}"}, "run": LOGS_LOST_SCRIPT}
+    return collected, Step(verbatim=upload), Step(verbatim=said)
+
+
 def report_dir(data: Mapping[str, object]) -> str:
     """The `suites: reports:` directory of a manifest's raw data - what `render`'s `reports=` takes."""
     from simplon.tasks import testrun  # lazy: the archive is the only reason a workflow needs the test kernel

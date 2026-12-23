@@ -27,7 +27,8 @@ quarantined](#exploratory-runs-are-quarantined)), `precondition:`, `report:` and
 run leaves its logs in (netctl's `test/reports/logs`), which a derived gate's report upload archives with
 the report (si#1114). The kernel writes no logs itself yet, so the product that does says where. In
 a lab with several levels each one's results are [uploaded as it finishes](../../how/manifest/), before the
-next one starts (si#1279).
+next one starts (si#1279), and with `logs_command:` - the command that writes the logs, `test collect-logs` - so are
+the logs up to there (si#1324).
 
 Three questions this chapter answers, if one of them is yours:
 

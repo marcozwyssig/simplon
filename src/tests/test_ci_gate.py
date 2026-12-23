@@ -1707,6 +1707,118 @@ def test_ci_yml_and_the_cadence_file_beside_it():
         "allure-report-test-system", "allure-report-test-acceptance-dataplane"]
 
 
+# --- si#1324: and the logs, collected after each of them -------------------------------------------------------
+
+def _logged(text: str = "", place: str = "{ task: ship, unattended: true, after_all: true }",
+            command: str = "test collect-logs") -> str:
+    """`_phased` with netctl's `collect-logs`, a member of the lab that runs after all the others."""
+    text = text or _phased()
+    for old, new in (("  reports: tests/reports\n",
+                      f"  reports: tests/reports\n  logs: tests/reports/logs\n  logs_command: {command}\n"),
+                     ("      acceptance-ui: {", f"      collect-logs: {place}\n      acceptance-ui: {{"),
+                     ("acceptance-ui, report]", "acceptance-ui, report, collect-logs]")):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def _after(doc: dict, words: str) -> list[dict]:
+    """The kernel's steps between the step of `words` and the next member's."""
+    steps = doc["jobs"]["test-lab"]["steps"]
+    at = next(i for i, step in enumerate(steps) if step.get("run") == f"exec ./netctl.sh {words}") + 1
+    out = []
+    for step in steps[at:]:
+        run = step.get("run", "")
+        if run.startswith("exec ./netctl.sh") and run != "exec ./netctl.sh test collect-logs":
+            break
+        out.append(step)
+    return out
+
+
+def test_each_phases_logs_are_collected_and_then_uploaded_behind_its_results():
+    # act
+    doc = _lab_doc(_logged())
+    # assert: the results first, so a collection that hangs cannot cost them
+    phase = _lab_step(doc, "test system")["id"]
+    results, _, collect, upload, _ = _after(doc, "test system")
+    assert results["name"] == "Publish the results of test system"
+    assert collect["run"] == "exec ./netctl.sh test collect-logs"
+    assert upload["with"]["name"] == "allure-report-test-lab-test-system-logs"
+    assert upload["with"]["path"].splitlines() == ["tests/reports/logs/"]
+    for step in (collect, upload):
+        assert step["if"] == "${{ always() && steps.%s.outcome != 'skipped' }}" % phase
+        assert step["continue-on-error"] is True
+    assert collect["timeout-minutes"] == 5
+    ids = [step["id"] for step in doc["jobs"]["test-lab"]["steps"] if "id" in step]
+    assert len(ids) == len(set(ids)) and not any("-" in ident for ident in ids)
+    # and the names stay unique in the run, the end's among them
+    names = [step["with"]["name"] for step in _uploads(doc)]
+    assert len(names) == len(set(names)) == 7 and names[-1] == "allure-report-test-lab-evidence"
+
+
+def test_a_phase_that_names_no_file_has_its_logs_all_the_same():
+    """netctl's `test acceptance-ui` today: its own body, and no `results_from:`."""
+    names = [step.get("name") for step in _after(_lab_doc(_logged()), "test acceptance-ui")]
+    assert "Publish the logs up to the end of test acceptance-ui" in names
+    assert "Publish the results of test acceptance-ui" not in names
+
+
+def test_the_command_still_runs_where_the_aggregate_places_it():
+    runs = [step for step in _gated_steps(_lab_doc(_logged())) if step.get("run") == "exec ./netctl.sh test collect-logs"]
+    assert len(runs) == 4 and runs[-1]["if"] == "always()" and "continue-on-error" not in runs[-1]
+
+
+def test_a_collection_between_the_phases_has_the_commands_own_environment_and_limit():
+    """What it reads, a secret to redact by included, is what the same command has at the end."""
+    doc = _lab_doc(_logged(place='{ task: ship, unattended: true, after_all: true, '
+                                 'ci: { timeout_minutes: 9, env: { LAB: one } } }'))
+    collects = [step for step in _gated_steps(doc) if step.get("run") == "exec ./netctl.sh test collect-logs"]
+    assert [(step["env"], step["timeout-minutes"]) for step in collects] == [({"LAB": "one"}, 9)] * 4
+
+
+@pytest.mark.parametrize("collected, uploaded", [("failure", "success"), ("success", "failure")])
+def test_logs_that_are_not_complete_are_said(tmp_path, collected, uploaded):
+    # arrange
+    said = _after(_lab_doc(_logged()), "test system")[-1]
+    summary = tmp_path / "summary"
+    # act
+    done = subprocess.run(["bash", "-e", "-c", said["run"]], capture_output=True, text=True, env={
+        **os.environ, "WORDS": said["env"]["WORDS"], "COLLECTED": collected, "UPLOADED": uploaded,
+        "GITHUB_STEP_SUMMARY": str(summary)})
+    # assert
+    collect, upload = (step["id"] for step in _after(_lab_doc(_logged()), "test system")[2:4])
+    assert said["if"] == ("${{ always() && (steps.%s.outcome == 'failure' || steps.%s.outcome == 'failure') }}"
+                          % (collect, upload))
+    assert done.returncode == 0 and done.stdout.startswith("::warning title=The logs of test system are not complete::")
+    assert f"Collecting: {collected}, uploading: {uploaded}." in done.stdout
+    assert "`test system`" in summary.read_text(encoding="utf-8")
+
+
+def test_the_job_says_where_the_logs_come_from_and_where_they_do_not():
+    assert "after each test member that was not skipped, `test collect-logs` runs as well" in _phases_said(_logged())
+    without = _logged().replace("report, collect-logs]", "report]")
+    assert "`test collect-logs` (`suites: logs_command:`) is not a member of this job" in _phases_said(without)
+    assert not any("logs" in step["with"]["name"] for step in _uploads(_lab_doc(without)))
+    # a manifest that names no command changes nothing
+    assert "si#1324" not in _lab_rendered(_phased())
+
+
+def test_the_command_that_collects_is_no_phase_wherever_it_stands():
+    said = _phases_said(_logged(place="{ task: ship, unattended: true }"))
+    assert "uploaded of `test collect-logs`" not in said and "`test collect-logs`: no gate" not in said
+    assert _after(_lab_doc(_logged(place="{ task: ship, unattended: true }")), "test system")
+
+
+def test_a_logs_command_nobody_declared_is_refused():
+    with pytest.raises(ValueError, match="`suites: logs_command: test colect-logs` names no command"):
+        _lab_doc(_logged(command="test colect-logs"))
+
+
+def test_a_logs_command_without_the_directory_is_refused():
+    with pytest.raises(ValueError, match="nothing says where it leaves them"):
+        _lab_doc(_logged().replace("  logs: tests/reports/logs\n", ""))
+
+
 # --- si#1112: the failure list's job writes the check runs ---------------------------------------------------
 
 def test_the_failures_step_gets_the_token_and_the_head_commit_and_only_its_job_may_write_checks():

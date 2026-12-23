@@ -69,6 +69,17 @@ def _a_run_has_the_host_the_cli_registers():
 
 
 @pytest.fixture(autouse=True)
+def _no_product_context_outlives_its_test():
+    """The registered product is process state too (si#1326): one a test registers decided what a later test read, so
+    a test that forgot its own was green or red by its neighbours. What an import at the head of a test module
+    registered stays."""
+    from simplon.manifest import context
+    before = context._current
+    yield
+    context._current = before
+
+
+@pytest.fixture(autouse=True)
 def _no_secret_outlives_its_test():
     """`simplon.kernel.secrets` is process state (si#833): a value one test registers would be redacted in
     every later test's output - a fake token `t` would mask every `t`. And `cli.main` wraps `sys.stdout` and

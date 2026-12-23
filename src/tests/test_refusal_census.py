@@ -1386,6 +1386,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("testrun", "declared", "'{SECTION}.report' must be a mapping"): DIAGNOSIS,
     ("testrun", "declared", "must be a list of result dirs"): DIAGNOSIS,
     ("testrun", "declared", "holds a non-path entry"): DIAGNOSIS,
+    # si#1324: the command that collects the logs, without the directory it leaves them in, or misspelt.
+    ("testrun", "declared", "names the command that writes the logs"): DIAGNOSIS,
+    ("cipipeline", "_logs", "names no command of the manifest"): DIAGNOSIS,
 
     # --- the six modules the population was short by (si#53) -----------------------------------------
     #

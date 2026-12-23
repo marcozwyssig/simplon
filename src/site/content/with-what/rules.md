@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 654 | nothing - the declaration had no working meaning |
+| diagnosis | 656 | nothing - the declaration had no working meaning |
 | expression rule | 92 | something it could otherwise have said |
-| **all load-time refusals** | **746** | |
+| **all load-time refusals** | **748** | |
+
+si#1324 added two diagnoses around `suites: logs_command:`, the command that collects the logs between a lab's test
+phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
