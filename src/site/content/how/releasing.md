@@ -666,6 +666,12 @@ same run is safe**, and that is the answer to most of the cases below. The draft
 is reused. A tag already on origin at this commit is resumed rather than cut again. The release is
 published once, at the end.
 
+**One exception: a newer release came out since the run started.** Then use "Re-run all jobs", not "Re-run failed
+jobs". Whether this release is the newest is decided once, in the `release` job. "Re-run failed jobs" keeps that
+job's old answer where the job was green, so a publishing job after it can move `latest` back to the older release.
+"Re-run all jobs" asks again. If it is refused because this version's GitHub Release is out already, publish what is
+missing by hand, with the version as `--tag`: `release image` and `release artifact` then ask origin's tags themselves.
+
 - **The tag was pushed, then the complete test went red** (si#1167). Nothing was published. Re-run the
   failed jobs if the cause was the environment; for a defect, fix it and release the next patch version.
 - **The tag was pushed, then `release:image` failed.** Re-run.

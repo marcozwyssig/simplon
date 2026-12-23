@@ -43,6 +43,7 @@ import re
 
 from simplon.adapters import github
 from simplon.manifest import context, launcherenv
+from simplon.manifest import load as manifest_load
 from simplon.manifest.load import MAIN_QUEUE_SINGLE
 from simplon.kernel import log, secrets
 from simplon.tasks import gitops, workflowgen
@@ -61,7 +62,7 @@ VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 NEWEST_ENV = "RELEASE_NEWEST"
 #: The tasks whose `also:` names tags every release moves (si#994, si#1163). They are handed `NEWEST_ENV` only where a
 #: command sets `also:`: under its version alone, a publish moves no pointer.
-TAKES_ALSO: tuple[str, ...] = ("release:image", "release:artifact")
+TAKES_ALSO: tuple[str, ...] = manifest_load.TAKES_ALSO
 
 
 #: si#1170 (Marco, 2026-12-13, binding for every product, no manifest key): a release LINE `vX.Y` has a branch of

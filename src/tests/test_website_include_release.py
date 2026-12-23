@@ -259,6 +259,31 @@ def test_the_docs_job_of_a_release_waits_for_the_job_that_publishes_the_include(
     assert "waits for `release` alone" not in note
 
 
+def test_a_docs_job_that_fetches_a_tag_the_release_leaves_where_it_is_says_so_before_the_upload(tmp_path):
+    text = UNMOVED.replace("pages: push", ON_RELEASE)
+    steps = _files(text)["release"]["jobs"]["docs"]["steps"]
+    (step,) = [step for step in steps if "leaves unchanged" in step.get("name", "")]
+
+    done, summary = _run(step, tmp_path, "exit 0")
+
+    assert done.returncode == 0 and "::warning::" in done.stdout, done.stderr
+    for said in (done.stdout, summary):
+        assert "updatesite (ghcr.io/owner/app-updatesite:latest)" in said and "also: [<tag>]" in said
+        assert "The site is built with what that tag names already" in said and "pages.yml" not in said
+    # nothing is published on a rehearsal, and the upload stays last (si#851)
+    assert step["if"] == "${{ !inputs.dry_run }}" and "upload-pages-artifact" in steps[-1]["uses"]
+    note = _notes(text)["docs"]
+    assert "does not move the tag of updatesite (ghcr.io/owner/app-updatesite:latest)" in note
+    assert "never built with" not in note
+
+
+def test_a_docs_job_whose_include_moves_with_the_release_gives_no_such_warning():
+    text = PRODUCT.replace("pages: push", ON_RELEASE)
+
+    assert "leaves unchanged" not in str(_files(text)["release"]["jobs"]["docs"])
+    assert "so the site is never built with what the release before this one published." in _notes(text)["docs"]
+
+
 def test_a_publish_the_site_does_not_include_cannot_hold_the_site():
     text = PRODUCT.replace("pages: push", ON_RELEASE).replace(", include: { p2: updatesite }", "")
 
