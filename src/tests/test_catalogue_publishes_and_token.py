@@ -375,9 +375,10 @@ def test_a_fetch_whose_mirrors_are_no_release_asset_is_handed_no_token(mirror, t
     assert "GITHUB_TOKEN" not in step.get("env", {})
 
 
-def test_a_command_that_only_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(tmp_path):
+def test_a_build_that_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(tmp_path):
+    """Not for the toolchain and not for its own entry, a `binary`, which takes `mirrors:` as every file does."""
     text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
-                                                      "darwin/arm64 }\n  iso:")
+                                                      "darwin/arm64, mirrors: ['https://" + OWN_ASSET + "'] }\n  iso:")
             + '      leaf: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
             + "      many: { depends_on: [leaf], help: m, ci: { " + _CADENCE + " } }\n" + _PLAIN)
 
